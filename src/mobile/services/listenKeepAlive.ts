@@ -14,7 +14,14 @@ interface ListenBridge {
   setState(state: string, title: string, text: string): void
 }
 
-type Host = { LightReadListen?: ListenBridge; __lightreadListenPump?: () => void }
+/** 耳机线控 / 蓝牙耳机 / 锁屏的媒体键 (原生层 ListenService 的 MediaSession 收到后调 __lightreadMediaKey) */
+export type ListenMediaKey = 'play' | 'pause' | 'stop' | 'next' | 'prev'
+
+type Host = {
+  LightReadListen?: ListenBridge
+  __lightreadListenPump?: () => void
+  __lightreadMediaKey?: (key: ListenMediaKey) => void
+}
 
 let last = ''
 
@@ -28,6 +35,13 @@ export function reportListenState(state: ListenKeepAliveState, title = '', text 
   last = key
   host.__lightreadListenPump = pumpListenTimers
   try { bridge.setState(state, title, text) } catch { /* 旧版原生壳 */ }
+}
+
+/** 阅读页接管媒体键; 传 null 交还 (离开阅读页) */
+export function setListenMediaKeyHandler(handler: ((key: ListenMediaKey) => void) | null): void {
+  const host = globalThis as unknown as Host
+  if (handler) host.__lightreadMediaKey = handler
+  else delete host.__lightreadMediaKey
 }
 
 /** 只给测试用 */

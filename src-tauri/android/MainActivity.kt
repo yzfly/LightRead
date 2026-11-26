@@ -40,6 +40,9 @@ import android.content.ContentValues
 import android.content.Context
 import android.content.Intent
 import android.graphics.Color
+import android.media.MediaMetadata
+import android.media.session.MediaSession
+import android.media.session.PlaybackState
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
@@ -92,6 +95,7 @@ class MainActivity : TauriActivity() {
 
   override fun onDestroy() {
     stopListenPump()
+    if (ListenService.onMediaKey === mediaKeyHandler) ListenService.onMediaKey = null
     ListenService.stop(this)
     super.onDestroy()
   }
@@ -152,6 +156,20 @@ class MainActivity : TauriActivity() {
     }
   }
 
+  /**
+   * 耳机线控 / 蓝牙耳机 / 锁屏的播放键: 由 ListenService 的 MediaSession 收到, 交给阅读页
+   * (window.__lightreadMediaKey, 见 listenKeepAlive.ts)。安卓 WebView 没有 navigator.mediaSession。
+   * 在后台暂停时 wry 已暂停 WebView, 先恢复它, 否则脚本不执行
+   */
+  private val mediaKeyHandler: (String) -> Unit = ::sendMediaKey
+
+  private fun sendMediaKey(key: String) {
+    runOnUiThread {
+      if (!activityResumed) webView?.onResume()
+      webView?.evaluateJavascript("window.__lightreadMediaKey?.('$key')", null)
+    }
+  }
+
   private inner class LifecycleBridge {
     @JavascriptInterface
     fun isForeground(): Boolean = activityResumed
@@ -163,6 +181,7 @@ class MainActivity : TauriActivity() {
   override fun onCreate(savedInstanceState: Bundle?) {
     enableEdgeToEdge()
     super.onCreate(savedInstanceState)
+    ListenService.onMediaKey = mediaKeyHandler
     Thread { cleanInstalledUpdates() }.start()
     // 重建 Activity (savedInstanceState 非空) 或从最近任务回来时, 这份 intent 已经处理过
     val fromHistory = ((intent?.flags ?: 0) and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY) != 0
@@ -656,6 +675,10 @@ class ListenService : Service() {
     @Volatile
     private var text = ""
 
+    /** 媒体键交给哪个 Activity: play / pause / stop / next / prev */
+    @Volatile
+    var onMediaKey: ((String) -> Unit)? = null
+
     /** 已在运行的服务直接更新 (后台不许再发启动请求); 没在运行且要播放时才启动 */
     fun update(context: Context, next: String, nextTitle: String, nextText: String) {
       if (next == "stopped") { stop(context); return }
@@ -682,6 +705,7 @@ class ListenService : Service() {
   private val handler = Handler(Looper.getMainLooper())
   private val quitWhenIdle = Runnable { if (state != "playing") stopSelf() }
   private val appLabel by lazy { applicationInfo.loadLabel(packageManager).toString() }
+  private var session: MediaSession? = null
 
   override fun onBind(intent: Intent?): IBinder? = null
 
@@ -694,6 +718,40 @@ class ListenService : Service() {
       channel.setShowBadge(false)
       manager?.createNotificationChannel(channel)
     }
+    // 系统把耳机 / 蓝牙 / 锁屏的媒体键发给活跃的媒体会话; 单击线控键按下面的播放状态切换播放 / 暂停, 双击是下一段
+    session = try {
+      MediaSession(this, "lightread-listen").apply {
+        setCallback(object : MediaSession.Callback() {
+          override fun onPlay() { onMediaKey?.invoke("play") }
+          override fun onPause() { onMediaKey?.invoke("pause") }
+          override fun onStop() { onMediaKey?.invoke("stop") }
+          override fun onSkipToNext() { onMediaKey?.invoke("next") }
+          override fun onSkipToPrevious() { onMediaKey?.invoke("prev") }
+        }, handler)
+        isActive = true
+      }
+    } catch (e: Exception) { null /* 没有媒体键也能听 */ }
+  }
+
+  private fun updateSession() {
+    val playing = state == "playing"
+    try {
+      session?.setPlaybackState(
+        PlaybackState.Builder()
+          .setActions(
+            PlaybackState.ACTION_PLAY or PlaybackState.ACTION_PAUSE or PlaybackState.ACTION_PLAY_PAUSE or
+              PlaybackState.ACTION_STOP or PlaybackState.ACTION_SKIP_TO_NEXT or PlaybackState.ACTION_SKIP_TO_PREVIOUS
+          )
+          .setState(if (playing) PlaybackState.STATE_PLAYING else PlaybackState.STATE_PAUSED, PlaybackState.PLAYBACK_POSITION_UNKNOWN, if (playing) 1f else 0f)
+          .build()
+      )
+      session?.setMetadata(
+        MediaMetadata.Builder()
+          .putString(MediaMetadata.METADATA_KEY_TITLE, title.ifEmpty { appLabel })
+          .putString(MediaMetadata.METADATA_KEY_ARTIST, text)
+          .build()
+      )
+    } catch (e: Exception) { /* 只影响媒体键 */ }
   }
 
   override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
@@ -731,6 +789,7 @@ class ListenService : Service() {
       stopSelf()
       return
     }
+    updateSession()
     handler.removeCallbacks(quitWhenIdle)
     if (state == "playing") {
       if (wakeLock == null) {
@@ -757,6 +816,8 @@ class ListenService : Service() {
   override fun onDestroy() {
     handler.removeCallbacks(quitWhenIdle)
     releaseWake()
+    session?.release()
+    session = null
     instance = null
     super.onDestroy()
   }
