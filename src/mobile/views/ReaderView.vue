@@ -26,6 +26,7 @@ import { isTauri } from '../../storage/types.ts'
 import { listenErrorKey, listVoicesSorted, warmUpSpeech, resetEdgeFailure, systemSpeechAvailable } from '../services/tts.ts'
 import { ListenPlayer, type ListenFeed } from '../../services/listenPlayer.ts'
 import { mediaKeyCommand } from '../../services/listenMediaKeys.ts'
+import { setListenMediaKeyHandler } from '../services/listenKeepAlive.ts'
 import { SentenceCursor, loadListenBookmark, saveListenBookmark, agoBucket, type CursorPos, type ListenBookmark } from '../../services/readAloud.ts'
 import { readingArea, followTarget, jumpLine, isOnScreen, followHeld, scrollMotion, prefersReducedMotion, type Area } from '../../services/readingFocus.ts'
 import { EDGE_VOICES, edgeAvailable, playAudio } from '../../services/edgeTts.ts'
@@ -2411,6 +2412,11 @@ const sleepShort = computed(() => {
 
 // ---- 系统媒体控制: 锁屏 / 耳机键 / 键盘媒体键 ----
 function setupMediaSession() {
+  setListenMediaKeyHandler(key => {
+    if (key === 'play' || key === 'pause') runMediaKey(key)
+    else if (key === 'stop') stopTTS()
+    else void skipListen('paragraph', key === 'next' ? 1 : -1)
+  })
   const ms = (navigator as any).mediaSession
   if (!ms) return
   const on = (action: string, fn: () => void) => { try { ms.setActionHandler(action, fn) } catch { /* 不支持的动作 */ } }
@@ -2443,6 +2449,7 @@ function updateMediaSession() {
 }
 
 function clearMediaSession() {
+  setListenMediaKeyHandler(null)
   const ms = (navigator as any).mediaSession
   if (!ms) return
   try {

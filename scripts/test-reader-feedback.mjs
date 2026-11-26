@@ -169,6 +169,36 @@ test('Windows 媒体键: 系统媒体会话在原生层, 暂停后仍在', () =>
   assert.match(update, /syncMediaControls\(\{ state: ttsState\.value/, '播放 / 暂停状态要上报原生层')
 })
 
+// 同上 (issue #25) Android: 安卓 WebView 没有 navigator.mediaSession, 耳机线控键从来不起作用。
+// 由听书前台服务的 MediaSession 收媒体键, 经 window.__lightreadMediaKey 交给阅读页
+test('Android 耳机线控: 原生媒体会话把播放 / 暂停 / 上下段交给阅读页', async () => {
+  const { setListenMediaKeyHandler } = await import('../src/mobile/services/listenKeepAlive.ts')
+  const got = []
+  setListenMediaKeyHandler(key => got.push(key))
+  for (const key of ['pause', 'play', 'next', 'prev', 'stop']) globalThis.__lightreadMediaKey(key)
+  assert.deepEqual(got, ['pause', 'play', 'next', 'prev', 'stop'])
+  setListenMediaKeyHandler(null)
+  assert.equal(globalThis.__lightreadMediaKey, undefined, '离开阅读页后不再接媒体键')
+
+  const kt = read('src-tauri/android/MainActivity.kt')
+  const service = kt.slice(kt.indexOf('class ListenService'))
+  assert.match(service, /MediaSession\(this, /, '听书服务要有媒体会话')
+  for (const [cb, key] of [['onPlay', 'play'], ['onPause', 'pause'], ['onStop', 'stop'], ['onSkipToNext', 'next'], ['onSkipToPrevious', 'prev']]) {
+    assert.match(service, new RegExp(`override fun ${cb}\\(\\) \\{ onMediaKey\\?\\.invoke\\("${key}"\\) \\}`), cb)
+  }
+  // 线控单击按播放状态切换: 状态要跟着网页上报的 playing / paused 走, 并声明可切换
+  assert.match(service, /ACTION_PLAY_PAUSE/)
+  assert.match(service, /fun refresh\(\)[\s\S]*?updateSession\(\)/, '每次状态变化都要更新媒体会话')
+  assert.match(kt, /ListenService\.onMediaKey = mediaKeyHandler/)
+  assert.match(kt, /evaluateJavascript\("window\.__lightreadMediaKey\?\.\('\$key'\)"/)
+
+  const view = read('src/mobile/views/ReaderView.vue')
+  const setup = view.slice(view.indexOf('function setupMediaSession()'), view.indexOf('function updateMediaSession()'))
+  assert.match(setup, /setListenMediaKeyHandler\(key => \{[\s\S]*?runMediaKey\(key\)/, '播放 / 暂停也按当前状态决定 (与桌面同一规则)')
+  const clear = view.slice(view.indexOf('function clearMediaSession()'))
+  assert.match(clear.slice(0, 200), /setListenMediaKeyHandler\(null\)/)
+})
+
 // 2026-11-15 Windows / 2026-11-23 iOS (issue #24): 选了楷体正文不变 —— 书里 body / p 自带的
 // font-family 盖过了只写在 html 上的阅读字体 (多见于中文 EPUB)
 test('阅读字体盖过书自带的字体, 代码类元素保留等宽', async () => {
