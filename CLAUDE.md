@@ -191,7 +191,7 @@ sync-server/           轻阅账号后端 (Cloudflare Worker + D1 + R2, sync.jia
 
 - 官网 https://code.jiangshu.ai/LightRead/ 是对外唯一入口：GitHub 仓库 homepage、README、应用「关于」页与手册的「在网页上看」都指向它；以后 App 的说明页、帮助链接一律跳官网（地址集中在 `src/services/siteLinks.ts`）。页面同时写给人和 AI 看：JSON-LD、`llms.txt` / `llms-full.txt`、每章 `.md` 原文、sitemap。
 - 源码 `site/index.html`（手写首页，读书气质 + 磨砂玻璃）+ `scripts/build-site.mjs`（把 `docs/manual` 等渲染成 `manual/*.html`、`docs/*.html`，输出 `site-dist/`）。`.github/workflows/pages.yml` 在 site / 手册 / 版本文件改动后发布到 GitHub Pages。新增站内文档要同时改 `build-site.mjs` 的 `PAGES` 与 `siteLinks.ts`（`npm run test:site-links` 校验）。
-- 固定下载链接 `https://code.jiangshu.ai/LightRead/download/<windows|windows-arm64|mac|mac-intel|linux|linux-deb|linux-rpm|android>` 始终 302 到最新版（`?mirror=gitcode` 走镜像，`/download/latest.json` 给机器读），由 Cloudflare Worker `download-worker/`（路由 `code.jiangshu.ai/LightRead/download*`）提供，版本挑选复用 `src/services/aboutLinks.ts`，发版后无需改动。部署：`cd download-worker && CLOUDFLARE_API_TOKEN=$(cat ~/.config/tokenssh-ai/cloudflare-workers-token) npx wrangler deploy -c wrangler.jsonc`。
+- 固定下载链接 `https://code.jiangshu.ai/LightRead/download/<windows|windows-arm64|mac|mac-intel|linux|linux-deb|linux-rpm|linux-arm64|linux-arm64-deb|linux-arm64-rpm|android>` 始终 302 到最新版（`?mirror=gitcode` 走镜像，`/download/latest.json` 给机器读），由 Cloudflare Worker `download-worker/`（路由 `code.jiangshu.ai/LightRead/download*`）提供，版本挑选复用 `src/services/aboutLinks.ts`，发版后无需改动。部署：`cd download-worker && CLOUDFLARE_API_TOKEN=$(cat ~/.config/tokenssh-ai/cloudflare-workers-token) npx wrangler deploy -c wrangler.jsonc`。
 
 ## 账号后端部署
 
@@ -214,7 +214,7 @@ sync-server/           轻阅账号后端 (Cloudflare Worker + D1 + R2, sync.jia
 
 1. 修改上表的桌面版本文件，执行 `node scripts/check-release.mjs --self-test` 和 `node scripts/check-release.mjs --platform desktop --tag vX.Y.Z`。
 2. 在 t9 跑相关单测、`npm run build`、`npm run e2e` 及改动涉及的 e2e；Rust 变更跑对应 `cargo test`。
-3. `git tag -a vX.Y.Z -m "vX.Y.Z"`、`git push origin main vX.Y.Z`，再 `gh workflow run release.yml --ref main -f tag=vX.Y.Z`。触发前先按下方说明上传 jiangshuMac 签好的两个 macOS DMG。`.github/workflows/release.yml`：preflight 校验版本与回归测试并建草稿 → Windows NSIS、Linux AppImage / deb 构建上传，macOS DMG 签名与公证复核，Rust 1.87 最低版本检查 → publish 核对安装包齐全且**不含 APK**，生成并回验 `SHA256SUMS`，公开为 latest → GitCode 镜像。
+3. `git tag -a vX.Y.Z -m "vX.Y.Z"`、`git push origin main vX.Y.Z`，再 `gh workflow run release.yml --ref main -f tag=vX.Y.Z`。触发前先按下方说明上传 jiangshuMac 签好的两个 macOS DMG。`.github/workflows/release.yml`：preflight 校验版本与回归测试并建草稿 → Windows NSIS、Linux x64 / ARM64 的 AppImage、deb、rpm 构建上传，macOS DMG 签名与公证复核，Rust 1.87 最低版本检查 → publish 核对安装包齐全且**不含 APK**，生成并回验 `SHA256SUMS`，公开为 latest → GitCode 镜像。
 4. 公开后核对下载链接、版本说明、`SHA256SUMS` 与桌面应用内更新。
 
 **macOS 包在 jiangshuMac 上签名公证（2026-11-13 用户指定，issue #20）**：CI 不构建 macOS。只有链接器自带签名的包，浏览器下载后在 Apple 芯片 Mac 上报「已损坏」且无法放行；v2.10.1 及更早的包全都没签名（应用内更新下载的不带隔离标记，所以长期没暴露）。

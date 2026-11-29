@@ -174,3 +174,56 @@ test('author WeChat: bundled default, remote override only when well-formed', ()
     assert.equal(parseWechatContact({ wechatContact: { id: bad } }), AUTHOR_WECHAT, bad)
   }
 })
+
+test('Linux package catalog, fixed links and automatic device downloads match the published architecture', async t => {
+  const version = '3.0.0'
+  const tag = 'v' + version
+  const arm = {
+    'linux-arm64': `LightRead_${version}_aarch64.appimage`,
+    'linux-arm64-deb': `LightRead_${version}_arm64.deb`,
+    'linux-arm64-rpm': `LightRead-${version}-1.aarch64.rpm`,
+  }
+  const linux = {
+    linux: `LightRead_${version}_amd64.AppImage`,
+    'linux-deb': `LightRead_${version}_amd64.deb`,
+    'linux-rpm': `LightRead-${version}-1.x86_64.rpm`,
+    ...arm,
+  }
+  const base = GH + tag + '/'
+  const site = 'https://code.jiangshu.ai/LightRead/'
+  let names = [...Object.values(arm), ...desktop(version)]
+  let limited = false
+  t.mock.method(globalThis, 'fetch', async (url, init) => {
+    if (url.includes('api.github.com')) return limited ? new Response(null, { status: 403 }) : Response.json([gh(tag, names)])
+    if (url.includes('api.gitcode.com')) return Response.json([])
+    if (url.endsWith('.atom')) return new Response(`<link href="https://github.com/yzfly/LightRead/releases/tag/${tag}"/>`)
+    assert.equal(init.method, 'HEAD')
+    return new Response(null, { status: names.some(name => url === base + name) ? 302 : 404 })
+  })
+  const cache = globalThis.caches
+  globalThis.caches = { default: { match: async () => undefined, put: async () => {} } }
+  t.after(() => { if (cache === undefined) delete globalThis.caches; else globalThis.caches = cache })
+  const get = (path, headers) => downloads.fetch(new Request(site + 'download/' + path, { headers }), {}, { waitUntil() {} })
+  const location = async (path, ua, headers) => (await get(path, { 'user-agent': ua, ...headers })).headers.get('location')
+  for (const [path, file] of Object.entries(linux)) assert.equal(await location(path, 'Linux'), base + file)
+  const catalog = parsePlatformReleases([gh(tag, names)], 'github').find(p => p.platform === 'linux')
+  assert.deepEqual(catalog.packages.map(p => p.name), Object.values(linux))
+  const frozen = 'Mozilla/5.0 (X11; Linux x86_64) Chrome/130.0.0.0'
+  assert.equal(await location('?arch=arm&bits=64', frozen), base + arm['linux-arm64'])
+  assert.equal(await location('', frozen, { 'sec-ch-ua-arch': '"x86"', 'sec-ch-ua-bitness': '"64"' }), base + linux.linux)
+  assert.equal(await location('', 'X11; Linux aarch64'), base + arm['linux-arm64'])
+  assert.equal(await location('', 'X11; Linux x86_64; Firefox/130'), base + linux.linux)
+  for (const ua of [frozen, 'X11; Linux armv7l', 'X11; CrOS x86_64', 'Macintosh; Intel Mac OS X']) {
+    assert.equal(await location('', ua), site + '#download')
+  }
+  assert.equal(await location('?arch=arm&bits=32&mirror=gitcode', frozen), site + '?mirror=gitcode#download')
+  assert.equal(await location('?arch=arm&bits=64', 'Macintosh'), base + `LightRead_${version}_aarch64.dmg`)
+  assert.equal(await location('?arch=x86&bits=64', 'Macintosh'), base + `LightRead_${version}_x64.dmg`)
+  assert.equal(await location('', 'iPhone; CPU iPhone OS like Mac OS X'), IOS_TESTFLIGHT_URL)
+  limited = true
+  assert.equal(await location('linux-arm64'), base + arm['linux-arm64'])
+  names = desktop(version)
+  assert.equal(await location('', 'Linux aarch64'), site + '#download')
+  const oldCatalog = await (await get('latest.json')).json()
+  assert.deepEqual(oldCatalog.platforms.find(p => p.platform === 'linux').packages.map(p => p.kind), ['appimage', 'deb', 'rpm'])
+})

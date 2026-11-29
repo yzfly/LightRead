@@ -20,7 +20,7 @@ description: 轻阅 LightRead 使用指南：介绍这款开源免费的全格�
 |---|---|
 | Windows | x64 或 ARM64 安装包（.exe），按设备处理器选择 |
 | macOS | Apple 芯片与 Intel 各一个 .dmg |
-| Linux | AppImage / deb / rpm（x86_64） |
+| Linux | AppImage / deb / rpm（x64 / ARM64） |
 | Android | arm64 APK（Android 7.0+），界面按手机重新设计 |
 | 网页 | 可自行部署为 PWA；数据存在浏览器里，听书只能用系统语音 |
 

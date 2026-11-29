@@ -94,13 +94,16 @@ test('Windows recommends the installer for the running application architecture'
   }
   globalThis.__APP_ARCH__ = ''
   assert.equal(pickRecommendedDownload([arm, x64], 'Windows ARM64')?.url, arm.url)
-  assert.equal(pickRecommendedDownload([arm, x64], win)?.url, x64.url)
+  assert.equal(pickRecommendedDownload([arm, x64], win), null)
+  globalThis.__APP_ARCH__ = 'x86_64'
   assert.equal(pickRecommendedDownload([{ ...x64, name: 'legacy-setup.exe' }], win)?.url, x64.url)
 })
 
 test('Android never falls back to another platform installer when APK is missing', () => {
   assert.equal(pickRecommendedDownload([dmg]), null)
   assert.equal(pickRecommendedDownload([dmg, apk]).url, apk.url)
+  assert.equal(pickRecommendedDownload([dmg, apk], 'Macintosh'), null)
+  globalThis.__APP_ARCH__ = 'aarch64'
   assert.equal(pickRecommendedDownload([dmg, apk], 'Macintosh').url, dmg.url)
   assert.equal(pickRecommendedDownload([apk], 'Windows NT 10.0'), null)
   assert.equal(canInAppInstall(), false)
@@ -675,4 +678,21 @@ test('GitCode downloads get the app User-Agent (browser UA is answered with 418)
   assert.equal(remoteUserAgent('https://notgitcode.com/x'), BROWSER_USER_AGENT)
   assert.equal(remoteUserAgent('not a url'), BROWSER_USER_AGENT)
   assert.ok(!/Mozilla|Chrome/.test(APP_USER_AGENT))
+})
+
+test('Linux native updates follow the running binary even with a frozen or conflicting user agent', () => {
+  const assets = ['LightRead_3.0.0_aarch64.appimage', 'LightRead_3.0.0_amd64.AppImage',
+    'LightRead_3.0.0_arm64.deb', 'LightRead_3.0.0_amd64.deb',
+    'LightRead-3.0.0-1.aarch64.rpm', 'LightRead-3.0.0-1.x86_64.rpm',
+  ].map(name => ({ name, url: '/' + name, size: 1 }))
+  // Released x64 clients use a case-sensitive extension match for the recommended AppImage.
+  assert.equal(assets.find(a => /\.AppImage$/.test(a.name)), assets[1])
+  for (const [arm, x64] of [[assets[0], assets[1]], [assets[2], assets[3]], [assets[4], assets[5]]]) {
+    globalThis.__APP_ARCH__ = 'aarch64'
+    assert.equal(pickRecommendedDownload([x64, arm], 'Linux x86_64')?.url, arm.url)
+    assert.equal(pickRecommendedDownload([x64], 'Linux x86_64'), null)
+    globalThis.__APP_ARCH__ = 'x86_64'
+    assert.equal(pickRecommendedDownload([arm, x64], 'Linux aarch64')?.url, x64.url)
+    assert.equal(pickRecommendedDownload([arm], 'Linux aarch64'), null)
+  }
 })

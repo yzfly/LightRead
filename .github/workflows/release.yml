@@ -249,7 +249,11 @@ jobs:
           path: linux-packages
           merge-multiple: true
       - name: 上传已验证的 Linux 安装包
-        run: gh release upload "$RELEASE_TAG" linux-packages/* --clobber
+        run: |
+          version=${RELEASE_TAG#v}
+          # Older x64 clients pick the first case-sensitive *.AppImage, regardless of architecture.
+          mv "linux-packages/LightRead_${version}_aarch64.AppImage" "linux-packages/LightRead_${version}_aarch64.appimage"
+          gh release upload "$RELEASE_TAG" linux-packages/* --clobber
       - name: 下载并核对 Release 资产，生成完整 SHA256 清单
         run: |
           mkdir release-assets
@@ -260,7 +264,8 @@ jobs:
           test -s "LightRead_${RELEASE_TAG#v}_x64-setup.exe"
           test -s "LightRead_${RELEASE_TAG#v}_arm64-installer.exe"
           version=${RELEASE_TAG#v}
-          for arch in amd64 aarch64; do test -s "LightRead_${version}_${arch}.AppImage"; done
+          test -s "LightRead_${version}_amd64.AppImage"
+          test -s "LightRead_${version}_aarch64.appimage"
           for arch in amd64 arm64; do test -s "LightRead_${version}_${arch}.deb"; done
           for arch in x86_64 aarch64; do test -s "LightRead-${version}-1.${arch}.rpm"; done
           # 桌面 Release 不带 APK: 已安装的 App 会采用任何带 APK 的 vX.Y.Z, 混入会把桌面版本推给 App 用户。
