@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { useDownloadArch } from '../composables/useDownloadArch'
 import { askConfirm } from '../services/confirm'
 import AppSelect from '../components/AppSelect.vue'
 import AppModal from '../components/AppModal.vue'
@@ -763,7 +764,8 @@ const checking = ref(false)
 const checkError = ref('')
 /** 手动检查过才显示"已是最新", 静默检查只在有新版时提示 */
 const checkedManually = ref(false)
-const downloads = computed(() => updateInfo.value ? pickDownloads(updateInfo.value.assets) : [])
+const downloadCpu = useDownloadArch()
+const downloads = computed(() => updateInfo.value ? pickDownloads(updateInfo.value.assets, navigator.userAgent, downloadCpu.value) : [])
 
 async function doCheckUpdate(manual = true) {
   if (checking.value) return

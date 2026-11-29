@@ -8,11 +8,12 @@ import { t } from '../../i18n'
 import { isTauri } from '../../storage/types'
 import { MIRROR_RELEASES_URL, RELEASES_URL, copyLink, openDownload } from '../../services/updater'
 import { toast } from '../../services/toast'
-import { AUTHOR_WECHAT, detectPlatform, downloadArch, preferredPackage, iosDownload, type PackageKind, type PlatformDownload, type PlatformId, type WechatGroup } from '../../services/aboutLinks'
+import { AUTHOR_WECHAT, detectPlatform, preferredPackage, iosDownload, type PackageKind, type PlatformDownload, type PlatformId, type WechatGroup } from '../../services/aboutLinks'
 import { loadCommunity, loadPlatformDownloads } from '../../services/aboutLinksLoad'
 import { SITE_URL } from '../../services/siteLinks'
 import { consumeCommunityFocus } from '../../services/diagnostics'
 import { isIosApp } from '../../services/iosShell'
+import { useDownloadArch } from '../../composables/useDownloadArch'
 import DiagnosticsPanel from './DiagnosticsPanel.vue'
 
 const PLATFORM_LABEL: Record<PlatformId, string> = {
@@ -40,16 +41,8 @@ const PKG_KEY: Record<PackageKind, string> = {
 /** iPadOS 的 Safari 与 WKWebView 都自称 Macintosh, 靠多点触控区分 (与官网下载区同一判断) */
 const iPadAsMac = /Macintosh/.test(navigator.userAgent) && navigator.maxTouchPoints > 1
 const thisPlatform: PlatformId | null = isIosApp() || iPadAsMac ? 'ios' : detectPlatform(navigator.userAgent)
-const arch = ref(downloadArch(navigator.userAgent, __APP_ARCH__))
+const arch = useDownloadArch()
 const preferred = computed(() => preferredPackage(thisPlatform, arch.value))
-const browser: Navigator & {
-  userAgentData?: { getHighEntropyValues?(hints: string[]): Promise<{ architecture?: string; bitness?: string }> }
-} = navigator
-if (!__APP_ARCH__ && browser.userAgentData?.getHighEntropyValues && ['windows', 'mac', 'linux'].includes(thisPlatform ?? '')) {
-  browser.userAgentData.getHighEntropyValues(['architecture', 'bitness']).then(hints => {
-    arch.value = downloadArch(navigator.userAgent, hints.architecture, hints.bitness)
-  }).catch(() => { /* Browser privacy settings can withhold architecture. */ })
-}
 /** 手机 / 平板上无法用本机扫本机的码, 提示截图后从相册识别 */
 const onPhone = /Android|iPhone|iPad|iPod/i.test(navigator.userAgent) || thisPlatform === 'ios'
 

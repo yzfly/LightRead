@@ -342,9 +342,8 @@ export interface DownloadOption {
 }
 
 /** 按运行平台挑出对应的安装包, 推荐项排在前面 */
-export function pickDownloads(assets: ReleaseAsset[], ua = navigator.userAgent): DownloadOption[] {
+export function pickDownloads(assets: ReleaseAsset[], ua = navigator.userAgent, arch = downloadArch(ua, __APP_ARCH__)): DownloadOption[] {
   const os = detectPlatform(ua)
-  const arch = downloadArch(ua, __APP_ARCH__)
   const platform = os === 'android' ? os : `${os}-${arch}`
 
   const rules: Array<{ match: RegExp; label: string; on: string }> = [
@@ -368,8 +367,8 @@ export function pickDownloads(assets: ReleaseAsset[], ua = navigator.userAgent):
 }
 
 /** 当前平台没有产物时交给发布页；绝不推荐其他系统的安装包。 */
-export function pickRecommendedDownload(assets: ReleaseAsset[], ua = navigator.userAgent): DownloadOption | null {
-  return pickDownloads(assets, ua).find(item => item.recommended) ?? null
+export function pickRecommendedDownload(assets: ReleaseAsset[], ua = navigator.userAgent, arch = downloadArch(ua, __APP_ARCH__)): DownloadOption | null {
+  return pickDownloads(assets, ua, arch).find(item => item.recommended) ?? null
 }
 
 /** 网页版: 安装包下载前探测 GitHub 的时限; 超过就改开 GitCode 镜像 */

@@ -63,6 +63,10 @@ const errors = []
 page.on('pageerror', e => errors.push('PAGE_ERROR: ' + (e.stack || e.message)))
 page.on('console', m => { if (m.type() === 'error') errors.push('CONSOLE: ' + m.text()) })
 await page.addInitScript(() => {
+  Object.defineProperty(navigator, 'userAgentData', {
+    configurable: true,
+    value: { getHighEntropyValues: async () => ({ architecture: 'x86', bitness: '64' }) },
+  })
   // 固定一个缓存中的新版，避免 UI 回归测试依赖 GitHub 网络。
   localStorage.setItem('lightread-update-check', JSON.stringify({
     at: Date.now(),
@@ -76,7 +80,7 @@ await page.addInitScript(() => {
         { name: 'LightRead_99.0.0_aarch64.dmg', url: 'about:blank#lightread-aarch64.dmg', size: 1024 },
         { name: 'LightRead_99.0.0_x64.dmg', url: 'about:blank#lightread-x64.dmg', size: 1024 },
         { name: 'LightRead_99.0.0_setup.exe', url: 'about:blank#lightread-setup.exe', size: 1024 },
-        { name: 'LightRead_99.0.0.AppImage', url: 'about:blank#lightread.AppImage', size: 1024 },
+        { name: 'LightRead_99.0.0_amd64.AppImage', url: 'about:blank#lightread.AppImage', size: 1024 },
       ],
     },
   }))
