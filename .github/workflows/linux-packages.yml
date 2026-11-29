@@ -8,6 +8,7 @@ on:
         type: string
   workflow_dispatch:
   push:
+    branches: ['**']
     paths:
       - '.github/workflows/linux-packages.yml'
 
@@ -68,7 +69,7 @@ jobs:
           for exe in /usr/bin/lightread squashfs-root/usr/bin/lightread; do
             test "$(LC_ALL=C readelf -h "$exe" | awk -F: '/Machine:/ {print $2}')" = "$machine"
           done
-          xvfb-run -a sh -ec 'lightread & pid=$!; trap "kill $pid || true" EXIT; timeout 60 xdotool search --sync --onlyvisible --pid "$pid" --name LightRead'
+          xvfb-run -a sh -ec 'lightread & pid=$!; trap "kill $pid || true" EXIT; timeout 60 xdotool search --sync --all --onlyvisible --pid "$pid" --name LightRead'
           mkdir packages
           cp "$deb" "$rpm" "$image" packages/
       - uses: actions/upload-artifact@v4

@@ -61,7 +61,7 @@
         { "@type": "Question", "name": "能导出微信读书那样的笔记吗？", "acceptedAnswer": { "@type": "Answer", "text": "可以。阅读器的「笔记」面板底部有「复制全部」和「导出」：纯文本与微信读书「复制全部笔记」同一版式，也能导出 Markdown、JSON 和 Readwise CSV。" } },
         { "@type": "Question", "name": "支持 Kindle 的书吗？", "acceptedAnswer": { "@type": "Answer", "text": "支持 MOBI、AZW、AZW3。不支持 KFX 格式和 DRM 加密的文件。" } },
         { "@type": "Question", "name": "手机能和电脑同步吗？", "acceptedAnswer": { "@type": "Answer", "text": "能。用轻阅账号（邮箱验证码登录）或自己的 WebDAV，同步阅读进度、划线笔记、书签、书单、阅读记录和设置；书籍文件也可以一起同步。" } },
-        { "@type": "Question", "name": "怎样总是下载到最新版？", "acceptedAnswer": { "@type": "Answer", "text": "用固定下载链接 https://code.jiangshu.ai/LightRead/download/<平台>（windows、windows-arm64、mac、mac-intel、linux、linux-deb、linux-rpm、android），它始终跳到最新版安装包；加 ?mirror=gitcode 走国内镜像。" } }
+        { "@type": "Question", "name": "怎样总是下载到最新版？", "acceptedAnswer": { "@type": "Answer", "text": "用固定下载链接 https://code.jiangshu.ai/LightRead/download/<平台>（windows、windows-arm64、mac、mac-intel、linux、linux-deb、linux-rpm、linux-arm64、linux-arm64-deb、linux-arm64-rpm、android），它始终跳到最新版安装包；加 ?mirror=gitcode 走国内镜像。" } }
       ]
     }
   ]
@@ -504,7 +504,7 @@ footer { margin-top: 120px; padding: 0 0 max(32px, env(safe-area-inset-bottom));
             <p>Windows 10 / 11</p>
             <div class="links">
               <a data-fixed="windows" href="download/windows">x64 .exe<svg viewBox="0 0 24 24" aria-hidden="true"><path fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" d="M12 4v12m0 0 5-5m-5 5-5-5M5 20h14"/></svg></a>
-              <a data-fixed="windows-arm64" href="download/windows-arm64" hidden>ARM64 .exe<svg viewBox="0 0 24 24" aria-hidden="true"><path fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" d="M12 4v12m0 0 5-5m-5 5-5-5M5 20h14"/></svg></a>
+              <a data-fixed="windows-arm64" href="download/windows-arm64" data-kind="windowsArm64" hidden>ARM64 .exe<svg viewBox="0 0 24 24" aria-hidden="true"><path fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" d="M12 4v12m0 0 5-5m-5 5-5-5M5 20h14"/></svg></a>
             </div>
             <span class="ver" data-ver="windows"></span>
           </div>
@@ -519,11 +519,14 @@ footer { margin-top: 120px; padding: 0 0 max(32px, env(safe-area-inset-bottom));
           </div>
           <div class="dl" data-os="linux">
             <div class="dl-head"><h3>Linux</h3><span class="tag">本机</span></div>
-            <p>x86_64</p>
+            <p>按处理器架构选择安装包</p>
             <div class="links">
-              <a data-fixed="linux" href="download/linux">AppImage<svg viewBox="0 0 24 24" aria-hidden="true"><path fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" d="M12 4v12m0 0 5-5m-5 5-5-5M5 20h14"/></svg></a>
-              <a data-fixed="linux-deb" href="download/linux-deb">deb<svg viewBox="0 0 24 24" aria-hidden="true"><path fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" d="M12 4v12m0 0 5-5m-5 5-5-5M5 20h14"/></svg></a>
-              <a data-fixed="linux-rpm" href="download/linux-rpm">rpm<svg viewBox="0 0 24 24" aria-hidden="true"><path fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" d="M12 4v12m0 0 5-5m-5 5-5-5M5 20h14"/></svg></a>
+              <a data-fixed="linux" href="download/linux">x64 AppImage<svg viewBox="0 0 24 24" aria-hidden="true"><path fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" d="M12 4v12m0 0 5-5m-5 5-5-5M5 20h14"/></svg></a>
+              <a data-fixed="linux-deb" href="download/linux-deb">x64 deb<svg viewBox="0 0 24 24" aria-hidden="true"><path fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" d="M12 4v12m0 0 5-5m-5 5-5-5M5 20h14"/></svg></a>
+              <a data-fixed="linux-rpm" href="download/linux-rpm">x64 rpm<svg viewBox="0 0 24 24" aria-hidden="true"><path fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" d="M12 4v12m0 0 5-5m-5 5-5-5M5 20h14"/></svg></a>
+              <a data-fixed="linux-arm64" href="download/linux-arm64" data-kind="appimageArm64" hidden>ARM64 AppImage<svg viewBox="0 0 24 24" aria-hidden="true"><path fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" d="M12 4v12m0 0 5-5m-5 5-5-5M5 20h14"/></svg></a>
+              <a data-fixed="linux-arm64-deb" href="download/linux-arm64-deb" data-kind="debArm64" hidden>ARM64 deb<svg viewBox="0 0 24 24" aria-hidden="true"><path fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" d="M12 4v12m0 0 5-5m-5 5-5-5M5 20h14"/></svg></a>
+              <a data-fixed="linux-arm64-rpm" href="download/linux-arm64-rpm" data-kind="rpmArm64" hidden>ARM64 rpm<svg viewBox="0 0 24 24" aria-hidden="true"><path fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" d="M12 4v12m0 0 5-5m-5 5-5-5M5 20h14"/></svg></a>
             </div>
             <span class="ver" data-ver="linux"></span>
           </div>
@@ -541,7 +544,7 @@ footer { margin-top: 120px; padding: 0 0 max(32px, env(safe-area-inset-bottom));
           </div>
         </div>
         <div class="fixed">
-          <p>固定链接：<code>https://code.jiangshu.ai/LightRead/download/&lt;平台&gt;</code>，平台为 <code>windows</code> <code>windows-arm64</code> <code>mac</code> <code>mac-intel</code> <code>linux</code> <code>linux-deb</code> <code>linux-rpm</code> <code>android</code> <code>ios</code>（TestFlight）；加 <code>?mirror=gitcode</code> 走国内镜像。不带平台 (<a href="download/"><code>/download/</code></a>) 按你的系统自动选择。</p>
+          <p>固定链接：<code>https://code.jiangshu.ai/LightRead/download/&lt;平台&gt;</code>，平台为 <code>windows</code> <code>windows-arm64</code> <code>mac</code> <code>mac-intel</code> <code>linux</code> <code>linux-deb</code> <code>linux-rpm</code> <code>linux-arm64</code> <code>linux-arm64-deb</code> <code>linux-arm64-rpm</code> <code>android</code> <code>ios</code>（TestFlight）；加 <code>?mirror=gitcode</code> 走国内镜像。不带平台 (<a href="download/"><code>/download/</code></a>) 按你的系统自动选择。</p>
           <p>所有版本：<a href="https://github.com/yzfly/LightRead/releases">GitHub Releases</a> · <a href="https://gitcode.com/langgpt/LightRead/releases">GitCode 镜像</a> · 每个版本附带 <code>SHA256SUMS</code> 校验 · 机器可读：<a href="download/latest.json">latest.json</a></p>
         </div>
       </div>
@@ -599,22 +602,23 @@ footer { margin-top: 120px; padding: 0 0 max(32px, env(safe-area-inset-bottom));
   var ua = navigator.userAgent
   // iPadOS 的 Safari 自称 Macintosh, 靠多点触控区分
   var ipad = /Macintosh/.test(ua) && navigator.maxTouchPoints > 1
-  var os = /Android/i.test(ua) ? 'android' : /iPhone|iPad|iPod/i.test(ua) || ipad ? 'ios' : /Mac/i.test(ua) ? 'mac' : /Win/i.test(ua) ? 'windows' : /Linux|X11/i.test(ua) ? 'linux' : ''
+  var os = /Android/i.test(ua) ? 'android' : /iPhone|iPad|iPod/i.test(ua) || ipad ? 'ios' : /Mac/i.test(ua) ? 'mac' : /Win/i.test(ua) ? 'windows' : !/CrOS/i.test(ua) && /Linux|X11/i.test(ua) ? 'linux' : ''
   var card = document.querySelector('.dl[data-os="' + os + '"]')
   if (card) card.classList.add('recommended')
   var hero = document.getElementById('hero-download')
   var labels = { windows: '下载 Windows 版', mac: '下载 macOS 版', linux: '下载 Linux 版', android: '下载安卓 App', ios: '加入 iOS 测试版' }
   if (labels[os]) document.getElementById('hero-download-label').textContent = labels[os]
-  // Windows 和 macOS 去下载区选择处理器架构，iOS 走 TestFlight
-  if (os === 'windows' || os === 'mac' || !os) hero.setAttribute('href', '#download')
+  if (!os) hero.setAttribute('href', '#download')
   if (os === 'ios') hero.setAttribute('href', 'download/ios')
   if (os === 'ios') document.getElementById('hero-note').textContent = 'iOS 版是 TestFlight 测试版：先装苹果的 TestFlight App，再点上面的按钮加入。'
 
   // 下载线路: 国内时区默认走镜像; 记住手动选择
+  var hints = new URLSearchParams()
   var route = 'github'
   try {
     var saved = localStorage.getItem('lightread-site-route')
-    if (saved === 'github' || saved === 'gitcode') route = saved
+    if (new URLSearchParams(location.search).get('mirror') === 'gitcode') route = 'gitcode'
+    else if (saved === 'github' || saved === 'gitcode') route = saved
     else if (/^Asia\/(Shanghai|Chongqing|Urumqi|Harbin)$/.test(Intl.DateTimeFormat().resolvedOptions().timeZone)) route = 'gitcode'
   } catch (e) {}
   function applyRoute(r) {
@@ -623,7 +627,12 @@ footer { margin-top: 120px; padding: 0 0 max(32px, env(safe-area-inset-bottom));
     document.querySelectorAll('a[data-fixed]').forEach(function (a) { a.setAttribute('href', 'download/' + a.dataset.fixed + q) })
     // 首屏按钮: 自动选择 (download/) 或 iOS (download/ios, TestFlight 不分线路); 去下载区的不动
     var heroHref = hero.getAttribute('href')
-    if (heroHref === 'download/' || heroHref.indexOf('download/?') === 0) hero.setAttribute('href', 'download/' + q)
+    if (heroHref === 'download/' || heroHref.indexOf('download/?') === 0) {
+      var params = new URLSearchParams(hints)
+      if (r === 'gitcode') params.set('mirror', r)
+      var query = params.toString()
+      hero.setAttribute('href', 'download/' + (query ? '?' + query : ''))
+    }
     document.querySelectorAll('.route button').forEach(function (b) { b.setAttribute('aria-pressed', String(b.dataset.route === r)) })
   }
   document.querySelectorAll('.route button').forEach(function (b) {
@@ -633,6 +642,17 @@ footer { margin-top: 120px; padding: 0 0 max(32px, env(safe-area-inset-bottom));
     })
   })
   applyRoute(route)
+  if (['windows', 'mac', 'linux'].includes(os) && navigator.userAgentData && navigator.userAgentData.getHighEntropyValues) {
+    navigator.userAgentData.getHighEntropyValues(['architecture', 'bitness']).then(function (data) {
+      if (data.architecture) hints.set('arch', data.architecture)
+      if (data.bitness) hints.set('bits', data.bitness)
+      if (data.bitness === '64' && (data.architecture === 'arm' || data.architecture === 'x86')) {
+        var arch = data.architecture === 'arm' ? 'ARM64' : 'x64'
+        document.getElementById('hero-download-label').textContent = labels[os].replace(' 版', ' ' + arch + ' 版')
+      }
+      applyRoute(route)
+    }).catch(function () {})
+  }
 
   // 版本号与大小: 同站 latest.json (固定链接服务提供); 取不到就不显示
   fetch('download/latest.json').then(function (r) { return r.ok ? r.json() : null }).then(function (data) {
@@ -640,9 +660,10 @@ footer { margin-top: 120px; padding: 0 0 max(32px, env(safe-area-inset-bottom));
     data.platforms.forEach(function (p) {
       var el = document.querySelector('[data-ver="' + p.platform + '"]')
       if (el) el.textContent = 'v' + p.version
-      if (p.platform === 'windows' && p.packages.some(function (pkg) { return pkg.kind === 'windowsArm64' })) {
-        document.querySelector('[data-fixed="windows-arm64"]').hidden = false
-      }
+      p.packages.forEach(function (pkg) {
+        var link = document.querySelector('[data-kind="' + CSS.escape(pkg.kind) + '"]')
+        if (link) link.hidden = false
+      })
     })
   }).catch(function () {})
 })()

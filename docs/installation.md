@@ -14,9 +14,12 @@
 | Mac，Intel 处理器 | `LightRead_x.y.z_x64.dmg` | Intel 版 |
 | Windows 10 / 11，Intel / AMD x64 | `LightRead_x.y.z_x64-setup.exe` | x64 安装程序 |
 | Windows，ARM64 | `LightRead_x.y.z_arm64-installer.exe` | ARM64 原生安装程序 |
-| Ubuntu / Debian，64 位 | `LightRead_x.y.z_amd64.deb` | Debian 系安装包 |
-| Fedora / RHEL，64 位 | `LightRead-x.y.z-1.x86_64.rpm` | RPM 安装包 |
-| 其他 64 位 Linux | `LightRead_x.y.z_amd64.AppImage` | 免安装便携版 |
+| Ubuntu / Debian (x64) | `LightRead_x.y.z_amd64.deb` | Debian 系安装包 |
+| Ubuntu / Debian (ARM64) | `LightRead_x.y.z_arm64.deb` | Debian 系安装包 |
+| Fedora / RHEL (x64) | `LightRead-x.y.z-1.x86_64.rpm` | RPM 安装包 |
+| Fedora / RHEL (ARM64) | `LightRead-x.y.z-1.aarch64.rpm` | RPM 安装包 |
+| 其他 Linux (x64) | `LightRead_x.y.z_amd64.AppImage` | 免安装便携版 |
+| 其他 Linux (ARM64) | `LightRead_x.y.z_aarch64.appimage` | 免安装便携版 |
 | Android，arm64 | `LightRead_vx.y.z_android_arm64.apk` | 实验版本 |
 
 不知道 Mac 是哪种处理器？点击左上角苹果菜单 → **关于本机**：显示“芯片 Apple M…”就下载 `aarch64.dmg`，显示“处理器 Intel”就下载 `x64.dmg`。
@@ -41,6 +44,8 @@
 升级时直接运行新版安装程序覆盖安装，藏书和设置不会因为覆盖安装而删除。
 
 ### Linux
+
+官网下载按钮会按系统和架构推荐安装包。手动选择时可运行 `uname -m`：输出 `aarch64` 选 ARM64，输出 `x86_64` 选 x64。下方以 x64 为例，ARM64 用户使用上表对应文件名。
 
 Ubuntu / Debian 用户可以双击 `.deb` 安装，也可以在下载目录运行：
 

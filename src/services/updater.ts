@@ -8,6 +8,7 @@
  *    (src-tauri/src/app_update.rs), 校验后经 MainActivity 的 window.LightReadUpdater 拉起系统安装器
  *  - 网页版下载安装包前快速探测 GitHub, 慢或不通就打开 GitCode 镜像
  */
+import { detectPlatform, downloadArch, LINUX_PACKAGES } from './aboutLinks.ts'
 import { isTauri } from '../storage/types'
 import { fetchRemote, remoteProxy } from './net'
 import { t } from '../i18n'
@@ -342,23 +343,19 @@ export interface DownloadOption {
 
 /** 按运行平台挑出对应的安装包, 推荐项排在前面 */
 export function pickDownloads(assets: ReleaseAsset[], ua = navigator.userAgent): DownloadOption[] {
-  // Windows WebView2 can report x64 on Arm. Native updates follow the build target.
-  const windowsArm = __APP_ARCH__ ? __APP_ARCH__ === 'aarch64' : /arm64|aarch64/i.test(ua)
-  const platform =
-    /Android/i.test(ua) ? 'android'
-    : /Mac/i.test(ua) ? 'mac'
-    : /Win/i.test(ua) ? (windowsArm ? 'windows-arm64' : 'windows-x64')
-    : 'linux'
+  const os = detectPlatform(ua)
+  const arch = downloadArch(ua, __APP_ARCH__)
+  const platform = os === 'android' ? os : `${os}-${arch}`
 
   const rules: Array<{ match: RegExp; label: string; on: string }> = [
-    { match: /aarch64\.dmg$/, label: 'macOS (Apple Silicon)', on: 'mac' },
-    { match: /x64\.dmg$/, label: 'macOS (Intel)', on: 'mac' },
+    { match: /aarch64\.dmg$/, label: 'macOS (Apple Silicon)', on: 'mac-arm64' },
+    { match: /x64\.dmg$/, label: 'macOS (Intel)', on: 'mac-x64' },
     { match: /_arm64-installer\.exe$/i, label: `${t('update.windowsInstaller')} (ARM64)`, on: 'windows-arm64' },
     { match: /^(?!.*(?:arm64|aarch64)).*setup\.exe$/i, label: `${t('update.windowsInstaller')} (x64)`, on: 'windows-x64' },
     { match: /^(?!.*(?:arm64|aarch64)).*\.msi$/i, label: 'Windows (MSI)', on: 'windows-x64' },
-    { match: /\.AppImage$/, label: 'Linux (AppImage)', on: 'linux' },
-    { match: /\.deb$/, label: 'Linux (deb)', on: 'linux' },
-    { match: /\.rpm$/, label: 'Linux (rpm)', on: 'linux' },
+    ...LINUX_PACKAGES.map(({ match, arch, format }) => ({
+      match, label: `Linux (${format}, ${arch === 'arm64' ? 'ARM64' : 'x64'})`, on: `linux-${arch}`,
+    })),
     { match: /\.apk$/, label: 'Android (arm64)', on: 'android' },
   ]
 

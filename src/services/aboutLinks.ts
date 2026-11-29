@@ -10,7 +10,7 @@
 
 export type PlatformId = 'windows' | 'mac' | 'linux' | 'android' | 'ios'
 /** 安装包种类, 界面用 about.pkg.<kind> 取文案 */
-export type PackageKind = 'installer' | 'windowsArm64' | 'appleSilicon' | 'intel' | 'appimage' | 'deb' | 'rpm' | 'apk' | 'testflight'
+export type PackageKind = 'installer' | 'windowsArm64' | 'appleSilicon' | 'intel' | typeof LINUX_PACKAGES[number]['kind'] | 'apk' | 'testflight'
 
 export interface PlatformPackage {
   kind: PackageKind
@@ -34,14 +34,47 @@ const DESKTOP_TAG = /^v(\d+\.\d+\.\d+)$/
 const APP_TAG = /^(?:app-)?v(\d+\.\d+\.\d+)$/
 const SAFE_NAME = /^[^/\\?#]+$/
 
+/** Linux 安装包按文件名中的架构区分。同一组规则用于下载清单与应用内更新。 */
+export const LINUX_PACKAGES = [
+  { kind: 'appimage', arch: 'x64', format: 'AppImage', match: /_amd64\.AppImage$/ },
+  { kind: 'deb', arch: 'x64', format: 'deb', match: /_amd64\.deb$/ },
+  { kind: 'rpm', arch: 'x64', format: 'rpm', match: /\.x86_64\.rpm$/ },
+  { kind: 'appimageArm64', arch: 'arm64', format: 'AppImage', match: /_aarch64\.appimage$/i },
+  { kind: 'debArm64', arch: 'arm64', format: 'deb', match: /_arm64\.deb$/ },
+  { kind: 'rpmArm64', arch: 'arm64', format: 'rpm', match: /\.aarch64\.rpm$/ },
+] as const
+
+export function downloadArch(ua: string, arch = '', bits = ''): 'arm64' | 'x64' | null {
+  if (bits && bits !== '64') return null
+  if (arch === 'aarch64' || arch === 'arm64') return 'arm64'
+  if (arch === 'x86_64' || arch === 'x64') return 'x64'
+  if (arch === 'arm' || arch === 'x86') {
+    if (bits === '64' || /\b(?:Win64|x64|x86_64|amd64|arm64|aarch64)\b/i.test(ua)) return arch === 'arm' ? 'arm64' : 'x64'
+    return null
+  }
+  if (arch) return null
+  if (/\b(?:arm64|aarch64)\b/i.test(ua)) return 'arm64'
+  // Chromium may freeze the desktop UA to x64 even on ARM; Intel Mac UAs are ambiguous too.
+  if (/Linux/i.test(ua) && !/Chrom(?:e|ium)\//i.test(ua) && /\b(?:x86_64|amd64)\b/i.test(ua)) return 'x64'
+  return null
+}
+
+export function preferredPackage(platform: PlatformId | null, arch: ReturnType<typeof downloadArch>): PackageKind | null {
+  if (platform === 'android') return 'apk'
+  if (platform === 'ios') return 'testflight'
+  if (!arch) return null
+  if (platform === 'windows') return arch === 'arm64' ? 'windowsArm64' : 'installer'
+  if (platform === 'mac') return arch === 'arm64' ? 'appleSilicon' : 'intel'
+  if (platform === 'linux') return arch === 'arm64' ? 'appimageArm64' : 'appimage'
+  return null
+}
+
 const RULES: Array<{ platform: PlatformId; kind: PackageKind; match: RegExp }> = [
   { platform: 'windows', kind: 'installer', match: /_x64-setup\.exe$/ },
   { platform: 'windows', kind: 'windowsArm64', match: /_arm64-installer\.exe$/ },
   { platform: 'mac', kind: 'appleSilicon', match: /_aarch64\.dmg$/ },
   { platform: 'mac', kind: 'intel', match: /_x64\.dmg$/ },
-  { platform: 'linux', kind: 'appimage', match: /\.AppImage$/ },
-  { platform: 'linux', kind: 'deb', match: /\.deb$/ },
-  { platform: 'linux', kind: 'rpm', match: /\.rpm$/ },
+  ...LINUX_PACKAGES.map(({ kind, match }) => ({ platform: 'linux' as const, kind, match })),
   { platform: 'android', kind: 'apk', match: /_android_arm64\.apk$/ },
 ]
 /**
@@ -138,7 +171,7 @@ export function detectPlatform(ua: string): PlatformId | null {
   if (/iPhone|iPad|iPod/i.test(ua)) return 'ios'
   if (/Mac/i.test(ua)) return 'mac'
   if (/Win/i.test(ua)) return 'windows'
-  if (/Linux|X11/i.test(ua)) return 'linux'
+  if (!/CrOS/i.test(ua) && /Linux|X11/i.test(ua)) return 'linux'
   return null
 }
 

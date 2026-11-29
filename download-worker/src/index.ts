@@ -4,7 +4,8 @@
  *   /LightRead/download/                 按访问者系统跳到对应安装包; 识别不了回主页下载区
  *   /LightRead/download/windows          Windows x64 安装包 (.exe)       windows-arm64: ARM64 (.exe)
  *   /LightRead/download/mac              macOS Apple 芯片 (.dmg)        mac-intel: Intel (.dmg)
- *   /LightRead/download/linux            Linux AppImage                linux-deb / linux-rpm
+ *   /LightRead/download/linux            Linux x64 AppImage            linux-deb / linux-rpm
+ *   /LightRead/download/linux-arm64      Linux ARM64 AppImage          linux-arm64-deb / linux-arm64-rpm
  *   /LightRead/download/android          安卓 App (.apk, app-vX.Y.Z 线)
  *   /LightRead/download/ios              iOS: TestFlight 公开链接
  *   /LightRead/download/latest.json      各平台最新版本与直链 (给脚本和 AI)
@@ -13,7 +14,7 @@
  * 版本挑选与应用「关于」页同一套规则 (src/services/aboutLinks.ts): 桌面只认 vX.Y.Z, App 取最新带 APK 的 Release,
  * 草稿 / 预发布不算, GitCode 只认带 SHA256SUMS 的版本。Release 列表在每个边缘节点缓存 5 分钟。
  */
-import { IOS_TESTFLIGHT_URL, detectPlatform, iosDownload, parsePlatformReleases, type PackageKind, type PlatformDownload, type PlatformId, type ReleaseListSource } from '../../src/services/aboutLinks.ts'
+import { IOS_TESTFLIGHT_URL, detectPlatform, downloadArch, preferredPackage, iosDownload, parsePlatformReleases, type PackageKind, type PlatformDownload, type PlatformId, type ReleaseListSource } from '../../src/services/aboutLinks.ts'
 
 const SITE = 'https://code.jiangshu.ai/LightRead/'
 const LISTS: Record<ReleaseListSource, string> = {
@@ -43,10 +44,12 @@ const TARGETS: Record<string, { platform: PlatformId; kind: PackageKind }> = {
   'linux-appimage': { platform: 'linux', kind: 'appimage' },
   'linux-deb': { platform: 'linux', kind: 'deb' },
   'linux-rpm': { platform: 'linux', kind: 'rpm' },
+  'linux-arm64': { platform: 'linux', kind: 'appimageArm64' },
+  'linux-arm64-deb': { platform: 'linux', kind: 'debArm64' },
+  'linux-arm64-rpm': { platform: 'linux', kind: 'rpmArm64' },
   android: { platform: 'android', kind: 'apk' },
   ios: { platform: 'ios', kind: 'testflight' },
 }
-const DEFAULT_TARGET: Record<PlatformId, string> = { windows: 'windows', mac: 'mac', linux: 'linux', android: 'android', ios: 'ios' }
 
 /**
  * GitHub API 对 Cloudflare 出口 IP 常被限流 (未认证 60 次/时), 限流时改读不限流的 releases.atom:
@@ -85,8 +88,9 @@ async function githubFeedList(): Promise<unknown[]> {
   if (desktop) {
     const v = desktop.slice(1)
     const names = [`LightRead_${v}_x64-setup.exe`, `LightRead_${v}_aarch64.dmg`, `LightRead_${v}_x64.dmg`, `LightRead_${v}_amd64.AppImage`, `LightRead_${v}_amd64.deb`, `LightRead-${v}-1.x86_64.rpm`]
-    const arm64 = `LightRead_${v}_arm64-installer.exe`
-    if (await published(desktop, arm64)) names.push(arm64)
+    const optional = [`LightRead_${v}_arm64-installer.exe`, `LightRead_${v}_aarch64.appimage`, `LightRead_${v}_arm64.deb`, `LightRead-${v}-1.aarch64.rpm`]
+    const available = await Promise.all(optional.map(name => published(desktop, name)))
+    names.push(...optional.filter((_, i) => available[i]))
     out.push({ tag_name: desktop, assets: names.map(name => asset(desktop, name)) })
   }
   if (app) out.push({ tag_name: app, assets: [asset(app, `LightRead_${app}_android_arm64.apk`)] })
@@ -156,25 +160,30 @@ export default {
 
     if (rest === 'latest.json') return latestJson(prefer, ctx)
 
-    let name = rest
-    if (!name) {
+    const manual = `${SITE}${prefer === 'gitcode' ? '?mirror=gitcode' : ''}#download`
+    let target = TARGETS[rest]
+    if (!rest) {
       const ua = request.headers.get('user-agent') ?? ''
       const platform = detectPlatform(ua)
-      if (!platform) return redirect(`${SITE}#download`)
-      name = DEFAULT_TARGET[platform]
-      if (platform === 'windows') {
-        const arch = request.headers.get('sec-ch-ua-arch')
-        if (arch === '"arm"' || /\b(?:ARM64|AArch64)\b/i.test(ua)) name = 'windows-arm64'
-        else if (arch !== '"x86"') return redirect(`${SITE}#download`)
+      const hint = (header: string, param: string) =>
+        (request.headers.get(header) ?? url.searchParams.get(param) ?? '').replace(/^"|"$/g, '').toLowerCase()
+      const arch = downloadArch(ua, hint('sec-ch-ua-arch', 'arch'), hint('sec-ch-ua-bitness', 'bits'))
+      const kind = preferredPackage(platform, arch)
+      if (!platform || !kind) {
+        const response = redirect(manual)
+        const hints = 'Sec-CH-UA-Arch, Sec-CH-UA-Bitness'
+        response.headers.set('Accept-CH', hints)
+        response.headers.set('Critical-CH', hints)
+        return response
       }
+      target = { platform, kind }
     }
-    const target = TARGETS[name]
-    if (!target) return redirect(`${SITE}#download`)
+    if (!target) return redirect(manual)
 
     if (target.platform === 'ios') return redirect(IOS_TESTFLIGHT_URL)
     const line = target.platform === 'android' ? 'app' : 'desktop'
     const got = await loadAny(prefer, ctx, items =>
       items.find(d => d.platform === target.platform)?.packages.find(p => p.kind === target.kind))
-    return redirect(got?.value.url ?? RELEASE_PAGES[prefer][line])
+    return redirect(got?.value.url ?? (rest ? RELEASE_PAGES[prefer][line] : manual))
   },
 }
