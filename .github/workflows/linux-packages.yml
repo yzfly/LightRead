@@ -1,0 +1,78 @@
+name: Linux packages
+
+on:
+  workflow_call:
+    inputs:
+      ref:
+        required: true
+        type: string
+  workflow_dispatch:
+  push:
+    paths:
+      - '.github/workflows/linux-packages.yml'
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: ubuntu-22.04
+            deb: amd64
+            rpm: x86_64
+            appimage: amd64
+          - runner: ubuntu-22.04-arm
+            deb: arm64
+            rpm: aarch64
+            appimage: aarch64
+    runs-on: ${{ matrix.runner }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.ref || github.sha }}
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: swatinem/rust-cache@v2
+        with:
+          workspaces: src-tauri
+          cache-targets: false
+      - name: Install build and smoke test dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libwebkit2gtk-4.1-dev libappindicator3-dev librsvg2-dev patchelf libasound2-dev cmake rpm xvfb xdotool
+      - run: npm ci
+      - run: npm run tauri -- build --bundles deb,rpm,appimage -- --locked
+      - name: Verify packages and launch installed LightRead
+        env:
+          DEB_ARCH: ${{ matrix.deb }}
+          RPM_ARCH: ${{ matrix.rpm }}
+          IMAGE_ARCH: ${{ matrix.appimage }}
+        run: |
+          set -euo pipefail
+          version=$(node -p "require('./package.json').version")
+          bundle=src-tauri/target/release/bundle
+          deb="$bundle/deb/LightRead_${version}_${DEB_ARCH}.deb"
+          rpm="$bundle/rpm/LightRead-${version}-1.${RPM_ARCH}.rpm"
+          image="$bundle/appimage/LightRead_${version}_${IMAGE_ARCH}.AppImage"
+          test "$(dpkg-deb -f "$deb" Architecture)" = "$DEB_ARCH"
+          test "$(rpm -qp --queryformat '%{ARCH}' "$rpm")" = "$RPM_ARCH"
+          "$image" --appimage-extract >/dev/null
+          sudo apt-get install -y "./$deb"
+          machine=$(LC_ALL=C readelf -h /usr/bin/uname | awk -F: '/Machine:/ {print $2}')
+          for exe in /usr/bin/lightread squashfs-root/usr/bin/lightread; do
+            test "$(LC_ALL=C readelf -h "$exe" | awk -F: '/Machine:/ {print $2}')" = "$machine"
+          done
+          xvfb-run -a sh -ec 'lightread & pid=$!; trap "kill $pid || true" EXIT; timeout 60 xdotool search --sync --onlyvisible --pid "$pid" --name LightRead'
+          mkdir packages
+          cp "$deb" "$rpm" "$image" packages/
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Linux-${{ matrix.deb }}
+          path: packages/
+          if-no-files-found: error

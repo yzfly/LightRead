@@ -155,42 +155,9 @@ jobs:
   # Linux 独立并行构建；最终 publish 等待全部平台与 Rust 最低版本检查。
   desktop-linux:
     needs: preflight
-    runs-on: ubuntu-22.04
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          ref: ${{ inputs.tag || github.ref }}
-      - name: 安装 Linux 依赖
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y libwebkit2gtk-4.1-dev libappindicator3-dev \
-            librsvg2-dev patchelf libasound2-dev cmake rpm
-
-      - uses: actions/setup-node@v4
-        with:
-          node-version: 22
-          cache: npm
-
-      - uses: dtolnay/rust-toolchain@stable
-
-      - uses: swatinem/rust-cache@v2
-        with:
-          workspaces: src-tauri
-          cache-targets: false
-
-      - run: npm ci
-
-      - name: 构建并上传到 Release
-        uses: tauri-apps/tauri-action@v0
-        env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        with:
-          tagName: ${{ inputs.tag || github.ref_name }}
-          releaseName: '${{ inputs.tag || github.ref_name }}'
-          releaseBody: |
-            ${{ github.event.head_commit.message }}
-          releaseDraft: true
-          prerelease: false
+    uses: ./.github/workflows/linux-packages.yml
+    with:
+      ref: ${{ inputs.tag || github.ref }}
 
   rust-floor:
     needs: preflight
@@ -276,6 +243,13 @@ jobs:
           path: windows-arm64
       - name: 上传已在 Windows ARM64 上安装并启动的安装包
         run: gh release upload "$RELEASE_TAG" "windows-arm64/LightRead_${RELEASE_TAG#v}_arm64-installer.exe" --clobber
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: Linux-*
+          path: linux-packages
+          merge-multiple: true
+      - name: 上传已验证的 Linux 安装包
+        run: gh release upload "$RELEASE_TAG" linux-packages/* --clobber
       - name: 下载并核对 Release 资产，生成完整 SHA256 清单
         run: |
           mkdir release-assets
@@ -285,8 +259,10 @@ jobs:
           compgen -G '*_x64.dmg' >/dev/null
           test -s "LightRead_${RELEASE_TAG#v}_x64-setup.exe"
           test -s "LightRead_${RELEASE_TAG#v}_arm64-installer.exe"
-          compgen -G '*.AppImage' >/dev/null
-          compgen -G '*.deb' >/dev/null
+          version=${RELEASE_TAG#v}
+          for arch in amd64 aarch64; do test -s "LightRead_${version}_${arch}.AppImage"; done
+          for arch in amd64 arm64; do test -s "LightRead_${version}_${arch}.deb"; done
+          for arch in x86_64 aarch64; do test -s "LightRead-${version}-1.${arch}.rpm"; done
           # 桌面 Release 不带 APK: 已安装的 App 会采用任何带 APK 的 vX.Y.Z, 混入会把桌面版本推给 App 用户。
           ! compgen -G '*.apk' >/dev/null || { echo "::error::桌面 Release 不能包含 APK"; exit 1; }
           # 不把旧清单包含进新清单，也不删除已上传的安装包。
