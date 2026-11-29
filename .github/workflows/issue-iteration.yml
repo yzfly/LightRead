@@ -1,0 +1,22 @@
+name: Queue issue iteration
+run-name: Issue ${{ github.event.issue.number || inputs.issue }}
+on:
+  issues:
+    types: [opened]
+  workflow_dispatch:
+    inputs:
+      issue:
+        description: Existing issue number to deliver to the local worker
+        required: true
+        type: string
+permissions: {}
+jobs:
+  queue:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Record issue number for the local worker
+        env:
+          NUMBER: ${{ github.event.issue.number || inputs.issue }}
+        run: |
+          [[ $NUMBER =~ ^[1-9][0-9]*$ ]]
+          echo "Queued issue #$NUMBER" >> "$GITHUB_STEP_SUMMARY"
