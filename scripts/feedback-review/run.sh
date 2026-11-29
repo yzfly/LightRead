@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# 轻阅三天一次的反馈处理 (2026-11-19 用户要求): 拉应用内反馈 + GitHub open issue,
+# 轻阅三天一次的反馈处理 (2026-11-19 用户要求): 拉应用内反馈 + 逐单队列启用前的 GitHub open issue,
 # 在独立 worktree 里让 Claude 修 bug、评估功能需求, 报告写到 ~/.local/state/lightread-feedback-review/<日期>/report.md。
 # 不推送、不发版; 修复留在本地分支 feedback-review/<日期>, 由作者确认后合并。
 # 定时: systemd 用户 timer lightread-feedback-review.timer (见同目录 *.service / *.timer)。手动跑: scripts/feedback-review/run.sh
@@ -28,7 +28,8 @@ PREV=$(ls -1d "$STATE"/2* 2>/dev/null | grep -v "/$DAY\$" | tail -1 || true)
 cd "$REPO"
 node scripts/feedback-digest.mjs --logs "$RUN_DIR/logs" >"$RUN_DIR/app-feedback.md"
 node scripts/feedback-digest.mjs --json >"$RUN_DIR/app-feedback.json"
-gh issue list --repo yzfly/LightRead --state open --limit 200 \
+# 新 issue 由 issue-iteration.yml 逐单领取；三天巡检继续覆盖启用前的 open issue。
+gh issue list --repo yzfly/LightRead --state open --search 'created:<2026-11-29T13:42:02Z' --limit 200 \
   --json number,title,body,author,labels,createdAt,updatedAt,comments,url >"$RUN_DIR/issues.json"
 
 # 2. 独立 worktree (不碰作者正在用的工作区)

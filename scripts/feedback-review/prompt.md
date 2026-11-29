@@ -5,7 +5,8 @@
 ## 输入（都在环境变量 `RUN_DIR` 指向的目录）
 
 - `app-feedback.md` / `app-feedback.json`：应用内「反馈问题或建议」里状态为「新的」的反馈；`logs/` 是附带的诊断日志 zip（已脱敏）。
-- `issues.json`：GitHub `yzfly/LightRead` 全部 open issue（含评论）。
+- `issues.json`：GitHub `yzfly/LightRead` 逐单队列启用前遗留的 open issue（含评论）。
+- 手动投递过的历史 issue 若在 `~/.local/state/lightread-issue-iteration/` 已有对应的逐单报告或 checkout，引用已有处理结果。
 - `previous-report.md`（可能不存在）：上一次的报告，里面已处理 / 已评估过的 issue 不要重复处理，除非之后有新评论。
 
 ## 要做的事
