@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { useDownloadArch } from './composables/useDownloadArch'
 import { pingUsage } from './services/usageStats'
 import { localPack, localTtsAvailable, refreshLocalPack } from './services/localTts'
 import { useRoute, useRouter } from 'vue-router'
@@ -65,8 +66,9 @@ const updateInfo = ref<UpdateInfo | null>(null)
 const updateBusy = ref(false)
 const updateProgress = ref<number | null>(null)
 const downloadedInstaller = ref('')
+const downloadCpu = useDownloadArch()
 const sidebarDownload = computed(() => {
-  return updateInfo.value ? pickRecommendedDownload(updateInfo.value.assets) : null
+  return updateInfo.value ? pickRecommendedDownload(updateInfo.value.assets, navigator.userAgent, downloadCpu.value) : null
 })
 const showSidebarUpdate = computed(() => Boolean(updateInfo.value?.hasUpdate))
 const sidebarUpdateLabel = computed(() => {

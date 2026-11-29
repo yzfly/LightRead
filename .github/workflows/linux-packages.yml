@@ -46,9 +46,9 @@ jobs:
       - name: Install build and smoke test dependencies
         run: |
           sudo apt-get update
-          sudo apt-get install -y libwebkit2gtk-4.1-dev libappindicator3-dev librsvg2-dev patchelf libasound2-dev cmake rpm xvfb xdotool
+          sudo apt-get install -y libwebkit2gtk-4.1-dev libappindicator3-dev librsvg2-dev patchelf libasound2-dev cmake rpm xdg-utils desktop-file-utils dbus-daemon xvfb xauth xdotool
       - run: npm ci
-      - run: npm run tauri -- build --bundles deb,rpm,appimage -- --locked
+      - run: npm run tauri -- build --verbose --bundles deb,rpm,appimage -- --locked
       - name: Verify packages and launch installed LightRead
         env:
           DEB_ARCH: ${{ matrix.deb }}
@@ -69,7 +69,7 @@ jobs:
           for exe in /usr/bin/lightread squashfs-root/usr/bin/lightread; do
             test "$(LC_ALL=C readelf -h "$exe" | awk -F: '/Machine:/ {print $2}')" = "$machine"
           done
-          xvfb-run -a sh -ec 'lightread & pid=$!; trap "kill $pid || true" EXIT; timeout 60 xdotool search --sync --all --onlyvisible --pid "$pid" --name LightRead'
+          dbus-run-session -- xvfb-run -a sh -ec 'lightread & pid=$!; trap "kill $pid || true" EXIT; timeout 60 xdotool search --sync --all --onlyvisible --pid "$pid" --name LightRead'
           mkdir packages
           cp "$deb" "$rpm" "$image" packages/
       - uses: actions/upload-artifact@v4
