@@ -1,0 +1,12 @@
+[Unit]
+Description=Process GitHub issue events for yzfly/LightRead
+
+[Service]
+Type=oneshot
+WorkingDirectory=%h/workspace/LightRead
+StateDirectory=lightread-issue-iteration
+StateDirectoryMode=0700
+UMask=0077
+Environment=PATH=%h/.nvm/versions/node/v24.19.0/bin:%h/.local/bin:/usr/local/bin:/usr/bin:/bin
+ExecStart=/usr/bin/python3 %h/.local/share/lightread-issue-iteration/consume.py
+TimeoutStartSec=infinity

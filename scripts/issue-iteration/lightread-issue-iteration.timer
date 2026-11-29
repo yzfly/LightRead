@@ -1,0 +1,11 @@
+[Unit]
+Description=Collect queued LightRead issue events
+
+[Timer]
+OnStartupSec=15s
+OnUnitInactiveSec=1h
+AccuracySec=2s
+Unit=lightread-issue-iteration.service
+
+[Install]
+WantedBy=timers.target
