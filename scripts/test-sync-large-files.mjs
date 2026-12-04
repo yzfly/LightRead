@@ -3,7 +3,7 @@
 import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
 import { test } from 'node:test'
-import { runSync } from '../src/services/sync/engine.ts'
+import { downloadCloudBook, runSync } from '../src/services/sync/engine.ts'
 import { CHUNKED_HASH_THRESHOLD, Sha256, sha256Blob, sha256Hex } from '../src/services/sync/hash.ts'
 import { createMemorySyncStore } from '../src/services/sync/baseline.ts'
 import { createFakeDav, createFakeStorage, enc, tr } from './sync-test-fakes.mjs'
@@ -51,9 +51,9 @@ async function device(name) {
   await storage.init()
   return { name, storage, store: createMemorySyncStore(`dev-${name}`) }
 }
-const sync = (dev, remote) => runSync({
+const sync = (dev, remote, fileDownload) => runSync({
   storage: dev.storage, remote, store: dev.store, syncFiles: true, now: () => (clock += 1000),
-  deviceName: dev.name, app: 'test', t: tr,
+  deviceName: dev.name, app: 'test', t: tr, fileDownload,
 })
 const addBook = dev => dev.storage.addBook({
   title: '大书', author: '某人', format: 'pdf', fileName: 'big.pdf', tags: [], addedAt: clock,
@@ -88,6 +88,14 @@ function nativeFiles(dev, dav, { corrupt = false } = {}) {
     staged.delete(ref.rel)
     return dev.storage.addBook(meta, new Blob([data]), cover)
   }
+  // 多次装上时包的都是假书库原来的那个
+  const attach = (dev.attachBookFile ??= dev.storage.attachBookFile)
+  dev.storage.attachBookFile = async (id, file) => {
+    calls.push(file.kind === 'local-file' ? 'attachBookFile staged' : 'attachBookFile blob')
+    const data = staged.get(file.rel)
+    staged.delete(file.rel)
+    return attach(id, new Blob([data]))
+  }
   dev.storage.discardStaged = async ref => {
     calls.push('discardStaged')
     staged.delete(ref.rel)
@@ -98,13 +106,15 @@ function nativeFiles(dev, dav, { corrupt = false } = {}) {
     calls.push(`getFile ${name.endsWith('.cover') ? 'cover' : 'book'}`)
     return getFile(name)
   }
-  remote.downloadFileTo = async (name, dest) => {
+  remote.downloadFileTo = async (name, dest, onProgress) => {
     calls.push('downloadFileTo')
     const blob = await getFile(name)
     if (!blob) return null
     const data = new Uint8Array(await blob.arrayBuffer())
     if (corrupt) data[0] ^= 1
     staged.set(dest.rel, data)
+    onProgress?.(0.5)
+    onProgress?.(1)
     return { sha256: nodeHash(data), size: data.length }
   }
   return { remote, calls, staged }
@@ -146,4 +156,34 @@ test('暂存下载校验不通过: 丢掉暂存文件, 书保持仅元数据, �
   const good = nativeFiles(B, dav)
   const r2 = await sync(B, good.remote)
   assert.equal(r2.downloadedBooks, 1)
+})
+
+test('打开时下载走暂存文件: 下载 → 校验 → 原生改名就位; 校验不过丢掉暂存文件, 书目保留', async () => {
+  const dav = createFakeDav()
+  const A = await device('A')
+  const B = await device('B')
+  await addBook(A)
+  await sync(A, dav.remote())
+  const first = nativeFiles(B, dav)
+  await sync(B, first.remote, 'onOpen')
+  assert.deepEqual(first.calls, ['getFile cover'], '同步只取封面')
+  const [placeholder] = await B.storage.listBooks()
+  assert.equal(placeholder.cloudHash, nodeHash(BOOK))
+
+  const bad = nativeFiles(B, dav, { corrupt: true })
+  await assert.rejects(downloadCloudBook(B.storage, bad.remote, placeholder.id, { t: tr }), { code: 'mismatch' })
+  assert.deepEqual(bad.calls, ['downloadFileTo', 'discardStaged'])
+  assert.equal(bad.staged.size, 0)
+  assert.equal((await B.storage.getBook(placeholder.id)).cloudHash, nodeHash(BOOK))
+
+  const good = nativeFiles(B, dav)
+  const seen = []
+  await downloadCloudBook(B.storage, good.remote, placeholder.id, { t: tr, onProgress: p => seen.push(p) })
+  assert.deepEqual(good.calls, ['downloadFileTo', 'attachBookFile staged'], '书本身不经 getFile')
+  assert.deepEqual(seen, [0.5, 1])
+  assert.equal(good.staged.size, 0)
+  const [book] = await B.storage.listBooks()
+  assert.equal(book.id, placeholder.id)
+  assert.equal(book.cloudHash, undefined)
+  assert.deepEqual(new Uint8Array(await (await B.storage.getBookFile(book.id)).arrayBuffer()), BOOK)
 })

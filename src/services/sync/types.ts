@@ -194,7 +194,9 @@ export interface SyncRemote {
    * 直接下载到书库里的暂存文件 (内容不进 JS), 返回 SHA-256 与字节数; 不存在返回 null.
    * 只有能写本地文件的后端 (桌面 / 安卓的 WebDAV) 提供.
    */
-  downloadFileTo?(name: string, dest: LocalFileRef): Promise<{ sha256: string; size: number } | null>
+  downloadFileTo?(
+    name: string, dest: LocalFileRef, onProgress?: (fraction: number) => void,
+  ): Promise<{ sha256: string; size: number } | null>
 }
 
 /** 本机一项设置的修改时间; d 为空表示本机改的 (写文档时换成本机 deviceId), 否则为同步来源设备 */
@@ -232,6 +234,8 @@ export interface SyncResult {
   uploadedFiles: number
   /** 只有元数据、本地还没有文件的书 */
   pendingBooks: number
+  /** 打开时下载: 本机有书目、文件还在云端的书 (同步结束时) */
+  cloudBooks?: number
   devices: number
   /** 从别的设备落地的设置项数 (值有变化的) */
   settingsApplied?: number
@@ -242,3 +246,18 @@ export function unreachableError(message: string): Error {
   return Object.assign(new Error(message), { networkUnreachable: true })
 }
 export const isUnreachableError = (err: unknown) => (err as { networkUnreachable?: unknown })?.networkUnreachable === true
+
+/**
+ * 下载一本云端书 (打开时下载) 失败的原因; 书目始终保留, 可以重试.
+ * missing: 云端没有文件; mismatch: 下载的内容与指纹不符; offline: 连不上; notConfigured: 没有可用的 WebDAV
+ */
+export type BookFileErrorCode = 'missing' | 'mismatch' | 'offline' | 'notConfigured'
+
+export class BookFileError extends Error {
+  readonly code: BookFileErrorCode
+  constructor(code: BookFileErrorCode, message: string) {
+    super(message)
+    this.code = code
+    this.name = 'BookFileError'
+  }
+}

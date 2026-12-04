@@ -2,7 +2,8 @@
  * 同步编排: 读本地库 → 拉远端 → 合并 → 落地 → 写本机文档 + 基线 → 上传文件.
  * 流程见 docs/sync.md. 本模块顶层不依赖 vue / pinia, 依赖全部注入, 可在 node 里测试.
  */
-import type { BookMeta, CatalogSourceRec, LibraryStorage, NewBookMeta } from '../../storage/types'
+import type { BookMeta, CatalogSourceRec, LibraryStorage, LocalFileRef, NewBookMeta } from '../../storage/types'
+import { isLocalFileRef } from '../../storage/types.ts'
 import { baselineUsableFor, nextBaselineRemotes, type SyncStore } from './baseline.ts'
 import {
   annotationFrom, bookMetaFrom, buildLocalDoc, mergeDocs, mergeReadingLog, mergeSettingRegs, planApply, progressFrom,
@@ -10,7 +11,7 @@ import {
 } from './merge.ts'
 import { buildSettingsRegs, planSettingsApply } from './settingsSync.ts'
 import { sha256Blob } from './hash.ts'
-import { isUnreachableError } from './types.ts'
+import { BookFileError, isUnreachableError } from './types.ts'
 import {
   aggregateReadingLog, planReadingLogLanding, type ReadingLogRow, type ReadingLogSyncPort,
 } from '../readingLog.ts'
@@ -26,6 +27,11 @@ export interface SyncDeps {
   store: SyncStore
   /** 上传 / 下载书籍文件 */
   syncFiles: boolean
+  /**
+   * 书籍文件怎么下载 (syncFiles 开启时): all (缺省) 每次同步都下载; onOpen 只建书目 + 封面 (BookMeta.cloudHash),
+   * 打开时再由 downloadCloudBook 下载. 从 onOpen 换回 all 后, 下次同步把这些书目的文件补齐
+   */
+  fileDownload?: 'all' | 'onOpen'
   now?: () => number
   deviceName?: string
   app?: string
@@ -59,6 +65,13 @@ interface LocalScan {
   privateHashes: Set<string>
   /** 私密书的本地 id */
   privateIds: Set<string>
+  /** 规范书目是云端书目 (文件还没下载) 的 hash */
+  cloudHashes: Set<string>
+  /**
+   * 本机刚导入了与云端书目同内容的文件: 云端书目已删掉, 由导入的这本接替. 这些 hash 不算「上次在本地」,
+   * 合并时按新落地的书处理 (采纳已同步的进度、标注、书单), 不会把被删的书目上的标注当成删除发出去
+   */
+  collapsedHashes: Set<string>
 }
 
 async function scanLocal(
@@ -66,23 +79,28 @@ async function scanLocal(
   store: SyncStore,
   progress: (msg: string) => void,
   tr: TranslateFn,
+  removeBook: (id: string) => Promise<void>,
 ): Promise<LocalScan> {
   const all = await storage.listBooks()
   const cache = await store.getHashes()
+  // 云端书目的指纹就记在书目上 (没有文件可算), 不依赖指纹缓存
+  const knownHash = (b: BookMeta) => b.cloudHash ?? cache.get(b.id)
   // 私密书不参与同步: 不算指纹 (只用缓存里已有的), 同内容的书只要有一本私密, 这份内容整体按私密处理
   const privateIds = new Set(all.filter(b => b.noSync).map(b => b.id))
   const privateHashes = new Set<string>()
-  for (const id of privateIds) {
-    const h = cache.get(id)
+  for (const b of all) {
+    const h = b.noSync ? knownHash(b) : undefined
     if (h) privateHashes.add(h)
   }
-  const books = all.filter(b => !privateIds.has(b.id) && !privateHashes.has(cache.get(b.id) ?? ''))
+  const books = all.filter(b => !privateIds.has(b.id) && !privateHashes.has(knownHash(b) ?? ''))
   const hashById = new Map<string, string>()
-  const missing = books.filter(b => !cache.has(b.id))
   for (const b of books) {
-    const h = cache.get(b.id)
-    if (h) hashById.set(b.id, h)
+    const h = knownHash(b)
+    if (!h) continue
+    hashById.set(b.id, h)
+    if (b.cloudHash && cache.get(b.id) !== h) await store.setHash(b.id, h)
   }
+  const missing = books.filter(b => !hashById.has(b.id))
   let done = 0
   for (const b of missing) {
     progress(tr('sync.phase.hash', { done, total: missing.length }))
@@ -113,9 +131,19 @@ async function scanLocal(
     books: {}, annotations: {}, booklists: {}, booklistItems: {}, booklistWanted: {}, sources: {}, sourceTimes: {},
   }
   const idsByHash = new Map<string, string[]>()
-  for (const [hash, list] of byHash) {
+  const cloudHashes = new Set<string>()
+  const collapsedHashes = new Set<string>()
+  for (const [hash, all] of byHash) {
+    let list = all
+    const withFile = list.filter(b => !b.cloudHash)
+    if (withFile.length && withFile.length < list.length) {
+      for (const b of list) if (b.cloudHash) await removeBook(b.id)
+      list = withFile
+      collapsedHashes.add(hash)
+    }
     list.sort((a, b) => a.addedAt - b.addedAt || a.id.localeCompare(b.id))
     const b = list[0]
+    if (b.cloudHash) cloudHashes.add(hash)
     idsByHash.set(hash, list.map(x => x.id))
     state.books[hash] = {
       id: b.id,
@@ -177,7 +205,9 @@ async function scanLocal(
     if (Number.isFinite(t)) state.sourceTimes![key] = t
   }
 
-  return { state, idsByHash, booklistIds, sourceIdsByKey, allSourceKeys, privateHashes, privateIds }
+  return {
+    state, idsByHash, booklistIds, sourceIdsByKey, allSourceKeys, privateHashes, privateIds, cloudHashes, collapsedHashes,
+  }
 }
 
 /** 操作涉及的书 (hash); 与书无关的操作返回 undefined */
@@ -226,6 +256,58 @@ async function readCover(storage: LibraryStorage, id: string): Promise<Blob | un
   }
 }
 
+/**
+ * 下载 hash 对应的书籍文件并校验. 能直接写盘的后端 + 存储 (桌面 / 安卓) 下载到暂存文件, 内容不进 JS,
+ * 返回暂存文件; 否则返回 Blob. 云端没有 / 校验不过抛 BookFileError (暂存文件已丢弃), 网络错误原样抛出.
+ */
+export async function downloadBookFile(
+  remote: SyncRemote,
+  storage: LibraryStorage,
+  hash: string,
+  opts: { t: TranslateFn; onProgress?: (fraction: number) => void },
+): Promise<Blob | LocalFileRef> {
+  const fail = (code: 'missing' | 'mismatch') => new BookFileError(code, opts.t(`sync.download.${code}`))
+  if (remote.downloadFileTo && storage.stageBookFile) {
+    const staged = await storage.stageBookFile(hash)
+    const discard = () => storage.discardStaged?.(staged).catch(() => { /* 残留的暂存文件下次覆盖 */ })
+    let res: Awaited<ReturnType<NonNullable<SyncRemote['downloadFileTo']>>>
+    try {
+      res = await remote.downloadFileTo(hash, staged, opts.onProgress)
+    } catch (err) {
+      await discard()
+      throw err
+    }
+    if (res?.sha256 === hash) return staged
+    await discard()
+    throw fail(res ? 'mismatch' : 'missing')
+  }
+  const file = await remote.getFile(hash)
+  if (!file) throw fail('missing')
+  if (await sha256Blob(file) !== hash) throw fail('mismatch')
+  return file
+}
+
+/**
+ * 打开时下载: 给云端书目下载文件并收进原书目 (id、进度、标注不变). 书目不是云端书目时什么都不做.
+ * 失败抛错, 书目保留, 可以重试.
+ */
+export async function downloadCloudBook(
+  storage: LibraryStorage,
+  remote: SyncRemote,
+  id: string,
+  opts: { t: TranslateFn; onProgress?: (fraction: number) => void },
+): Promise<void> {
+  const book = await storage.getBook(id)
+  if (!book?.cloudHash) return
+  const data = await downloadBookFile(remote, storage, book.cloudHash, opts)
+  try {
+    await storage.attachBookFile(id, data)
+  } catch (err) {
+    if (isLocalFileRef(data)) await storage.discardStaged?.(data).catch(() => { /* 同上 */ })
+    throw err
+  }
+}
+
 export async function runSync(deps: SyncDeps): Promise<SyncResult> {
   const { storage, remote, store } = deps
   const now = deps.now ?? Date.now
@@ -233,12 +315,13 @@ export async function runSync(deps: SyncDeps): Promise<SyncResult> {
   const progress = (msg: string) => deps.onProgress?.(msg)
   const removeBook = deps.deleteBook ?? ((id: string) => storage.deleteBook(id))
   const canFiles = deps.syncFiles && remote.supportsFiles
+  const downloadOnOpen = deps.fileDownload === 'onOpen'
 
   const deviceId = await store.getDeviceId()
 
   // 1. 本地快照
   progress(tr('sync.phase.scan'))
-  const scan = await scanLocal(storage, store, progress, tr)
+  const scan = await scanLocal(storage, store, progress, tr, removeBook)
   const local = scan.state
 
   // 2-3. 远端文档, 生成本机文档, 合并
@@ -254,7 +337,8 @@ export async function runSync(deps: SyncDeps): Promise<SyncResult> {
   const ctx = { deviceId, now: stampNow }
   const remoteMerged = remoteDocs.length ? mergeDocs(remoteDocs, ctx) : null
   // 私密书不算「上次在本地」: 本地快照里没有它们, 否则会被当成删除, 连带删掉其他设备上的这本书
-  const presentBefore = new Set((baseline?.presentHashes ?? []).filter(h => !scan.privateHashes.has(h)))
+  const presentBefore = new Set((baseline?.presentHashes ?? [])
+    .filter(h => !scan.privateHashes.has(h) && !scan.collapsedHashes.has(h)))
   const localDoc = buildLocalDoc(
     local,
     baseline?.doc ?? null,
@@ -291,44 +375,27 @@ export async function runSync(deps: SyncDeps): Promise<SyncResult> {
   let pendingBooks = 0
   const idOf = (hash: string) => scan.idsByHash.get(hash)?.[0]
 
+  const fetchCover = async (hash: string) => remoteFiles.has(`${hash}.cover`)
+    ? (await remote.getFile(`${hash}.cover`).catch(() => null)) ?? undefined
+    : undefined
+
   /**
    * 下载并校验一本书, 收进本地库, 返回本地 id; 下载 / 校验失败返回 null (保持「仅元数据」, 下次再试),
    * 写本地库失败则抛错 (整次同步失败). 能直接写盘的后端 + 存储 (桌面 / 安卓) 书的内容不进 JS.
    */
   async function downloadBook(op: Extract<ApplyOp, { op: 'addBook' }>): Promise<string | null> {
-    const coverName = `${op.hash}.cover`
-    const getCover = async () => remoteFiles.has(coverName)
-      ? (await remote.getFile(coverName).catch(() => null)) ?? undefined
-      : undefined
-    const meta = newBookMeta(op.meta, op.progress, op.readingSeconds)
-    if (remote.downloadFileTo && storage.stageBookFile && storage.addBookFromStaged) {
-      const staged = await storage.stageBookFile(op.hash)
-      let ok = false
-      let cover: Blob | undefined
-      try {
-        const res = await remote.downloadFileTo(op.hash, staged)
-        ok = res?.sha256 === op.hash
-        if (ok) cover = await getCover()
-      } catch (err) {
-        console.warn('[sync] download failed', op.hash, err)
-      }
-      if (!ok) {
-        await storage.discardStaged?.(staged).catch(() => { /* 残留的暂存文件下次覆盖 */ })
-        return null
-      }
-      return storage.addBookFromStaged(meta, staged, cover)
-    }
-    let file: Blob | null
-    let cover: Blob | undefined
+    let data: Blob | LocalFileRef
     try {
-      file = await remote.getFile(op.hash)
-      cover = await getCover()
+      data = await downloadBookFile(remote, storage, op.hash, { t: tr })
     } catch (err) {
       console.warn('[sync] download failed', op.hash, err)
-      file = null
+      return null
     }
-    if (!file || await sha256Blob(file) !== op.hash) return null
-    return storage.addBook(meta, file, cover)
+    const meta = newBookMeta(op.meta, op.progress, op.readingSeconds)
+    const cover = await fetchCover(op.hash)
+    return isLocalFileRef(data)
+      ? storage.addBookFromStaged!(meta, data, cover)
+      : storage.addBook(meta, data, cover)
   }
 
   async function applyOp(op: ApplyOp): Promise<boolean> {
@@ -338,6 +405,16 @@ export async function runSync(deps: SyncDeps): Promise<SyncResult> {
         if (!canFiles || !remoteFiles.has(op.hash)) {
           pendingBooks++
           return false
+        }
+        if (downloadOnOpen) {
+          // 只建书目 + 封面, 打开时再下载 (downloadCloudBook)
+          const meta = { ...newBookMeta(op.meta, op.progress, op.readingSeconds), cloudHash: op.hash }
+          const id = await storage.addBookPlaceholder(meta, await fetchCover(op.hash))
+          await store.setHash(id, op.hash)
+          scan.idsByHash.set(op.hash, [id])
+          scan.cloudHashes.add(op.hash)
+          present.add(op.hash)
+          return true
         }
         progress(tr('sync.phase.download', { title: op.meta.title }))
         const id = await downloadBook(op)
@@ -356,6 +433,7 @@ export async function runSync(deps: SyncDeps): Promise<SyncResult> {
         if (!ids?.length) return false
         for (const id of ids) await removeBook(id)
         scan.idsByHash.delete(op.hash)
+        scan.cloudHashes.delete(op.hash)
         present.delete(op.hash)
         return true
       }
@@ -452,6 +530,24 @@ export async function runSync(deps: SyncDeps): Promise<SyncResult> {
     if (await applyOp(op)) applied++
   }
 
+  // 换回「全部下载」: 补齐之前只建了书目的书 (失败的保留书目, 下次再试)
+  if (canFiles && !downloadOnOpen) {
+    for (const hash of [...scan.cloudHashes]) {
+      const id = idOf(hash)
+      if (!id || !remoteFiles.has(hash)) continue
+      progress(tr('sync.phase.download', { title: merged.books[hash]?.meta.value?.title ?? hash }))
+      try {
+        await downloadCloudBook(storage, remote, id, { t: tr })
+      } catch (err) {
+        console.warn('[sync] download failed', hash, err)
+        if (isUnreachableError(err)) break
+        continue
+      }
+      scan.cloudHashes.delete(hash)
+      downloadedBooks++
+    }
+  }
+
   // 阅读记录落地: 合并值比本地 (id 行 + h 行) 多出的差额补进 h 行
   if (deps.readingLog) {
     const landing = planReadingLogLanding(merged.readingLog, localLog)
@@ -505,7 +601,7 @@ export async function runSync(deps: SyncDeps): Promise<SyncResult> {
   if (canFiles) {
     const uploads: { hash: string; id: string; needFile: boolean; needCover: boolean }[] = []
     for (const hash of present) {
-      if (merged.books[hash]?.alive.value !== true) continue
+      if (merged.books[hash]?.alive.value !== true || scan.cloudHashes.has(hash)) continue
       const id = idOf(hash)
       if (!id) continue
       const needFile = !remoteFiles.has(hash)
@@ -544,6 +640,7 @@ export async function runSync(deps: SyncDeps): Promise<SyncResult> {
     downloadedBooks,
     uploadedFiles,
     pendingBooks,
+    cloudBooks: scan.cloudHashes.size,
     devices: new Set([deviceId, ...remoteDocs.map(d => d.deviceId)]).size,
     settingsApplied,
   }

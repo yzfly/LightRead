@@ -76,7 +76,7 @@ InfiniCLOUD 每个账号的 WebDAV 节点不同（`https://<节点>.teracloud.jp
 |---|---|
 | 同步 | `language`、`appearance`；`reader.*`（字号、行距、页边距、主题、排版方式、栏数、字体名、两端对齐、字距、进度显示）；`pdf.*`；`githubBookRepos`；`autoReadSeconds`；`ttsRate`、`edgeVoice`、`localVoiceId`；`aiProvider`、`aiBaseUrl`、`aiModel`；`webdavUrl`、`webdavUser`、`webdavProvider`；`dailyGoalMinutes`；`dianjing` 的 `level`（点睛阅读选的版本）、`enabled`、`consentAll`、`density`、`kinds`、`channel`、`chapterCard`；`readingMode` 的 `typewriter.*`、`lyric.*`、`wordGuide.*`、`immersive.*`、`eyeCare.*`、`night.*`；`ambient.*` |
 | 密钥（仅 `syncSecrets`） | `webdavPass`、`aiApiKey` |
-| 只属于本机 | `version`；`customFonts`（字体文件在本机）；`libraryRoot`、`calibrePath`（本机路径）；`httpProxy`、`corsProxy`（网络环境）；`paperAgentEngine`、`paperAgentExecutables`（本机安装的引擎）；`ttsEngine`（本地离线音色要下载模型，网页没有）、`ttsVoice`（系统音色因系统而异）；`usageStats`（关掉的设备不会被别处打开）；`syncSettings`、`syncSecrets`；`webdavSyncAuto`、`webdavSyncFiles`（自动同步、是否传书籍文件按设备）；`dianjing.perBook`、`dianjing.fiction`（键是本机书 id）；`readingMode.presets`、`readingMode.largeText`、`readingMode.eink`（预设开关与快照） |
+| 只属于本机 | `version`；`customFonts`（字体文件在本机）；`libraryRoot`、`calibrePath`（本机路径）；`httpProxy`、`corsProxy`（网络环境）；`paperAgentEngine`、`paperAgentExecutables`（本机安装的引擎）；`ttsEngine`（本地离线音色要下载模型，网页没有）、`ttsVoice`（系统音色因系统而异）；`usageStats`（关掉的设备不会被别处打开）；`syncSettings`、`syncSecrets`；`webdavSyncAuto`、`webdavSyncFiles`、`webdavFileDownload`（自动同步、是否传书籍文件、全部下载还是打开时下载，都按设备）；`dianjing.perBook`、`dianjing.fiction`（键是本机书 id）；`readingMode.presets`、`readingMode.largeText`、`readingMode.eink`（预设开关与快照） |
 
 书源（含 OPDS 账号密码）是书库记录，不属于设置，一直随 `sources` 同步，不受 `syncSecrets` 控制（理由见下一节）。
 
@@ -170,7 +170,22 @@ SyncDoc 增加可选字段 `readingLog: { [device]: { [day]: { [hash]: 秒 } } }
 6. 上传：本地有、远端还没有的书文件和封面（开启「同步书籍文件」时），进度显示「第几本 / 共几本」。是否已上传以远端 `files/` 列表为准，不记在文档或基线里；单本失败只记日志，下次同步再传。
 7. 刷新书架。
 
-同一时刻只跑一次同步；自动同步在启动、切到后台、退出阅读器时触发，另外每 5 分钟一次。
+同一时刻只跑一次同步；打开时下载单本书（见下节）与同步互相排队。自动同步在启动、切到后台、退出阅读器时触发，另外每 5 分钟一次。
+
+### 打开时下载（issue #31）
+
+设置「下载方式」（`webdavFileDownload`，按设备，只在开启「同步书籍文件」时有意义）：
+
+- `all`（全部下载）：第 4 步把远端有文件的新书整本下载，与以前相同。
+- `onOpen`（打开时下载）：第 4 步只建**云端书目**——书目、进度、标注、书单和封面都落地，书籍文件不下载。书目上记 `BookMeta.cloudHash`（文件内容的 SHA-256，桌面库 `cloud_hash` 列），身份不依赖 `lightread-sync` 里的指纹缓存。打开这本书时（路由守卫 `router/index.ts` → `services/bookDownload.ts` → `sync.ensureBookFile` → `engine.downloadCloudBook`）才下载、校验、收进原书目（`attachBookFile`，id 不变），失败时书目保留、可重试。
+
+新安装默认 `onOpen`；升级到设置版本 18 时已经连着 WebDAV 的设备保持 `all`。云端书目的规则：
+
+- 扫描本地时它的 hash 取 `cloudHash`，不读文件；它算「本地有」，所以不会被当成删除，删掉它与删掉任何一本书一样，各设备都删除。
+- 不上传它的文件和封面（本机没有）。
+- 本机自己导入了同一个文件时，扫描时删掉云端书目，由导入的这本接替；这个 hash 当作「新落地」（不在上次的 `presentHashes` 里），进度、标注、书单按已同步的记录落到新的这本上，不会把旧书目上的标注当成删除发出去。
+- 从 `onOpen` 换成 `all` 后，下次同步把所有云端书目的文件补齐；单本失败保留书目，下次再试。
+- 整库备份（`.okf.zip`）不含云端书目（包里每本书都要有文件，导入时才能还原）；它们的记录仍在同步端。
 
 ### 传输与超时（WebDAV）
 
@@ -180,7 +195,7 @@ SyncDoc 增加可选字段 `readingLog: { [device]: { [day]: { [hash]: 秒 } } }
   - 其他请求体走 Tauri 2 的原始二进制 IPC（Android 上 Tauri 只有 postMessage 通道，仍是数字数组，但封面和同步文档都不大）。
   - 连接超时 30 秒，整体超时同上；代理沿用设置页的「HTTP 代理」（http / https / socks5）。
   - 其余请求（PROPFIND、读同步文档、MKCOL）要读完整响应，仍走 plugin-http。
-- 桌面 / 安卓下载书籍文件走原生命令 `library_file_download`（`src-tauri/src/library_files.rs`，`SyncRemote.downloadFileTo`）：流式写到书库里的暂存文件 `books/sync-<hash>.part`，边下边算 SHA-256；与 hash 一致才 `library_file_rename` 成正式文件并插入书目（`addBookFromStaged`），否则删除暂存文件、书保持「仅元数据」。连续 60 秒收不到数据视为卡住。网页版下载后按块校验。
+- 桌面 / 安卓下载书籍文件走原生命令 `library_file_download`（`src-tauri/src/library_files.rs`，`SyncRemote.downloadFileTo`）：流式写到书库里的暂存文件 `books/sync-<hash>.part`，边下边算 SHA-256；与 hash 一致才 `library_file_rename` 成正式文件并插入书目（`addBookFromStaged`），否则删除暂存文件、书保持「仅元数据」。打开时下载同样走暂存文件，由原生层改名成正式文件（`attachBookFile`），并经 Channel 回报下载进度（响应没有 Content-Length 时不报进度）。连续 60 秒收不到数据视为卡住。网页版下载后按块校验。
 
 ## 后端接口
 
