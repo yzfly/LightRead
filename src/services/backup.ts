@@ -671,7 +671,8 @@ async function buildBackupEntries(
   packer: AssetPacker,
   onProgress?: (msg: string) => void,
 ): Promise<Record<string, PackedEntry>> {
-  const books = await storage.listBooks()
+  // 文件还在云端的书 (打开时下载) 不进包: 包里每本书都要有文件才能还原, 它们的记录仍在同步端
+  const books = (await storage.listBooks()).filter(book => !book.cloudHash)
   const entries: Record<string, PackedEntry> = {}
   const bookIndex: string[] = []
   const exportedAt = new Date().toISOString()

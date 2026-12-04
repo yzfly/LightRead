@@ -57,7 +57,8 @@ export function createCoverResolver(deps: CoverResolverDeps) {
     if (url) return url
     const running = pending.get(book.id)
     if (running) return running
-    if (tried.has(book.id) || !deps.storage.setCover) return undefined
+    // 文件还在云端的书没法从文件取封面, 先显示文字封面, 下载后再修
+    if (book.cloudHash || tried.has(book.id) || !deps.storage.setCover) return undefined
     tried.add(book.id)
     const job = repair(book).finally(() => pending.delete(book.id))
     pending.set(book.id, job)
