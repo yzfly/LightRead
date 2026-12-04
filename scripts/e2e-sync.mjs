@@ -219,6 +219,8 @@ try {
   await B.waitForSelector('foliate-view', { timeout: 15000 })
   assert(await B.locator('.book-download').count() === 0, '本机已有文件时不应弹下载窗口')
   await new Promise(r => dav.listen(DAV_PORT, r))
+  // 退出阅读页 (退出时会保存阅读位置), 之后的步骤直接改书目里的进度
+  await B.goto(APP + '#/library', { waitUntil: 'networkidle' })
   ok('WebDAV 断开后再打开这本书: 直接从本机读')
 
   // 3. B 阅读 (进度 + 时长) → A 收到
