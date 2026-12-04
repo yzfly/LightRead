@@ -68,10 +68,13 @@ interface LocalScan {
   /** 规范书目是云端书目 (文件还没下载) 的 hash */
   cloudHashes: Set<string>
   /**
-   * 本机刚导入了与云端书目同内容的文件: 云端书目已删掉, 由导入的这本接替. 这些 hash 不算「上次在本地」,
-   * 合并时按新落地的书处理 (采纳已同步的进度、标注、书单), 不会把被删的书目上的标注当成删除发出去
+   * 本机刚导入了与云端书目同内容的文件: 由导入的这本接替云端书目. 这些 hash 不算「上次在本地」,
+   * 合并时按新落地的书处理 (采纳已同步的进度、标注、书单, 标注沿用 id 移到导入的这本上),
+   * 不会把云端书目上的标注当成删除发出去
    */
   collapsedHashes: Set<string>
+  /** 被接替的云端书目: 本次同步的文档与基线保存之后删除 (中途失败时下次同步重新接替) */
+  replacedCloudIds: string[]
 }
 
 async function scanLocal(
@@ -79,7 +82,6 @@ async function scanLocal(
   store: SyncStore,
   progress: (msg: string) => void,
   tr: TranslateFn,
-  removeBook: (id: string) => Promise<void>,
 ): Promise<LocalScan> {
   const all = await storage.listBooks()
   const cache = await store.getHashes()
@@ -133,18 +135,22 @@ async function scanLocal(
   const idsByHash = new Map<string, string[]>()
   const cloudHashes = new Set<string>()
   const collapsedHashes = new Set<string>()
+  const replacedCloudIds: string[] = []
   for (const [hash, all] of byHash) {
     let list = all
+    let replaced: BookMeta[] = []
     const withFile = list.filter(b => !b.cloudHash)
     if (withFile.length && withFile.length < list.length) {
-      for (const b of list) if (b.cloudHash) await removeBook(b.id)
+      replaced = list.filter(b => b.cloudHash)
+      replacedCloudIds.push(...replaced.map(b => b.id))
       list = withFile
       collapsedHashes.add(hash)
     }
     list.sort((a, b) => a.addedAt - b.addedAt || a.id.localeCompare(b.id))
     const b = list[0]
     if (b.cloudHash) cloudHashes.add(hash)
-    idsByHash.set(hash, list.map(x => x.id))
+    // 被接替的云端书目排在最后: 不是规范的那本, 删书时一起删
+    idsByHash.set(hash, [...list, ...replaced].map(x => x.id))
     state.books[hash] = {
       id: b.id,
       meta: bookMetaFrom(b),
@@ -160,13 +166,15 @@ async function scanLocal(
     }
   }
 
+  const replacedIds = new Set(replacedCloudIds)
   const booklistIds = new Set<string>()
   for (const bl of await storage.listBooklists()) {
     booklistIds.add(bl.id)
     state.booklists[bl.id] = { name: bl.name, createdAt: bl.createdAt }
     for (const item of await storage.listBooklistItems(bl.id)) {
       const hash = hashById.get(item.bookId)
-      if (!hash || !idsByHash.has(hash)) continue
+      // 被接替的云端书目上的条目不算: 合并后由导入的这本重新加入
+      if (!hash || !idsByHash.has(hash) || replacedIds.has(item.bookId)) continue
       const key = `${bl.id}|${hash}`
       const prev = state.booklistItems[key]
       if (!prev || item.addedAt < prev.addedAt) {
@@ -206,7 +214,8 @@ async function scanLocal(
   }
 
   return {
-    state, idsByHash, booklistIds, sourceIdsByKey, allSourceKeys, privateHashes, privateIds, cloudHashes, collapsedHashes,
+    state, idsByHash, booklistIds, sourceIdsByKey, allSourceKeys, privateHashes, privateIds,
+    cloudHashes, collapsedHashes, replacedCloudIds,
   }
 }
 
@@ -321,7 +330,7 @@ export async function runSync(deps: SyncDeps): Promise<SyncResult> {
 
   // 1. 本地快照
   progress(tr('sync.phase.scan'))
-  const scan = await scanLocal(storage, store, progress, tr, removeBook)
+  const scan = await scanLocal(storage, store, progress, tr)
   const local = scan.state
 
   // 2-3. 远端文档, 生成本机文档, 合并
@@ -594,6 +603,10 @@ export async function runSync(deps: SyncDeps): Promise<SyncResult> {
     presentHashes: [...present],
     syncedAt: now(),
   })
+  // 被导入的同一本书接替的云端书目: 标注已随 id 移走, 现在删掉 (删不掉下次同步再删)
+  for (const id of scan.replacedCloudIds) {
+    await removeBook(id).catch(err => console.warn('[sync] remove replaced cloud book failed', id, err))
+  }
 
   // 6. 上传本地有、远端还没有的书籍文件与封面. 是否已上传以远端文件列表为准 (不记在文档 / 基线里),
   //    失败的逐本跳过, 下次同步再传

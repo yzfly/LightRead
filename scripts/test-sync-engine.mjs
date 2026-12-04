@@ -786,6 +786,11 @@ test('打开时下载: 自己导入了同一个文件时并成一本, 进度、�
   const real = await B.storage.addBook({
     title: '书1', author: '作者', format: 'epub', fileName: 'copy.epub', tags: [], addedAt: clock,
   }, new Blob([books[1].bytes]))
+  // 第一次在写文档时失败: 云端书目还留着, 下次同步重新接替, 不会把标注当成删除
+  const broken = dav.remote()
+  broken.putDoc = async () => { throw new Error('写文档失败') }
+  tick(); await assert.rejects(sync(B, dav, { ...onOpen, remote: broken }))
+  assert.equal((await placeholders(B)).length, 3)
   tick(); await sync(B, dav, onOpen)
   const rows = (await B.storage.listBooks()).filter(b => b.title === '书1')
   assert.deepEqual(rows.map(b => [b.id, b.cloudHash]), [[real, undefined]])
