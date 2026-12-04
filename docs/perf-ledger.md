@@ -57,3 +57,26 @@ DPR 2 下每页 ≈ 20MB 位图，固有成本：`clear` ~5 ms、MuPDF `run` ~15
 | 导入时元数据 (书名/作者/封面) 移到 Rust? | foliate (EPUB/MOBI/AZW3/FB2/CBZ) 与 PDFium 封面渲染都在 WebView; 桌面 IPC 已是原始二进制, 只省一次写盘 | **不做** |
 
 仍是瓶颈的只有 PDF 打开 (见上文 2026-08-17)。真要原生化需要 Rust 端渲染位图 + 改 PaperReaderView 的渲染管线, 属于结构性改动, 先测量再决定。
+
+## 2026-12-04 翻页动画 (issue #30: 安卓翻页模式翻页卡顿)
+
+```bash
+LIGHTREAD_UI=mobile npx vite build --outDir dist-x && LIGHTREAD_UI=mobile npx vite preview --outDir dist-x --port 4190 --strictPort &
+E2E_BASE=http://localhost:4190 CPU=12 TURNS=20 GESTURES=tap,swipe,zone node scripts/perf-page-turn.mjs
+```
+
+条件：App 界面，360×780、DPR 3、触屏；CDP 主线程降速 12×；书是格式语料的《紅樓夢》EPUB 与去掉回目的《西遊記》TXT；
+每本每种手势 20 次（先往后 10 次再往回 10 次），两次之间隔 600ms；改前 / 只改结算时机 / 合成线程滑动三个构建轮流跑 3 遍，取中位数。
+「合成帧掉帧」数的是 Chrome 跟踪里 PipelineReporter 标为 STATE_DROPPED 且影响流畅度的帧（动画窗口内，20 次合计）。
+
+| 尝试 | 改前 → 结果 (合成帧掉帧, 中位数 [3 次]) | 结论 | 原因 |
+|---|---|---|---|
+| 翻页后的可见范围 / relocate 推到最后一帧提交之后 (`setTimeout`) | 西遊記轻点 89 [89,97,87] → 65 [65,63,127]；紅樓夢轻点 44 → 28；动画内最长帧中位数 33–50 → 17–33 ms | **保留** | 12× 下每次翻页收尾约 80–90 ms 的同步工作 (`getVisibleRange` 遍历段落 ~50 ms、CFI、阅读页回调) 原本压在最后一帧里 |
+| 翻页改为对视图做 transform 动画 (Web Animations, 合成线程)，结束时一次写 scrollLeft | 西遊記轻点 65 → 34 [38,30,34]，横滑 95 → 42 [54,42,40]；动画内合成帧最长间隔中位数 33 → 16.7 ms；紅樓夢轻点 28 → 33、横滑 39 → 43 (噪声内) | **保留** | 主线程忙 (上一页存进度、GC) 时动画不再停；落点与逐帧写 scrollLeft 完全一致 (e2e-page-turn) |
+| 工具栏收起时去掉磨砂 (`.bar.hidden { backdrop-filter: none }`)：关掉单手翻页、工具栏开着时轻点上 / 下分区翻页 (翻页同时收起工具栏) | 合成帧掉帧 紅樓夢 47 [47,53,32] → 49 [50,46,49]，西遊記 50 [44,50,55] → 52 [52,57,43] | 回退 | 噪声内。headless 的模糊是 CPU 软件实现, 量不出手机 GPU 上的代价; 没有数字支持就不改 |
+| 手指拖动时也改成 transform | — | 未做 | 拖动本来就跟着主线程上的 touchmove 走，换成 transform 也省不掉这一步 |
+
+量不到的：headless Chromium 的合成与光栅是本机 CPU 软件实现，不是手机 GPU；12× 只降主线程，合成线程不降速。
+所以数字只说明「主线程忙时翻页还掉不掉帧」，不说明真机上的绝对帧率。主线程那一列 (rAF 间隔) 在 transform
+方案下不再代表屏幕上看到的动画，不拿来比较。网页版存进度走 IndexedDB (Dexie, 12× 下每次 ~60 ms)，App 走原生 SQLite，
+这部分成本在真机上不同。轻点的「延迟」约 300–370 ms，其中 260 ms 是单手翻页等双击的固定间隔，三个构建一样。
