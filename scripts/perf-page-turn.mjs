@@ -133,7 +133,7 @@ async function hideBars(page, cdp, viewport) {
 async function gesture(cdp, kind, forward, viewport) {
   const y = Math.round(viewport.height * 0.62)
   if (kind === 'zone') {
-    const zoneY = Math.round(viewport.height * (forward ? 0.85 : 0.15))
+    const zoneY = Math.round(viewport.height * (forward ? 0.8 : 0.25))
     await cdp.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ x: 180, y: zoneY, id: 1 }] })
     await sleep(40)
     await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] })
