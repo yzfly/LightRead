@@ -280,7 +280,7 @@ for (const device of devices) {
     }
   }
 
-  const readers = [['novel', '测试小说'], ['md', '轻阅使用指南'], ['html', 'HTML 测试页'], ['code', 'config.json'], ['ts', 'readerTheme.ts']]
+  const readers = [['novel', '测试小说'], ['md', 'README'], ['html', 'HTML 测试页'], ['code', 'config.json'], ['ts', 'readerTheme.ts']]
   for (const [key, title] of readers) {
     await go('/library')
     await page.locator(`.book-card:has-text("${title}")`).first().click()
