@@ -30,6 +30,11 @@ export interface BookMeta {
   kind?: 'book' | 'paper'
   /** 私密: 只留在本机, 不参与多端同步 (书、进度、标注、书单归属、阅读记录都不发出, 别的设备的改动也不落地) */
   noSync?: boolean
+  /**
+   * 书籍文件还在同步云端、本机只有书目 (「打开时下载」, issue #31): 值为文件内容的 SHA-256.
+   * 缺省表示文件在本机. 打开这本书时由 sync.ensureBookFile 下载并清掉此标记.
+   */
+  cloudHash?: string
 }
 
 export type NewBookMeta = Omit<BookMeta, 'id' | 'hasCover'>
@@ -146,6 +151,13 @@ export interface LibraryStorage {
   /** 原生复制本地文件到暂存区, 不通过 JS 回传文件内容。 */
   stageBookFromPath?(path: string): Promise<LocalFileRef>
   addBookFromStaged?(meta: NewBookMeta, staged: LocalFileRef, cover?: Blob): Promise<string>
+  /** 只建书目 + 封面, 不放文件 (文件还在云端, 见 BookMeta.cloudHash) */
+  addBookPlaceholder(meta: NewBookMeta & { cloudHash: string }, cover?: Blob): Promise<string>
+  /**
+   * 给云端书目放上已校验的文件并清掉 cloudHash. 暂存文件 (LocalFileRef) 由原生层改名就位, 内容不进 JS.
+   * 书目已不存在时抛错, 暂存文件由调用方丢弃.
+   */
+  attachBookFile(id: string, file: Blob | LocalFileRef): Promise<void>
   discardStaged?(staged: LocalFileRef): Promise<void>
   /** 返回可直接用于 <img src> 的 URL (Object URL), 由调用方缓存; 无封面或封面不是可显示的图片 (空文件等) 返回 undefined */
   getCoverUrl(id: string): Promise<string | undefined>
