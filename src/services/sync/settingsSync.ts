@@ -119,6 +119,8 @@ export const SETTINGS_SYNC_SPEC: SettingsSpec = {
   /** 自动同步 / 是否传书籍文件按设备 (手机可能只要进度不要书) */
   webdavSyncAuto: LOCAL,
   webdavSyncFiles: LOCAL,
+  /** 全部下载 / 打开时下载: 按设备的存储空间与网络选 */
+  webdavFileDownload: LOCAL,
   dailyGoalMinutes: SYNC,
   dianjing: {
     /** 点睛阅读选的版本 (基础 / 智能) */

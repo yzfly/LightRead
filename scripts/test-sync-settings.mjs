@@ -39,7 +39,7 @@ test('每个默认设置都已归类 (sync / secret / local), 归类表没有多
   for (const p of [
     'libraryRoot', 'calibrePath', 'customFonts', 'httpProxy', 'corsProxy', 'paperAgentEngine',
     'paperAgentExecutables', 'usageStats', 'syncSettings', 'syncSecrets', 'version', 'webdavSyncAuto',
-    'webdavSyncFiles', 'ttsEngine', 'ttsVoice', 'dianjing.perBook', 'dianjing.fiction', 'readingMode.presets',
+    'webdavSyncFiles', 'webdavFileDownload', 'ttsEngine', 'ttsVoice', 'dianjing.perBook', 'dianjing.fiction', 'readingMode.presets',
     'readingMode.eink', 'readingMode.largeText',
   ]) assert.ok(LOCAL_SETTING_PATHS.includes(p), `${p} 应只属于本机`)
   for (const p of ['reader.theme', 'reader.fontSize', 'appearance', 'language', 'webdavUrl', 'webdavUser',
@@ -72,6 +72,31 @@ test('点睛阅读基础版「标什么」: 新安装默认重点词, 老存档�
   assert.equal(SETTINGS_SYNC_SPEC.dianjing.density, 'sync')
   assert.equal(settingsDefaults().dianjing.density, 'normal')
   assert.equal(settingsDefaults().dianjing.kinds.kw, true)
+})
+
+test('书籍文件下载方式 (issue #31): 按设备; 新安装默认打开时下载, 已连 WebDAV 的老存档保持全部下载', () => {
+  assert.equal(SETTINGS_SYNC_SPEC.webdavFileDownload, 'local')
+  assert.equal(settingsDefaults().webdavFileDownload, 'onOpen')
+  const previous = globalThis.localStorage
+  try {
+    for (const [saved, expected] of [
+      [null, 'onOpen'], // 全新安装
+      [{ version: 17 }, 'onOpen'], // 老存档, 没连 WebDAV
+      [{ version: 17, webdavUrl: '  ' }, 'onOpen'],
+      [{ version: 17, webdavUrl: 'https://dav.example.com/' }, 'all'], // 老存档已连 WebDAV: 行为不变
+      [{ version: 17, webdavUrl: 'https://dav.example.com/', webdavSyncFiles: false }, 'all'],
+      [{ version: 17, webdavUrl: 'https://dav.example.com/', webdavFileDownload: 'onOpen' }, 'onOpen'],
+      [{ version: 18, webdavUrl: 'https://dav.example.com/' }, 'onOpen'], // 新版本之后才连上的
+      [{ version: 18, webdavUrl: 'https://dav.example.com/', webdavFileDownload: 'all' }, 'all'],
+      [{ version: 18, webdavFileDownload: 'bogus' }, 'onOpen'],
+    ]) {
+      globalThis.localStorage = { getItem: () => (saved ? JSON.stringify(saved) : null) }
+      assert.equal(useSettings(createPinia()).webdavFileDownload, expected, JSON.stringify(saved))
+    }
+  } finally {
+    if (previous === undefined) delete globalThis.localStorage
+    else globalThis.localStorage = previous
+  }
 })
 
 test('可选功能 (书单推荐 / 互传) 默认关闭, 作为使用偏好随同步', () => {
