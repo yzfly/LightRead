@@ -57,8 +57,7 @@ const localSelected = (font: CustomFont) => settings.readerPrefs.fontFamily === 
 const importing = ref(false)
 async function importLocal() {
   if (importing.value) return
-  importing.value = true
-  try { await importLocalFont(settings) } finally { importing.value = false }
+  try { await importLocalFont(settings, () => { importing.value = true }) } finally { importing.value = false }
 }
 async function removeLocal(font: CustomFont) {
   if (await askConfirm(t('fontCatalog.removeConfirm', { name: font.name }), deleteConfirmOptions())) await removeLocalFont(settings, font)

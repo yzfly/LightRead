@@ -728,6 +728,9 @@ class ListenService : Service() {
           override fun onSkipToNext() { onMediaKey?.invoke("next") }
           override fun onSkipToPrevious() { onMediaKey?.invoke("prev") }
         }, handler)
+        // Android 8 之前要声明这两项, 媒体键才会发给会话
+        @Suppress("DEPRECATION")
+        setFlags(MediaSession.FLAG_HANDLES_MEDIA_BUTTONS or MediaSession.FLAG_HANDLES_TRANSPORT_CONTROLS)
         isActive = true
       }
     } catch (e: Exception) { null /* 没有媒体键也能听 */ }

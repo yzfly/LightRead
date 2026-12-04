@@ -111,6 +111,11 @@ test('turn direction: left / right follow the page, prev / next follow reading o
   assert.equal(turnDirection('left', ltr), 'prev')
   assert.equal(turnDirection('left', arabic), 'next')
   assert.equal(turnDirection('left', japaneseVertical), 'next')
+  // 固定版式 (日漫) 的渲染器不报版面方向: 阅读页要退回书的翻页方向, 左边仍是下一页
+  for (const view of ['src/views/ReaderView.vue', 'src/mobile/views/ReaderView.vue']) {
+    const src = (await import('node:fs')).readFileSync(new URL('../' + view, import.meta.url), 'utf8')
+    assert.match(src, /layoutDirection \?\? \{ vertical: false, rtl: bookRtl \}/, view)
+  }
   // 横排后正文从左往右: 右边下一页, 与横滑方向一致
   assert.equal(turnDirection('right', japaneseAsHorizontal), 'next')
   assert.equal(turnDirection('left', japaneseAsHorizontal), 'prev')

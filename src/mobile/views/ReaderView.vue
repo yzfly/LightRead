@@ -1001,7 +1001,9 @@ function turnPage(dir: TurnInput) {
   interruptTTSForReposition()
   hideBars()
   if (!view) return
-  const layout = { ...(view.renderer?.layoutDirection ?? { vertical: false, rtl: false }), bookRtl: view.book?.dir === 'rtl' }
+  const bookRtl = view.book?.dir === 'rtl'
+  // 固定版式 (漫画等) 的渲染器不报版面方向: 左右跟着书的翻页方向
+  const layout = { ...(view.renderer?.layoutDirection ?? { vertical: false, rtl: bookRtl }), bookRtl }
   void (turnDirection(dir, layout) === 'next' ? view.next() : view.prev())
 }
 
