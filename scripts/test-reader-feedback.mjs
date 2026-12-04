@@ -237,3 +237,46 @@ test('默认跟随原书，选择横排后同步书写方向', async () => {
   settings.reader.writingMode = 'horizontal'
   assert.equal(readSyncedSettings(settings)['reader.writingMode'], 'horizontal')
 })
+
+// 2026-12-01 issue #31: 多端同步把所有书都下载到每台设备, 手机空间被占满; 读者希望点开哪本再下载哪本
+test('同步默认「打开时下载」: 新设备只拿到书目和封面, 点开一本只下载这一本', async () => {
+  const { runSync, downloadCloudBook, sha256Hex } = await import('../src/services/sync/engine.ts')
+  const { createMemorySyncStore } = await import('../src/services/sync/baseline.ts')
+  const { settingsDefaults } = await import('../src/stores/settings.ts')
+  const { createFakeDav, createFakeStorage, enc, tr } = await import('./sync-test-fakes.mjs')
+  assert.equal(settingsDefaults().webdavFileDownload, 'onOpen')
+
+  const dav = createFakeDav()
+  const device = async name => {
+    const storage = createFakeStorage()
+    await storage.init()
+    return { storage, store: createMemorySyncStore(`dev-${name}`) }
+  }
+  let now = 1_700_000_000_000
+  const sync = (dev, fileDownload) => runSync({
+    storage: dev.storage, remote: dav.remote(), store: dev.store, syncFiles: true, fileDownload,
+    now: () => (now += 1000), t: tr,
+  })
+  const phone = await device('phone')
+  const desktop = await device('desktop')
+  const files = ['红楼梦', '西游记', '水浒传'].map(title => ({ title, bytes: enc(`%EPUB ${title}`.repeat(50)) }))
+  for (const f of files) {
+    await desktop.storage.addBook({ title: f.title, author: '', format: 'epub', fileName: `${f.title}.epub`, tags: [], addedAt: now },
+      new Blob([f.bytes]))
+  }
+  await sync(desktop, 'all')
+  const gets = () => dav.log.filter(l => l.startsWith('GET ') && /\/files\/[0-9a-f]{64}$/.test(l)).length
+  const before = gets()
+  await sync(phone, settingsDefaults().webdavFileDownload)
+  const shelf = await phone.storage.listBooks()
+  assert.equal(shelf.length, 3, '书架上三本都在')
+  assert.equal(gets(), before, '同步时一本都不下载')
+
+  const open = shelf.find(b => b.title === '西游记')
+  await downloadCloudBook(phone.storage, dav.remote(), open.id, { t: tr })
+  assert.equal(gets(), before + 1, '只下载点开的这一本')
+  assert.equal((await phone.storage.getBook(open.id)).cloudHash, undefined)
+  assert.equal(await sha256Hex(new Uint8Array(await (await phone.storage.getBookFile(open.id)).arrayBuffer())),
+    await sha256Hex(files[1].bytes))
+  assert.equal((await phone.storage.listBooks()).filter(b => b.cloudHash).length, 2)
+})

@@ -110,6 +110,7 @@ export function uploadErrorOf(error: unknown): UploadTaskRow['error'] {
 
 async function processRow(row: UploadTaskRow, deps: UploadTaskDeps) {
   const cap = row.capability
+  if (row.book?.cloudHash) throw new LibraryUploadError('library.err.notDownloaded')
   if (!row.file && row.loadFile) {
     try { row.file = await row.loadFile() } catch { throw new LibraryUploadError('upload.fileUnavailable') }
   }

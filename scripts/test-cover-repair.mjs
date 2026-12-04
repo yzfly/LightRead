@@ -134,3 +134,14 @@ test('books without a cover flag are left alone', async () => {
   assert.equal(await resolve(book('a', false)), undefined)
   assert.equal(storage.calls.clear, 0)
 })
+
+test('book whose file is still in the cloud (issue #31) keeps its flag and is not regenerated', async () => {
+  const storage = fakeStorage(new Map([['a', new Uint8Array()]]))
+  const b = { ...book('a'), cloudHash: 'f'.repeat(64) }
+  let regenerated = 0
+  const resolve = createCoverResolver({ storage, regenerate: async () => { regenerated++ } })
+  assert.equal(await resolve(b), undefined)
+  assert.equal(regenerated, 0)
+  assert.equal(storage.calls.clear, 0)
+  assert.equal(b.hasCover, true)
+})
