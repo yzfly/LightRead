@@ -1,7 +1,8 @@
 // 多端同步端到端: 内嵌最小 WebDAV 服务, 两个浏览器上下文模拟两台设备.
 // 前置: npm run build && npx vite preview --port 4173 --strictPort &
 //   (换端口: E2E_BASE=http://localhost:4180/ ; 内嵌 WebDAV 端口: E2E_DAV_PORT, 默认 8089)
-// 覆盖: 导入 → 同步上传 → 另一端下载入库 → 进度/时长回传 → 书单 → 删除传播 → 私人书库 (添加/编辑/删除)
+// 覆盖: 导入 → 同步上传 → 另一端只拿书目 (打开时下载) → 点开下载并进入阅读页 → 断开 WebDAV 后仍能打开
+//   → 进度/时长回传 → 书单 → 删除传播 → 私人书库 (添加/编辑/删除)
 import http from 'node:http'
 import { mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync, existsSync, statSync, readFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
@@ -190,7 +191,35 @@ try {
   const itemsB = await idb(B, run => run('booklistItems', 'readonly', s => s.getAll()))
   assert(blB.some(b => b.id === 'bl-1' && b.name === '同步书单'), 'B 未收到书单')
   assert(itemsB.some(i => i.booklistId === 'bl-1' && i.bookId === bookB.id), 'B 书单未包含该书')
-  ok('B 同步: 书籍文件下载入库, 书单 (沿用原 id) 与条目到位')
+  ok('B 同步: 书目入库, 书单 (沿用原 id) 与条目到位')
+
+  // 打开时下载 (issue #31): B 是新安装, 默认只拿书目和封面; 书卡带云朵标记, 点开才下载
+  const rowOf = (page, id) => idb(page, (run, a) => run('books', 'readonly', s => s.get(a)), id)
+  const rowB = await rowOf(B, bookB.id)
+  assert(rowB.cloudHash && !rowB.file, `B 应只有云端书目: cloudHash=${rowB.cloudHash} file=${!!rowB.file}`)
+  const cardB1 = B.locator('.book-card', { hasText: '同步测试' })
+  await cardB1.locator('.cloud-mark').waitFor({ timeout: 5000 })
+  await cardB1.locator('.cover').click()
+  await B.waitForURL(/#\/read\//, { timeout: 30000 })
+  await B.waitForSelector('foliate-view', { timeout: 15000 })
+  const openedB = await rowOf(B, bookB.id)
+  assert(openedB.file && !openedB.cloudHash, '点开后应下载到本机并清掉云端标记')
+  assert((await listBooks(B)).length === 1, '下载后仍只有一本 (收进原书目)')
+  ok('B 点开云端书目: 下载后进入阅读页, 书目 id 不变')
+
+  // WebDAV 停掉后再打开: 直接读本机文件
+  dav.closeAllConnections()
+  await new Promise(r => dav.close(r))
+  await B.goto(APP + '#/library', { waitUntil: 'networkidle' })
+  const cardB2 = B.locator('.book-card', { hasText: '同步测试' })
+  await cardB2.waitFor({ timeout: 10000 })
+  assert(await cardB2.locator('.cloud-mark').count() === 0, '下载过的书不应再有云朵标记')
+  await cardB2.locator('.cover').click()
+  await B.waitForURL(/#\/read\//, { timeout: 15000 })
+  await B.waitForSelector('foliate-view', { timeout: 15000 })
+  assert(await B.locator('.book-download').count() === 0, '本机已有文件时不应弹下载窗口')
+  await new Promise(r => dav.listen(DAV_PORT, r))
+  ok('WebDAV 断开后再打开这本书: 直接从本机读')
 
   // 3. B 阅读 (进度 + 时长) → A 收到
   const readAt = Date.now()
