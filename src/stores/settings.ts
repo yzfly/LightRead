@@ -132,7 +132,7 @@ export interface FeaturePrefs {
 }
 
 /** 结构版本: 修正历史默认值时递增 */
-const SETTINGS_VERSION = 17
+const SETTINGS_VERSION = 18
 
 /** v3 时代曾并入用户设置的内置书库 (v4 起社区清单独立远程拉取, 此表仅供迁移清理) */
 const BUILTIN_BOOK_REPOS = [
@@ -318,6 +318,11 @@ interface SettingsState {
   webdavSyncAuto: boolean
   /** 同步时上传 / 下载书籍文件 (关闭则只同步进度、笔记、书单) */
   webdavSyncFiles: boolean
+  /**
+   * 同步书籍文件时怎么下载 (issue #31): onOpen 书架先只有书目, 打开哪本下载哪本 (sync.ensureBookFile);
+   * all 每次同步把所有书都下载下来. 按设备, 只在 webdavSyncFiles 开启时有意义
+   */
+  webdavFileDownload: 'all' | 'onOpen'
   /** 阅读记录: 每日阅读目标 (分钟), 0 表示不设目标 */
   dailyGoalMinutes: number
   /** 点睛阅读 */
@@ -422,6 +427,7 @@ const defaults: SettingsState = {
   webdavProvider: '',
   webdavSyncAuto: false,
   webdavSyncFiles: true,
+  webdavFileDownload: 'onOpen',
   dailyGoalMinutes: 30,
   dianjing: {
     level: 'basic',
@@ -612,6 +618,11 @@ function load(): SettingsState {
     }
     // v16: the upper preset now uses height 0.618; preserve the centered preset.
     if ((saved.version ?? 1) < 16 && merged.readingMode.lyric.anchor === 0.4) merged.readingMode.lyric.anchor = 0.382
+    // v18: 新增「打开时下载」并作为默认; 升级前已连 WebDAV 的设备保持原来的整库下载
+    if ((saved.version ?? 1) < 18 && saved.webdavFileDownload == null && String(saved.webdavUrl ?? '').trim()) {
+      merged.webdavFileDownload = 'all'
+    }
+    if (merged.webdavFileDownload !== 'all') merged.webdavFileDownload = 'onOpen'
     merged.readingMode.lyric.lines = normalizeFocusLines(merged.readingMode.lyric.lines)
     merged.readingMode.lyric.anchor = normalizeLyricAnchor(merged.readingMode.lyric.anchor)
     let stamps = {}
