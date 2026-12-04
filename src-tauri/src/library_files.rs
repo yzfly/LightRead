@@ -58,8 +58,14 @@ pub fn sha256_file(path: &Path) -> Result<String, String> {
   Ok(hex(&hasher.finalize()))
 }
 
-/// GET `spec.url` 写到 `dest`. 非 2xx 不建文件, 返回状态码; 中途出错删除半截文件 (与 Tauri 无关, 便于单测)
-pub async fn download_to(spec: &UploadSpec, dest: &Path, stall: Duration) -> Result<DownloadResult, String> {
+/// GET `spec.url` 写到 `dest`. 非 2xx 不建文件, 返回状态码; 中途出错删除半截文件 (与 Tauri 无关, 便于单测).
+/// `on_progress` 收到 0–1 的进度, 每变化 1% 一次; 响应没有 Content-Length 时不报
+pub async fn download_to(
+  spec: &UploadSpec,
+  dest: &Path,
+  stall: Duration,
+  mut on_progress: impl FnMut(f64),
+) -> Result<DownloadResult, String> {
   let client = build_client(spec, DOWNLOAD_TIMEOUT)?;
   let mut req = client.get(&spec.url);
   for (name, value) in &spec.headers {
@@ -70,10 +76,12 @@ pub async fn download_to(spec: &UploadSpec, dest: &Path, stall: Duration) -> Res
   if !res.status().is_success() {
     return Ok(DownloadResult { status, sha256: String::new(), size: 0 });
   }
+  let total = res.content_length().filter(|&n| n > 0);
   let result = async {
     let mut file = std::fs::File::create(dest).map_err(|e| format!("file: {e}"))?;
     let mut hasher = Sha256::new();
     let mut size = 0u64;
+    let mut last_step = u64::MAX;
     loop {
       let chunk = tokio::time::timeout(stall, res.chunk())
         .await
@@ -83,6 +91,13 @@ pub async fn download_to(spec: &UploadSpec, dest: &Path, stall: Duration) -> Res
       file.write_all(&chunk).map_err(|e| format!("file: {e}"))?;
       hasher.update(&chunk);
       size += chunk.len() as u64;
+      if let Some(total) = total {
+        let step = (size.min(total) * 100) / total;
+        if step != last_step {
+          last_step = step;
+          on_progress(size.min(total) as f64 / total as f64);
+        }
+      }
     }
     file.flush().map_err(|e| format!("file: {e}"))?;
     Ok::<_, String>(DownloadResult { status, sha256: hex(&hasher.finalize()), size })
@@ -124,13 +139,14 @@ pub async fn library_file_sha256(app: tauri::AppHandle, root: String, rel: Strin
 }
 
 #[tauri::command]
-pub async fn library_file_download(
-  app: tauri::AppHandle,
+pub async fn library_file_download<R: tauri::Runtime>(
+  app: tauri::AppHandle<R>,
   url: String,
   headers: BTreeMap<String, String>,
   proxy: Option<String>,
   root: String,
   rel: String,
+  on_progress: Channel<f64>,
 ) -> Result<DownloadResult, String> {
   let dest = library_path(&app, root, rel)?;
   let spec = UploadSpec {
@@ -140,7 +156,10 @@ pub async fn library_file_download(
     proxy,
     no_redirect: false,
   };
-  download_to(&spec, &dest, STALL_TIMEOUT).await
+  download_to(&spec, &dest, STALL_TIMEOUT, |p| {
+    let _ = on_progress.send(p);
+  })
+  .await
 }
 
 #[tauri::command]
@@ -376,16 +395,38 @@ mod tests {
   async fn downloads_to_file_and_hashes() {
     let body: Vec<u8> = (0..200_000).map(|i| (i % 7) as u8).collect();
     let dest = temp("dl");
-    let res = download_to(&spec(serve_once("200 OK", body.clone(), None)), &dest, STALL_TIMEOUT).await.unwrap();
+    let mut seen = vec![];
+    let res = download_to(&spec(serve_once("200 OK", body.clone(), None)), &dest, STALL_TIMEOUT, |p| seen.push(p)).await.unwrap();
     assert_eq!(res, DownloadResult { status: 200, sha256: hex(&Sha256::digest(&body)), size: body.len() as u64 });
+    assert_eq!(seen.last(), Some(&1.0));
+    assert!(seen.len() <= 101, "每 1% 最多一次: {}", seen.len());
+    assert!(seen.windows(2).all(|w| w[0] < w[1]), "{seen:?}");
     assert_eq!(std::fs::read(&dest).unwrap(), body);
+    std::fs::remove_file(&dest).unwrap();
+  }
+
+  #[tokio::test]
+  async fn unknown_length_downloads_without_progress() {
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let addr = listener.local_addr().unwrap();
+    std::thread::spawn(move || {
+      let (mut stream, _) = listener.accept().unwrap();
+      let mut buf = [0u8; 4096];
+      let _ = stream.read(&mut buf);
+      // 没有 Content-Length: 正文读到连接关闭为止
+      stream.write_all(b"HTTP/1.1 200 OK\r\nConnection: close\r\n\r\nbook-bytes").unwrap();
+    });
+    let dest = temp("dl-nolen");
+    let res = download_to(&spec(format!("http://{addr}/f")), &dest, STALL_TIMEOUT, |_| panic!("长度未知不报进度")).await.unwrap();
+    assert_eq!(res.size, 10);
+    assert_eq!(std::fs::read(&dest).unwrap(), b"book-bytes");
     std::fs::remove_file(&dest).unwrap();
   }
 
   #[tokio::test]
   async fn missing_file_reports_status_without_creating() {
     let dest = temp("404");
-    let res = download_to(&spec(serve_once("404 Not Found", b"no".to_vec(), None)), &dest, STALL_TIMEOUT).await.unwrap();
+    let res = download_to(&spec(serve_once("404 Not Found", b"no".to_vec(), None)), &dest, STALL_TIMEOUT, |_| panic!("404 不报进度")).await.unwrap();
     assert_eq!(res.status, 404);
     assert!(res.sha256.is_empty());
     assert!(!dest.exists());
@@ -395,7 +436,7 @@ mod tests {
   async fn stalled_download_removes_partial_file() {
     let dest = temp("stall");
     let url = serve_once("200 OK", vec![1u8; 10_000], Some(100));
-    let err = download_to(&spec(url), &dest, Duration::from_millis(300)).await.unwrap_err();
+    let err = download_to(&spec(url), &dest, Duration::from_millis(300), |_| {}).await.unwrap_err();
     assert!(err.starts_with("timeout:"), "{err}");
     assert!(!dest.exists());
   }
