@@ -16,9 +16,9 @@ import { t } from '../../i18n/index.ts'
 import { MQ, useMediaQuery } from '../../composables/useMediaQuery.ts'
 import { useSettings, type ReaderPrefs } from '../../stores/settings.ts'
 import { READER_THEME_CHOICES, FONT_FAMILIES } from '../services/readerTheme.ts'
-import { listSystemFonts, importFontFile } from '../../services/fonts.ts'
+import { listSystemFonts } from '../../services/fonts.ts'
+import { importLocalFont } from '../services/localFonts.ts'
 import { isTauri } from '../../storage/types.ts'
-import { toast } from '../../services/toast.ts'
 import { DIM_MAX } from '../../services/readingModes/eyeCare.ts'
 import { volumeKeysSupported } from '../../services/systemBars.ts'
 import LocalModelPack from '../../components/LocalModelPack.vue'
@@ -96,17 +96,7 @@ async function loadSystemFonts() {
   }
 }
 
-async function importFont() {
-  try {
-    const font = await importFontFile()
-    if (!font) return
-    if (!settings.customFonts.some(f => f.file === font.file)) settings.customFonts.push(font)
-    reader.fontFamily = `custom:${font.name}`
-    toast(t('reader.fontImported', { name: font.name }), 'success')
-  } catch (e: any) {
-    toast(t('reader.fontImportFailed', { msg: e?.message ?? e }), 'error', 5000)
-  }
-}
+const importFont = () => importLocalFont(settings)
 
 function onLetterSpacing(e: Event) {
   const n = Number((e.target as HTMLInputElement).value)
@@ -282,10 +272,10 @@ let systemFontsLoading = false
               <button type="button" :class="{ active: !reader.justify }" :aria-pressed="!reader.justify" @click="reader.justify = false">{{ t('reader.justifyOff') }}</button>
             </div>
           </div>
-          <div v-if="desktop" class="set-row">
+          <div class="set-row">
             <span class="tp-label"></span>
             <button type="button" class="btn btn-sm" @click="importFont">{{ t('reader.importFont') }}</button>
-            <span class="font-hint">ttf / otf / woff2</span>
+            <span class="font-hint">ttf / otf / woff / woff2 / ttc</span>
           </div>
         </div>
       </details>

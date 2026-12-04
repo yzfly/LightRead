@@ -5,6 +5,7 @@
  */
 import { isTauri } from '../../storage/types'
 import { t } from '../../i18n'
+import { FONT_ACCEPT, fontNameFromFile, sniffFontFormat, storedFontFileName } from './fontImportCore'
 
 export interface CustomFont {
   /** 展示名与 CSS font-family 名 (取自文件名) */
@@ -24,23 +25,56 @@ export async function listSystemFonts(): Promise<string[]> {
   return systemFontsCache
 }
 
-/** 弹文件选择框导入字体, 复制到 $APPDATA/fonts/; 取消返回 null */
-export async function importFontFile(): Promise<CustomFont | null> {
-  const { open } = await import('@tauri-apps/plugin-dialog')
-  const picked = await open({
-    title: t('reader.pickFontFile'),
-    filters: [{ name: 'Fonts', extensions: ['ttf', 'otf', 'woff', 'woff2', 'ttc'] }],
+/**
+ * 选一个本机字体文件。App 用网页的文件选择框 (与导入书籍相同): 插件对话框在 Android 上给的是 content:// 地址,
+ * 取不到文件名, 按扩展名过滤也不可靠 (issue #30)。取消时返回 null (不支持 cancel 事件的 WebView 不会返回)。
+ */
+export function pickFontFile(): Promise<File | null> {
+  document.querySelector('input[data-font-picker]')?.remove()
+  const input = document.createElement('input')
+  input.type = 'file'
+  input.accept = FONT_ACCEPT
+  input.hidden = true
+  input.dataset.fontPicker = ''
+  document.body.append(input)
+  return new Promise(resolve => {
+    const done = (file: File | null) => { input.remove(); resolve(file) }
+    input.addEventListener('change', () => done(input.files?.[0] ?? null), { once: true })
+    input.addEventListener('cancel', () => done(null), { once: true })
+    input.click()
   })
-  if (typeof picked !== 'string') return null
-  const { mkdir, exists } = await import('@tauri-apps/plugin-fs')
-  const { appDataDir, join, basename } = await import('@tauri-apps/api/path')
-  const data = new Uint8Array(await readNativeFont(picked))
-  const dir = await join(await appDataDir(), 'fonts')
-  if (!(await exists(dir))) await mkdir(dir, { recursive: true })
-  const base = await basename(picked)
-  const dest = await join(dir, base)
-  await writeNativeFont(dest, data)
-  return { name: base.replace(/\.(ttf|otf|woff2?|ttc)$/i, ''), file: dest }
+}
+
+/** 选中的不是能用的字体 (按文件头认不出, 或浏览器加载失败) */
+export class NotAFontError extends Error {
+  constructor(fileName: string) { super(t('reader.fontNotFont', { name: fileName })) }
+}
+
+/** 校验并保存选中的字体文件: 名字取自文件名, 文件存成按内容命名的安全文件名 */
+export async function importFontFile(file: File): Promise<CustomFont> {
+  const bytes = new Uint8Array(await file.arrayBuffer())
+  const format = sniffFontFormat(bytes)
+  if (!format) throw new NotAFontError(file.name)
+  try {
+    await new FontFace('lightread-font-check', bytes.slice().buffer).load()
+  } catch {
+    throw new NotAFontError(file.name)
+  }
+  const hash = Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256', bytes.slice().buffer)), n => n.toString(16).padStart(2, '0')).join('')
+  const fileName = storedFontFileName(hash, format)
+  return { name: fontNameFromFile(file.name) || fileName, file: await saveFontBytes(fileName, bytes) }
+}
+
+/** 删除导入的字体文件 (文件已不在也算成功) */
+export async function deleteFontFile(font: CustomFont) {
+  bytesCache.delete(font.file)
+  if (font.file.startsWith('idb:')) {
+    await webFont('readwrite', font.file, null)
+    return
+  }
+  if (!isTauri()) return
+  const { exists, remove } = await import('@tauri-apps/plugin-fs')
+  if (await exists(font.file)) await remove(font.file)
 }
 
 const bytesCache = new Map<string, Promise<ArrayBuffer>>()
@@ -115,7 +149,8 @@ export function resolveFontFamily(value: string): string {
 
 // App resource downloads also work in its isolated browser preview.
 let webDb: Promise<IDBDatabase> | undefined
-function webFont(mode: IDBTransactionMode, key: string, value?: Uint8Array): Promise<unknown> {
+/** value: 写入; null: 删除; 省略: 读取 */
+function webFont(mode: IDBTransactionMode, key: string, value?: Uint8Array | null): Promise<unknown> {
   webDb ??= new Promise((resolve, reject) => {
     const request = indexedDB.open('lightread-mobile-fonts', 1)
     request.onupgradeneeded = () => request.result.createObjectStore('files')
@@ -124,7 +159,7 @@ function webFont(mode: IDBTransactionMode, key: string, value?: Uint8Array): Pro
   })
   return webDb.then(db => new Promise((resolve, reject) => {
     const tx = db.transaction('files', mode), store = tx.objectStore('files')
-    const req = value ? store.put(value, key) : store.get(key)
+    const req = value ? store.put(value, key) : value === null ? store.delete(key) : store.get(key)
     tx.oncomplete = () => resolve(req.result)
     tx.onerror = () => reject(tx.error)
     tx.onabort = () => reject(tx.error)
@@ -138,20 +173,33 @@ export async function fontAvailable(font: CustomFont): Promise<boolean> {
 }
 export async function saveFontResource(name: string, fileName: string, bytes: Uint8Array, license: Uint8Array): Promise<CustomFont> {
   if (!/^[a-zA-Z0-9._-]+$/.test(fileName)) throw new Error('Invalid font file name')
+  if (!isTauri()) await webFont('readwrite', `idb:${fileName}.LICENSE.txt`, license)
+  else {
+    const { writeFile, mkdir } = await import('@tauri-apps/plugin-fs')
+    const { appDataDir, join } = await import('@tauri-apps/api/path')
+    const dir = await join(await appDataDir(), 'fonts')
+    await mkdir(dir, { recursive: true })
+    await writeFile(await join(dir, fileName) + '.LICENSE.txt', license)
+  }
+  return { name, file: await saveFontBytes(fileName, bytes) }
+}
+
+/** 字体文件存进应用数据目录 fonts/ (网页预览存 IndexedDB), 返回 CustomFont.file */
+async function saveFontBytes(fileName: string, bytes: Uint8Array): Promise<string> {
+  if (!/^[a-zA-Z0-9._-]+$/.test(fileName)) throw new Error('Invalid font file name')
   if (!isTauri()) {
     const file = `idb:${fileName}`
-    await webFont('readwrite', file + '.LICENSE.txt', license)
     await webFont('readwrite', file, bytes)
-    return { name, file }
+    bytesCache.delete(file)
+    return file
   }
-  const { writeFile, mkdir, remove } = await import('@tauri-apps/plugin-fs')
+  const { mkdir, remove } = await import('@tauri-apps/plugin-fs')
   const { appDataDir, join } = await import('@tauri-apps/api/path')
   const dir = await join(await appDataDir(), 'fonts')
   await mkdir(dir, { recursive: true })
   const file = await join(dir, fileName)
-  await writeFile(file + '.LICENSE.txt', license)
   try { await writeNativeFont(file, bytes) }
   catch (error) { await remove(file).catch(() => {}); throw error }
   bytesCache.delete(file)
-  return { name, file }
+  return file
 }
