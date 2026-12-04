@@ -288,13 +288,16 @@ for (const device of devices) {
     await page.waitForTimeout(2500)
     await check(`read-${key}`, await auditReaderContent(page))
     if (key === 'novel' || key === 'md') {
-      // 呼出工具栏: 轻点屏幕中间 (触摸). 工具栏几秒后自动收起, 每一步操作前都重新确认
+      // 呼出工具栏: App 默认单手翻页 (2026-11-17 起), 单击是下一页, 双击屏幕才呼出. 工具栏几秒后自动收起, 每一步操作前都重新确认
       const barsShown = () => page.locator('footer.bar.bottom:not(.hidden)').isVisible().catch(() => false)
-      const ensureBars = async () => {
+      const ensureBars = async (taps = 2) => {
         // 开书时工具栏是展开的, 几秒后自动收起: 先等它收起再点, 免得点击与自动收起撞车
         await page.waitForSelector('footer.bar.bottom.hidden', { timeout: 8000 }).catch(() => {})
         for (let i = 0; i < 3 && !(await barsShown()); i++) {
-          await page.touchscreen.tap(device.w / 2, device.h / 2)
+          for (let k = 0; k < taps; k++) {
+            if (k) await page.waitForTimeout(90)
+            await page.touchscreen.tap(device.w / 2, device.h / 2)
+          }
           await page.waitForTimeout(450)
         }
         return barsShown()
@@ -327,7 +330,8 @@ for (const device of devices) {
               for (const guide of ['auto', 'typewriter', 'lyric']) {
                 await page.locator(`.rm-guide[data-guide=${guide}] .rm-guide-action`).click()
                 await page.locator('.rm-panel').waitFor({ state: 'hidden' })
-                if (!(await barsShown()) && !(await ensureBars())) throw new Error('带读开始后工具栏没有呼出')
+                // 带读 / 自动阅读中单击就是暂停并呼出工具栏
+                if (!(await barsShown()) && !(await ensureBars(1))) throw new Error('带读开始后工具栏没有呼出')
                 await page.locator('.dock button').nth(3).click()
                 await page.locator(`.rm-guide[data-guide=${guide}].is-running`).waitFor()
                 await page.locator('.rm-running').getByRole('button', { name: '退出', exact: true }).click()
