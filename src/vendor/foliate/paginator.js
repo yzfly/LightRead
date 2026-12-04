@@ -1062,6 +1062,7 @@ export class Paginator extends HTMLElement {
 
     // this is the new position of the containr
     set containerPosition(newVal) {
+        this.#stopSlide(true)
         if (this.#mode === 'cont') {
             const slot = this.#primary
             const st = this.#container.scrollTop
@@ -1132,6 +1133,8 @@ export class Paginator extends HTMLElement {
     }
 
     scrollBy(dx, dy) {
+        // a finger grabs the page where it is on screen
+        this.#stopSlide(false)
         if (this.#mode === 'cont') {
             // raw scroll across sections (auto scroll pushes this every frame)
             this.#primaryLock = null
@@ -1148,6 +1151,7 @@ export class Paginator extends HTMLElement {
     }
 
     snap(vx, vy) {
+        this.#stopSlide(true)
         const velocity = this.#vertical ? vy : vx
         const [offset, a, b] = this.#scrollBounds
         const { start, end, pages, size } = this
@@ -1244,6 +1248,7 @@ export class Paginator extends HTMLElement {
         return this.#scrollToPage(Math.floor(offset / this.size) + (this.#rtl ? -1 : 1), reason)
     }
     async #scrollTo(offset, reason, smooth) {
+        this.#stopSlide(true)
         const { size } = this
         if (this.containerPosition === offset) {
             this.#scrollBounds = [offset, this.atStart ? 0 : size, this.atEnd ? 0 : size]
@@ -1252,10 +1257,13 @@ export class Paginator extends HTMLElement {
         }
         // FIXME: vertical-rl only, not -lr
         if (this.scrolled && this.#vertical) offset = -offset
-        if ((reason === 'snap' || smooth) && this.hasAttribute('animated')) return animate(
-            this.containerPosition, offset, 300, easeOutQuad,
-            x => this.containerPosition = x,
-        ).then(() => {
+        if ((reason === 'snap' || smooth) && this.hasAttribute('animated')) return (this.scrolled
+            ? animate(this.containerPosition, offset, 300, easeOutQuad, x => this.containerPosition = x)
+            : this.#slideTo(offset)
+        // LightRead (issue #30): settle once the last frame is committed. Settling inside its rAF
+        // callback ran the relocate work (visible range, CFI, the reader's handlers) before that
+        // frame was painted, so every animated turn ended on one long frame
+        ).then(() => new Promise(resolve => setTimeout(resolve))).then(() => {
             this.#scrollBounds = [offset, this.atStart ? 0 : size, this.atEnd ? 0 : size]
             this.#afterScroll(reason)
         })
@@ -1264,6 +1272,51 @@ export class Paginator extends HTMLElement {
             this.#scrollBounds = [offset, this.atStart ? 0 : size, this.atEnd ? 0 : size]
             this.#afterScroll(reason)
         }
+    }
+    // ---- LightRead (issue #30): page turns slide on the compositor ----
+    // The turn used to write scrollLeft from requestAnimationFrame for 300ms, so every frame needed
+    // the main thread; on phones any work there (the previous turn's relocate, storage, GC) showed
+    // up as a stuttering turn. Now the view slides with a transform animation the compositor runs
+    // on its own, and the scroll position is written once when it ends: the page lands exactly
+    // where the scrollLeft-based turn did. Scrolled flow keeps the frame-by-frame scroll.
+    #slide = null // { anim, el, from, target, resolve }
+    #slideTo(target) {
+        this.#stopSlide(true)
+        const el = this.#view?.element
+        const from = this.#container[this.scrollProp]
+        const delta = target - from
+        if (!el?.animate || !delta) {
+            this.#container[this.scrollProp] = target
+            return Promise.resolve()
+        }
+        // scrollLeft / scrollTop growing by d shows the content d px further left / up
+        const to = this.scrollProp === 'scrollTop' ? `translateY(${-delta}px)` : `translateX(${-delta}px)`
+        // cubic-bezier(.5, 1, .89, 1) is easeOutQuad, the curve of the old turn
+        const anim = el.animate([{ transform: 'none' }, { transform: to }],
+            { duration: 300, easing: 'cubic-bezier(.5, 1, .89, 1)', fill: 'forwards' })
+        return new Promise(resolve => {
+            const slide = { anim, el, from, target, resolve }
+            this.#slide = slide
+            // commit the position and drop the transform in one task: they reach the screen together
+            anim.finished.then(() => {
+                if (this.#slide === slide) this.#stopSlide(true)
+            }, () => {})
+        })
+    }
+    // End a running slide: commit its target, or (a finger took over) keep the page where it is
+    // on screen right now
+    #stopSlide(commit) {
+        const slide = this.#slide
+        if (!slide) return
+        this.#slide = null
+        let position = slide.target
+        if (!commit) {
+            const { m41, m42 } = new DOMMatrixReadOnly(getComputedStyle(slide.el).transform)
+            position = slide.from - (this.scrollProp === 'scrollTop' ? m42 : m41)
+        }
+        this.#container[this.scrollProp] = position
+        slide.anim.cancel()
+        slide.resolve()
     }
     async #scrollToPage(page, reason, smooth) {
         const offset = this.size * (this.#rtl ? -page : page)
