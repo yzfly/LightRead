@@ -1221,6 +1221,16 @@ const APPEARANCE_OPTIONS = [
               <span class="switch-track" aria-hidden="true"></span>
             </span>
           </label>
+          <div v-if="settings.webdavSyncFiles" class="row sync-download">
+            <div class="row-text">
+              <div class="row-title">{{ t('sync.downloadMode') }}</div>
+              <div v-if="settings.webdavFileDownload === 'onOpen'" class="row-desc">{{ t('sync.downloadModeHint') }}</div>
+            </div>
+            <div class="segmented" role="group" :aria-label="t('sync.downloadMode')">
+              <button :aria-pressed="settings.webdavFileDownload === 'onOpen'" :class="{ active: settings.webdavFileDownload === 'onOpen' }" @click="settings.webdavFileDownload = 'onOpen'">{{ t('sync.downloadOnOpen') }}</button>
+              <button :aria-pressed="settings.webdavFileDownload === 'all'" :class="{ active: settings.webdavFileDownload === 'all' }" @click="settings.webdavFileDownload = 'all'">{{ t('sync.downloadAll') }}</button>
+            </div>
+          </div>
           <details class="more">
             <summary>
               <svg class="more-chevron" viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m9 6 6 6-6 6" /></svg>
