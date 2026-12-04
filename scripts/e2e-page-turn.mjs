@@ -164,6 +164,18 @@ async function checkSwipes(page, context) {
   assert.ok(Math.abs(held - grabbed) < 2, `手指按住后页面还在动: ${grabbed} → ${held}`)
   assert.ok(held < x0 + 2 && held > x0 - size + 2, `手指接住时页面跳到了终点或别处: 起点 ${x0}, 按住 ${held}, 一页 ${size}`)
   assert.ok((await page.evaluate(where)).aligned, '接住后松手没落在整页上')
+  // 滑动途中正文重排 (图片 / 字体晚到, 窗口变化): 这一页照样翻过去, 不退回原来那页
+  const beforeReflow = await page.evaluate(where)
+  await page.evaluate(async () => {
+    const r = document.querySelector('foliate-view').renderer
+    const done = r.next()
+    await new Promise(resolve => setTimeout(resolve, 100))
+    r.render()
+    await done
+    await new Promise(resolve => setTimeout(resolve, 300))
+  })
+  const afterReflow = await page.evaluate(where)
+  assert.ok(afterReflow.aligned && afterReflow.page === beforeReflow.page + 1, `滑动途中重排后没翻到下一页: ${JSON.stringify({ beforeReflow, afterReflow })}`)
 }
 
 if (import.meta.url === pathToFileURL(process.argv[1]).href) {

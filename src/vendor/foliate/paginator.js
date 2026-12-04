@@ -885,7 +885,7 @@ export class Paginator extends HTMLElement {
         }
         this.#view = new View({
             container: this,
-            onExpand: () => this.#scrollToAnchor(this.#anchor),
+            onExpand: () => this.#reanchor(),
         })
         this.#container.append(this.#view.element)
         return this.#view
@@ -1002,7 +1002,7 @@ export class Paginator extends HTMLElement {
             vertical: this.#vertical,
             rtl: this.#rtl,
         }))
-        this.#scrollToAnchor(this.#anchor)
+        this.#reanchor()
     }
     get scrolled() {
         return this.getAttribute('flow') === 'scrolled'
@@ -1266,6 +1266,7 @@ export class Paginator extends HTMLElement {
         ).then(() => new Promise(resolve => setTimeout(resolve))).then(() => {
             this.#scrollBounds = [offset, this.atStart ? 0 : size, this.atEnd ? 0 : size]
             this.#afterScroll(reason)
+            if (this.#reanchorAfterSlide) this.#reanchor()
         })
         else {
             this.containerPosition = offset
@@ -1280,6 +1281,13 @@ export class Paginator extends HTMLElement {
     // on its own, and the scroll position is written once when it ends: the page lands exactly
     // where the scrollLeft-based turn did. Scrolled flow keeps the frame-by-frame scroll.
     #slide = null // { anim, el, from, target, resolve }
+    // The page reflowed (late image / font, resize) while a turn was sliding. #anchor is still the
+    // page being left, so re-anchoring now would undo the turn: let it land, then re-anchor
+    #reanchorAfterSlide = false
+    #reanchor() {
+        this.#reanchorAfterSlide = !!this.#slide
+        if (!this.#slide) return this.#scrollToAnchor(this.#anchor)
+    }
     #slideTo(target) {
         this.#stopSlide(true)
         const el = this.#view?.element
@@ -1748,7 +1756,7 @@ export class Paginator extends HTMLElement {
         }
         Object.assign(primary.view.element.style, {
             position: 'relative', bottom: '', left: '', right: '', visibility: '' })
-        primary.view.onExpand = () => this.#scrollToAnchor(this.#anchor)
+        primary.view.onExpand = () => this.#reanchor()
         this.#view = primary.view
         this.#index = primary.index
         this.#vertical = primary.vertical

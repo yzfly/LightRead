@@ -12,10 +12,12 @@ import { withImportedFont } from './fontImportCore'
 type Settings = ReturnType<typeof useSettings>
 
 /** 选一个字体文件导入并设为正文字体; 取消返回 null, 失败已提示 */
-export async function importLocalFont(settings: Settings): Promise<CustomFont | null> {
+/** onPicked: 选好文件、开始导入时调用 (旧 WebView 取消选择时没有任何事件, 调用方不能在选择期间就进入忙碌状态) */
+export async function importLocalFont(settings: Settings, onPicked?: () => void): Promise<CustomFont | null> {
   try {
     const file = await pickFontFile()
     if (!file) return null
+    onPicked?.()
     const font = await importFontFile(file)
     const { list, replaced } = withImportedFont(settings.customFonts, font)
     settings.customFonts = list
