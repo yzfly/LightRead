@@ -4,6 +4,7 @@
 // 用法: npm run test:format-corpus [-- 书的 id 子串]
 //   E2E_BASE 指向已起的预览 (否则自己构建网页版到 dist/ 再起 vite preview)
 //   报告与失败截图写到 <语料目录>/report/
+// 书跑完后再测翻页落点 (scripts/e2e-page-turn.mjs, 只在不带书 id 过滤时)。
 // manifest 里写了 known 的条目是已知问题: 失败只记录, 不拦发版; 但它通过了就拦下, 提醒删掉 known。
 import { spawn, spawnSync } from 'node:child_process'
 import { mkdirSync, rmSync, writeFileSync } from 'node:fs'
@@ -11,6 +12,7 @@ import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { chromium } from 'playwright'
 import { CORPUS_DIR, entryPath, fetchCorpus } from './fetch.mjs'
+import { checkPageTurns } from '../e2e-page-turn.mjs'
 
 const ROOT = fileURLToPath(new URL('../../', import.meta.url))
 const FILTER = process.argv.slice(2).find(arg => !arg.startsWith('--')) ?? ''
@@ -229,6 +231,12 @@ await Promise.all(Array.from({ length: Math.min(WORKERS, queue.length) }, async 
     console.log(`${mark} ${book.id}${result.problems.length ? ` — ${result.problems.join('; ')}` : ''}${book.known ? ` [已知: ${book.known}]` : ''}`)
   }
 }))
+// 翻页落点 (issue #30): 三种排版方向各往返 50 页, 与书无关, 只在跑全部语料时做
+let pageTurnFailure = ''
+if (!FILTER) {
+  try { await checkPageTurns(browser, base) }
+  catch (error) { pageTurnFailure = String(error?.message ?? error); console.log(`✗ 翻页落点 — ${pageTurnFailure}`) }
+}
 await browser.close()
 
 results.sort((a, b) => a.id.localeCompare(b.id))
@@ -236,4 +244,4 @@ writeFileSync(join(REPORT_DIR, 'report.json'), JSON.stringify({ base, at: new Da
 const count = status => results.filter(r => r.status === status).length
 console.log(`\n${results.length} 本: 通过 ${count('pass')}, 已知问题 ${count('known')}, 失败 ${count('fail')}, 已修好待删 known ${count('fixed')}  (${Math.round((Date.now() - startedAt) / 1000)} 秒, 报告 ${REPORT_DIR})`)
 if (count('fixed')) console.log('有已知问题的书现在通过了: 去 manifest.json 删掉它的 known, 让它从此受关卡保护')
-process.exit(count('fail') || count('fixed') ? 1 : 0)
+process.exit(count('fail') || count('fixed') || pageTurnFailure ? 1 : 0)

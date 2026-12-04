@@ -334,3 +334,20 @@ test('竖排书切成横排: 左右轻点按正文方向翻页, 上下 / 单手 
     assert.doesNotMatch(read(view), /goLeft\(\)|goRight\(\)/, `${view} 还按书的翻页方向决定左右`)
   }
 })
+
+// 2026-11-29 Android, 两台手机 (issue #30): 翻页模式的翻页动画明显卡顿。动画原来在主线程逐帧写 scrollLeft,
+// 主线程上任何工作 (上一页的位置记录、存进度、垃圾回收) 都会让它掉帧; 翻完那一帧还要先算可见范围和位置。
+// 现在由合成线程滑动, 结束时写一次滚动位置, 等这一帧画出来再做翻页后的工作。
+// 浏览器里的行为 (三种排版方向各往返 50 页、落点与直接写滚动位置一致) 由 scripts/e2e-page-turn.mjs 验证,
+// 它在格式兼容语料 (npm run test:format-corpus, 发版关卡) 里跑。
+test('翻页动画: 合成线程滑动, 滚动位置只写一次, 翻完的工作等这一帧画完', () => {
+  const src = read('src/vendor/foliate/paginator.js')
+  const scrollTo = src.slice(src.indexOf('async #scrollTo('), src.indexOf('async #scrollToPage('))
+  assert.match(scrollTo, /this\.scrolled\s*\?\s*animate\([^)]*\)\s*:\s*this\.#slideTo\(offset\)/, '翻页模式的动画翻页要走 #slideTo')
+  assert.match(scrollTo, /\.then\(\(\) => new Promise\(resolve => setTimeout\(resolve\)\)\)\.then\(/, '翻页后的工作要等最后一帧提交')
+  const slide = scrollTo.slice(scrollTo.indexOf('#slideTo(target) {'))
+  assert.match(slide, /el\.animate\(\[\{ transform: 'none' \}, \{ transform: to \}\]/, '滑动用变换动画')
+  assert.doesNotMatch(slide.slice(0, slide.indexOf('#stopSlide(commit) {')), /requestAnimationFrame/, '滑动途中不在主线程逐帧写位置')
+  assert.ok(existsSync(fileURLToPath(new URL('./e2e-page-turn.mjs', import.meta.url))))
+  assert.match(read('scripts/format-corpus/run.mjs'), /checkPageTurns\(browser, base\)/, '翻页落点检查要在发版关卡里跑')
+})
