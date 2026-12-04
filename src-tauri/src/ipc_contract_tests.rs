@@ -19,6 +19,7 @@ fn app() -> WebviewWindow<MockRuntime> {
   let app = mock_builder()
     .invoke_handler(tauri::generate_handler![
       library_files::library_file_rename,
+      library_files::library_file_download,
       library_files::library_file_size,
       library_files::library_migrate,
       crate::http_upload::http_upload_file,
@@ -204,6 +205,48 @@ fn transfer_uploads_library_file_natively() {
   // 书库外的路径一律拒绝
   assert!(call(&w, "http_upload_file", json!({
     "url": "http://127.0.0.1:9/", "headers": {}, "root": root, "rel": "../secret", "onProgress": CHANNEL,
+  })).is_err());
+  std::fs::remove_dir_all(&base).unwrap();
+}
+
+/// 同步下载书籍到暂存文件 (src/services/nativeUpload.ts nativeDownload): 前端带 onProgress Channel
+#[test]
+fn sync_download_to_staged_file_with_progress() {
+  use std::io::{Read, Write};
+  let base: PathBuf = std::env::temp_dir().join(format!("lr-ipc-dl-{}", std::process::id()));
+  let _ = std::fs::remove_dir_all(&base);
+  library(&base, b"existing");
+  let book: Vec<u8> = (0..300_000u32).map(|i| (i % 239) as u8).collect();
+  let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+  let addr = listener.local_addr().unwrap();
+  let body = book.clone();
+  let server = std::thread::spawn(move || {
+    let (mut s, _) = listener.accept().unwrap();
+    let mut buf = [0u8; 8192];
+    let n = s.read(&mut buf).unwrap();
+    let head = String::from_utf8_lossy(&buf[..n]).to_string();
+    s.write_all(format!("HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n", body.len()).as_bytes()).unwrap();
+    s.write_all(&body).unwrap();
+    head
+  });
+  let root = base.to_str().unwrap();
+  let w = app();
+  let res = json_of(call(&w, "library_file_download", json!({
+    "url": format!("http://{addr}/LightRead/sync/v1/files/h"),
+    "headers": { "authorization": "Basic eA==" },
+    "proxy": null,
+    "root": root,
+    "rel": "books/sync-h.part",
+    "onProgress": CHANNEL,
+  })));
+  assert_eq!(res["status"], json!(200));
+  assert_eq!(res["sha256"], json!(sha(&book)));
+  assert_eq!(res["size"], json!(book.len()));
+  assert_eq!(std::fs::read(base.join("books/sync-h.part")).unwrap(), book);
+  assert!(server.join().unwrap().to_ascii_lowercase().contains("authorization: basic ea=="));
+  // 书库外的路径一律拒绝
+  assert!(call(&w, "library_file_download", json!({
+    "url": "http://127.0.0.1:9/", "headers": {}, "proxy": null, "root": root, "rel": "../secret", "onProgress": CHANNEL,
   })).is_err());
   std::fs::remove_dir_all(&base).unwrap();
 }

@@ -308,7 +308,7 @@ export function createWebdavRemote(
     },
 
     ...(nativeFiles ? {
-      async downloadFileTo(name: string, dest: LocalFileRef) {
+      async downloadFileTo(name: string, dest: LocalFileRef, onProgress?: (fraction: number) => void) {
         const [{ authHeader, REMOTE_USER_AGENT }, { nativeDownload }] = await Promise.all([
           import('../net.ts'), import('../nativeUpload.ts'),
         ])
@@ -316,7 +316,7 @@ export function createWebdavRemote(
         try {
           res = await nativeDownload(filesDir + encodeURIComponent(name), {
             'user-agent': REMOTE_USER_AGENT, ...authHeader({ username: cfg.user, password: cfg.pass }),
-          }, dest)
+          }, dest, onProgress)
         } catch (err) {
           if (timedOutError(err)) throw new Error(await tr('sync.err.timeout'))
           return unreachable(err)
