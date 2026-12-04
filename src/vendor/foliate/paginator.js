@@ -892,7 +892,9 @@ export class Paginator extends HTMLElement {
     }
     #replaceBackground(background, columnCount) {
         const doc = this.#view?.document
-        if (!doc) return
+        // LightRead: a section's document that is still loading (or being torn down) has no root
+        // element yet; a resize landing in that window used to throw from getComputedStyle
+        if (!doc?.documentElement || !doc.defaultView) return
         const htmlStyle = doc.defaultView.getComputedStyle(doc.documentElement)
         const themeBgColor = htmlStyle.getPropertyValue('--theme-bg-color')
         if (background && themeBgColor) {
