@@ -1,7 +1,8 @@
 // 同步引擎 + WebDAV 后端端到端契约: 内存假书库 × 内存假 WebDAV 服务器 × 内存基线.
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { runSync, sha256Hex } from '../src/services/sync/engine.ts'
+import { downloadCloudBook, runSync, sha256Hex } from '../src/services/sync/engine.ts'
+import { BookFileError } from '../src/services/sync/types.ts'
 import { createWebdavRemote, parsePropfindNames } from '../src/services/sync/webdavRemote.ts'
 import { createMemorySyncStore } from '../src/services/sync/baseline.ts'
 import { rowKey } from '../src/services/readingLog.ts'
@@ -29,6 +30,7 @@ const sync = (dev, dav, opts = {}) => runSync({
   t: tr,
   onProgress: opts.onProgress,
   readingLog: opts.readingLog,
+  fileDownload: opts.fileDownload,
 })
 
 const BOOK_BYTES = enc('%EPUB fake book content for sync tests')
@@ -635,4 +637,204 @@ test('私密书取消私密后: 期间的进度与标注照常同步出去', asy
   assert.equal(b.location, 'cfi-later')
   assert.deepEqual((await B.storage.listAnnotations(b.id)).map(x => x.id), [annId])
   assert.equal((await A.storage.listBooks()).length, 1, '不会重复下载')
+})
+
+// ---- 打开时下载 (issue #31): 书架先只有书目, 打开哪本下载哪本 ----
+
+const bookBytes = n => enc(`%EPUB lazy book #${n} `.repeat(n + 1))
+const fileGets = (dav, from = 0) => dav.log.slice(from)
+  .filter(l => l.startsWith('GET ') && /\/files\/[0-9a-f]{64}$/.test(l))
+const placeholders = async dev => (await dev.storage.listBooks()).filter(b => b.cloudHash)
+
+/** A 导入三本书并上传 (第二本带标注、书单, 有阅读进度) */
+async function threeBooksOnDav() {
+  const dav = createFakeDav()
+  const A = await device('A')
+  const books = []
+  for (let i = 0; i < 3; i++) {
+    const bytes = bookBytes(i)
+    const id = await A.storage.addBook({
+      title: `书${i}`, author: '作者', format: 'epub', fileName: `b${i}.epub`, tags: [], addedAt: clock + i,
+      location: `cfi-${i}`, progress: 0.1 * (i + 1), lastReadAt: clock, readingSeconds: 30,
+    }, new Blob([bytes]), new Blob([COVER_BYTES]))
+    books.push({ id, bytes, hash: await sha256Hex(bytes), title: `书${i}` })
+  }
+  const annId = await A.storage.addAnnotation({
+    bookId: books[1].id, kind: 'highlight', cfi: 'epubcfi(/6/8)', text: '读书', color: 'yellow', createdAt: clock,
+  })
+  const listId = await A.storage.createBooklist('书单', { createdAt: clock })
+  await A.storage.addBooksToBooklist(listId, [books[1].id], { addedAt: clock })
+  tick(); await sync(A, dav)
+  return { dav, A, books, annId, listId }
+}
+
+const onOpen = { fileDownload: 'onOpen' }
+
+test('打开时下载: 新设备同步后书架有全部书目和封面, 不下载任何书籍文件; 再同步也不下载', async () => {
+  const { dav, books } = await threeBooksOnDav()
+  const B = await device('B')
+  const mark = dav.log.length
+  tick(); const r = await sync(B, dav, onOpen)
+  assert.equal(r.cloudBooks, 3)
+  assert.equal(r.downloadedBooks, 0)
+  assert.equal(r.pendingBooks, 0)
+  assert.deepEqual(fileGets(dav, mark), [], '没有 GET 书籍文件')
+  const list = await B.storage.listBooks()
+  assert.deepEqual(list.map(b => b.cloudHash).sort(), books.map(b => b.hash).sort())
+  assert.ok(list.every(b => b.hasCover), '封面照常下载')
+  await assert.rejects(B.storage.getBookFile(list[0].id))
+
+  const mark2 = dav.log.length
+  tick(); const r2 = await sync(B, dav, onOpen)
+  assert.equal(r2.applied, 0)
+  assert.equal(r2.uploadedFiles, 0, '云端书目不上传')
+  assert.equal(r2.cloudBooks, 3)
+  assert.deepEqual(fileGets(dav, mark2), [])
+  assert.equal((await B.storage.listBooks()).length, 3)
+})
+
+test('打开时下载: 只下载打开的那本, 校验后收进原书目 (id 不变), 进度、标注、书单都在', async () => {
+  const { dav, books, annId, listId } = await threeBooksOnDav()
+  const B = await device('B')
+  tick(); await sync(B, dav, onOpen)
+  const target = (await placeholders(B)).find(b => b.cloudHash === books[1].hash)
+  const mark = dav.log.length
+  const seen = []
+  await downloadCloudBook(B.storage, dav.remote(), target.id, { t: tr, onProgress: p => seen.push(p) })
+  assert.deepEqual(fileGets(dav, mark).map(l => l.split('/').pop()), [books[1].hash], '只 GET 这一本')
+  const after = await B.storage.listBooks()
+  assert.equal(after.length, 3)
+  const got = after.find(b => b.id === target.id)
+  assert.equal(got.cloudHash, undefined)
+  assert.equal(got.location, 'cfi-1')
+  assert.deepEqual(new Uint8Array(await (await B.storage.getBookFile(target.id)).arrayBuffer()), books[1].bytes)
+  assert.deepEqual((await B.storage.listAnnotations(target.id)).map(a => a.id), [annId])
+  assert.deepEqual(await B.storage.listBooklistBookIds(listId), [target.id])
+  assert.equal((await placeholders(B)).length, 2)
+  // 再调一次是空操作
+  const mark2 = dav.log.length
+  await downloadCloudBook(B.storage, dav.remote(), target.id, { t: tr })
+  assert.deepEqual(fileGets(dav, mark2), [])
+  // 之后同步: 不重复下载, 也不重新上传
+  tick(); const r = await sync(B, dav, onOpen)
+  assert.equal(r.uploadedFiles, 0)
+  assert.equal(r.cloudBooks, 2)
+})
+
+test('打开时下载: 下载中断 / 校验不过时书目保留, 重试成功, 始终只有一行', async () => {
+  const { dav, books } = await threeBooksOnDav()
+  const B = await device('B')
+  tick(); await sync(B, dav, onOpen)
+  const target = (await placeholders(B)).find(b => b.cloudHash === books[0].hash)
+  const path = `/remote.php/dav/LightRead/sync/v1/files/${books[0].hash}`
+  const good = dav.files.get(path)
+
+  dav.files.set(path, enc('truncated'))
+  await assert.rejects(downloadCloudBook(B.storage, dav.remote(), target.id, { t: tr }),
+    err => err instanceof BookFileError && err.code === 'mismatch')
+  assert.equal((await B.storage.getBook(target.id)).cloudHash, books[0].hash)
+
+  dav.files.delete(path)
+  await assert.rejects(downloadCloudBook(B.storage, dav.remote(), target.id, { t: tr }),
+    err => err instanceof BookFileError && err.code === 'missing')
+
+  const offline = createWebdavRemote({ url: dav.base + '/', user: 'u', pass: 'p' }, async () => {
+    throw new TypeError('Failed to fetch')
+  }, tr)
+  await assert.rejects(downloadCloudBook(B.storage, offline, target.id, { t: tr }))
+  assert.equal((await B.storage.getBook(target.id)).cloudHash, books[0].hash)
+
+  dav.files.set(path, good)
+  await downloadCloudBook(B.storage, dav.remote(), target.id, { t: tr })
+  assert.equal((await B.storage.getBook(target.id)).cloudHash, undefined)
+  assert.equal((await B.storage.listBooks()).length, 3)
+})
+
+test('打开时下载: 没下载的书不会被当成删除; 删掉云端书目则各设备都删除', async () => {
+  const { dav, A, books } = await threeBooksOnDav()
+  const B = await device('B')
+  for (let i = 0; i < 3; i++) { tick(); await sync(B, dav, onOpen) }
+  tick(); await sync(A, dav)
+  assert.equal((await A.storage.listBooks()).length, 3)
+  const docB = dav.readJson('devices/dev-B.json')
+  for (const b of books) assert.equal(docB.books[b.hash].alive.value, true)
+
+  const gone = (await placeholders(B)).find(b => b.cloudHash === books[2].hash)
+  await B.storage.deleteBook(gone.id)
+  tick(); await sync(B, dav, onOpen)
+  tick(); await sync(A, dav)
+  assert.deepEqual((await A.storage.listBooks()).map(b => b.title).sort(), ['书0', '书1'])
+})
+
+test('打开时下载: 本机新导入的书照常上传', async () => {
+  const { dav } = await threeBooksOnDav()
+  const B = await device('B')
+  tick(); await sync(B, dav, onOpen)
+  const mine = enc('%EPUB imported on B')
+  await B.storage.addBook({ title: 'B 的书', author: '', format: 'epub', fileName: 'mine.epub', tags: [], addedAt: clock },
+    new Blob([mine]), new Blob([COVER_BYTES]))
+  tick(); const r = await sync(B, dav, onOpen)
+  assert.equal(r.uploadedFiles, 2)
+  assert.ok(dav.files.has(`/remote.php/dav/LightRead/sync/v1/files/${await sha256Hex(mine)}`))
+})
+
+test('打开时下载: 自己导入了同一个文件时并成一本, 进度、标注、书单落到这本上, 不发出删除', async () => {
+  const { dav, A, books, annId, listId } = await threeBooksOnDav()
+  const B = await device('B')
+  tick(); await sync(B, dav, onOpen)
+  tick(60_000)
+  const real = await B.storage.addBook({
+    title: '书1', author: '作者', format: 'epub', fileName: 'copy.epub', tags: [], addedAt: clock,
+  }, new Blob([books[1].bytes]))
+  tick(); await sync(B, dav, onOpen)
+  const rows = (await B.storage.listBooks()).filter(b => b.title === '书1')
+  assert.deepEqual(rows.map(b => [b.id, b.cloudHash]), [[real, undefined]])
+  const got = rows[0]
+  assert.equal(got.location, 'cfi-1')
+  assert.deepEqual((await B.storage.listAnnotations(real)).map(a => a.id), [annId])
+  assert.deepEqual(await B.storage.listBooklistBookIds(listId), [real])
+  assert.equal((await placeholders(B)).length, 2)
+
+  tick(); await sync(A, dav)
+  assert.deepEqual((await A.storage.listAnnotations(books[1].id)).map(a => a.id), [annId], 'A 的标注没被删')
+  assert.deepEqual(await A.storage.listBooklistBookIds(listId), [books[1].id])
+})
+
+test('打开时下载 → 全部下载: 下次同步把剩下的书都下载进原书目', async () => {
+  const { dav, books } = await threeBooksOnDav()
+  const B = await device('B')
+  tick(); await sync(B, dav, onOpen)
+  const ids = (await B.storage.listBooks()).map(b => b.id).sort()
+  tick(); const r = await sync(B, dav, { fileDownload: 'all' })
+  assert.equal(r.downloadedBooks, 3)
+  assert.equal(r.cloudBooks, 0)
+  const after = await B.storage.listBooks()
+  assert.deepEqual(after.map(b => b.id).sort(), ids)
+  assert.equal(after.filter(b => b.cloudHash).length, 0)
+  for (const b of books) {
+    const row = after.find(x => x.title === b.title)
+    assert.deepEqual(new Uint8Array(await (await B.storage.getBookFile(row.id)).arrayBuffer()), b.bytes)
+  }
+  // 下载失败的留着书目, 下次再试
+  const C = await device('C')
+  tick(); await sync(C, dav, onOpen)
+  const path = `/remote.php/dav/LightRead/sync/v1/files/${books[0].hash}`
+  const good = dav.files.get(path)
+  dav.files.set(path, enc('bad'))
+  tick(); const r2 = await sync(C, dav, { fileDownload: 'all' })
+  assert.equal(r2.downloadedBooks, 2)
+  assert.equal(r2.cloudBooks, 1)
+  dav.files.set(path, good)
+  tick(); const r3 = await sync(C, dav, { fileDownload: 'all' })
+  assert.equal(r3.downloadedBooks, 1)
+  assert.equal((await placeholders(C)).length, 0)
+})
+
+test('打开时下载: 关闭书籍文件同步时与以前一样只记待补文件', async () => {
+  const { dav } = await threeBooksOnDav()
+  const B = await device('B')
+  tick(); const r = await sync(B, dav, { ...onOpen, syncFiles: false })
+  assert.equal(r.pendingBooks, 3)
+  assert.equal(r.cloudBooks, 0)
+  assert.equal((await B.storage.listBooks()).length, 0)
 })
