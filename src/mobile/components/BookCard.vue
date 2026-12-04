@@ -50,6 +50,7 @@ const tooltip = computed(() => {
   const parts = [props.book.title]
   if (props.book.author) parts.push(props.book.author)
   if (props.book.noSync) parts.push(t('library.privateBadge'))
+  if (props.book.cloudHash) parts.push(t('library.cloudBadge'))
   if (props.book.readingSeconds && props.book.readingSeconds >= 60) {
     parts.push(t('book.readTime', { time: formatReadingTime(props.book.readingSeconds) }))
   }
@@ -61,6 +62,7 @@ const ariaLabel = computed(() => {
   if (props.book.author) parts.push(props.book.author)
   if (progress.value != null) parts.push(`${progress.value}%`)
   if (props.book.noSync) parts.push(t('library.privateBadge'))
+  if (props.book.cloudHash) parts.push(t('library.cloudBadge'))
   return parts.join(', ')
 })
 
@@ -240,7 +242,7 @@ function onKeydown(e: KeyboardEvent) {
       </div>
     </div>
     <div class="title">
-      <svg v-if="compact && book.pinnedAt" class="pinned-mark" viewBox="0 0 24 24" width="12" height="12" :aria-label="t('library.pin')"><path fill="currentColor" d="M14.6 2.6a2 2 0 0 1 2.83 0l4 4a2 2 0 0 1 0 2.82l-3.18 3.18.35 2.47a2 2 0 0 1-.56 1.7l-1.1 1.1a1 1 0 0 1-1.42 0L11.6 13.9l-5.9 5.9a1 1 0 0 1-1.4-1.42l5.88-5.89-3.95-3.95a1 1 0 0 1 0-1.41l1.1-1.1a2 2 0 0 1 1.7-.57l2.47.35 3.1-3.2z"/></svg>{{ displayTitle }}
+      <svg v-if="compact && book.pinnedAt" class="pinned-mark" viewBox="0 0 24 24" width="12" height="12" :aria-label="t('library.pin')"><path fill="currentColor" d="M14.6 2.6a2 2 0 0 1 2.83 0l4 4a2 2 0 0 1 0 2.82l-3.18 3.18.35 2.47a2 2 0 0 1-.56 1.7l-1.1 1.1a1 1 0 0 1-1.42 0L11.6 13.9l-5.9 5.9a1 1 0 0 1-1.4-1.42l5.88-5.89-3.95-3.95a1 1 0 0 1 0-1.41l1.1-1.1a2 2 0 0 1 1.7-.57l2.47.35 3.1-3.2z"/></svg><span v-if="book.cloudHash" class="cloud-mark" :title="t('library.cloudBadge')"><svg viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 13v8m-4-4 4 4 4-4M4.4 15.3A7 7 0 1 1 15.7 8h1.8a4.5 4.5 0 0 1 2.4 8.3"/></svg></span>{{ displayTitle }}
     </div>
     <div v-if="compact" class="meta">
       <span class="meta-text"><template v-if="metaProgress"><span :class="{ 'meta-done': progress != null && progress >= 99 }">{{ metaProgress }}</span> · </template>{{ metaAuthor }}</span>
@@ -659,6 +661,12 @@ function onKeydown(e: KeyboardEvent) {
   margin-top: 9px;
   font-size: 13.5px;
   line-height: 1.38;
+}
+.cloud-mark {
+  display: inline-block;
+  margin-right: 3px;
+  vertical-align: -1px;
+  color: var(--text-3);
 }
 .pinned-mark {
   display: inline-block;
