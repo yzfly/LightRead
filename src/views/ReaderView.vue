@@ -11,7 +11,7 @@ import { useLibrary } from '../stores/library'
 import { isTextLike } from '../services/format'
 import { convertToEpub, TEXT_EPUB_LAYOUT } from '../services/textToEpub'
 import { textViewForBook } from '../services/plainText'
-import { tapZone } from '../services/readerTapZone'
+import { tapZone, turnDirection, zoneTurn, type TurnInput } from '../services/readerTapZone'
 import { getReaderCSS, resolveReaderColors, resolveReaderTheme, HIGHLIGHT_COLORS, listenMarkStyle, type ListenMarkStyle } from '../services/readerTheme'
 import { drawHighlight, storedHighlightStyle, type HighlightStyle } from '../services/highlightStyle'
 import HighlightStylePicker from '../components/HighlightStylePicker.vue'
@@ -1013,7 +1013,7 @@ function stealthWheel(e: WheelEvent) {
   const now = Date.now()
   if (now - stealthWheelAt < 350) return
   stealthWheelAt = now
-  turnPage(e.deltaY > 0 ? 'right' : 'left')
+  turnPage(e.deltaY > 0 ? 'next' : 'prev')
 }
 
 /** 摸鱼入口在「阅读模式」面板里: 先关面板再进入 */
@@ -1022,11 +1022,13 @@ function enterStealthFromModes() {
   void setStealth(true)
 }
 
-function turnPage(dir: 'left' | 'right') {
+function turnPage(dir: TurnInput) {
   stealthAnchor = null
   interruptTTSForReposition()
   hideBars()
-  dir === 'left' ? view?.goLeft() : view?.goRight()
+  if (!view) return
+  const layout = { ...(view.renderer?.layoutDirection ?? { vertical: false, rtl: false }), bookRtl: view.book?.dir === 'rtl' }
+  void (turnDirection(dir, layout) === 'next' ? view.next() : view.prev())
 }
 
 function handleKeydown(e: KeyboardEvent) {
@@ -1038,8 +1040,10 @@ function handleKeydown(e: KeyboardEvent) {
   // 阅读模式快捷键 (M 面板 / Shift+T 打字机; 打字机运行中空格暂停等)
   if (modes.handleKey(e)) return
   if (dj.handleKey(e)) return
-  if (e.key === 'ArrowLeft' || e.key === 'PageUp') turnPage('left')
-  else if (e.key === 'ArrowRight' || e.key === 'PageDown' || e.key === ' ') turnPage('right')
+  if (e.key === 'ArrowLeft') turnPage('left')
+  else if (e.key === 'ArrowRight') turnPage('right')
+  else if (e.key === 'PageUp') turnPage('prev')
+  else if (e.key === 'PageDown' || e.key === ' ') turnPage('next')
   else if (e.key === 'Escape') {
     if (isFullscreen.value && isTauri()) toggleFullscreen()
     panel.value = 'none'
@@ -1088,7 +1092,7 @@ function runAutoEngine() {
       stopAutoRead()
       return
     }
-    turnPage('right')
+    turnPage('next')
   }, settings.autoReadSeconds * 1000)
 }
 
@@ -2438,7 +2442,7 @@ function onSectionLoad(e: CustomEvent) {
       if (sel && !sel.isCollapsed) return
       e.stopImmediatePropagation()
       suppressClickUntil = Date.now() + 700
-      turnPage(dy < 0 ? 'right' : 'left')
+      turnPage(dy < 0 ? 'next' : 'prev')
       return
     }
     if (st.crossed) return
@@ -2623,8 +2627,7 @@ function handleTapZone(x: number, y: number, rect: DOMRect) {
     }
     return
   }
-  if (zone === 'prev') turnPage('left')
-  else if (zone === 'next') turnPage('right')
+  if (zone !== 'menu') turnPage(zoneTurn(zone, portraitView.value))
   // 中间: 呼出 / 隐藏工具栏 (沉浸式)
   else barsVisible.value ? hideBars() : showBars()
 }

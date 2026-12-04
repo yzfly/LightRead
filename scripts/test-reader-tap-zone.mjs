@@ -99,3 +99,29 @@ test('double tap: far or late second tap counts as two singles; cancel drops the
   assert.deepEqual(log.slice(2), ['single@2000'], 'cancelled single never fires')
   assert.equal(timers.size, 0)
 })
+
+// issue #30: 日文竖排书切成横排后, 「下一页」要落在正文前进的那一边
+test('turn direction: left / right follow the page, prev / next follow reading order', async () => {
+  const { turnDirection, zoneTurn } = await import('../src/services/readerTapZone.ts')
+  const ltr = { vertical: false, rtl: false, bookRtl: false }
+  const arabic = { vertical: false, rtl: true, bookRtl: true }
+  const japaneseVertical = { vertical: true, rtl: false, bookRtl: true }
+  const japaneseAsHorizontal = { vertical: false, rtl: false, bookRtl: true }
+  assert.equal(turnDirection('right', ltr), 'next')
+  assert.equal(turnDirection('left', ltr), 'prev')
+  assert.equal(turnDirection('left', arabic), 'next')
+  assert.equal(turnDirection('left', japaneseVertical), 'next')
+  // 横排后正文从左往右: 右边下一页, 与横滑方向一致
+  assert.equal(turnDirection('right', japaneseAsHorizontal), 'next')
+  assert.equal(turnDirection('left', japaneseAsHorizontal), 'prev')
+  // 阅读顺序的输入不随排版方向变 (竖屏下方 / 单手翻页 / 上滑 / 自动翻页 / 音量键)
+  for (const layout of [ltr, arabic, japaneseVertical, japaneseAsHorizontal]) {
+    assert.equal(turnDirection('next', layout), 'next')
+    assert.equal(turnDirection('prev', layout), 'prev')
+  }
+  // 竖屏上下分区按阅读顺序, 横屏左右分区按方位
+  assert.equal(turnDirection(zoneTurn('next', true), japaneseVertical), 'next')
+  assert.equal(turnDirection(zoneTurn('next', false), japaneseVertical), 'prev')
+  assert.equal(turnDirection(zoneTurn('prev', false), japaneseVertical), 'next')
+  assert.equal(turnDirection(zoneTurn('next', false), japaneseAsHorizontal), 'next')
+})

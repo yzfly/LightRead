@@ -13,7 +13,7 @@ import { useSettings } from '../../stores/settings.ts'
 import { useLibrary } from '../../stores/library.ts'
 import { isTextLike } from '../../services/format.ts'
 import { convertToEpub, TEXT_EPUB_LAYOUT } from '../../services/textToEpub.ts'
-import { createDoubleTap, tapZone } from '../../services/readerTapZone.ts'
+import { createDoubleTap, tapZone, turnDirection, zoneTurn, type TurnInput } from '../../services/readerTapZone.ts'
 import { getReaderCSS, resolveReaderColors, resolveReaderTheme, HIGHLIGHT_COLORS, listenMarkStyle, type ListenMarkStyle } from '../services/readerTheme.ts'
 import { drawHighlight, storedHighlightStyle, type HighlightStyle } from '../../services/highlightStyle.ts'
 import HighlightStylePicker from '../../components/HighlightStylePicker.vue'
@@ -997,10 +997,12 @@ function interruptTTSForReposition() {
   listenDetached.value = true
 }
 
-function turnPage(dir: 'left' | 'right') {
+function turnPage(dir: TurnInput) {
   interruptTTSForReposition()
   hideBars()
-  dir === 'left' ? view?.goLeft() : view?.goRight()
+  if (!view) return
+  const layout = { ...(view.renderer?.layoutDirection ?? { vertical: false, rtl: false }), bookRtl: view.book?.dir === 'rtl' }
+  void (turnDirection(dir, layout) === 'next' ? view.next() : view.prev())
 }
 
 /** 音量键翻页: 上 = 上一页, 下 = 下一页 (按阅读顺序, 不随从右往左排版颠倒) */
@@ -1023,8 +1025,10 @@ function handleKeydown(e: KeyboardEvent) {
   // 阅读模式快捷键 (M 面板 / Shift+T 打字机; 打字机运行中空格暂停等)
   if (modes.handleKey(e)) return
   if (dj.handleKey(e)) return
-  if (e.key === 'ArrowLeft' || e.key === 'PageUp') turnPage('left')
-  else if (e.key === 'ArrowRight' || e.key === 'PageDown' || e.key === ' ') turnPage('right')
+  if (e.key === 'ArrowLeft') turnPage('left')
+  else if (e.key === 'ArrowRight') turnPage('right')
+  else if (e.key === 'PageUp') turnPage('prev')
+  else if (e.key === 'PageDown' || e.key === ' ') turnPage('next')
   else if (e.key === 'Escape') {
     if (isFullscreen.value && isTauri()) toggleFullscreen()
     panel.value = 'none'
@@ -1071,7 +1075,7 @@ function runAutoEngine() {
       stopAutoRead()
       return
     }
-    turnPage('right')
+    turnPage('next')
   }, settings.autoReadSeconds * 1000)
 }
 
@@ -2575,7 +2579,7 @@ function onSectionLoad(e: CustomEvent) {
       e.stopImmediatePropagation()
       suppressClickUntil = Date.now() + 700
       tapGate.cancel()
-      turnPage(dy < 0 ? 'right' : 'left')
+      turnPage(dy < 0 ? 'next' : 'prev')
       return
     }
     if (st.crossed) return
@@ -2765,12 +2769,11 @@ function handleTapZone(x: number, y: number, rect: DOMRect) {
     showOneHandTip()
     tapGate.tap(x, y, Date.now(), () => {
       if (barsVisible.value) hideBars()
-      else turnPage('right')
+      else turnPage('next')
     }, () => (barsVisible.value ? hideBars() : showBars()))
     return
   }
-  if (zone === 'prev') turnPage('left')
-  else if (zone === 'next') turnPage('right')
+  if (zone !== 'menu') turnPage(zoneTurn(zone, portraitView.value))
   // 中间: 呼出 / 隐藏工具栏 (沉浸式)
   else barsVisible.value ? hideBars() : showBars()
 }

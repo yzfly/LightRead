@@ -320,3 +320,17 @@ test('App 导入本机字体: 用网页选择框, 名字取自选中的文件, �
   assert.match(read('src/mobile/components/TypographyPanel.vue'), /importLocalFont/)
   assert.match(read('src/mobile/components/FontCatalog.vue'), /importLocalFont/)
 })
+
+// 2026-11-29 Android (issue #30): 日文竖排小说切成横排后, 翻页方向要跟着横排走 (右边 / 左滑是下一页)。
+test('竖排书切成横排: 左右轻点按正文方向翻页, 上下 / 单手 / 音量键按阅读顺序', async () => {
+  const { turnDirection, zoneTurn } = await import('../src/services/readerTapZone.ts')
+  const asHorizontal = { vertical: false, rtl: false, bookRtl: true }
+  const vertical = { vertical: true, rtl: false, bookRtl: true }
+  assert.equal(turnDirection(zoneTurn('next', false), asHorizontal), 'next', '横屏右侧轻点')
+  assert.equal(turnDirection('right', asHorizontal), 'next', '方向键 →')
+  assert.equal(turnDirection(zoneTurn('next', false), vertical), 'prev', '竖排原书仍是左边下一页')
+  assert.equal(turnDirection(zoneTurn('next', true), vertical), 'next', '竖屏下方轻点')
+  for (const view of ['src/views/ReaderView.vue', 'src/mobile/views/ReaderView.vue']) {
+    assert.doesNotMatch(read(view), /goLeft\(\)|goRight\(\)/, `${view} 还按书的翻页方向决定左右`)
+  }
+})
