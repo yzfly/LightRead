@@ -1,11 +1,15 @@
 <script setup lang="ts">
-import { onBeforeUnmount, onMounted, ref } from 'vue'
+import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
 import AppModal from './AppModal.vue'
 import { t } from '../../i18n'
 import { useSettings } from '../../stores/settings'
 import { fontAvailable, injectFontIntoDoc } from '../services/fonts'
 import { FONT_RESOURCES, downloadFontResource, installedResource, type FontResource } from '../services/fontResources'
 import { openExternalLink } from '../../services/transfer'
+import { askConfirm, deleteConfirmOptions } from '../../services/confirm'
+import { isImportedFont } from '../services/fontImportCore'
+import { importLocalFont, removeLocalFont } from '../services/localFonts'
+import type { CustomFont } from '../services/fonts'
 
 const emit = defineEmits<{ close: [] }>()
 const settings = useSettings()
@@ -47,6 +51,18 @@ async function useFont(font: FontResource) {
   } finally { busy.value = ''; controller = undefined }
 }
 function cancel() { controller?.abort() }
+// 本机导入的字体 (issue #30): 导入、选用、删除
+const localFonts = computed(() => settings.customFonts.filter(isImportedFont))
+const localSelected = (font: CustomFont) => settings.readerPrefs.fontFamily === `custom:${font.name}`
+const importing = ref(false)
+async function importLocal() {
+  if (importing.value) return
+  importing.value = true
+  try { await importLocalFont(settings) } finally { importing.value = false }
+}
+async function removeLocal(font: CustomFont) {
+  if (await askConfirm(t('fontCatalog.removeConfirm', { name: font.name }), deleteConfirmOptions())) await removeLocalFont(settings, font)
+}
 async function open(url: string) {
   try { await openExternalLink(url) }
   catch { error.value = t('fontCatalog.openFailed') }
@@ -57,6 +73,19 @@ async function open(url: string) {
   <AppModal :title="t('fontCatalog.title')" :description="t('fontCatalog.hint')" @close="emit('close')">
     <div class="font-catalog">
       <p v-if="error" class="font-error" role="alert">{{ error }}</p>
+      <section class="font-local" aria-labelledby="font-local-title">
+        <div class="font-official">
+          <div><strong id="font-local-title">{{ t('fontCatalog.localTitle') }}</strong><p>{{ t('fontCatalog.localHint') }}</p></div>
+          <button class="btn btn-primary" :disabled="importing" @click="importLocal">{{ t('fontCatalog.importLocal') }}</button>
+        </div>
+        <div v-for="font in localFonts" :key="font.file" class="font-local-row" :data-local-font="font.name">
+          <span class="font-local-name">{{ font.name }}</span>
+          <button class="btn" :class="{ 'btn-primary': !localSelected(font) }" :disabled="localSelected(font)" @click="settings.setReaderPreference('fontFamily', `custom:${font.name}`)">{{ localSelected(font) ? t('fontCatalog.current') : t('fontCatalog.use') }}</button>
+          <button class="btn font-local-remove" :title="t('fontCatalog.removeFont', { name: font.name })" :aria-label="t('fontCatalog.removeFont', { name: font.name })" @click="removeLocal(font)">
+            <svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true"><path fill="currentColor" d="M9 3a1 1 0 0 0-1 1v1H5a1 1 0 0 0 0 2h.1l.8 12.1A2 2 0 0 0 7.9 21h8.2a2 2 0 0 0 2-1.9L18.9 7h.1a1 1 0 1 0 0-2h-3V4a1 1 0 0 0-1-1H9zm1 2h4v0h-4zm-2.1 2h8.2l-.8 12H8.7L7.9 7zM10 9a1 1 0 0 0-1 1v6a1 1 0 1 0 2 0v-6a1 1 0 0 0-1-1zm4 0a1 1 0 0 0-1 1v6a1 1 0 1 0 2 0v-6a1 1 0 0 0-1-1z"/></svg>
+          </button>
+        </div>
+      </section>
       <article v-for="font in FONT_RESOURCES" :key="font.id" class="font-resource" :data-font-id="font.id">
         <div class="font-resource-heading"><h3>{{ name(font) }}</h3><span>{{ t(`fontCatalog.style.${font.style}`) }}</span></div>
         <p v-if="available.has(font.id) && selected(font)" class="font-resource-sample" :style="{ fontFamily: JSON.stringify(font.name) }">{{ t('fontCatalog.sample') }}</p>
@@ -94,5 +123,10 @@ async function open(url: string) {
 .font-error { padding: 12px; color: var(--danger); background: var(--surface-2); overflow-wrap: anywhere; border-radius: var(--radius); }
 .font-note { line-height: 1.6; margin: 6px 0; }
 .font-official { display: flex; align-items: center; gap: 12px; padding: 20px 0; }
+.font-local { border-bottom: 1px solid var(--border); padding-bottom: var(--space-3); }
+.font-local-row { display: flex; align-items: center; gap: 8px; padding: 6px 0; }
+.font-local-name { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.font-local-row .btn { min-height: 44px; flex-shrink: 0; }
+.font-local-remove { min-width: 44px; padding: 0; display: inline-flex; align-items: center; justify-content: center; }
 .font-official > div { flex: 1; min-width: 0; }.font-official p { font-size: 12px; line-height: 1.6; color: var(--text-3); margin: 6px 0 0; }.font-official .btn { flex-shrink: 0; }
 </style>

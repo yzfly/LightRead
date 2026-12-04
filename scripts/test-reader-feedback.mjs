@@ -280,3 +280,43 @@ test('同步默认「打开时下载」: 新设备只拿到书目和封面, 点�
     await sha256Hex(files[1].bytes))
   assert.equal((await phone.storage.listBooks()).filter(b => b.cloudHash).length, 2)
 })
+
+// 2026-11-29 Android (issue #30): 想用手机里的字体文件。App 的「导入字体」走插件对话框, 在 Android 上
+// 拿到的是 content:// 地址: 名字取不出来 (没有扩展名), 按扩展名过滤会把字体变灰, 选了也读不到。
+test('App 导入本机字体: 用网页选择框, 名字取自选中的文件, 不是字体的文件拒收', async () => {
+  const { FONT_ACCEPT, fontNameFromFile, sniffFontFormat, storedFontFileName, withImportedFont, isImportedFont } = await import('../src/mobile/services/fontImportCore.ts')
+  const accept = FONT_ACCEPT.split(',')
+  // Android 选择器按 MIME 过滤: 文件管理器把字体报成 octet-stream / font/* / x-font-*
+  for (const type of ['.ttf', '.otf', '.woff', '.woff2', '.ttc', 'font/*', 'application/octet-stream', 'application/x-font-ttf', 'application/vnd.ms-opentype']) assert.ok(accept.includes(type), type)
+  const fonts = read('src/mobile/services/fonts.ts')
+  assert.doesNotMatch(fonts, /plugin-dialog/, 'App 选字体不能再走插件对话框')
+  assert.match(fonts, /input\.type = 'file'/)
+  // 名字来自 File.name (选择框给的显示名), 不是 content:// 地址
+  assert.equal(fontNameFromFile('霞鹜文楷 Bold.ttf'), '霞鹜文楷 Bold')
+  assert.equal(fontNameFromFile('Source Han Serif.TTC'), 'Source Han Serif')
+  assert.equal(fontNameFromFile('/storage/emulated/0/Download/思源宋体.otf'), '思源宋体')
+  // 按文件头认格式: 扩展名不可信, 文本 / 图片 / 压缩包都拒收
+  const bytes = path => new Uint8Array(readFileSync(new URL(`../${path}`, import.meta.url)))
+  assert.equal(sniffFontFormat(bytes('src/assets/fonts/smiley-sans.woff2')), 'woff2')
+  const head = (...b) => Uint8Array.from([...b, ...new Array(16).fill(0)])
+  assert.equal(sniffFontFormat(head(0, 1, 0, 0)), 'ttf')
+  assert.equal(sniffFontFormat(head(0x4f, 0x54, 0x54, 0x4f)), 'otf')
+  assert.equal(sniffFontFormat(head(0x74, 0x74, 0x63, 0x66)), 'ttc')
+  assert.equal(sniffFontFormat(head(0x77, 0x4f, 0x46, 0x46)), 'woff')
+  assert.equal(sniffFontFormat(new TextEncoder().encode('这不是字体文件, 只是一段文字。')), null)
+  assert.equal(sniffFontFormat(head(0x89, 0x50, 0x4e, 0x47)), null)
+  assert.equal(sniffFontFormat(head(0x50, 0x4b, 3, 4)), null)
+  // 存成安全文件名; 同名再导入换成新文件, 不出现两个同名选项
+  const stored = storedFontFileName('ab'.repeat(32), 'ttf')
+  assert.match(stored, /^[a-zA-Z0-9._-]+$/)
+  const old = { name: '霞鹜文楷', file: 'idb:user-1.ttf' }
+  const { list, replaced } = withImportedFont([old, { name: '得意黑', file: 'idb:catalog-smiley-1.ttf' }], { name: '霞鹜文楷', file: 'idb:user-2.ttf' })
+  assert.deepEqual(list.map(f => f.file), ['idb:catalog-smiley-1.ttf', 'idb:user-2.ttf'])
+  assert.equal(replaced, old)
+  // 「本机字体」分组只列导入的, 目录下载的不算
+  assert.equal(isImportedFont({ file: '/data/fonts/catalog-wenkai-v1.530.ttf' }), false)
+  assert.equal(isImportedFont({ file: '/data/fonts/user-0123.ttf' }), true)
+  // 入口: 排版面板的「导入字体…」不再只给桌面, 「更多字体」里有本机字体分组
+  assert.match(read('src/mobile/components/TypographyPanel.vue'), /importLocalFont/)
+  assert.match(read('src/mobile/components/FontCatalog.vue'), /importLocalFont/)
+})

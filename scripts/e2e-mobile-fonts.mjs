@@ -122,6 +122,48 @@ try {
     await p.screenshot({ path: `${out}/layout-${theme}-${width}.png`, animations: 'disabled' })
   }
   check('320 / 392 / 768 light and dark font catalog has no horizontal clipping and 44px actions')
+  // issue #30: 导入手机里的字体文件 (网页文件选择框, 名字取自文件, 不是字体的拒收), 选用、去重、重开、删除
+  await p.setViewportSize({ width: 392, height: 872 })
+  await p.evaluate(() => { document.querySelector('#app').__vue_app__.config.globalProperties.$pinia._s.get('settings').appearance = 'light' })
+  const pick = async file => {
+    const [chooser] = await Promise.all([p.waitForEvent('filechooser'), p.getByRole('button', { name: '导入本机字体', exact: true }).click()])
+    const accept = (await chooser.element().getAttribute('accept')).split(',')
+    for (const type of ['.ttf', '.otf', '.woff2', '.ttc', 'font/*', 'application/octet-stream']) assert.ok(accept.includes(type), type)
+    await chooser.setFiles(file)
+  }
+  const mine = { name: '我的字体.woff2', mimeType: 'application/octet-stream', buffer: readFileSync(new URL('../src/assets/fonts/smiley-sans.woff2', import.meta.url)) }
+  await pick({ name: '不是字体.ttf', mimeType: 'font/ttf', buffer: Buffer.from('这不是字体文件') })
+  await p.getByText('「不是字体.ttf」不是可用的字体文件').waitFor()
+  assert.equal((await state()).customFonts.length, 10)
+  await pick(mine)
+  await p.locator('[data-local-font="我的字体"]').waitFor()
+  assert.equal((await state()).reader.fontFamily, 'custom:我的字体')
+  await p.waitForFunction(() => document.querySelector('foliate-view').renderer.getContents().every(({ doc }) => doc.__lrFont?.face.status === 'loaded' && doc.__lrFont.face.family === '我的字体'))
+  await pick(mine)
+  await p.waitForTimeout(300)
+  assert.equal(await p.locator('[data-local-font="我的字体"]').count(), 1)
+  assert.equal((await state()).customFonts.length, 11)
+  await p.locator('.font-local').screenshot({ path: `${out}/local-fonts.png`, animations: 'disabled' })
+  check('a picked font file is checked, named after the file, applied to the reader and not duplicated; a non-font is rejected')
+  await p.reload()
+  await p.waitForFunction(() => document.querySelector('foliate-view')?.renderer?.getContents?.().every(({ doc }) => doc.__lrFont?.face.family === '我的字体' && doc.__lrFont.face.status === 'loaded'))
+  await openCatalog()
+  await p.locator('[data-local-font="我的字体"]').getByRole('button', { name: '删除 我的字体' }).click()
+  await p.getByRole('button', { name: '删除', exact: true }).click()
+  await p.locator('[data-local-font="我的字体"]').waitFor({ state: 'detached' })
+  assert.equal((await state()).customFonts.length, 10)
+  assert.equal((await state()).reader.fontFamily, '')
+  const left = await p.evaluate(() => new Promise((resolve, reject) => {
+    const request = indexedDB.open('lightread-mobile-fonts')
+    request.onsuccess = () => {
+      const keys = request.result.transaction('files').objectStore('files').getAllKeys()
+      keys.onsuccess = () => { request.result.close(); resolve(keys.result.filter(key => String(key).startsWith('idb:user-'))) }
+      keys.onerror = () => reject(keys.error)
+    }
+    request.onerror = () => reject(request.error)
+  }))
+  assert.deepEqual(left, [])
+  check('an imported font survives a reload and can be deleted, which removes its file and restores the default font')
   assert.deepEqual(errors, [])
   writeFileSync(out + '/results.json', JSON.stringify({ ok: true, checks, errors }, null, 2))
 } catch (e) {
