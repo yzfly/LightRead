@@ -1007,6 +1007,12 @@ export class Paginator extends HTMLElement {
     get scrolled() {
         return this.getAttribute('flow') === 'scrolled'
     }
+    // LightRead: the current section's axis and inline direction. The reader maps left / right
+    // taps by these, not by the book's page progression: a vertical book shown horizontally
+    // reads left to right (services/readerTapZone.ts turnDirection)
+    get layoutDirection() {
+        return { vertical: this.#vertical, rtl: this.#rtl }
+    }
     get scrollProp() {
         const { scrolled } = this
         return this.#vertical ? (scrolled ? 'scrollLeft' : 'scrollTop')

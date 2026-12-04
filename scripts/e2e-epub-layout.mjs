@@ -130,3 +130,36 @@ test('#27 竖排 EPUB 可切为横排、跨章、重开并恢复原书', async t
   await expectWritingMode(page, 'horizontal-tb', 1)
   await page.waitForFunction(() => document.querySelector('foliate-view').renderer.continuous)
 })
+
+test('#30 竖排书切成横排后, 右边是下一页; 原书竖排仍是左边下一页', async t => {
+  const page = await openBook(t, true)
+  const at = () => page.evaluate(() => {
+    const r = document.querySelector('foliate-view').renderer
+    return { index: r.getContents()[0]?.index, page: r.page, fraction: document.querySelector('foliate-view').lastLocation?.fraction }
+  })
+  const press = async key => {
+    const before = await at()
+    await page.keyboard.press(key)
+    await page.waitForFunction(b => {
+      const r = document.querySelector('foliate-view').renderer
+      return r.page !== b.page || r.getContents()[0]?.index !== b.index
+    }, before)
+    await page.waitForTimeout(400)
+    return { before, after: await at() }
+  }
+  await page.locator('.tp-close').click()
+  await page.evaluate(() => document.querySelector('foliate-view').goTo('a.xhtml#p20'))
+  await page.waitForTimeout(500)
+  let turn = await press('ArrowLeft')
+  assert.ok(turn.after.fraction > turn.before.fraction, '竖排原书: ← 应是下一页 ' + JSON.stringify(turn))
+  await openTypography(page)
+  await tab(page, '文字')
+  await page.getByRole('group', { name: '书写方向' }).getByRole('button', { name: '横排', exact: true }).click()
+  await expectWritingMode(page, 'horizontal-tb', 0)
+  await page.locator('.tp-close').click()
+  await page.waitForTimeout(500)
+  turn = await press('ArrowRight')
+  assert.ok(turn.after.fraction > turn.before.fraction, '横排后: → 应是下一页 ' + JSON.stringify(turn))
+  turn = await press('ArrowLeft')
+  assert.ok(turn.after.fraction < turn.before.fraction, '横排后: ← 应是上一页 ' + JSON.stringify(turn))
+})
