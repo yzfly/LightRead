@@ -20,3 +20,12 @@ export const router = createRouter({
     { path: '/manual', component: () => import('../views/ManualView.vue') },
   ],
 })
+
+// 打开时下载 (issue #31): 所有打开书的入口都经过这里, 书籍文件还在云端时先下载, 下完再进阅读页
+const READER_PATH = /^\/read(?:-paper|-djvu)?\//
+router.beforeEach(async to => {
+  const id = to.params.id
+  if (!READER_PATH.test(to.path) || typeof id !== 'string' || !id) return
+  const { prepareBookForReading } = await import('../services/bookDownload')
+  return prepareBookForReading(id)
+})

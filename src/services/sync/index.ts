@@ -4,7 +4,8 @@
  */
 import { reactive } from 'vue'
 import type { SyncRemote, SyncResult } from './types'
-import { runSync } from './engine.ts'
+import { BookFileError, isUnreachableError } from './types.ts'
+import { downloadCloudBook, runSync } from './engine.ts'
 import { createDexieSyncStore, type SyncStore } from './baseline.ts'
 import { createWebdavRemote } from './webdavRemote.ts'
 import { createAccountRemote, isAccountUnauthorized } from './accountRemote.ts'
@@ -70,6 +71,7 @@ function combineResults(a: SyncResult | null, b: SyncResult): SyncResult {
     downloadedBooks: a.downloadedBooks + b.downloadedBooks,
     uploadedFiles: a.uploadedFiles + b.uploadedFiles,
     pendingBooks: b.pendingBooks,
+    cloudBooks: b.cloudBooks,
     devices: Math.max(a.devices, b.devices),
     settingsApplied: (a.settingsApplied ?? 0) + (b.settingsApplied ?? 0),
   }
@@ -78,6 +80,7 @@ function combineResults(a: SyncResult | null, b: SyncResult): SyncResult {
 interface SyncTarget {
   remote: SyncRemote
   syncFiles: boolean
+  fileDownload?: 'all' | 'onOpen'
   /** 账号远端所用的 token (401 时据此清除本地登录) */
   token?: string
 }
@@ -92,17 +95,15 @@ function accountTarget(): SyncTarget | null {
   }
 }
 
+const webdavRemote = () => {
+  const settings = useSettings()
+  return createWebdavRemote({ url: settings.webdavUrl, user: settings.webdavUser, pass: settings.webdavPass }, undefined, t)
+}
+
 function webdavTarget(): SyncTarget | null {
   if (!webdavSyncConfigured()) return null
   const settings = useSettings()
-  return {
-    remote: createWebdavRemote(
-      { url: settings.webdavUrl, user: settings.webdavUser, pass: settings.webdavPass },
-      undefined,
-      t,
-    ),
-    syncFiles: settings.webdavSyncFiles,
-  }
+  return { remote: webdavRemote(), syncFiles: settings.webdavSyncFiles, fileDownload: settings.webdavFileDownload }
 }
 
 /**
@@ -127,7 +128,10 @@ export async function syncNow(): Promise<SyncResult> {
   inflight = trackSync((async () => {
     syncState.running = true
     syncState.message = ''
+    // 打开时下载的书和同步共用暂存文件与书目: 等正在下载的书下完再同步
+    const downloading = [...fileJobs.values()].map(job => job.done)
     try {
+      await Promise.allSettled(downloading)
       if (!syncConfigured()) throw new Error(t('sync.err.notConfigured'))
       const library = useLibrary()
       const storage = await getStorage()
@@ -142,6 +146,7 @@ export async function syncNow(): Promise<SyncResult> {
             remote: target.remote,
             store: syncStore(),
             syncFiles: target.syncFiles,
+            fileDownload: target.fileDownload,
             deviceName: deviceName(),
             app: __APP_VERSION__,
             t,
@@ -181,6 +186,51 @@ export async function syncNow(): Promise<SyncResult> {
   } finally {
     inflight = null
   }
+}
+
+interface FileJob {
+  done: Promise<void>
+  listeners: Set<(fraction: number) => void>
+}
+/** 正在下载的云端书 (书目 id → 下载); 同一本书同时打开多次只下载一次 */
+const fileJobs = new Map<string, FileJob>()
+
+/**
+ * 打开前确保书籍文件在本机 (issue #31): 云端书目 (BookMeta.cloudHash) 从 WebDAV 下载、校验后收进原书目,
+ * 本来就在本机的书立即返回. 失败抛 BookFileError (offline / missing / mismatch / notConfigured) 或
+ * 已翻译的 WebDAV 错误; 书目保留, 可以重试. 与 syncNow 互相排队.
+ */
+export function ensureBookFile(id: string, onProgress?: (fraction: number) => void): Promise<void> {
+  let job = fileJobs.get(id)
+  if (!job) {
+    const listeners = new Set<(fraction: number) => void>()
+    const done = downloadToLibrary(id, fraction => { for (const fn of listeners) fn(fraction) })
+      .finally(() => fileJobs.delete(id))
+    job = { done, listeners }
+    fileJobs.set(id, job)
+  }
+  if (onProgress) job.listeners.add(onProgress)
+  return job.done
+}
+
+async function downloadToLibrary(id: string, onProgress: (fraction: number) => void): Promise<void> {
+  // 只等此刻正在跑的这次同步 (不循环等: 之后开始的同步反过来会等这次下载)
+  if (inflight) await inflight.catch(() => undefined)
+  const storage = await getStorage()
+  const book = await storage.getBook(id)
+  if (!book?.cloudHash) return
+  if (!webdavSyncConfigured()) throw new BookFileError('notConfigured', t('sync.download.notConfigured'))
+  if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+    throw new BookFileError('offline', t('sync.download.offline'))
+  }
+  try {
+    await downloadCloudBook(storage, webdavRemote(), id, { t, onProgress })
+  } catch (err) {
+    if (isUnreachableError(err)) throw new BookFileError('offline', t('sync.download.offline'))
+    throw err
+  }
+  const shelf = useLibrary().books.find(b => b.id === id)
+  if (shelf) delete shelf.cloudHash
 }
 
 const AUTO_DEBOUNCE_MS = 3000

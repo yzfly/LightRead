@@ -5,6 +5,7 @@ import { useRoute, useRouter } from 'vue-router'
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import ToastHost from './components/ToastHost.vue'
 import ConfirmHost from './components/ConfirmHost.vue'
+import BookDownloadHost from './components/BookDownloadHost.vue'
 import BabeldocTaskStatus from './components/BabeldocTaskStatus.vue'
 import LibraryUploadStatus from './components/LibraryUploadStatus.vue'
 import WindowTitleBar from './components/WindowTitleBar.vue'
@@ -280,6 +281,7 @@ const settingsNav = { path: '/settings', labelKey: 'nav.settings', icon: 'M9 3h6
       <LibraryUploadStatus />
       <ToastHost />
       <ConfirmHost />
+      <BookDownloadHost />
     </div>
   </div>
 </template>
