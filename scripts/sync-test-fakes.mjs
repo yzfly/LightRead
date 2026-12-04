@@ -8,7 +8,7 @@ export const enc = s => new TextEncoder().encode(s)
 
 // ---- 假书库 (实现 LibraryStorage, 行为对齐 dexie.ts) ----
 export function createFakeStorage() {
-  const books = new Map() // id → { meta, file: Blob, cover?: Uint8Array }
+  const books = new Map() // id → { meta, file?: Blob (云端书目没有), cover?: Uint8Array }
   const annotations = new Map()
   const booklists = new Map()
   const items = new Map() // `${booklistId}|${bookId}` → { booklistId, bookId, addedAt }
@@ -37,6 +37,20 @@ export function createFakeStorage() {
       })
       return bid
     },
+    async addBookPlaceholder(meta, cover) {
+      const bid = id()
+      books.set(bid, {
+        meta: { ...clone(meta), id: bid, hasCover: !!cover?.size },
+        cover: cover?.size ? new Uint8Array(await cover.arrayBuffer()) : undefined,
+      })
+      return bid
+    },
+    async attachBookFile(bid, file) {
+      const b = books.get(bid)
+      if (!b) throw new Error('书籍不存在')
+      b.file = file.kind === 'local-file' ? await file.blob() : file
+      delete b.meta.cloudHash
+    },
     async updateBook(bid, patch) {
       const b = books.get(bid)
       if (!b) return
@@ -53,6 +67,7 @@ export function createFakeStorage() {
     async getBookFile(bid) {
       const b = books.get(bid)
       if (!b) throw new Error('书籍不存在')
+      if (!b.file) throw new Error('library.err.notDownloaded')
       return b.file
     },
     async getCoverUrl(bid) {

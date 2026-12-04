@@ -1,14 +1,15 @@
 /** Web 端存储实现: IndexedDB (Dexie), 书籍与封面以 Blob 存库 */
 import Dexie, { type Table } from 'dexie'
 import type {
-  AnnotationRec, BooklistRec, BooklistWantedRec, BookMeta, CatalogSourceRec, LibraryStorage, NewBookMeta,
+  AnnotationRec, BooklistRec, BooklistWantedRec, BookMeta, CatalogSourceRec, LibraryStorage, LocalFileRef, NewBookMeta,
 } from './types'
-import { BUILTIN_SOURCES, newId } from './types'
+import { BUILTIN_SOURCES, isLocalFileRef, newId } from './types'
 import { isUsableCoverBytes } from '../services/coverRepair'
+import { t } from '../i18n'
 
 interface BookRow extends BookMeta {
-  /** Safari 的 IndexedDB 存 Blob 会报错, 统一存 ArrayBuffer */
-  file: ArrayBuffer
+  /** Safari 的 IndexedDB 存 Blob 会报错, 统一存 ArrayBuffer; 文件还在云端 (cloudHash) 时没有 */
+  file?: ArrayBuffer
   cover?: ArrayBuffer
 }
 
@@ -102,6 +103,28 @@ export class DexieStorage implements LibraryStorage {
     return id
   }
 
+  async addBookPlaceholder(meta: NewBookMeta & { cloudHash: string }, cover?: Blob) {
+    if (!cover?.size) cover = undefined
+    const id = newId()
+    await this.db.books.add({
+      ...meta,
+      id,
+      hasCover: !!cover,
+      cover: cover ? await cover.arrayBuffer() : undefined,
+    })
+    return id
+  }
+
+  async attachBookFile(id: string, file: Blob | LocalFileRef) {
+    const data = await (isLocalFileRef(file) ? await file.blob() : file).arrayBuffer()
+    await this.db.transaction('rw', this.db.books, async () => {
+      const row = await this.db.books.get(id)
+      if (!row) throw new Error('书籍不存在')
+      const { cloudHash: _, ...rest } = row
+      await this.db.books.put({ ...rest, file: data })
+    })
+  }
+
   async updateBook(id: string, patch: Partial<Omit<BookMeta, 'id'>>) {
     await this.db.books.update(id, patch)
   }
@@ -127,6 +150,7 @@ export class DexieStorage implements LibraryStorage {
   async getBookFile(id: string) {
     const row = await this.db.books.get(id)
     if (!row) throw new Error('书籍不存在')
+    if (!row.file) throw new Error(t('library.err.notDownloaded'))
     return toBlob(row.file)
   }
 

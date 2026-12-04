@@ -6,7 +6,7 @@
 import type {
   AnnotationRec, BooklistRec, BooklistWantedRec, BookMeta, CatalogSourceRec, LibraryStorage, LocalFileRef, NewBookMeta,
 } from './types'
-import { BUILTIN_SOURCES, getLibraryRoot, newId } from './types'
+import { BUILTIN_SOURCES, getLibraryRoot, isLocalFileRef, newId } from './types'
 import { needsChunkedIpc, writeBlobInChunks } from './chunkedWrite'
 import { isUsableCoverBytes } from '../services/coverRepair'
 import { storedHighlightStyle } from '../services/highlightStyle'
@@ -36,6 +36,7 @@ interface BookRow {
   pinned_at: number | null
   kind: string | null
   no_sync: number | null
+  cloud_hash: string | null
 }
 
 const rowToMeta = (r: BookRow): BookMeta => ({
@@ -57,6 +58,7 @@ const rowToMeta = (r: BookRow): BookMeta => ({
   pinnedAt: r.pinned_at ?? undefined,
   kind: r.kind === 'paper' ? 'paper' : 'book',
   ...(r.no_sync ? { noSync: true } : {}),
+  ...(r.cloud_hash ? { cloudHash: r.cloud_hash } : {}),
 })
 
 const META_COLUMNS: Record<string, string> = {
@@ -75,6 +77,7 @@ const META_COLUMNS: Record<string, string> = {
   pinnedAt: 'pinned_at',
   kind: 'kind',
   noSync: 'no_sync',
+  cloudHash: 'cloud_hash',
 }
 
 export class TauriStorage implements LibraryStorage {
@@ -187,6 +190,7 @@ export class TauriStorage implements LibraryStorage {
       'ALTER TABLE books ADD COLUMN pinned_at INTEGER',
       "ALTER TABLE books ADD COLUMN kind TEXT NOT NULL DEFAULT 'book'",
       'ALTER TABLE books ADD COLUMN no_sync INTEGER NOT NULL DEFAULT 0',
+      'ALTER TABLE books ADD COLUMN cloud_hash TEXT',
     ]) {
       await this.db.execute(ddl).catch(() => { /* 列已存在 */ })
     }
@@ -264,14 +268,14 @@ export class TauriStorage implements LibraryStorage {
     await this.db.execute(
       `INSERT INTO books (id, title, author, format, file_name, description, language,
         tags, added_at, last_read_at, location, progress, source, has_cover, kind,
-        reading_seconds, pinned_at, no_sync)
-       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18)`,
+        reading_seconds, pinned_at, no_sync, cloud_hash)
+       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19)`,
       [id, meta.title, meta.author, meta.format, meta.fileName,
         meta.description ?? null, meta.language ?? null, JSON.stringify(meta.tags),
         meta.addedAt, meta.lastReadAt ?? null, meta.location ?? null,
         meta.progress ?? null, meta.source ?? null, cover ? 1 : 0,
         meta.kind === 'paper' ? 'paper' : 'book',
-        Math.round(meta.readingSeconds ?? 0), meta.pinnedAt || null, meta.noSync ? 1 : 0])
+        Math.round(meta.readingSeconds ?? 0), meta.pinnedAt || null, meta.noSync ? 1 : 0, meta.cloudHash ?? null])
   }
 
   // ---- 同步: 书的内容由原生层读写 (src-tauri/src/library_files.rs), 不经过 WebView ----
@@ -310,6 +314,21 @@ export class TauriStorage implements LibraryStorage {
       throw error
     }
     return id
+  }
+
+  async addBookPlaceholder(meta: NewBookMeta & { cloudHash: string }, cover?: Blob) {
+    const id = newId()
+    await this.insertBook(id, meta, cover)
+    return id
+  }
+
+  async attachBookFile(id: string, file: Blob | LocalFileRef) {
+    const meta = await this.getBook(id)
+    if (!meta) throw new Error('书籍不存在')
+    const rel = this.bookPath(id, meta.fileName)
+    if (isLocalFileRef(file)) await this.libraryFile('library_file_rename', { from: file.rel, to: rel })
+    else await this.writeBookFile(rel, file)
+    await this.db.execute('UPDATE books SET cloud_hash = NULL WHERE id = $1', [id])
   }
 
   async discardStaged(staged: LocalFileRef) {
@@ -381,6 +400,7 @@ export class TauriStorage implements LibraryStorage {
   async getBookFile(id: string) {
     const meta = await this.getBook(id)
     if (!meta) throw new Error('书籍不存在')
+    if (meta.cloudHash) throw new Error(t('library.err.notDownloaded'))
     const [path, opts] = this.loc(this.bookPath(id, meta.fileName))
     const bytes = await this.fs.readFile(path, opts)
     return new Blob([bytes.buffer as ArrayBuffer])
@@ -458,7 +478,7 @@ export class TauriStorage implements LibraryStorage {
 
   async getBookFileRef(id: string): Promise<LocalFileRef | undefined> {
     const meta = await this.getBook(id)
-    if (!meta) return undefined
+    if (!meta || meta.cloudHash) return undefined
     const rel = this.bookPath(id, meta.fileName)
     return { kind: 'local-file', root: this.root, rel, blob: () => this.getBookFile(id) }
   }
