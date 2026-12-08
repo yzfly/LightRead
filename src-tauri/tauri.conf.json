@@ -152,7 +152,8 @@
     "windows": {
       "nsis": {
         "languages": ["English", "SimpChinese", "TradChinese"],
-        "displayLanguageSelector": false
+        "displayLanguageSelector": false,
+        "installerHooks": "./windows/installer-hooks.nsh"
       }
     },
     "android": {
