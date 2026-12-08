@@ -351,3 +351,21 @@ test('翻页动画: 合成线程滑动, 滚动位置只写一次, 翻完的工�
   assert.ok(existsSync(fileURLToPath(new URL('./e2e-page-turn.mjs', import.meta.url))))
   assert.match(read('scripts/format-corpus/run.mjs'), /checkPageTurns\(browser, base\)/, '翻页落点检查要在发版关卡里跑')
 })
+
+// 2026-12-07 Windows (issue #32): 安装时把位置改成 Program Files, 报「Error opening file for writing: lightread.exe」;
+// 点忽略后显示安装完成, 实际只留下一条指向空文件夹、卸载不掉的安装记录。安装器只给当前用户安装、不申请管理员权限,
+// 受保护的文件夹写不进去。现在复制文件和写注册表之前先试写, 写不进去就说明原因并中止。
+// 真实安装器上的行为 (非管理员装进 Program Files: 有提示、无安装记录; 可写文件夹: 正常装完) 在 Windows 10 上手动验证过,
+// 这里守住钩子仍然接在安装器上。
+test('Windows 安装器: 选了写不进去的文件夹时先说明原因, 不留下坏的安装记录', () => {
+  const conf = JSON.parse(read('src-tauri/tauri.conf.json'))
+  const nsis = conf.bundle.windows.nsis
+  assert.notEqual(nsis.installMode, 'perMachine', '改成需要管理员权限的安装方式前, 先确认应用内更新还能用')
+  assert.ok(nsis.installerHooks, '安装器钩子没有接上')
+  const hooks = read(`src-tauri/${nsis.installerHooks.replace(/^\.\//, '')}`)
+  const pre = hooks.slice(hooks.indexOf('!macro NSIS_HOOK_PREINSTALL'), hooks.indexOf('!macroend'))
+  assert.match(pre, /FileOpen \$0 "\$INSTDIR\\[^"]+" w\s+\$\{If\} \$\{Errors\}/, '安装前要先在安装文件夹里试写')
+  assert.match(pre, /MessageBox [^\n]*\/SD IDOK\s+Abort/, '写不进去时提示并中止, 静默安装不能卡在弹窗上')
+  for (const lang of ['2052', '1028']) assert.match(pre, new RegExp(`\\$LANGUAGE = ${lang}`), `缺少语言 ${lang} 的提示`)
+  assert.match(pre, /Delete "\$INSTDIR\\[^"]+"/, '试写的文件要删掉')
+})
