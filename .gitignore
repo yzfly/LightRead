@@ -25,6 +25,7 @@ dist-ssr
 
 # Tauri
 src-tauri/target
+src-tauri/qtts-bundle
 
 # PWA dev
 dev-dist

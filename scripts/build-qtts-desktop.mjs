@@ -51,6 +51,8 @@ const PLATFORM_FLAGS = {
 }
 
 const repo = fileURLToPath(new URL('..', import.meta.url))
+/** Windows 打包前把库拷到 src-tauri 下的这个目录 (不入库, 见 .gitignore) */
+const BUNDLE_DIR = 'qtts-bundle'
 const sha256 = buf => createHash('sha256').update(buf).digest('hex')
 
 function hostTarget() {
@@ -156,8 +158,17 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
   const lib = ensureQttsDesktop(target)
   const config = arg('--tauri-config')
   if (config) {
+    // Windows: tauri 解析不了另一个盘上的绝对路径资源 (GitHub 的机器上缓存在 C:, 源码在 D:, 报
+    // 「resource path /Users\… doesn't exist」)。拷进 src-tauri, 按相对 src-tauri 的路径给它
+    let bundled = lib
+    if (QTTS_DESKTOP_TARGETS[target].os === 'windows') {
+      const dir = join(repo, 'src-tauri', BUNDLE_DIR)
+      mkdirSync(dir, { recursive: true })
+      copyFileSync(lib, join(dir, QTTS_DESKTOP_TARGETS[target].lib))
+      bundled = `${BUNDLE_DIR}/${QTTS_DESKTOP_TARGETS[target].lib}`
+    }
     mkdirSync(dirname(resolve(config)), { recursive: true })
-    writeFileSync(config, `${JSON.stringify(tauriConfigFor(target, lib), null, 2)}\n`)
+    writeFileSync(config, `${JSON.stringify(tauriConfigFor(target, bundled), null, 2)}\n`)
   }
   console.log(lib)
 }
