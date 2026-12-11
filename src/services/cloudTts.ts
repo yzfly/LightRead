@@ -1,10 +1,12 @@
 /**
- * API 语音 (用户自带 Key): MiniMax、火山豆包等云端大模型语音.
+ * API 语音 (用户自带 Key): MiniMax、火山豆包、阿里云百炼等云端大模型语音.
  * 请求在 Rust 侧发出 (cloud_tts.rs): 豆包不放行浏览器跨域的鉴权头, 网页版没有原生层所以不提供.
  * 这里只放音色目录、设置 → 请求的映射和错误分类, 都是纯函数, 契约见 scripts/test-cloud-tts.mjs.
  */
 
-export type CloudProvider = 'minimax' | 'doubao'
+import type { ChunkProfile } from './listenPlan.ts'
+
+export type CloudProvider = 'minimax' | 'doubao' | 'bailian'
 
 export interface CloudVoice {
   id: string
@@ -47,15 +49,85 @@ export const DOUBAO_VOICES: CloudVoice[] = [
   { id: 'zh_male_xuanyijieshuo_uranus_bigtts', label: '悬疑解说 2.0', gender: 'male' },
 ]
 
+/**
+ * help.aliyun.com/zh/model-studio/qwen-tts-voice-list 的 qwen3-tts-flash 音色 (2026-12-11 核对, 共 48 个);
+ * 名字是官方中文名, 「·」后是一句话特点。方言音色 (Jada、Dylan、Sunny、Rocky…) 用「自定义音色 ID」填 voice 参数。
+ */
+export const BAILIAN_VOICES: CloudVoice[] = [
+  { id: 'Cherry', label: '芊悦 · 亲切自然', gender: 'female' },
+  { id: 'Serena', label: '苏瑶 · 温柔', gender: 'female' },
+  { id: 'Maia', label: '四月 · 知性温柔', gender: 'female' },
+  { id: 'Elias', label: '墨讲师 · 讲解清楚', gender: 'female' },
+  { id: 'Seren', label: '小婉 · 舒缓，适合睡前', gender: 'female' },
+  { id: 'Bellona', label: '燕铮莺 · 洪亮，说书味', gender: 'female' },
+  { id: 'Ethan', label: '晨煦 · 标准普通话，温暖', gender: 'male' },
+  { id: 'Andre', label: '安德雷 · 磁性沉稳', gender: 'male' },
+  { id: 'Kai', label: '凯 · 松弛耐听', gender: 'male' },
+  { id: 'Neil', label: '阿闻 · 新闻播报', gender: 'male' },
+  { id: 'Eldric Sage', label: '沧明子 · 沉稳长者', gender: 'male' },
+  { id: 'Arthur', label: '徐大爷 · 慢悠悠讲故事', gender: 'male' },
+]
+
 export const MINIMAX_MODELS = ['speech-2.8-turbo', 'speech-2.8-hd', 'speech-2.6-turbo', 'speech-2.6-hd'] as const
 export const DEFAULT_MINIMAX_VOICE = 'female-chengshu'
 export const DEFAULT_DOUBAO_VOICE = 'zh_female_wenroushunv_uranus_bigtts'
 export const DEFAULT_MINIMAX_MODEL = 'speech-2.8-turbo'
+export const DEFAULT_BAILIAN_VOICE = 'Cherry'
+/** 非实时的 Qwen3-TTS 目前只有这一个模型, 所以不给读者选 */
+export const BAILIAN_MODEL = 'qwen3-tts-flash'
 
-export const voicesOf = (provider: CloudProvider): CloudVoice[] =>
-  provider === 'doubao' ? DOUBAO_VOICES : MINIMAX_VOICES
+const CATALOG: Record<CloudProvider, { voices: CloudVoice[]; fallback: string }> = {
+  minimax: { voices: MINIMAX_VOICES, fallback: DEFAULT_MINIMAX_VOICE },
+  doubao: { voices: DOUBAO_VOICES, fallback: DEFAULT_DOUBAO_VOICE },
+  bailian: { voices: BAILIAN_VOICES, fallback: DEFAULT_BAILIAN_VOICE },
+}
 
-/** 服务商接受的最高语速; 超过的按此合成 */
+export const voicesOf = (provider: CloudProvider): CloudVoice[] => CATALOG[provider].voices
+export const defaultCloudVoice = (provider: CloudProvider): string => CATALOG[provider].fallback
+
+/** 每家的 Key 与音色各存各的: 设置里的字段名就是「服务商 + ApiKey / Voice」 */
+export const cloudKeyField = (provider: CloudProvider) => `${provider}ApiKey` as const
+export const cloudVoiceField = (provider: CloudProvider) => `${provider}Voice` as const
+
+/**
+ * 界面上的「服务商」一项: 服务商 + 站点 / 地域。MiniMax 与百炼两个站点的 Key 互不通用, 所以各占一项。
+ * label 是文案 key。
+ */
+export const CLOUD_SERVICES = [
+  { value: 'minimax-cn', label: 'tts.cloudMinimaxCn', provider: 'minimax', region: 'cn' },
+  { value: 'minimax-global', label: 'tts.cloudMinimaxGlobal', provider: 'minimax', region: 'global' },
+  { value: 'doubao', label: 'tts.cloudDoubao', provider: 'doubao' },
+  { value: 'bailian-cn', label: 'tts.cloudBailianCn', provider: 'bailian', region: 'cn' },
+  { value: 'bailian-intl', label: 'tts.cloudBailianIntl', provider: 'bailian', region: 'intl' },
+] as const
+export type CloudService = typeof CLOUD_SERVICES[number]['value']
+
+type ServiceSettings = Pick<CloudTtsSettings, 'cloudTtsProvider' | 'minimaxRegion' | 'bailianRegion'>
+
+export function cloudServiceOf(s: ServiceSettings): CloudService {
+  if (s.cloudTtsProvider === 'doubao') return 'doubao'
+  if (s.cloudTtsProvider === 'bailian') return s.bailianRegion === 'intl' ? 'bailian-intl' : 'bailian-cn'
+  return s.minimaxRegion === 'global' ? 'minimax-global' : 'minimax-cn'
+}
+
+export function applyCloudService(s: ServiceSettings, value: CloudService): void {
+  const service = CLOUD_SERVICES.find(item => item.value === value)!
+  s.cloudTtsProvider = service.provider
+  if (service.provider === 'minimax') s.minimaxRegion = service.region
+  if (service.provider === 'bailian') s.bailianRegion = service.region
+}
+
+/**
+ * 百炼单次请求最多 600 字符, 按计费口径一个汉字算 2 个: 一块控制在约 270 个汉字以内, 通常一次请求读完。
+ * 西文按字母数更长的块由原生层 (cloud_tts.rs) 在句末切开分几次请求。
+ */
+const BAILIAN_CHUNK_PROFILE: ChunkProfile = { firstMax: 60, target: 220, max: 270, minParagraph: 16 }
+
+/** 这家服务商要用自己的分块尺寸时返回它; 否则用 CHUNK_PROFILES.cloud */
+export const cloudChunkProfile = (s: Pick<CloudTtsSettings, 'cloudTtsProvider'>): ChunkProfile | undefined =>
+  s.cloudTtsProvider === 'bailian' ? BAILIAN_CHUNK_PROFILE : undefined
+
+/** 服务商接受的最高语速; 超过的按此合成 (百炼没有语速参数, 由原生层变速, 上限相同) */
 export const CLOUD_RATE_MAX = 2
 
 /** 听书设置里与 API 语音有关的字段 */
@@ -68,6 +140,10 @@ export interface CloudTtsSettings {
   doubaoVoice: string
   doubaoApiKey: string
   doubaoAppId: string
+  /** 百炼 北京 / 新加坡 (国际): 两个地域的 Key 不通用 */
+  bailianRegion: 'cn' | 'intl'
+  bailianVoice: string
+  bailianApiKey: string
   httpProxy?: string
 }
 
@@ -79,7 +155,7 @@ export interface CloudTtsRequest {
   text: string
   rate: number
   model?: string
-  region?: 'cn' | 'global'
+  region?: 'cn' | 'global' | 'intl'
   appId?: string
   resourceId?: string
   proxy?: string
@@ -133,6 +209,16 @@ export function buildCloudRequest(s: CloudTtsSettings, text: string, rate: numbe
       appId: s.doubaoAppId.trim() || undefined,
     }
   }
+  if (s.cloudTtsProvider === 'bailian') {
+    const apiKey = s.bailianApiKey.trim()
+    if (!apiKey) throw new CloudTtsError('missing_key')
+    return {
+      provider: 'bailian', apiKey, text, rate: clamped, proxy,
+      voice: s.bailianVoice.trim() || DEFAULT_BAILIAN_VOICE,
+      model: BAILIAN_MODEL,
+      region: s.bailianRegion,
+    }
+  }
   const apiKey = s.minimaxApiKey.trim()
   if (!apiKey) throw new CloudTtsError('missing_key')
   return {
@@ -145,14 +231,14 @@ export function buildCloudRequest(s: CloudTtsSettings, text: string, rate: numbe
 
 /** 影响合成结果的配置 (不含 Key): 用作缓存键, 变化时重读当前句 */
 export function cloudSignature(s: CloudTtsSettings): string {
-  return s.cloudTtsProvider === 'doubao'
-    ? `doubao|${s.doubaoVoice}`
-    : `minimax|${s.minimaxRegion}|${s.minimaxModel}|${s.minimaxVoice}`
+  if (s.cloudTtsProvider === 'doubao') return `doubao|${s.doubaoVoice}`
+  if (s.cloudTtsProvider === 'bailian') return `bailian|${s.bailianRegion}|${s.bailianVoice}`
+  return `minimax|${s.minimaxRegion}|${s.minimaxModel}|${s.minimaxVoice}`
 }
 
 export async function cloudSynthesize(s: CloudTtsSettings, text: string, rate: number): Promise<Blob> {
   const request = buildCloudRequest(s, text, rate)
   const { invoke } = await import('@tauri-apps/api/core')
   const bytes = await invoke<ArrayBuffer>('cloud_tts_synthesize', { request })
-  return new Blob([bytes], { type: 'audio/mpeg' })
+  return new Blob([bytes], { type: request.provider === 'bailian' ? 'audio/wav' : 'audio/mpeg' })
 }

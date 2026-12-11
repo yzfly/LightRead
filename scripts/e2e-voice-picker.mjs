@@ -308,6 +308,41 @@ for (const width of widths) {
       await sheet.getByText('已填 Key', { exact: false }).waitFor()
     })
 
+    await step('L3 API settings: 阿里云百炼 has its own key and region, its own voices, and previews with them', async () => {
+      await sheet.getByRole('button', { name: /API 设置/ }).click()
+      await sheet.getByRole('radio', { name: '阿里云百炼 · 新加坡（国际）' }).click()
+      const key = sheet.getByPlaceholder('粘贴 API Key')
+      assert.equal(await key.inputValue(), '', 'each provider keeps its own key')
+      assert.equal(await key.getAttribute('type'), 'password')
+      assert.equal(await sheet.getByPlaceholder('仅旧版控制台需要').count(), 0, 'no App ID field')
+      assert.equal(await sheet.getByRole('button', { name: /模型/ }).count(), 0, 'one model only, nothing to choose')
+      await sheet.getByText('一个汉字算 2 个字符', { exact: false }).waitFor()
+      await audit('L3-cloud-bailian')
+      await key.fill('qa-bailian-key')
+      await p.keyboard.press('Escape')
+      assert.equal(await title(), '音色')
+      await sheet.getByText('阿里云百炼 · 新加坡（国际） · 已填 Key').waitFor()
+      await capCheck('API 阿里云百炼')
+      await sheet.getByRole('button', { name: '试听苏瑶 · 温柔', exact: true }).click()
+      await p.waitForFunction(() => window.__native.calls.some(c => c.cmd === 'cloud_tts_synthesize' && c.args.request.provider === 'bailian'))
+      const req = (await native()).calls.find(c => c.cmd === 'cloud_tts_synthesize' && c.args.request.provider === 'bailian').args.request
+      assert.deepEqual([req.region, req.voice, req.model, req.apiKey], ['intl', 'Serena', 'qwen3-tts-flash', 'qa-bailian-key'])
+      // 后面的步骤取第一条 API 合成请求, 这里的试听不留在记录里
+      await p.evaluate(() => { const calls = window.__native.calls; for (let i = calls.length - 1; i >= 0; i--) if (calls[i].cmd === 'cloud_tts_synthesize') calls.splice(i, 1) })
+      await sheet.getByRole('radio', { name: /沧明子/ }).click()
+      await p.waitForFunction(() => JSON.parse(localStorage.getItem('lightread-settings')).bailianVoice === 'Eldric Sage')
+      const saved = await p.evaluate(() => JSON.parse(localStorage.getItem('lightread-settings')))
+      assert.deepEqual(
+        [saved.ttsEngine, saved.cloudTtsProvider, saved.bailianRegion, saved.bailianApiKey, saved.minimaxApiKey],
+        ['cloud', 'bailian', 'intl', 'qa-bailian-key', 'qa-key-123'], 'saved on this device, MiniMax key untouched')
+      await audit('L2-cloud-bailian')
+      await sheet.getByRole('button', { name: /API 设置/ }).click()
+      await sheet.getByRole('radio', { name: 'MiniMax 国内站' }).click()
+      assert.equal(await key.inputValue(), 'qa-key-123', 'switching back shows the MiniMax key again')
+      await p.keyboard.press('Escape')
+      assert.equal(await title(), '音色')
+    })
+
     await step('L2 API with a key: preview spends quota, custom voice ID page', async () => {
       await sheet.getByRole('button', { name: '试听温润男声', exact: true }).click()
       await p.waitForFunction(() => window.__native.calls.some(c => c.cmd === 'cloud_tts_synthesize'))

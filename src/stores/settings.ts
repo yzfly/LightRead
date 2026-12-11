@@ -263,7 +263,7 @@ interface SettingsState {
   /** SAPI 5 语音的令牌 id, 空为系统默认 */
   sapiVoice: string
   /** API 语音服务商 */
-  cloudTtsProvider: 'minimax' | 'doubao'
+  cloudTtsProvider: 'minimax' | 'doubao' | 'bailian'
   /** MiniMax 国内站 / 国际站: 两边的 Key 不通用 */
   minimaxRegion: 'cn' | 'global'
   minimaxModel: string
@@ -273,6 +273,10 @@ interface SettingsState {
   doubaoApiKey: string
   /** 豆包旧版控制台的 App ID; 新版控制台的 API Key 不需要 */
   doubaoAppId: string
+  /** 阿里云百炼 北京 / 新加坡 (国际): 两个地域的 Key 不通用 */
+  bailianRegion: 'cn' | 'intl'
+  bailianVoice: string
+  bailianApiKey: string
   /** Web 端跨域代理模板, {url} 为占位符; 桌面端走原生请求无需代理 */
   corsProxy: string
   /** 桌面端网络代理 (http:// 或 socks5://), 书源请求经此代理 */
@@ -394,6 +398,9 @@ const defaults: SettingsState = {
   doubaoVoice: 'zh_female_wenroushunv_uranus_bigtts',
   doubaoApiKey: '',
   doubaoAppId: '',
+  bailianRegion: 'cn',
+  bailianVoice: 'Cherry',
+  bailianApiKey: '',
   corsProxy: '',
   httpProxy: '',
   calibrePath: '',

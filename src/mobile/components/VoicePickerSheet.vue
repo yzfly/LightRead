@@ -16,7 +16,7 @@ import { toast } from '../../services/toast'
 import { askConfirm } from '../../services/confirm'
 import { DEFAULT_EDGE_VOICE, EDGE_VOICES, edgeAvailable, edgeStop, edgeSynthesize, playAudio } from '../../services/edgeTts'
 import { DEFAULT_KOKORO_SID, KOKORO_VOICES } from '../../services/kokoroVoices'
-import { cloudErrorCode, cloudSynthesize, DEFAULT_DOUBAO_VOICE, DEFAULT_MINIMAX_VOICE, MINIMAX_MODELS, voicesOf, type CloudProvider } from '../../services/cloudTts'
+import { applyCloudService, CLOUD_SERVICES as SERVICES, cloudErrorCode, cloudKeyField, cloudServiceOf, cloudSynthesize, cloudVoiceField, defaultCloudVoice, MINIMAX_MODELS, voicesOf, type CloudService } from '../../services/cloudTts'
 import { localModel, localVoiceExperimental, localVoiceModelId, localVoiceOffered, localVoiceReady, refreshLocalLlm } from '../../services/localLlm'
 import { QWEN_VOICES } from '../../services/localVoiceCore'
 import { capSystemRows, cloudVoiceRows, edgeVoiceRows, kokoroVoiceRow, avatarOf, offlineEngineOf, pickerTabs, shortlistRows, SHORTLISTS, tabOfEngine, type PickerEngine, type PickerTab, type VoiceRow } from '../../services/voicePicker'
@@ -123,31 +123,23 @@ const systemRows = computed<VoiceRow[]>(() => [
 ])
 
 // ---- API ----
-type Service = 'minimax-cn' | 'minimax-global' | 'doubao'
-const SERVICES: { value: Service; label: string }[] = [
-  { value: 'minimax-cn', label: 'tts.cloudMinimaxCn' },
-  { value: 'minimax-global', label: 'tts.cloudMinimaxGlobal' },
-  { value: 'doubao', label: 'tts.cloudDoubao' },
-]
-const service = computed<Service>({
-  get: () => settings.cloudTtsProvider === 'doubao' ? 'doubao' : settings.minimaxRegion === 'global' ? 'minimax-global' : 'minimax-cn',
-  set: value => {
-    settings.cloudTtsProvider = (value === 'doubao' ? 'doubao' : 'minimax') as CloudProvider
-    if (value !== 'doubao') settings.minimaxRegion = value === 'minimax-global' ? 'global' : 'cn'
-  },
+const service = computed<CloudService>({
+  get: () => cloudServiceOf(settings),
+  set: value => applyCloudService(settings, value),
 })
 const serviceLabel = computed(() => t(SERVICES.find(s => s.value === service.value)!.label))
 const isDoubao = computed(() => settings.cloudTtsProvider === 'doubao')
+const isMinimax = computed(() => settings.cloudTtsProvider === 'minimax')
 const apiKey = computed({
-  get: () => isDoubao.value ? settings.doubaoApiKey : settings.minimaxApiKey,
-  set: value => { if (isDoubao.value) settings.doubaoApiKey = value; else settings.minimaxApiKey = value },
+  get: () => settings[cloudKeyField(settings.cloudTtsProvider)],
+  set: value => { settings[cloudKeyField(settings.cloudTtsProvider)] = value },
 })
 const hasKey = computed(() => !!apiKey.value.trim())
 const cloudVoice = computed({
-  get: () => isDoubao.value ? settings.doubaoVoice : settings.minimaxVoice,
-  set: value => { if (isDoubao.value) settings.doubaoVoice = value; else settings.minimaxVoice = value },
+  get: () => settings[cloudVoiceField(settings.cloudTtsProvider)],
+  set: value => { settings[cloudVoiceField(settings.cloudTtsProvider)] = value },
 })
-const cloudGroups = computed(() => shortlistRows(Object.values(cloudVoiceRows(voicesOf(settings.cloudTtsProvider), isDoubao.value ? DEFAULT_DOUBAO_VOICE : DEFAULT_MINIMAX_VOICE)).flat(), SHORTLISTS[isDoubao.value ? 'doubao' : 'minimax'], cloudVoice.value))
+const cloudGroups = computed(() => shortlistRows(Object.values(cloudVoiceRows(voicesOf(settings.cloudTtsProvider), defaultCloudVoice(settings.cloudTtsProvider))).flat(), SHORTLISTS[settings.cloudTtsProvider], cloudVoice.value))
 const cloudCustom = computed(() => !voicesOf(settings.cloudTtsProvider).some(v => v.id === cloudVoice.value))
 const customDraft = ref('')
 function openCustom() { customDraft.value = cloudCustom.value ? cloudVoice.value : ''; push('custom') }
@@ -184,7 +176,7 @@ async function play(engine: 'edge' | 'local' | 'cloud', id: string) {
       ? await edgeSynthesize(text, id, settings.ttsRate)
       : engine === 'local'
         ? await localTtsSynthesize(text, Number(id), settings.ttsRate)
-        : await cloudSynthesize({ ...settings.$state, [isDoubao.value ? 'doubaoVoice' : 'minimaxVoice']: id }, text, settings.ttsRate)
+        : await cloudSynthesize({ ...settings.$state, [cloudVoiceField(settings.cloudTtsProvider)]: id }, text, settings.ttsRate)
     if (seq !== previewSeq) return
     preview.value = { key, phase: 'playing' }
     await playAudio(blob)
@@ -388,11 +380,11 @@ onBeforeUnmount(stopPreview)
           <span>{{ t('tts.cloudAppId') }}</span>
           <input v-model="settings.doubaoAppId" class="input" autocomplete="off" :placeholder="t('tts.cloudAppIdPh')" />
         </label>
-        <button v-else class="vp-link" @click="push('model')">
+        <button v-else-if="isMinimax" class="vp-link" @click="push('model')">
           <span class="vp-text"><span class="vp-name">{{ t('tts.cloudModel') }}</span><span class="vp-traits">{{ settings.minimaxModel }}</span></span>
           <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m9 5 7 7-7 7" /></svg>
         </button>
-        <p class="vp-desc">{{ t('tts.cloudHint') }}</p>
+        <p class="vp-desc">{{ t(settings.cloudTtsProvider === 'bailian' ? 'tts.cloudHintBailian' : 'tts.cloudHint') }}</p>
       </section>
 
       <!-- 第四级: MiniMax 模型 -->

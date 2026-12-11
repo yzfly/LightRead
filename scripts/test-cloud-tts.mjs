@@ -1,19 +1,23 @@
-// API 语音 (MiniMax / 豆包): 音色目录、设置 → 请求映射、错误分类
+// API 语音 (MiniMax / 豆包 / 阿里云百炼): 音色目录、设置 → 请求映射、错误分类
 // 运行: npm run test:cloud-tts
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import {
-  CloudTtsError, DEFAULT_DOUBAO_VOICE, DEFAULT_MINIMAX_VOICE, DOUBAO_VOICES, MINIMAX_MODELS, MINIMAX_VOICES,
-  buildCloudRequest, cloudErrorCode, cloudSignature, doubaoResourceId, isTransientCloudError,
+  BAILIAN_MODEL, BAILIAN_VOICES, CLOUD_SERVICES, CloudTtsError, DEFAULT_BAILIAN_VOICE, DEFAULT_DOUBAO_VOICE, DEFAULT_MINIMAX_VOICE,
+  DOUBAO_VOICES, MINIMAX_MODELS, MINIMAX_VOICES,
+  applyCloudService, buildCloudRequest, cloudChunkProfile, cloudErrorCode, cloudKeyField, cloudServiceOf, cloudSignature, cloudVoiceField,
+  defaultCloudVoice, doubaoResourceId, isTransientCloudError, voicesOf,
 } from '../src/services/cloudTts.ts'
+import { CHUNK_PROFILES } from '../src/services/listenPlan.ts'
 
 const base = {
   cloudTtsProvider: 'minimax', minimaxRegion: 'cn', minimaxModel: 'speech-2.8-hd', minimaxVoice: 'female-chengshu',
-  minimaxApiKey: ' mm-key ', doubaoVoice: DEFAULT_DOUBAO_VOICE, doubaoApiKey: ' db-key ', doubaoAppId: '', httpProxy: '',
+  minimaxApiKey: ' mm-key ', doubaoVoice: DEFAULT_DOUBAO_VOICE, doubaoApiKey: ' db-key ', doubaoAppId: '',
+  bailianRegion: 'cn', bailianVoice: DEFAULT_BAILIAN_VOICE, bailianApiKey: ' bl-key ', httpProxy: '',
 }
 
 test('目录: id 唯一, 默认音色在目录里, 男女声都有', () => {
-  for (const [voices, fallback] of [[MINIMAX_VOICES, DEFAULT_MINIMAX_VOICE], [DOUBAO_VOICES, DEFAULT_DOUBAO_VOICE]]) {
+  for (const [voices, fallback] of [[MINIMAX_VOICES, DEFAULT_MINIMAX_VOICE], [DOUBAO_VOICES, DEFAULT_DOUBAO_VOICE], [BAILIAN_VOICES, DEFAULT_BAILIAN_VOICE]]) {
     assert.equal(new Set(voices.map(v => v.id)).size, voices.length)
     assert.ok(voices.some(v => v.id === fallback))
     assert.ok(voices.some(v => v.gender === 'male') && voices.some(v => v.gender === 'female'))
@@ -48,6 +52,49 @@ test('豆包请求: 只取豆包的 Key, 空音色回退默认, 旧版控制台�
   assert.equal(buildCloudRequest({ ...doubao, doubaoAppId: ' 123 ' }, '正文', 1).appId, '123')
 })
 
+test('百炼请求: 只取百炼的 Key, 带地域与模型, 空音色回退默认', () => {
+  const bailian = { ...base, cloudTtsProvider: 'bailian', bailianRegion: 'intl', bailianVoice: 'Eldric Sage' }
+  assert.deepEqual(buildCloudRequest(bailian, '正文', 3), {
+    provider: 'bailian', apiKey: 'bl-key', text: '正文', rate: 2, proxy: undefined,
+    voice: 'Eldric Sage', model: BAILIAN_MODEL, region: 'intl',
+  })
+  assert.equal(buildCloudRequest({ ...bailian, bailianVoice: ' ' }, '正文', 1).voice, DEFAULT_BAILIAN_VOICE)
+  assert.throws(() => buildCloudRequest({ ...bailian, bailianApiKey: ' ' }, '正文', 1), e => e.code === 'missing_key')
+})
+
+test('百炼目录: 男女声各不超过 6 个', () => {
+  for (const gender of ['female', 'male']) assert.ok(BAILIAN_VOICES.filter(v => v.gender === gender).length <= 6, gender)
+})
+
+test('服务商一项: 每个站点一项, 选中后写回服务商与地域, 读出来是同一项', () => {
+  assert.equal(new Set(CLOUD_SERVICES.map(s => s.value)).size, CLOUD_SERVICES.length)
+  for (const service of CLOUD_SERVICES) {
+    const s = { cloudTtsProvider: 'minimax', minimaxRegion: 'cn', bailianRegion: 'cn' }
+    applyCloudService(s, service.value)
+    assert.equal(s.cloudTtsProvider, service.provider)
+    assert.equal(cloudServiceOf(s), service.value)
+  }
+  const s = { cloudTtsProvider: 'minimax', minimaxRegion: 'global', bailianRegion: 'cn' }
+  applyCloudService(s, 'bailian-intl')
+  assert.deepEqual(s, { cloudTtsProvider: 'bailian', minimaxRegion: 'global', bailianRegion: 'intl' }, '换服务商不动别家的站点')
+})
+
+test('每家的 Key 与音色各有字段, 默认音色在自己的目录里', () => {
+  for (const { provider } of CLOUD_SERVICES) {
+    assert.equal(cloudKeyField(provider), `${provider}ApiKey`)
+    assert.equal(cloudVoiceField(provider), `${provider}Voice`)
+    assert.ok(voicesOf(provider).some(v => v.id === defaultCloudVoice(provider)), provider)
+  }
+})
+
+test('百炼分块: 一块的汉字按计费口径不超过单次 600 字符; 其他服务商用通用尺寸', () => {
+  const profile = cloudChunkProfile({ cloudTtsProvider: 'bailian' })
+  assert.ok(profile.max * 2 <= 600 && profile.target < profile.max && profile.firstMax <= profile.target)
+  assert.ok(profile.max < CHUNK_PROFILES.cloud.max)
+  assert.equal(cloudChunkProfile({ cloudTtsProvider: 'minimax' }), undefined)
+  assert.equal(cloudChunkProfile({ cloudTtsProvider: 'doubao' }), undefined)
+})
+
 test('没填 Key: 不发请求, 抛 missing_key', () => {
   assert.throws(() => buildCloudRequest({ ...base, minimaxApiKey: '  ' }, '正文', 1), e => e instanceof CloudTtsError && e.code === 'missing_key')
   assert.throws(() => buildCloudRequest({ ...base, cloudTtsProvider: 'doubao', doubaoApiKey: '' }, '正文', 1), e => e.code === 'missing_key')
@@ -68,4 +115,10 @@ test('配置签名: 换音色或模型会变, 换 Key 不进缓存键', () => {
   assert.notEqual(cloudSignature({ ...base, minimaxModel: 'x' }), sig)
   assert.equal(cloudSignature({ ...base, minimaxApiKey: 'other' }), sig)
   assert.ok(!sig.includes('mm-key'))
+  const bailian = { ...base, cloudTtsProvider: 'bailian' }
+  assert.notEqual(cloudSignature(bailian), sig)
+  assert.notEqual(cloudSignature({ ...bailian, bailianVoice: 'Ethan' }), cloudSignature(bailian))
+  assert.notEqual(cloudSignature({ ...bailian, bailianRegion: 'intl' }), cloudSignature(bailian))
+  assert.equal(cloudSignature({ ...bailian, bailianApiKey: 'other' }), cloudSignature(bailian))
+  assert.ok(!cloudSignature(bailian).includes('bl-key'))
 })

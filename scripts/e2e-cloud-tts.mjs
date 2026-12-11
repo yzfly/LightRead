@@ -1,4 +1,4 @@
-// API 语音端到端: 听书面板配置 MiniMax / 豆包, 试听与朗读走原生命令 (模拟 IPC), 错误有明确提示.
+// API 语音端到端: 听书面板配置 MiniMax / 豆包 / 阿里云百炼, 试听与朗读走原生命令 (模拟 IPC), 错误有明确提示.
 // 需先起 vite dev: E2E_BASE=http://127.0.0.1:<端口> node scripts/e2e-cloud-tts.mjs
 // App 界面: LIGHTREAD_UI=mobile 起 dev, 并加 E2E_MOBILE=1
 import assert from 'node:assert/strict'
@@ -71,6 +71,32 @@ try {
   assert.equal(first.model, 'speech-2.8-turbo')
   assert.equal(first.region, 'cn')
 
+  // 阿里云百炼: 地域在「服务商」一项里选, Key 单独保存, 没有模型和 App ID 两栏
+  await config.getByRole('button', { name: '服务商' }).click()
+  await page.getByRole('dialog').getByText('阿里云百炼 · 新加坡（国际）').click()
+  assert.equal(await key.inputValue(), '', '百炼的 Key 单独保存')
+  assert.equal(await key.getAttribute('type'), 'password')
+  assert.equal(await audition.isDisabled(), true, '没填百炼的 Key 时不能试听')
+  assert.equal(await config.locator('.cloud-field').count(), 3, '只有服务商、Key、音色三栏')
+  await config.getByText('一个汉字算 2 个字符', { exact: false }).waitFor()
+  await key.fill(' bl-test-key ')
+  await config.getByRole('button', { name: '音色' }).click()
+  await page.getByRole('dialog').getByText('苏瑶 · 温柔').click()
+  const bailianFrom = (await calls()).length
+  await audition.click()
+  await waitCalls(bailianFrom + 1)
+  const preview = (await calls())[bailianFrom]
+  assert.deepEqual(
+    [preview.provider, preview.region, preview.voice, preview.model, preview.apiKey],
+    ['bailian', 'intl', 'Serena', 'qwen3-tts-flash', 'bl-test-key'])
+  await page.waitForFunction(() => !document.querySelector('.cloud-voice .btn')?.disabled, null, { timeout: 10000 })
+  assert.equal(await page.locator('.toast').count(), 0, '试听的音频放完了, 没有报错')
+  const saved = await page.evaluate(() => JSON.parse(localStorage.getItem('lightread-settings')))
+  assert.deepEqual(
+    [saved.cloudTtsProvider, saved.bailianRegion, saved.bailianVoice, saved.bailianApiKey, saved.minimaxApiKey],
+    ['bailian', 'intl', 'Serena', ' bl-test-key ', '  mm-test-key  '], '百炼的设置写进了本机存储, 没动 MiniMax 的 Key')
+  if (shot) await page.screenshot({ path: shot.replace(/(\.\w+)$/, '-bailian$1') })
+
   await config.getByRole('button', { name: '服务商' }).click()
   await page.getByRole('dialog').getByText('火山引擎 · 豆包语音').click()
   assert.equal(await key.inputValue(), '', '两家的 Key 分开保存')
@@ -103,10 +129,17 @@ try {
   await page.waitForTimeout(500)
   assert.ok((await calls()).length - before <= 4 + 2, '预取不应超过上限太多 (按字计费)')
 
+  // 朗读中换成百炼: 从当前位置用百炼重新合成 (配置签名变了), 用的是先前填好的 Key 与音色
+  await voiceSheet(true)
+  await config.getByRole('button', { name: '服务商' }).click()
+  await page.getByRole('dialog').getByText('阿里云百炼 · 新加坡（国际）').click()
+  await page.waitForFunction(() => window.__cloudCalls.some(c => c.provider === 'bailian' && c.text.length > 20), null, { timeout: 15000 })
+  const reread = (await calls()).findLast(c => c.provider === 'bailian')
+  assert.deepEqual([reread.region, reread.voice, reread.apiKey], ['intl', 'Serena', 'bl-test-key'])
+
   // 换 Key 会重置失败状态; 鉴权失败给明确提示, 不只说音色不可用
   await page.evaluate(() => { window.__cloudError = 'cloud_tts:auth:invalid key' })
-  await voiceSheet(true)
-  await key.fill('db-bad-key')
+  await key.fill('bl-bad-key')
   const failedFrom = (await calls()).length
   await page.waitForFunction(from => window.__cloudCalls.length > from, failedFrom, { timeout: 15000 }).catch(() => {})
   await page.getByText('API Key 无效或没有权限').first().waitFor({ timeout: 15000 })

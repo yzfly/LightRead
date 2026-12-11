@@ -5,7 +5,7 @@ import { registerHooks } from 'node:module'
 import { test } from 'node:test'
 
 import { KOKORO_VOICES, DEFAULT_KOKORO_SID } from '../src/services/kokoroVoices.ts'
-import { DOUBAO_VOICES, MINIMAX_VOICES, DEFAULT_DOUBAO_VOICE, DEFAULT_MINIMAX_VOICE } from '../src/services/cloudTts.ts'
+import { BAILIAN_VOICES, DOUBAO_VOICES, MINIMAX_VOICES, DEFAULT_BAILIAN_VOICE, DEFAULT_DOUBAO_VOICE, DEFAULT_MINIMAX_VOICE } from '../src/services/cloudTts.ts'
 import { avatarOf, cloudVoiceRows, edgeVoiceRows, kokoroGroupOf, kokoroVoiceRow, kokoroVoiceRows, offlineEngineOf, pickerTabs, tabOfEngine, SHORTLISTS, SHORTLIST_MAX, shortlistRows, capSystemRows } from '../src/services/voicePicker.ts'
 
 // edgeTts.ts 引用 '../storage/types' (无扩展名), 换成桩
@@ -106,8 +106,9 @@ const allRows = {
   kokoro: () => KOKORO_VOICES.map(v => kokoroVoiceRow(v, DEFAULT_KOKORO_SID, labels)),
   minimax: () => Object.values(cloudVoiceRows(MINIMAX_VOICES, DEFAULT_MINIMAX_VOICE)).flat(),
   doubao: () => Object.values(cloudVoiceRows(DOUBAO_VOICES, DEFAULT_DOUBAO_VOICE)).flat(),
+  bailian: () => Object.values(cloudVoiceRows(BAILIAN_VOICES, DEFAULT_BAILIAN_VOICE)).flat(),
 }
-const defaults = { edge: DEFAULT_EDGE_VOICE, kokoro: String(DEFAULT_KOKORO_SID), minimax: DEFAULT_MINIMAX_VOICE, doubao: DEFAULT_DOUBAO_VOICE }
+const defaults = { edge: DEFAULT_EDGE_VOICE, kokoro: String(DEFAULT_KOKORO_SID), minimax: DEFAULT_MINIMAX_VOICE, doubao: DEFAULT_DOUBAO_VOICE, bailian: DEFAULT_BAILIAN_VOICE }
 
 for (const src of Object.keys(allRows)) {
   test(`shortlist ${src}: at most 6 per gender, every id exists with the right gender, default present, no repeats`, () => {
