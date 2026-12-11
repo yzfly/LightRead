@@ -281,7 +281,7 @@ export const isLocalLlmCrash = (e: unknown) => String((e as any)?.message ?? e).
 /**
  * 用本机语音模型读一段文字, 返回 WAV。rate 是语速倍数 (原生层变速不变调)。
  * 模型首次加载要一两秒; 合成在原生层串行, 并发调用按先后排队。
- * onRequest 收到这次请求的编号, 之后可用 cancelLocalSpeech(编号) 放弃它和更早的请求。
+ * onRequest 收到这次请求的编号, 之后可用 cancelLocalSpeech(编号) 放弃它。
  */
 export async function localSpeak(
   text: string,
@@ -293,9 +293,9 @@ export async function localSpeak(
   return new Blob([bytes], { type: 'audio/wav' })
 }
 
-/** 停止朗读: 让原生层放弃编号不大于 upTo 的、已经发出还没合成完的段落 (不再占着处理器 / 显卡) */
-export function cancelLocalSpeech(upTo: number): void {
-  if (upTo > 0) void invoke('local_llm_cancel', { requestId: upTo, speech: true }).catch(() => {})
+/** 让原生层放弃这一条已经发出、还没合成完的朗读请求 (不再占着处理器 / 显卡) */
+export function cancelLocalSpeech(requestId: number): void {
+  if (requestId > 0) void invoke('local_llm_cancel', { requestId, speech: true }).catch(() => {})
 }
 
 /** 应用退到后台等时机: 立刻释放内存里的模型 */

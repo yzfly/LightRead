@@ -636,8 +636,28 @@ test('播放器: 本机语音模型逐块串行合成, 带上语言 / 音色 / �
   for (const call of env.voiceCalls) {
     assert.deepEqual({ model: call.model, lang: call.lang, voice: call.voice, rate: call.rate }, { model: 'qwen3-tts-1.7b-q4', lang: 'zh', voice: 'male', rate: 1.25 })
   }
-  // 这次朗读结束时只取消到它自己发出的最后一个请求
-  assert.deepEqual(env.voiceCancels, [env.voiceCalls.at(-1).id])
+  // 都合成完了: 收尾时没有还在路上的请求, 什么都不取消
+  assert.deepEqual(env.voiceCancels, [])
+})
+
+// 2026-12-11 K30: 用本机语音朗读时换音色, 上一轮收尾按「不大于最后一个编号」取消, 把新一轮已排上的段落也取消了, 朗读报失败停下
+test('播放器: 本机语音朗读中换设置, 只取消上一轮还没合成完的请求, 新一轮的请求不受影响', async () => {
+  resetEnv('qwen')
+  env.voiceModel = { installed: true, supported: true, crashed: false, speed: 1.9 }
+  const sentences = book(40)
+  env.synth = async text => { await tick(6); return new Blob([text]) }
+  const { player, log } = makePlayer()
+  player.play(makeFeed(sentences))
+  while (env.voiceCalls.length < 2) await tick(1)
+  const before = env.voiceCalls.map(c => c.id)
+  env.settings.qwenVoice = 'male'
+  player.invalidate()
+  // 换设置的当下就取消, 不等正在合成的那块返回
+  assert.ok(env.voiceCancels.length >= 1)
+  await log.done
+  assert.equal(log.ends.at(-1), 'finished')
+  assert.ok(env.voiceCalls.some(c => c.voice === 'male'))
+  for (const id of env.voiceCancels) assert.ok(before.includes(id), `取消了新一轮的请求 ${id}`)
 })
 
 test('播放器: 电脑上用 0.6B (本机语音引擎库) 时按 4 组同步的分块: 请求带 0.6B 的模型, 稳定后一块至少 4 句', async () => {

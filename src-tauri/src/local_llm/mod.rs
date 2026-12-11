@@ -852,8 +852,8 @@ pub struct ChatMessage {
     pub content: String,
 }
 
-/// 取消生成。文字 (`speech` 为 false) 只取消这一条; 朗读取消编号不大于 request_id 的所有段落
-/// (前端编号单调递增)。两边互不影响: 停止朗读不能截断正在翻译的段落, 停掉回答也不能打断朗读
+/// 取消一条请求 (`speech`: 朗读还是文字)。只取消这一条, 两边互不影响: 停止朗读不能截断正在翻译的段落,
+/// 停掉回答不能打断朗读, 上一轮朗读收尾也不能带走新一轮已经排上的段落
 #[tauri::command]
 pub fn local_llm_cancel(request_id: u64, speech: bool) {
     #[cfg(llm_engine)]

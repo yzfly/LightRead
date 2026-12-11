@@ -97,21 +97,30 @@ impl Drop for Loaded {
 }
 
 static ENGINE: Mutex<Option<Loaded>> = Mutex::new(None);
-static CANCEL_UPTO: AtomicU64 = AtomicU64::new(0);
+/// 已取消的朗读请求编号 (只留最近的一些)。逐个取消: 上一轮朗读收尾时不能带走新一轮已经排上的段落
+static CANCELLED: Mutex<Vec<u64>> = Mutex::new(Vec::new());
+const CANCELLED_KEPT: usize = 64;
+static CANCEL_ALL: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 static LAST_USED_MS: AtomicU64 = AtomicU64::new(0);
 
 pub(crate) fn cancel(request_id: u64) {
-    CANCEL_UPTO.fetch_max(request_id, Ordering::SeqCst);
+    let mut ids = CANCELLED.lock().unwrap_or_else(|e| e.into_inner());
+    if !ids.contains(&request_id) {
+        if ids.len() >= CANCELLED_KEPT {
+            ids.remove(0);
+        }
+        ids.push(request_id);
+    }
 }
 
 /// 应用退出: 让正在合成的那一段尽快停下
 pub(crate) fn cancel_all() {
-    CANCEL_UPTO.store(u64::MAX, Ordering::SeqCst);
+    CANCEL_ALL.store(true, Ordering::SeqCst);
 }
 
-/// 手机的 qtts.rs 也用这个编号 (前端的请求编号全局递增)
+/// 手机的 qtts.rs 也用这份记录
 pub(super) fn cancelled(request_id: u64) -> bool {
-    request_id <= CANCEL_UPTO.load(Ordering::SeqCst)
+    CANCEL_ALL.load(Ordering::SeqCst) || CANCELLED.lock().unwrap_or_else(|e| e.into_inner()).contains(&request_id)
 }
 
 pub(crate) fn unload(only: Option<&str>) {

@@ -192,19 +192,25 @@ export function neuralEngine(): NeuralEngine | null {
     const model = localVoiceModelId()
     if (voiceModelUsable(localModel(model))) {
       // 只取消这个引擎对象自己发出的请求: 下一次朗读是新的对象, 不会被上一次的收尾误伤
-      let lastRequest = 0
+      const pending = new Set<number>()
       return {
         // 0.6B (本机语音引擎库) 一块拆成 4 组句子同步生成才快, 分块与手机相同
         kind: model === QTTS_VOICE_MODEL ? 'qwenPhone' : 'qwen',
         local: true,
-        synth: text => localSpeak(text, {
-          model,
-          lang: speechLang(text),
-          voice: settings.qwenVoice,
-          rate: settings.ttsRate,
-          onRequest: id => { lastRequest = id },
-        }),
-        cancel: () => cancelLocalSpeech(lastRequest),
+        synth: text => {
+          let request = 0
+          return localSpeak(text, {
+            model,
+            lang: speechLang(text),
+            voice: settings.qwenVoice,
+            rate: settings.ttsRate,
+            onRequest: id => { request = id; pending.add(id) },
+          }).finally(() => { pending.delete(request) })
+        },
+        cancel: () => {
+          for (const id of pending) cancelLocalSpeech(id)
+          pending.clear()
+        },
       }
     }
     return { kind: 'edge', local: false, synth: text => edgeSynthesize(text, settings.edgeVoice, settings.ttsRate) }
