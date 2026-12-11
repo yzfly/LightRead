@@ -15,7 +15,7 @@ import { toast } from '../../services/toast'
 import { DEFAULT_EDGE_VOICE, EDGE_VOICES, edgeAvailable, edgeStop, edgeSynthesize, playAudio } from '../../services/edgeTts'
 import { applyCloudService, CLOUD_SERVICES as SERVICES, cloudErrorCode, cloudKeyField, cloudServiceOf, cloudSynthesize, cloudVoiceField, defaultCloudVoice, MINIMAX_MODELS, voicesOf, type CloudService } from '../../services/cloudTts'
 import { cancelLocalSpeech, localLlm, localModel, localSpeak, localVoiceExperimental, localVoiceModelId, localVoiceOffered, localVoiceReady, refreshLocalLlm } from '../../services/localLlm'
-import { speechLang } from '../../services/localVoiceCore'
+import { QWEN_VOICE_CATALOG, speechLang } from '../../services/localVoiceCore'
 import { offlineVoiceGroups, offlineVoiceOf, type OfflineVoice } from '../../services/offlineVoices'
 import { capSystemRows, cloudVoiceRows, edgeVoiceRows, avatarOf, pickerTabs, shortlistRows, SHORTLISTS, tabOfEngine, type PickerEngine, type PickerTab, type VoiceRow } from '../../services/voicePicker'
 import { listVoicesSorted, resetEdgeFailure, systemSpeechAvailable } from '../services/tts'
@@ -130,13 +130,20 @@ function stopPreview() {
   offlinePreviewRequest = 0
   preview.value = null
 }
+/** 试听的那句话; 离线音色读不好界面语言时 (如韩语女声读中文), 用它读得好的英文试听, 免得听到的是替它读的默认音色 */
+function previewText(engine: 'edge' | 'cloud' | 'qwen', id: string): string {
+  const text = t('tts.sampleText')
+  if (engine !== 'qwen') return text
+  const spec = QWEN_VOICE_CATALOG.find(v => v.id === id)
+  return !spec || spec.reads.includes(speechLang(text)) ? text : 'Hello. This is the voice that will read your books aloud.'
+}
 async function play(engine: 'edge' | 'cloud' | 'qwen', id: string) {
   const key = `${engine}:${id}`
   if (preview.value?.key === key) { stopPreview(); return }
   stopPreview()
   const seq = previewSeq
   preview.value = { key, phase: 'loading' }
-  const text = t('tts.sampleText')
+  const text = previewText(engine, id)
   try {
     const blob = engine === 'edge'
       ? await edgeSynthesize(text, id, settings.ttsRate)

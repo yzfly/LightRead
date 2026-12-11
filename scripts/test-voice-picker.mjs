@@ -112,8 +112,10 @@ test('system voices: no gender from the OS, at most 12, the chosen one is kept',
 })
 
 // ---- 离线语音的音色目录 (services/offlineVoices.ts): 面板按目录列出, 不写死女声 / 男声 ----
-test('offline voices: the built-in catalogue has a default and one voice per gender at least', () => {
-  assert.equal(OFFLINE_VOICES.filter(v => v.default).length, 1)
+test('offline voices: the built-in catalogue has one default per gender and at least one voice per gender', () => {
+  for (const gender of ['female', 'male']) assert.equal(OFFLINE_VOICES.filter(v => v.gender === gender && v.default).length, 1, gender)
+  // 不认识的 id 用女声的默认音色
+  assert.equal(offlineVoiceOf('someone-else').id, 'female')
   assert.equal(new Set(OFFLINE_VOICES.map(v => v.id)).size, OFFLINE_VOICES.length)
   const groups = offlineVoiceGroups()
   assert.ok(groups.female.length >= 1 && groups.male.length >= 1)

@@ -98,11 +98,13 @@ import {
 } from './edgeTts'
 import { cloudChunkProfile, cloudErrorCode, cloudSignature, cloudSynthesize, isTransientCloudError } from './cloudTts.ts'
 import type { ChunkProfile } from './listenPlan.ts'
+import { prepareSpeech } from './speechText.ts'
+import { loadZhConverter } from './zhConvert.ts'
 import { sapiPlatform, sapiSynthesize } from './sapiTts.ts'
 import { cancelLocalSpeech, isLocalLlmCrash, localModel, localSpeak, localVoiceModelId, localVoiceOffered, refreshLocalLlm } from './localLlm.ts'
 import { withoutKokoro } from './retiredKokoro.ts'
 import { offlineVoiceOf } from './offlineVoices.ts'
-import { QTTS_VOICE_MODEL, speechLang, voiceModelUsable } from './localVoiceCore.ts'
+import { QTTS_VOICE_MODEL, speechLang, voiceModelUsable, qwenVoiceFor } from './localVoiceCore.ts'
 
 /** 神经引擎失败后本次会话回退系统语音, 避免每段都等超时 */
 let neuralFailed = false
@@ -173,6 +175,15 @@ export interface NeuralEngine {
   cancel?: () => void
 }
 
+/**
+ * 送去离线语音的那份文字: 数字、日期、单位写成读得出来的字, 去掉脚注号和分隔线, 中文繁体转简体
+ * (services/speechText.ts; 0.6B 不会读这些, 评测见 docs/local-models.md)。高亮与进度仍按原文
+ */
+async function speakable(text: string, lang: ReturnType<typeof speechLang>): Promise<string> {
+  const toSimplified = lang === 'zh' ? await loadZhConverter('t2s').catch(() => undefined) : undefined
+  return prepareSpeech(text, lang, { toSimplified }) || text
+}
+
 /** 当前设置下的神经合成器 (在线 / API / SAPI / 本机语音); 不可用或本次会话已失败返回 null (用系统语音) */
 export function neuralEngine(): NeuralEngine | null {
   const settings = useSettings()
@@ -206,13 +217,14 @@ export function neuralEngine(): NeuralEngine | null {
         local: true,
         synth: text => {
           let request = 0
-          return localSpeak(text, {
+          const lang = speechLang(text)
+          return speakable(text, lang).then(spoken => localSpeak(spoken, {
             model,
-            lang: speechLang(text),
-            voice: offlineVoiceOf(settings.qwenVoice).id,
+            lang,
+            voice: qwenVoiceFor(offlineVoiceOf(settings.qwenVoice).id, lang),
             rate: settings.ttsRate,
             onRequest: id => { request = id; pending.add(id) },
-          }).finally(() => { pending.delete(request) })
+          })).finally(() => { pending.delete(request) })
         },
         cancel: () => {
           for (const id of pending) cancelLocalSpeech(id)

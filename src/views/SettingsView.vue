@@ -39,6 +39,7 @@ import { FONT_FAMILIES, resolveReaderColors } from '../services/readerTheme'
 import { listSystemFonts } from '../services/fonts'
 import { resolvedTheme } from '../services/appearance'
 import { aiConfigured, providerById, chatStream } from '../services/ai'
+import { explainAiError } from '../services/aiErrorCore'
 import AiProviderPicker from '../components/settings/AiProviderPicker.vue'
 import AiExplainPromptField from '../components/AiExplainPromptField.vue'
 import LocalModelPack from '../components/LocalModelPack.vue'
@@ -624,6 +625,7 @@ onMounted(async () => {
 // ---- AI 助手 ----
 const aiTesting = ref(false)
 const aiTestResult = ref('')
+const aiTestFailed = ref(false)
 
 function onAiProviderChange() {
   const preset = providerById(settings.aiProvider)
@@ -737,7 +739,6 @@ async function testAi() {
   if (aiTesting.value) return
   aiTesting.value = true
   aiTestResult.value = ''
-  const started = performance.now()
   try {
     let got = ''
     const timeout = new Promise<never>((_, reject) => setTimeout(() => reject(new Error(aiLocal.value ? 'timeout 90s' : 'timeout 20s')), aiLocal.value ? 90000 : 20000))
@@ -750,9 +751,12 @@ async function testAi() {
       })(),
       timeout,
     ])
-    aiTestResult.value = `✅ ${t('settings.aiTestOk', { ms: Math.round(performance.now() - started), reply: got.slice(0, 20) })}`
+    aiTestFailed.value = false
+    aiTestResult.value = t('settings.aiTestOk', { reply: got.slice(0, 20) })
   } catch (e: any) {
-    aiTestResult.value = `❌ ${redactUrls(String(e?.message ?? e))}`
+    const info = explainAiError(e)
+    aiTestFailed.value = true
+    aiTestResult.value = info.key ? t(info.key, info.params) : t('settings.aiTestFailed', { msg: redactUrls(info.detail) })
   } finally {
     aiTesting.value = false
   }
@@ -1585,7 +1589,7 @@ const APPEARANCE_OPTIONS = [
           <input id="ai-base-url" v-model="settings.aiBaseUrl" class="input" type="url" inputmode="url" autocapitalize="off" spellcheck="false" placeholder="https://api.siliconflow.cn/v1" />
         </div>
         <div v-if="aiNeedsKey && !aiLocal" class="field field-wide">
-          <label class="field-label" for="ai-key">API Key</label>
+          <label class="field-label" for="ai-key">{{ t('settings.aiKeyLabel') }}</label>
           <input id="ai-key" v-model="settings.aiApiKey" class="input" type="password" :placeholder="t('settings.aiKeyPh')" autocomplete="new-password" />
         </div>
       </div>
@@ -1596,7 +1600,7 @@ const APPEARANCE_OPTIONS = [
         <button v-if="!aiShowBaseUrl && !aiLocal" type="button" class="link-btn" @click="aiBaseUrlOpen = true">{{ t('settings.aiEditBaseUrl') }}</button>
         <button v-if="aiDocsUrl" type="button" class="link-btn" @click="download(aiDocsUrl)">{{ t('settings.aiGetKey') }}</button>
       </div>
-      <div v-if="aiTestResult" class="dav-info ai-result" role="status">{{ aiTestResult }}</div>
+      <div v-if="aiTestResult" class="dav-info ai-result" :class="{ error: aiTestFailed }" role="status">{{ aiTestResult }}</div>
       <AiExplainPromptField />
       <LocalModelPack />
       <LocalModelPack kind="book" />

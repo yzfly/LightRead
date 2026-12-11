@@ -320,23 +320,66 @@ const QWEN35_4B: ModelSpec = ModelSpec {
 
 pub(crate) const MODELS: &[&ModelSpec] = &[&HY_MT2, &HY_MT2_LITE, &HY_MT3, &QWEN3_TTS, &QWEN3_TTS_PHONE, &QWEN35_08B, &QWEN35_2B, &QWEN35_4B];
 
-/// 本机语音的参考音色: Qwen3-TTS Base 按一段参考录音的音色朗读。
-/// 两段录音是用已去掉的离线语音 Kokoro 的两个音色合成的 (zf_001 / zm_010), 随应用分发, 用到时写进模型目录。
-const VOICES: &[(&str, &[u8])] = &[
-    ("female", include_bytes!("../../voices/female.wav")),
-    ("male", include_bytes!("../../voices/male.wav")),
+/// 本机语音的音色: Qwen3-TTS 官方的 9 个预置音色 (Qwen3-TTS-12Hz-0.6B-CustomVoice, Apache-2.0), 每项是
+/// (设置里的 id, 官方音色名), 次序就是 SPEAKER_ROWS 里各行的次序 (scripts/qtts-quality/pack-speaker-rows.py)。
+/// female / male 是早先两个内置音色的 id, 留给两种性别的默认音色 (Serena / Uncle_Fu), 已有的设置不用迁移。
+const VOICES: &[(&str, &str)] = &[
+    ("female", "serena"),
+    ("vivian", "vivian"),
+    ("ono_anna", "ono_anna"),
+    ("sohee", "sohee"),
+    ("male", "uncle_fu"),
+    ("dylan", "dylan"),
+    ("eric", "eric"),
+    ("ryan", "ryan"),
+    ("aiden", "aiden"),
 ];
 
-/// 参考音色文件的路径 (不存在或大小不对时写出); 未知的名字用第一个
-fn voice_file(root: &Path, name: &str) -> Result<PathBuf, String> {
-    let (name, bytes) = VOICES.iter().find(|(n, _)| *n == name).unwrap_or(&VOICES[0]);
+/// 0.6B (本机语音引擎库): 每个音色在官方模型里的那一行说话人向量, 小端 f32, 直接交给 Base 模型, 不经过参考录音
+#[cfg(any(qtts_engine, test))]
+const SPEAKER_ROWS: &[u8] = include_bytes!("../../voices/qwen3-tts-0.6b-speakers.f32");
+#[cfg(any(qtts_engine, test))]
+const SPEAKER_DIM: usize = 1024;
+
+/// 音色在表里的位置; 不认识的名字用第一个
+fn voice_index(name: &str) -> usize {
+    VOICES.iter().position(|(id, _)| *id == name).unwrap_or(0)
+}
+
+/// 音色的说话人向量 (0.6B)
+#[cfg(any(qtts_engine, test))]
+fn speaker_row(name: &str) -> Vec<f32> {
+    let start = voice_index(name) * SPEAKER_DIM * 4;
+    SPEAKER_ROWS[start..start + SPEAKER_DIM * 4].chunks_exact(4).map(|b| f32::from_le_bytes([b[0], b[1], b[2], b[3]])).collect()
+}
+
+/// 1.7B (绑定的 llama.cpp 只收参考录音): 官方 0.6B CustomVoice 用各音色读的一段话, 次序同 VOICES。只有电脑用 1.7B
+#[cfg(desktop)]
+const VOICE_CLIPS: &[&[u8]] = &[
+    include_bytes!("../../voices/serena.wav"),
+    include_bytes!("../../voices/vivian.wav"),
+    include_bytes!("../../voices/ono_anna.wav"),
+    include_bytes!("../../voices/sohee.wav"),
+    include_bytes!("../../voices/uncle_fu.wav"),
+    include_bytes!("../../voices/dylan.wav"),
+    include_bytes!("../../voices/eric.wav"),
+    include_bytes!("../../voices/ryan.wav"),
+    include_bytes!("../../voices/aiden.wav"),
+];
+#[cfg(not(desktop))]
+const VOICE_CLIPS: &[&[u8]] = &[];
+
+/// 参考录音的路径 (不存在或大小不对时写出), 给 1.7B 用; 手机不带录音, 返回 None
+fn voice_file(root: &Path, name: &str) -> Result<Option<PathBuf>, String> {
+    let index = voice_index(name);
+    let Some(bytes) = VOICE_CLIPS.get(index) else { return Ok(None) };
     let dir = root.join("voices");
-    let path = dir.join(format!("{name}.wav"));
+    let path = dir.join(format!("{}.wav", VOICES[index].1));
     if !std::fs::metadata(&path).is_ok_and(|m| m.len() == bytes.len() as u64) {
         std::fs::create_dir_all(&dir).map_err(|e| format!("创建目录失败: {e}"))?;
         std::fs::write(&path, bytes).map_err(|e| format!("写入参考音色失败: {e}"))?;
     }
-    Ok(path)
+    Ok(Some(path))
 }
 
 fn spec(id: &str) -> Result<&'static ModelSpec, String> {
@@ -1009,7 +1052,6 @@ pub async fn local_llm_speak(
     }
     let dev = this_device(&root);
     let dir = model_dir(&root, spec.id);
-    let speaker_path = voice_file(&root, &voice)?;
     let threads = if spec.req.qtts { device::qtts_threads(&dev) } else { device::inference_threads(&dev) };
     let exclusive = memory_is_tight(&dev);
     let synth: Box<dyn FnOnce() -> Result<(Vec<u8>, tts::TtsStats), String> + Send> = if spec.req.qtts {
@@ -1020,7 +1062,8 @@ pub async fn local_llm_speak(
                 model_id: spec.id.into(),
                 model_path: dir.join(spec.files[0].name),
                 mmproj_path: dir.join(spec.files[1].name),
-                speaker_path,
+                speaker: speaker_row(&voice),
+                voice,
                 text,
                 lang,
                 threads,
@@ -1036,7 +1079,7 @@ pub async fn local_llm_speak(
             model_id: spec.id.into(),
             model_path: dir.join(spec.files[0].name),
             mmproj_path: dir.join(spec.files[1].name),
-            speaker_path: Some(speaker_path),
+            speaker_path: voice_file(&root, &voice)?,
             text,
             lang,
             threads,
@@ -1184,15 +1227,34 @@ mod tests {
     }
 
     #[test]
-    fn reference_voices_are_written_once_and_repaired() {
+    fn voices_map_saved_ids_to_official_speakers() {
+        // 向量表: 每个音色一行, 都是有限值, 两两不同
+        assert_eq!(SPEAKER_ROWS.len(), VOICES.len() * SPEAKER_DIM * 4);
+        let rows: Vec<Vec<f32>> = VOICES.iter().map(|(id, _)| speaker_row(id)).collect();
+        for (i, row) in rows.iter().enumerate() {
+            assert!(row.len() == SPEAKER_DIM && row.iter().all(|v| v.is_finite()));
+            let norm = row.iter().map(|v| v * v).sum::<f32>().sqrt();
+            assert!((9.0..11.0).contains(&norm), "{} {norm}", VOICES[i].0);
+            assert!(rows[..i].iter().all(|other| other != row));
+        }
+        // 早先的两个 id 还在; 不认识的名字用默认音色
+        assert_eq!(VOICES[voice_index("female")].1, "serena");
+        assert_eq!(VOICES[voice_index("male")].1, "uncle_fu");
+        assert_eq!(speaker_row("someone"), speaker_row("female"));
+    }
+
+    #[cfg(desktop)]
+    #[test]
+    fn reference_clips_are_written_once_and_repaired() {
+        assert_eq!(VOICE_CLIPS.len(), VOICES.len());
         let root = temp_root();
-        let path = voice_file(&root, "male").unwrap();
-        assert!(path.ends_with("voices/male.wav"));
+        let path = voice_file(&root, "male").unwrap().unwrap();
+        assert!(path.ends_with("voices/uncle_fu.wav"));
         assert_eq!(&std::fs::read(&path).unwrap()[..4], b"RIFF");
         // 被截断的文件会重写; 不认识的名字用默认音色
         std::fs::write(&path, b"RIFF").unwrap();
-        assert!(std::fs::read(voice_file(&root, "male").unwrap()).unwrap().len() > 100_000);
-        assert!(voice_file(&root, "someone").unwrap().ends_with("voices/female.wav"));
+        assert!(std::fs::read(voice_file(&root, "male").unwrap().unwrap()).unwrap().len() > 100_000);
+        assert!(voice_file(&root, "someone").unwrap().unwrap().ends_with("voices/serena.wav"));
         let _ = std::fs::remove_dir_all(&root);
     }
 

@@ -5719,10 +5719,10 @@ index 0000000..efe3364
 +    print(f"{p:24s} snr {snr:6.2f} dB  snr>80Hz {snr_hp:6.2f} dB  segsnr {seg:6.2f} dB (p5 {seg5:6.2f})  LSD {lsd:5.3f} dB  max|err| {np.abs(e).max():.4f} at {i/24000:.2f}s (ref {a[i]:+.3f})  boundary max|err| {berr:.4f}")
 diff --git a/tools/qtts/CMakeLists.txt b/tools/qtts/CMakeLists.txt
 new file mode 100644
-index 0000000..26b652f
+index 0000000..31189fe
 --- /dev/null
 +++ b/tools/qtts/CMakeLists.txt
-@@ -0,0 +1,31 @@
+@@ -0,0 +1,35 @@
 +# libqtts: Qwen3-TTS behind the C API in qtts.h. Everything it links (mtmd, llama, ggml, libc++) is linked in
 +# statically and hidden, so it can share a process with another copy of llama.cpp / ggml
 +add_library(qtts SHARED qtts.cpp qtts.h)
@@ -5754,6 +5754,10 @@ index 0000000..26b652f
 +add_executable(qtts-cli qtts-cli.cpp)
 +target_link_libraries(qtts-cli PRIVATE qtts)
 +target_compile_features(qtts-cli PRIVATE cxx_std_17)
++
++add_executable(qtts-eval qtts-eval.cpp)
++target_link_libraries(qtts-eval PRIVATE qtts)
++target_compile_features(qtts-eval PRIVATE cxx_std_17)
 diff --git a/tools/qtts/build-wt.sh b/tools/qtts/build-wt.sh
 new file mode 100755
 index 0000000..a9464f7
@@ -5984,12 +5988,122 @@ index 0000000..eadfca7
 +    printf("after free rss %ld MB\n", status_kb("VmRSS:") / 1024);
 +    return 0;
 +}
+diff --git a/tools/qtts/qtts-eval.cpp b/tools/qtts/qtts-eval.cpp
+new file mode 100644
+index 0000000..fe6a5c8
+--- /dev/null
++++ b/tools/qtts/qtts-eval.cpp
+@@ -0,0 +1,104 @@
++// qtts-eval: batch synthesis for quality evaluation, through the C API only.
++// usage: qtts-eval talker.gguf mmproj.gguf list.tsv outdir [streams=4] [threads=4]
++// list.tsv: id <TAB> speaker.wav <TAB> lang <TAB> seed <TAB> text   (a line break in text is written as the two characters \n)
++// writes outdir/<id>.wav and prints one TSV line per item: id wall_ms audio_ms frames streams prompt_ms gen_ms voc_ms
++// items whose wav already exists are skipped, so an interrupted run resumes; QTTS_EVAL_BUDGET_S stops starting new items
++
++#include "qtts.h"
++
++#include <chrono>
++#include <cstdio>
++#include <cstdlib>
++#include <fstream>
++#include <iterator>
++#include <sstream>
++#include <string>
++#include <vector>
++
++static int64_t now_ms() {
++    return std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now().time_since_epoch()).count();
++}
++
++static bool write_wav(const std::string & path, const int16_t * pcm, size_t n) {
++    FILE * f = fopen(path.c_str(), "wb");
++    if (!f) return false;
++    const uint32_t data = (uint32_t) (n * 2), riff = 36 + data, fmt_len = 16, rate = 24000, byte_rate = rate * 2;
++    const uint16_t fmt = 1, ch = 1, align = 2, bits = 16;
++    fwrite("RIFF", 1, 4, f); fwrite(&riff, 4, 1, f); fwrite("WAVEfmt ", 1, 8, f);
++    fwrite(&fmt_len, 4, 1, f); fwrite(&fmt, 2, 1, f); fwrite(&ch, 2, 1, f); fwrite(&rate, 4, 1, f);
++    fwrite(&byte_rate, 4, 1, f); fwrite(&align, 2, 1, f); fwrite(&bits, 2, 1, f);
++    fwrite("data", 1, 4, f); fwrite(&data, 4, 1, f);
++    fwrite(pcm, 2, n, f);
++    fclose(f);
++    return true;
++}
++
++int main(int argc, char ** argv) {
++    if (argc < 5) {
++        fprintf(stderr, "usage: %s talker.gguf mmproj.gguf list.tsv outdir [streams=4] [threads=4]\n", argv[0]);
++        return 2;
++    }
++    const std::string outdir = argv[4];
++    qtts_params p{};
++    p.max_streams = argc > 5 ? atoi(argv[5]) : 4;
++    p.n_threads   = argc > 6 ? atoi(argv[6]) : 4;
++    const int64_t deadline = getenv("QTTS_EVAL_BUDGET_S") ? now_ms() + 1000ll * atoi(getenv("QTTS_EVAL_BUDGET_S")) : INT64_MAX;
++    qtts * q = qtts_load(argv[1], argv[2], &p);
++    if (!q) {
++        fprintf(stderr, "load failed: %s\n", qtts_last_load_error());
++        return 1;
++    }
++    std::ifstream in(argv[3]);
++    std::string line, speaker;
++    int left = 0;
++    while (std::getline(in, line)) {
++        std::vector<std::string> col;
++        std::stringstream ss(line);
++        std::string c;
++        while (col.size() < 4 && std::getline(ss, c, '\t')) col.push_back(c);
++        std::getline(ss, c);
++        if (col.size() < 4 || c.empty()) continue;
++        std::string text;
++        for (size_t i = 0; i < c.size(); i++) {
++            if (c[i] == '\\' && i + 1 < c.size() && c[i + 1] == 'n') { text += '\n'; i++; } else text += c[i];
++        }
++        const std::string wav = outdir + "/" + col[0] + ".wav";
++        if (FILE * f = fopen(wav.c_str(), "rb")) { fclose(f); continue; }
++        if (now_ms() >= deadline) { left++; continue; }
++        if (col[1] != speaker) {
++            int32_t src = -1;
++            if (col[1].size() > 4 && col[1].compare(col[1].size() - 4, 4, ".f32") == 0) {
++                // raw little-endian float32 speaker vector
++                std::ifstream vf(col[1], std::ios::binary);
++                std::vector<char> raw((std::istreambuf_iterator<char>(vf)), std::istreambuf_iterator<char>());
++                src = qtts_set_speaker_embedding(q, (const float *) raw.data(), raw.size() / sizeof(float));
++            } else {
++                src = qtts_set_speaker(q, col[1].c_str());
++            }
++            if (src != 0) {
++                fprintf(stderr, "speaker failed: %s\n", qtts_last_error(q));
++                return 1;
++            }
++            speaker = col[1];
++        }
++        int16_t * pcm = nullptr;
++        size_t n = 0;
++        qtts_stats st{};
++        const int64_t t0 = now_ms();
++        const int32_t rc = qtts_speak(q, text.c_str(), col[2].c_str(), (uint32_t) strtoul(col[3].c_str(), nullptr, 10), nullptr, nullptr, &pcm, &n, &st);
++        const int64_t wall = now_ms() - t0;
++        if (rc != 0) {
++            fprintf(stderr, "%s: speak failed (%d): %s\n", col[0].c_str(), rc, qtts_last_error(q));
++            return 1;
++        }
++        write_wav(wav + ".tmp", pcm, n);
++        rename((wav + ".tmp").c_str(), wav.c_str());
++        qtts_free_pcm(pcm);
++        printf("%s\t%lld\t%lld\t%d\t%d\t%lld\t%lld\t%lld\n", col[0].c_str(), (long long) wall, (long long) (n * 1000 / 24000), st.frames,
++               st.streams, (long long) st.prompt_ms, (long long) st.gen_ms, (long long) st.vocoder_ms);
++        fflush(stdout);
++    }
++    qtts_free(q);
++    fprintf(stderr, "LEFT %d\n", left);
++    return 0;
++}
 diff --git a/tools/qtts/qtts.cpp b/tools/qtts/qtts.cpp
 new file mode 100644
-index 0000000..3d03a38
+index 0000000..2c78944
 --- /dev/null
 +++ b/tools/qtts/qtts.cpp
-@@ -0,0 +1,1055 @@
+@@ -0,0 +1,1255 @@
 +// libqtts: Qwen3-TTS behind a small C API (qtts.h).
 +//
 +// The text is cut into pieces (sentences, long ones at clause marks) and up to max_streams pieces are generated
@@ -6037,8 +6151,19 @@ index 0000000..3d03a38
 +constexpr int32_t kTopK           = 50;
 +constexpr float   kTemp           = 0.9f;
 +constexpr int     kCodebooks      = 16; // codes per frame
++// silence between two pieces of a chunk, by the mark the first one ends on (sound to sound)
++constexpr float   kPauseClause    = 0.18f;
++constexpr float   kPauseSentence  = 0.34f;
++constexpr float   kPauseParagraph = 0.55f;
++constexpr float   kPauseMax       = 0.90f; // longest silence left inside a chunk
 +
 +thread_local std::string g_load_error;
++
++// experiment knobs (evaluation only): QTTS_TEMP, QTTS_TOPK, QTTS_TOPP, QTTS_REP, QTTS_REP_N, QTTS_PRED_TOPK, QTTS_PRED_TOPP
++float env_f(const char * name, float def) {
++    const char * e = getenv(name);
++    return e && e[0] ? (float) atof(e) : def;
++}
 +
 +bool verbose() {
 +    static const bool v = getenv("QTTS_VERBOSE") != nullptr;
@@ -6060,7 +6185,7 @@ index 0000000..3d03a38
 +// text -> pieces
 +//
 +
-+enum class mark { none, clause, sentence };
++enum class mark { none, clause, sentence, paragraph }; // ordered by the length of the pause they call for
 +
 +uint32_t next_cp(const std::string & s, size_t i, size_t * len) {
 +    const unsigned char c = (unsigned char) s[i];
@@ -6096,8 +6221,10 @@ index 0000000..3d03a38
 +mark mark_of(uint32_t cp, uint32_t next) {
 +    const bool next_breaks = next == 0 || is_space(next) || is_closer(next);
 +    switch (cp) {
-+        case '\n': case 0x3002: case 0xff01: case 0xff1f: case 0xff1b: case 0x2026:
-+            return mark::sentence; // newline 。！？；…
++        case '\n':
++            return mark::paragraph;
++        case 0x3002: case 0xff01: case 0xff1f: case 0xff1b: case 0x2026:
++            return mark::sentence; // 。！？；…
 +        case '!': case '?': case ';':
 +            return mark::sentence;
 +        case '.':
@@ -6163,8 +6290,8 @@ index 0000000..3d03a38
 +            if (!is_closer(c2) && !is_space(c2) && m2 == mark::none) {
 +                break;
 +            }
-+            if (m2 == mark::sentence) {
-+                m = mark::sentence;
++            if (m2 > m) {
++                m = m2;
 +            }
 +            if (!is_space(c2)) {
 +                cur.text.append(text, i, len);
@@ -6218,7 +6345,7 @@ index 0000000..3d03a38
 +        float  s = 0;
 +        while (j < atoms.size()) {
 +            s += atoms[j].secs();
-+            if (atoms[j++].end == mark::sentence) {
++            if (atoms[j++].end >= mark::sentence) {
 +                break;
 +            }
 +        }
@@ -6267,22 +6394,119 @@ index 0000000..3d03a38
 +// PCM joining
 +//
 +
-+// samples of near silence (10 ms windows under -40 dBFS RMS) at the start or the end
-+size_t silent_run(const std::vector<float> & pcm, bool at_end, int sample_rate) {
-+    const size_t w = (size_t) sample_rate / 100;
-+    size_t n = 0;
-+    while (n + w <= pcm.size()) {
-+        const size_t start = at_end ? pcm.size() - n - w : n;
++// where the speech of a piece is. Silence is judged like the app's player does (listenPlan.ts analyzeSpeech):
++// 10 ms windows more than 38 dB under the loudest one, or under the noise floor
++struct span {
++    size_t first = 0, last = 0; // first sample of sound, one past the last
++    size_t begin = 0, end = 0;  // the same with a margin kept: 30 ms before, 100 ms after (the decay of the last sound)
++    float  rms  = 0;            // of the windows within 20 dB of the loudest (pauses do not pull it down)
++    float  peak = 0;
++};
++
++// Now and then the model stops for seconds in the middle of a piece (3.5 s measured in an hour of prose).
++// Shortens every silence inside the chunk to kPauseMax; the two ends are left alone (the player trims them).
++// Returns the number of samples removed.
++size_t cap_pauses(std::vector<int16_t> & pcm, int sample_rate) {
++    const size_t w = (size_t) sample_rate / 100, n = pcm.size() / w;
++    const size_t max_windows = (size_t) (kPauseMax * 100.0f);
++    if (n <= max_windows) {
++        return 0;
++    }
++    std::vector<float> rms(n);
++    float top = 0;
++    for (size_t f = 0; f < n; f++) {
 +        double acc = 0;
 +        for (size_t k = 0; k < w; k++) {
-+            acc += (double) pcm[start + k] * pcm[start + k];
++            const double v = pcm[f * w + k] / 32768.0;
++            acc += v * v;
 +        }
-+        if (std::sqrt(acc / (double) w) >= 0.01) {
-+            break;
-+        }
-+        n += w;
++        rms[f] = (float) std::sqrt(acc / (double) w);
++        top    = std::max(top, rms[f]);
 +    }
-+    return n;
++    const float quiet = std::max(0.0012f, top * 0.0126f);
++    size_t write = 0, removed = 0;
++    bool   heard = false; // sound before this point
++    for (size_t f = 0; f < n;) {
++        size_t g = f;
++        while (g < n && rms[g] < quiet) {
++            g++;
++        }
++        const size_t run  = g - f;
++        size_t       drop = 0;
++        if (run > max_windows && heard && g < n) {
++            drop = run - max_windows; // out of the middle: both sides keep their decay and onset
++        }
++        const size_t head = (run - drop) / 2;
++        for (size_t k = 0; k < run - drop; k++) {
++            const size_t src = (k < head ? f + k : g - (run - drop - k)) * w;
++            if (write != src) {
++                std::copy(pcm.begin() + (long) src, pcm.begin() + (long) (src + w), pcm.begin() + (long) write);
++            }
++            write += w;
++        }
++        removed += drop * w;
++        if (g < n) {
++            if (write != g * w) {
++                std::copy(pcm.begin() + (long) (g * w), pcm.begin() + (long) ((g + 1) * w), pcm.begin() + (long) write);
++            }
++            write += w;
++            heard = true;
++            g++;
++        }
++        f = g;
++    }
++    if (removed) {
++        std::copy(pcm.begin() + (long) (n * w), pcm.end(), pcm.begin() + (long) write);
++        pcm.resize(pcm.size() - removed);
++    }
++    return removed;
++}
++
++span speech_span(const std::vector<float> & pcm, int sample_rate) {
++    span sp;
++    const size_t w = (size_t) sample_rate / 100, n = pcm.size() / w;
++    sp.end = sp.last = pcm.size();
++    if (n == 0) {
++        return sp;
++    }
++    std::vector<float> rms(n);
++    float top = 0;
++    for (size_t f = 0; f < n; f++) {
++        double acc = 0;
++        for (size_t k = 0; k < w; k++) {
++            acc += (double) pcm[f * w + k] * pcm[f * w + k];
++        }
++        rms[f] = (float) std::sqrt(acc / (double) w);
++        top    = std::max(top, rms[f]);
++    }
++    const float quiet = std::max(0.0012f, top * 0.0126f);
++    size_t a = 0, b = n;
++    while (a < n && rms[a] < quiet) {
++        a++;
++    }
++    if (a == n) {
++        return sp; // all silence: leave it whole
++    }
++    while (b > a && rms[b - 1] < quiet) {
++        b--;
++    }
++    sp.first = a * w;
++    sp.last  = b * w;
++    sp.begin = sp.first > (size_t) sample_rate * 30 / 1000 ? sp.first - (size_t) sample_rate * 30 / 1000 : 0;
++    sp.end   = std::min(pcm.size(), sp.last + (size_t) sample_rate / 10);
++    double acc = 0;
++    size_t cnt = 0;
++    for (size_t f = a; f < b; f++) {
++        if (rms[f] >= top * 0.1f) {
++            acc += (double) rms[f] * rms[f];
++            cnt++;
++        }
++    }
++    sp.rms = cnt ? (float) std::sqrt(acc / (double) cnt) : 0;
++    for (size_t k = sp.begin; k < sp.end; k++) {
++        sp.peak = std::max(sp.peak, std::fabs(pcm[k]));
++    }
++    return sp;
 +}
 +
 +// The work runs on the n fastest cores (highest cpuinfo_max_freq) the calling thread may use: the calling
@@ -6736,6 +6960,12 @@ index 0000000..3d03a38
 +                const float * embd = mtmd_get_output_embd(ctx->mctx);
 +                const size_t  n = (size_t) llama_model_n_embd_inp(ctx->model) * mtmd_input_chunk_get_n_tokens(chunk);
 +                ctx->speaker.assign(embd, embd + n);
++                if (const char * dump = getenv("QTTS_SPEAKER_DUMP")) { // eval: compare an encoded voice with stored vectors
++                    if (FILE * f = fopen(dump, "wb")) {
++                        fwrite(embd, sizeof(float), n, f);
++                        fclose(f);
++                    }
++                }
 +                rc = 0;
 +            }
 +            break;
@@ -6747,6 +6977,25 @@ index 0000000..3d03a38
 +        ctx->err = "cannot encode the reference voice";
 +    }
 +    return rc;
++}
++
++int32_t qtts_set_speaker_embedding(qtts * ctx, const float * data, size_t n) {
++    pin_guard pinned(ctx->pin);
++    ctx->voc->wait();
++    ctx->err.clear();
++    const size_t want = (size_t) llama_model_n_embd_inp(ctx->model);
++    if (!data || n != want) {
++        ctx->err = "speaker vector has " + std::to_string(n) + " values, the model takes " + std::to_string(want);
++        return -1;
++    }
++    for (size_t i = 0; i < n; i++) {
++        if (!std::isfinite(data[i])) {
++            ctx->err = "speaker vector is not finite";
++            return -1;
++        }
++    }
++    ctx->speaker.assign(data, data + n);
++    return 0;
 +}
 +
 +int32_t qtts_speak(qtts * ctx, const char * text, const char * lang, uint32_t seed,
@@ -6788,6 +7037,7 @@ index 0000000..3d03a38
 +    voc.begin(pieces.size());
 +    size_t next = 0;
 +    int32_t rc = 0;
++    std::vector<int> tr_frames(pieces.size(), 0), tr_cap(pieces.size(), 0);
 +
 +    // hands the stream's finished vocoder windows to the vocoder; last: the piece ended, cut the rest too
 +    auto send_windows = [&](int s, bool last) -> bool {
@@ -6823,6 +7073,8 @@ index 0000000..3d03a38
 +                    sl.frames >= sl.max_frames ? " (cap)" : "", (long long) (now_ms() - t_speak));
 +        }
 +        st.frames += sl.frames;
++        tr_frames[(size_t) sl.piece] = sl.frames;
++        tr_cap[(size_t) sl.piece]    = sl.frames >= sl.max_frames ? 1 : 0;
 +        release(ctx, s, sl);
 +        return ok;
 +    };
@@ -6839,8 +7091,8 @@ index 0000000..3d03a38
 +        inp.speaker_embd   = ctx->speaker.empty() ? nullptr : ctx->speaker.data();
 +        inp.n_speaker_embd = ctx->speaker.size();
 +        inp.lang           = lang && lang[0] ? lang : "zh";
-+        inp.top_k          = kTopK;
-+        inp.top_p          = 1.0f;
++        inp.top_k          = (int32_t) env_f("QTTS_PRED_TOPK", (float) kTopK);
++        inp.top_p          = env_f("QTTS_PRED_TOPP", 1.0f);
 +        inp.seed           = seed + (uint32_t) pi;
 +        inp.out_type       = MTMD_HELPER_GEN_AUDIO_OUTTYPE_CODES;
 +        mtmd_helper::gen_audio & g = ctx->gens[(size_t) s];
@@ -6864,9 +7116,12 @@ index 0000000..3d03a38
 +            llama_sampler_chain_add(sl.smpl, llama_sampler_init_logit_bias(llama_vocab_n_tokens(llama_model_get_vocab(ctx->model)),
 +                                                                           (int32_t) ctx->suppress.size(), ctx->suppress.data()));
 +        }
-+        llama_sampler_chain_add(sl.smpl, llama_sampler_init_penalties(llama_vocab_n_tokens(llama_model_get_vocab(ctx->model)), kPenaltyLastN, kPenaltyRepeat, 0.0f, 0.0f));
-+        llama_sampler_chain_add(sl.smpl, llama_sampler_init_top_k(kTopK));
-+        llama_sampler_chain_add(sl.smpl, llama_sampler_init_temp(kTemp));
++        llama_sampler_chain_add(sl.smpl, llama_sampler_init_penalties(llama_vocab_n_tokens(llama_model_get_vocab(ctx->model)), (int32_t) env_f("QTTS_REP_N", (float) kPenaltyLastN), env_f("QTTS_REP", kPenaltyRepeat), 0.0f, 0.0f));
++        llama_sampler_chain_add(sl.smpl, llama_sampler_init_top_k((int32_t) env_f("QTTS_TOPK", (float) kTopK)));
++        if (env_f("QTTS_TOPP", 1.0f) < 1.0f) {
++            llama_sampler_chain_add(sl.smpl, llama_sampler_init_top_p(env_f("QTTS_TOPP", 1.0f), 1));
++        }
++        llama_sampler_chain_add(sl.smpl, llama_sampler_init_temp(env_f("QTTS_TEMP", kTemp)));
 +        llama_sampler_chain_add(sl.smpl, llama_sampler_init_dist(seed + (uint32_t) pi));
 +        sl.tok = llama_sampler_sample(sl.smpl, ctx->lctx, -1);
 +        const float * he = llama_get_embeddings_ith(ctx->lctx, -1);
@@ -7001,28 +7256,87 @@ index 0000000..3d03a38
 +    }
 +    const std::vector<std::vector<float>> & pcm = voc.pcm;
 +
-+    // join in text order; add a pause where the audio does not already hold one
++    // Join in text order. Each piece comes with its own stretch of silence before the first sound (30-530 ms
++    // measured) and after the last, so the pause at a join used to be whatever the two happened to add up to.
++    // Cut every piece down to its speech, bring the pieces to one level, and put the pause the punctuation calls for.
++    const int sr = ctx->sample_rate;
++    std::vector<span> spans(pcm.size());
++    std::vector<float> levels;
++    for (size_t i = 0; i < pcm.size(); i++) {
++        spans[i] = speech_span(pcm[i], sr);
++        if (spans[i].rms > 0 && spans[i].end - spans[i].begin >= (size_t) sr / 2) {
++            levels.push_back(spans[i].rms);
++        }
++    }
++    float level = 0; // the median piece
++    if (!levels.empty()) {
++        std::nth_element(levels.begin(), levels.begin() + (long) (levels.size() / 2), levels.end());
++        level = levels[levels.size() / 2];
++    }
 +    std::vector<int16_t> out;
 +    size_t total = 0;
 +    for (const auto & p : pcm) {
 +        total += p.size();
 +    }
-+    out.reserve(total + pcm.size() * (size_t) ctx->sample_rate / 4);
++    out.reserve(total + pcm.size() * (size_t) sr / 2);
++    std::string trace;
++    const size_t fade = (size_t) sr / 200; // 5 ms
 +    for (size_t i = 0; i < pcm.size(); i++) {
++        const span & sp = spans[i];
++        const bool first = i == 0, last = i + 1 == pcm.size();
++        // the outer ends keep what the model gave: the player trims the chunk itself
++        const size_t begin = first ? 0 : sp.begin, end = last ? pcm[i].size() : sp.end;
 +        if (i > 0) {
-+            const float  want = pieces[i - 1].end == mark::sentence ? 0.25f : 0.12f;
-+            const size_t have = silent_run(pcm[i - 1], true, ctx->sample_rate) + silent_run(pcm[i], false, ctx->sample_rate);
-+            const size_t need = (size_t) (want * (float) ctx->sample_rate);
++            const mark   m    = pieces[i - 1].end;
++            const float  want = m == mark::paragraph ? kPauseParagraph : m == mark::sentence ? kPauseSentence : kPauseClause;
++            const size_t have = (spans[i - 1].end - spans[i - 1].last) + (sp.first - sp.begin);
++            const size_t need = (size_t) (want * (float) sr);
 +            if (verbose()) {
-+                fprintf(stderr, "qtts: join %zu: silence %.0f ms, added %.0f ms\n", i, have * 1000.0 / ctx->sample_rate,
-+                        have < need ? (need - have) * 1000.0 / ctx->sample_rate : 0.0);
++                fprintf(stderr, "qtts: join %zu: kept %.0f ms, added %.0f ms\n", i, have * 1000.0 / sr, have < need ? (need - have) * 1000.0 / sr : 0.0);
 +            }
 +            if (have < need) {
 +                out.insert(out.end(), need - have, 0);
 +            }
 +        }
-+        for (float v : pcm[i]) {
++        float gain = 1.0f;
++        if (level > 0 && sp.rms > 0 && sp.end - sp.begin >= (size_t) sr / 2) {
++            gain = std::clamp(level / sp.rms, 0.5f, 2.0f);
++            if (sp.peak * gain > 0.98f) {
++                gain = 0.98f / sp.peak;
++            }
++        }
++        if (getenv("QTTS_TRACE")) {
++            std::string esc;
++            for (char ch : pieces[i].text) {
++                if (ch == '"' || ch == '\\') { esc += '\\'; }
++                esc += ch;
++            }
++            char buf[256];
++            snprintf(buf, sizeof(buf), "%s{\"start\":%zu,\"n\":%zu,\"frames\":%d,\"cap\":%d,\"max_frames\":%d,\"end\":%d,\"lead\":%zu,\"tail\":%zu,\"gain\":%.3f,\"text\":\"",
++                     i ? "," : "", out.size(), end - begin, tr_frames[i], tr_cap[i], pieces[i].max_frames(), (int) pieces[i].end,
++                     sp.first, pcm[i].size() - sp.last, gain);
++            trace += buf + esc + "\"}";
++        }
++        const size_t n = end - begin, f = std::min(fade, n / 2);
++        for (size_t k = 0; k < n; k++) {
++            float v = pcm[i][begin + k] * gain;
++            if (!first && k < f) {
++                v *= (float) k / (float) f;
++            }
++            if (!last && n - 1 - k < f) {
++                v *= (float) (n - 1 - k) / (float) f;
++            }
 +            out.push_back(to_i16(v));
++        }
++    }
++    const size_t cut = cap_pauses(out, sr);
++    if (cut && verbose()) {
++        fprintf(stderr, "qtts: cut %.0f ms out of over-long pauses\n", cut * 1000.0 / sr);
++    }
++    if (const char * tp = getenv("QTTS_TRACE")) {
++        if (FILE * f = fopen(tp, "a")) {
++            fprintf(f, "{\"samples\":%zu,\"pieces\":[%s]}\n", out.size(), trace.c_str());
++            fclose(f);
 +        }
 +    }
 +    int16_t * buf = (int16_t *) malloc(std::max<size_t>(1, out.size()) * sizeof(int16_t));
@@ -7047,24 +7361,25 @@ index 0000000..3d03a38
 +} // extern "C"
 diff --git a/tools/qtts/qtts.exp b/tools/qtts/qtts.exp
 new file mode 100644
-index 0000000..ab0af2e
+index 0000000..56b94b0
 --- /dev/null
 +++ b/tools/qtts/qtts.exp
-@@ -0,0 +1,8 @@
+@@ -0,0 +1,9 @@
 +_qtts_cpu_supported
 +_qtts_load
 +_qtts_last_load_error
 +_qtts_set_speaker
++_qtts_set_speaker_embedding
 +_qtts_speak
 +_qtts_last_error
 +_qtts_free_pcm
 +_qtts_free
 diff --git a/tools/qtts/qtts.h b/tools/qtts/qtts.h
 new file mode 100644
-index 0000000..2ef587f
+index 0000000..a02b035
 --- /dev/null
 +++ b/tools/qtts/qtts.h
-@@ -0,0 +1,59 @@
+@@ -0,0 +1,63 @@
 +// libqtts: Qwen3-TTS for phones. One loaded model, synthesizes a chunk of text as several sentence groups
 +// generated in lockstep (the code predictor reads its weights once for all of them), returns 24 kHz mono PCM16.
 +#pragma once
@@ -7110,6 +7425,10 @@ index 0000000..2ef587f
 +
 +// reference voice (wav / mp3). Encoded once and kept until the next call. 0 on success
 +QTTS_API int32_t qtts_set_speaker(qtts * ctx, const char * audio_path);
++// the same voice slot from a stored speaker vector: n floats, n = the talker's input width (1024 for 0.6B).
++// Takes what the speaker encoder would have produced, or a preset speaker's row of a CustomVoice checkpoint.
++// The data is copied. 0 on success
++QTTS_API int32_t qtts_set_speaker_embedding(qtts * ctx, const float * data, size_t n);
 +
 +// Synthesize text (UTF-8). lang: "zh", "en", "ja", ... should_cancel may be NULL; it is polled every frame.
 +// returns 0 on success, 1 when cancelled (no audio), < 0 on error (qtts_last_error).

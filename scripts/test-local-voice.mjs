@@ -2,7 +2,7 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { readFileSync } from 'node:fs'
-import { LOCAL_VOICE_MIN_SPEED, LOCAL_VOICE_MODEL, QWEN_VOICES, pickVoiceModel, speechLang, voiceModelFor, voiceModelTooSlow, voiceModelUsable } from '../src/services/localVoiceCore.ts'
+import { LOCAL_VOICE_MIN_SPEED, LOCAL_VOICE_MODEL, QWEN_VOICES, QWEN_VOICE_CATALOG, pickVoiceModel, speechLang, voiceModelFor, voiceModelTooSlow, voiceModelUsable, qwenVoiceFor } from '../src/services/localVoiceCore.ts'
 import { CHUNK_PROFILES, WEIGHT_PER_SECOND } from '../src/services/listenPlan.ts'
 
 test('朗读语言: 按文字种类, 日文有假名就算日语, 拉丁字母按英语', () => {
@@ -38,7 +38,32 @@ test('分块: 一块装得进语音模型的上下文, 首块更短', () => {
   // 原生层: 上下文 2048, 每秒 12 帧, 文本与参考音色留 600; 中文约 4 字/秒
   const seconds = p.max / 4
   assert.ok(seconds * 12 < 2048 - 600, `${seconds}s per chunk`)
-  assert.deepEqual([...QWEN_VOICES], ['female', 'male'], '与 src-tauri/voices/*.wav 一一对应')
+})
+
+test('音色目录: 官方预置音色, 每种性别一个默认、最多 6 个, 与原生层的表一一对应', () => {
+  const registry = readFileSync(new URL('../src-tauri/src/local_llm/mod.rs', import.meta.url), 'utf8')
+  const native = [...registry.slice(registry.indexOf('const VOICES'), registry.indexOf('];', registry.indexOf('const VOICES'))).matchAll(/\("(\w+)", "(\w+)"\)/g)]
+  assert.deepEqual(native.map(m => m[1]), [...QWEN_VOICES], '次序就是向量表里各行的次序')
+  assert.deepEqual(native.map(m => m[2]), QWEN_VOICE_CATALOG.map(v => v.speaker.toLowerCase()))
+  // 向量表与 1.7B 用的参考录音都在
+  const rows = readFileSync(new URL('../src-tauri/voices/qwen3-tts-0.6b-speakers.f32', import.meta.url))
+  assert.equal(rows.length, QWEN_VOICE_CATALOG.length * 1024 * 4)
+  for (const v of QWEN_VOICE_CATALOG) assert.ok(readFileSync(new URL(`../src-tauri/voices/${v.speaker.toLowerCase()}.wav`, import.meta.url)).length > 100_000, v.id)
+  for (const gender of ['female', 'male']) {
+    const voices = QWEN_VOICE_CATALOG.filter(v => v.gender === gender)
+    assert.ok(voices.length <= 6, gender)
+    assert.equal(voices.filter(v => v.default).length, 1, gender)
+    // 早先两个内置音色的 id 留给默认音色: 已有的设置不用迁移
+    assert.equal(voices.find(v => v.default).id, gender)
+    assert.equal(voices.find(v => v.default).native, 'zh')
+  }
+  assert.equal(new Set(QWEN_VOICES).size, QWEN_VOICES.length)
+  for (const v of QWEN_VOICE_CATALOG) assert.ok(v.reads.includes(v.native), v.id)
+  // 读不好中文的音色 (Sohee: 评测集拼音错误率 18%) 遇到中文换成同性别的默认音色; 其余照用
+  assert.equal(qwenVoiceFor('sohee', 'zh'), 'female')
+  assert.equal(qwenVoiceFor('sohee', 'ko'), 'sohee')
+  assert.equal(qwenVoiceFor('dylan', 'zh'), 'dylan')
+  assert.equal(qwenVoiceFor('someone-else', 'zh'), 'female')
 })
 
 test('模型按平台分: 电脑 1.7B (显卡), 手机 0.6B (libqtts.so); 两个都在原生登记表里', () => {

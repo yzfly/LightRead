@@ -105,8 +105,10 @@ import type { ChunkProfile } from '../../services/listenPlan.ts'
 import { cancelLocalSpeech, isLocalLlmCrash, localSpeak, localVoiceModelId, localVoiceOffered, localVoiceReady, refreshLocalLlm } from '../../services/localLlm.ts'
 import { withoutKokoro } from '../../services/retiredKokoro.ts'
 import { offlineVoiceOf } from '../../services/offlineVoices.ts'
+import { prepareSpeech } from '../../services/speechText.ts'
+import { loadZhConverter } from '../../services/zhConvert.ts'
 import { logEvent } from '../../services/diagnostics.ts'
-import { speechLang } from '../../services/localVoiceCore.ts'
+import { speechLang, qwenVoiceFor } from '../../services/localVoiceCore.ts'
 
 /** 神经引擎失败后本次朗读改用系统语音；下次开始时重试用户选择的音色 */
 let fallback: 'system' | null = null
@@ -178,6 +180,15 @@ export interface NeuralEngine {
   profile?: ChunkProfile
 }
 
+/**
+ * 送去离线语音的那份文字: 数字、日期、单位写成读得出来的字, 去掉脚注号和分隔线, 中文繁体转简体
+ * (services/speechText.ts; 0.6B 不会读这些, 评测见 docs/local-models.md)。高亮与进度仍按原文
+ */
+async function speakable(text: string, lang: ReturnType<typeof speechLang>): Promise<string> {
+  const toSimplified = lang === 'zh' ? await loadZhConverter('t2s').catch(() => undefined) : undefined
+  return prepareSpeech(text, lang, { toSimplified }) || text
+}
+
 /** 当前设置下的神经合成器 (在线 / API / 本机语音); 不可用或本次会话已失败返回 null (用系统语音) */
 export function neuralEngine(): NeuralEngine | null {
   const settings = useSettings()
@@ -206,13 +217,14 @@ export function neuralEngine(): NeuralEngine | null {
       local: true,
       synth: text => {
         let request = 0
-        return localSpeak(text, {
+        const lang = speechLang(text)
+        return speakable(text, lang).then(spoken => localSpeak(spoken, {
           model: localVoiceModelId(),
-          lang: speechLang(text),
-          voice: offlineVoiceOf(settings.qwenVoice).id,
+          lang,
+          voice: qwenVoiceFor(offlineVoiceOf(settings.qwenVoice).id, lang),
           rate: settings.ttsRate,
           onRequest: id => { request = id; pending.add(id) },
-        }).finally(() => { pending.delete(request) })
+        })).finally(() => { pending.delete(request) })
       },
       cancel: () => {
         for (const id of pending) cancelLocalSpeech(id)

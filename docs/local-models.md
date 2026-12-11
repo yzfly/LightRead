@@ -1,18 +1,18 @@
 # 本机模型（离线翻译、本机对话、本机语音）
 
 轻阅用 llama.cpp 在设备上跑小模型：划词翻译（混元 Hy-MT2）、阅读助手的本机对话（通义千问 Qwen3.5，按设备分三档）和听书的本机语音（Qwen3-TTS：有显卡加速的 Mac 用 1.7B；Android、Windows x64 笔记本和其余 Apple 芯片 Mac 用 0.6B 与专门的引擎库 libqtts，实验性）。模型不随安装包分发，由用户在应用里下载。
-手机上的「离线」朗读另有 Kokoro（sherpa-onnx），见文末「手机上的离线语音」；手机上的「本机」语音见下文「手机上的本机语音」。
+本机语音（产品名 QwenTTS）是唯一的离线朗读，界面上就是听书面板的「离线」选项；原来的 Kokoro 离线语音（sherpa-onnx）已于 2026-12-11 从所有平台去掉，见下文「去掉 Kokoro 之后」。带不动本机语音的设备（目前是 Linux 桌面、Intel Mac、Windows ARM64、配置不够的手机和 iOS）没有离线语音，在线、系统和 API 语音照旧。
 参考了 `pocketpal-ai-zh`（设备分档、内存估算、闪退降级、下载来源顺序）和 `pocketwisdom-desktop`（Qwen3-TTS 的调用方式）。
 
 ## 现状（2026-11-12）
 
 | 平台 | 引擎 | 计算 | 验证到哪一步 |
 |---|---|---|---|
-| macOS（Apple 芯片） | 有 | 显卡（Metal），失败退回处理器 | MacAir（M5，16 GB）上翻译与语音都用真实模型跑通，与离线语音库共存 |
+| macOS（Apple 芯片） | 有 | 显卡（Metal），失败退回处理器 | MacAir（M5，16 GB）上翻译与语音都用真实模型跑通 |
 | Windows | 有（只有翻译） | 处理器；`local-llm-vulkan` 特性可开显卡 | CI（windows-latest，4 核）上构建、出安装包，并用真实模型跑通翻译（约 30 token/s）；语音实测只有播放速度的 0.4 倍，所以不提供。**没有在装好的应用里试过** |
 | macOS（Intel） | 有（只有翻译） | 处理器 | CI 上交叉编译并打包通过；**没有实机** |
 | Android（arm64） | 有（翻译、对话） | 处理器（只用大核） | K30（骁龙 865、12 GB，Android 12）真机：应用内下载并校验模型，在《理想国》里选段翻译走本机，约 11–13 token/秒，应用占用约 1.9 GB，未闪退。2026-11-14：设置页选「本机模型」→ 下载 Qwen3.5 2B → 在《理想国》的 AI 助手里提问得到回答，约 9 token/秒 |
-| Linux 桌面 | 无 | — | 与离线语音库冲突，见下文 |
+| Linux 桌面 | 无 | — | 还没启用，见下文「Linux 桌面还没启用」 |
 | iOS、网页版 | 无 | — | — |
 
 没有引擎的平台界面上不出现入口，翻译和朗读照旧走在线通道。
@@ -81,7 +81,10 @@
 
 - 1.7B 只在有显卡加速的构建上提供，目前是 Apple 芯片的 Mac，且内存 12 GB 以上、8 线程以上。仅用处理器跟不上朗读（M5 约持平，Windows 4 核 CI 机器只有 0.4 倍）。带不动 1.7B 的电脑用 0.6B，见下文「电脑上的 0.6B」。下载后还要看实测：「合成速度 ÷ 播放速度」低于 1.15 就不用它，朗读自动走在线语音（设置不变，界面说明原因）。
 - 1.7B 这条路（绑定的 llama.cpp 的 mtmd 接口）手机不提供。2026-11-14 在 K30 Pro（骁龙 865，4 线程）用同一套调用实测：合成速度只有播放速度的 0.14 倍（主干 2.7 帧/秒，持平要 12 帧/秒；8 秒的声音光声码器就要 19 秒）。手机走另一套引擎，见下文「手机上的本机语音」。
-- 音色：Base 模型按一段参考录音的音色朗读。应用自带两段（女声、男声，各约 6 秒，`src-tauri/voices/`），由离线语音 Kokoro 的两个推荐音色合成（Kokoro 模型 Apache-2.0），重新生成的方法见 `local_tts` 的 `makes_reference_voices` 测试。
+- 音色：Qwen3-TTS 官方的 9 个预置音色（Serena、Vivian、Ono Anna、Sohee 女声；Uncle Fu、Dylan、Eric、Ryan、Aiden 男声），来自 `Qwen/Qwen3-TTS-12Hz-0.6B-CustomVoice`（Apache-2.0）。0.6B 不经过参考录音：每个音色在官方模型里的那一行说话人向量（1024 维 f32，`src-tauri/voices/qwen3-tts-0.6b-speakers.f32`，次序同 `local_llm/mod.rs` 的 `VOICES`）经 `qtts_set_speaker_embedding` 直接交给 Base 模型；1.7B（绑定的 llama.cpp 只收录音）用同目录里官方 CustomVoice 0.6B 合成的各音色录音。设置里的 `female` / `male` 留给两种性别的默认音色（Serena / Uncle Fu），已有设置不用迁移。
+- 音色实测（2026-12-11，评测集 63 段 × 9 音色，两种语音识别取较好的一个）：直接用向量与用录音克隆相比，中文拼音错误率多数音色在 0.6–1.9%，与克隆相当；Sohee 读中文 18%（韩语口音很重），所以目录里标它只读韩文和英文，中文段落改用默认女声（`qwenVoiceFor`）；Ono Anna 读中文 2.7%，说明里写明带口音。英文各音色 0–3.4%。
+- 文字整理：送去合成前经 `src/services/speechText.ts`（数字、年份、日期、百分数、单位、货币、缩写读法，去掉脚注号、分隔线、网址，中文繁转简）。同一评测集 206 段：中文拼音错误率 2.85% → 1.07%，英文词错误率 5.01% → 1.76%；中文数字 4.9% → 0%，符号 38.5% → 1.2%，英文数字 43.8% → 3.8%。
+- 拼接：引擎把每块里几组句子的首尾静音裁到语音本身，按标点补停顿（逗号类 0.18 秒、句末 0.34 秒、换段 0.55 秒），各组音量拉到同一水平，块内超过 0.9 秒的停顿缩短（模型偶尔会停几秒）。句中停顿中位数 305 → 180 毫秒，波动从 80–580 收到 180–195。
 - 语速：模型没有语速参数，合成后在原生层做变速不变调（WSOLA，`local_llm/stretch.rs`）。
 - 朗读语言按文字种类判断（`localVoiceCore.ts` 的 `speechLang`）：中、日、韩、俄能分辨，拉丁字母一律按英语读。
 - 一块约十几秒（`CHUNK_PROFILES.qwen`），上下文 2048；比命令行工具 `llama-tts` 的默认配置省一半内存。
@@ -132,9 +135,9 @@
 - **设备要求**（`device.rs`，`Requirements::qtts`）：手机上处理器要有点积与半精度浮点指令（ARMv8.2，`qtts_cpu_supported()`）；至少 4 个大核（`mobile_min_perf_cores`，测不到大核时不拦）；内存 6 GB 以上（加载后峰值按 2.4 GB 估，K30 Pro 实测 2.26 GB；常量在 `mod.rs` 的 `QWEN3_TTS_PHONE.req.memory`）。
 - **分块**（`listenPlan.ts` 的 `CHUNK_PROFILES.qwenPhone`）：按下播放后第一块一两句（约 7 秒）好早点出声，之后每块放大 1.5 倍（`ramp`），稳定后一块约 25–40 秒、至少 4 句（`minSentences`），让库凑满 4 组。速度记录只看 15 秒以上的块（短块凑不满 4 组，会把够用的手机误判成跟不上），低于 1.15 倍照旧自动改用在线语音。
 - **线程**：大核数（`device::qtts_threads` 在手机上沿用 `inference_threads`，K30 Pro 为 4），最多 4 组同步。
-- **界面**：App 听书面板的「本机」按钮与桌面共用 `QwenVoiceRow.vue` / `LocalModelPack.vue`；模型 id 按构建平台选（`localVoiceCore.ts` 的 `voiceModelFor`）。
+- **界面**：App 听书面板的「离线」选项与桌面共用 `QwenVoiceRow.vue` / `LocalModelPack.vue`；模型 id 按构建平台选（`localVoiceCore.ts` 的 `voiceModelFor`）。
 - **实验性功能**（2026-12-11 用户要求）：用 0.6B 的地方界面都写明「实验性功能」——按钮提示、下载说明、朗读提示用 `localVoice.descQtts` / `offerQtts`、`tts.engineQwenTitleQtts` / `hintQwenQtts`（四个字典都有），由 `localLlm.ts` 的 `localVoiceExperimental()` 判断。电脑上 1.7B 那条路不算实验。
-- **还没验证**：K30 Pro 以外的手机；竖屏下五个引擎按钮的排布；8 位声码器的音质只做过信噪比（对 32 位浮点 36.7 dB，原版 ggml 是 35.9 dB）和语音识别回听，没有人耳评过。
+- **还没验证**：K30 Pro 以外的手机；8 位声码器的音质只做过信噪比（对 32 位浮点 36.7 dB，原版 ggml 是 35.9 dB）和语音识别回听，没有人耳评过。
 
 ### 电脑上的 0.6B（Windows x64 与 Apple 芯片 Mac，2026-12-10 起，实验）
 
@@ -176,7 +179,9 @@
 | `scripts/build-qtts-android.mjs` | 用 NDK 编 `libqtts.so`（llama.cpp `a691b23` + `vendor/patches/qtts-llama-a691b23.patch`），按补丁摘要缓存 |
 | `scripts/build-qtts-desktop.mjs` | 编 `qtts.dll` / `libqtts.dylib`，写出 `tauri build --config` 用的打包配置 |
 | `src-tauri/src/local_llm/stretch.rs` | 变速不变调与 WAV 读写（纯函数，带测试） |
-| `src-tauri/src/model_download.rs` | 大文件下载（代理 → 直连、续传、SHA-256），离线语音包也用它 |
+| `src-tauri/src/model_download.rs` | 大文件下载（代理 → 直连、续传、SHA-256） |
+| `src-tauri/src/sys_info.rs` | 内存与磁盘剩余空间的探测，设备评估用 |
+| `src-tauri/src/legacy_kokoro.rs` | 启动时在后台删除以前下载的 Kokoro 语音包 |
 | `src/services/localLlm.ts` | 前端状态与流式生成 |
 | `src/services/translateCore.ts` | 提示词、分段、「用不用本机」的规则（纯函数） |
 | `src/services/bookTranslateCore.ts` | 整本翻译的纯函数：占位符协议、校验 / 重试 / 退化、排队、整本进度、选模型、电源规则 |
@@ -190,21 +195,21 @@
 | `src/services/localChatCore.ts` | 本机对话：用哪个模型、消息裁剪（纯函数） |
 | `src/services/ai.ts` | `chatStream`：AI 服务选了「本机模型」时走 `localLlm.ts` 的 `localChat` |
 | `src/components/LocalChatModels.vue` | 设置页的三档模型列表：推荐 / 下载 / 选用 / 删除 |
-| `src/components/QwenVoiceRow.vue` | 听书面板「本机」那一行：选音色，或给出下载 / 不可用的说明 |
+| `src/components/QwenVoiceRow.vue` | 听书面板「离线」那一行：选音色，或给出下载 / 不可用的说明 |
+| `src/services/offlineVoices.ts` | 离线语音的音色目录，界面按它列出 |
+| `src/services/retiredKokoro.ts` | 设置里存着的旧离线引擎（`ttsEngine: 'local'`）换成本机语音或在线语音 |
 
 生成结果经 Tauri 通道送回，最后一条是统计。统计不走命令返回值：通道消息与命令返回之间没有先后保证，那样会漏掉末尾的文字。
 
-## 为什么 Linux 桌面不带
+## Linux 桌面还没启用
 
-预编译的 sherpa-onnx 静态库（离线语音）和 llama.cpp 各自带一份 `std::regex` 的模板实例，由不同版本的 GCC 编出，内存布局不同；静态链接时被合并成一份，加载模型时在分词器的正则里 `free(): invalid pointer`（2026-11-12 t9 实测，堆栈指向 `unicode_regex_split`）。同一份引擎代码单独链接时在 t9 上正常。
-
-macOS 上两者共存已实测正常。Windows 没有验证，如果出现同类问题，做法与 Linux 相同：把其中一方隔离成独立的动态库或进程。
+llama.cpp 引擎目前没有在 Linux 桌面启用（`build.rs` 的 `llm_engine` 只含 macOS / Windows / Android）。当初不带的原因是它与预编译的 sherpa-onnx 静态库在 `std::regex` 上冲突，加载模型即崩溃（2026-11-12 t9 实测）；sherpa-onnx 已随 Kokoro 去掉，这个原因不存在了，但 Linux 上还没有重新验证。本机语音引擎库 qtts 往 Linux、Intel Mac、Windows ARM64 的移植正在进行。
 
 ## 构建
 
 - 需要 `cmake` 和 `libclang`（生成绑定）。`npm run android:build` 没设 `LIBCLANG_PATH` 时用 NDK 自带的那份。
 - 引擎只在 macOS / Windows / Android 编进去：`src-tauri/build.rs` 给出 `llm_engine`，`Cargo.toml` 的依赖表与它一致。`--no-default-features` 得到不带引擎的包。
-- Windows：预编译的 sherpa-onnx 是静态 CRT（/MT），llama.cpp 必须一致，否则链接报 LNK2038；仓库根的 `.cargo/config.toml` 设了 `LLAMA_STATIC_CRT=1`。
+- Windows：整个程序用静态 CRT（/MT），llama.cpp 必须一致，否则链接报 LNK2038；仓库根的 `.cargo/config.toml` 设了 `LLAMA_STATIC_CRT=1` 和 `CMAKE_MSVC_RUNTIME_LIBRARY`。
 - 绑定库 `llama-cpp-2` 固定在 `=0.1.161`：C 接口随 llama.cpp 变，升级后要重跑真实模型测试。
 - Android 静态链接 C++ 运行库，APK 不需要 `libc++_shared.so`。llama.cpp 是否按优化模式编译取决于 Cargo 的 `DEBUG`；`android:build` 固定 `CARGO_PROFILE_DEV_DEBUG=0`，所以是优化版。
 - **Android 上 llama.cpp 是动态库，处理器后端按指令集各编一份**（2026-12-11，`Cargo.toml` 的 `dynamic-backends`，即 ggml 的 `GGML_CPU_ALL_VARIANTS`）：APK 带 `libllama.so`、`libggml.so`、`libggml-base.so`、`libmtmd.so`（主库链接，缺了应用启动即崩溃）和 `libggml-cpu-android_armv8.6_1 / 8.2_2 / 8.0_1.so`。第一次用本机模型时 `engine.rs` 从新到旧按库名加载，处理器不支持的那份 ggml 打分为 0 不用，诊断日志记 `[local_llm] cpu backend: <名>`；全都加载不了时本机模型报错，应用照常运行。清单只写在 `src/local_llm/android_libs.rs`：`build.rs` 按它把库（去掉符号表）放进 `gen/android` 的 `jniLibs`，`build-android.mjs` 与 `check-release.mjs --apk` 按它查 APK，缺一个就不出包。K30 Pro（骁龙 865）上选中 `armv8.2_2`（点积 + 半精度），Hy-MT2 一段 134 token 的原文：读入 64 token/秒、输出 17.5–18.2 token/秒；同一台手机强制用 `armv8.0_1`（老手机那份）为 19.8 / 13.3–13.6；原来静态链接 armv8-a、不限大核的应用为 20 / 10.3。没带 armv9（SVE）几份：手机上的 SVE 只有 128 位，这些手机用 `armv8.6_1`。
@@ -223,16 +228,13 @@ LOCAL_LLM_TEST_MODEL=<Hy-MT2-1.8B-Q4_K_M.gguf> cargo test --manifest-path src-ta
 LOCAL_TTS_TEST_DIR=<含 model.gguf / mmproj.gguf / speaker.wav 的目录> cargo test --manifest-path src-tauri/Cargo.toml --lib -- --ignored speaks_with_a_real_model --nocapture
 ```
 
-## 手机上的离线语音（Kokoro，2026-11-14）
+## 去掉 Kokoro 之后（2026-12-11）
 
-Android App 的「离线」朗读与桌面是同一套：sherpa-onnx + Kokoro v1.1-zh（`src-tauri/src/local_tts.rs`），语音包（约 350 MB）由用户在听书面板下载。`pocketpal-ai-zh` 在手机上也是用 Kokoro（它走 onnxruntime-react-native）。
-
-- 引擎：Rust 的 `sherpa-onnx-sys` 不给 Android 下载预编译库。`scripts/fetch-sherpa-android.mjs` 从上游 Release 取 `sherpa-onnx-v<版本>-android.tar.bz2`（版本须与 `Cargo.lock` 一致，压缩包与两个库都按 SHA-256 校验），经 `SHERPA_ONNX_LIB_DIR` 交给它动态链接；`npm run android:build` 把 `libsherpa-onnx-c-api.so` 与 `libonnxruntime.so` 放进 APK。APK 因此从 108.8 MB 涨到 138.9 MB。
-- 不用 `npm run android:build`、直接对 Android 目标跑 `cargo` 时要自己设 `SHERPA_ONNX_LIB_DIR`（`node scripts/fetch-sherpa-android.mjs` 会打印目录），否则 `sherpa-onnx-sys` 的构建脚本报「Unsupported target」。
-- iOS 仍是空壳（没有可直接链接的预编译库）。
-- **速度（K30 Pro，骁龙 865）**：推理线程不加限制时会落到小核上，合成速度只有播放速度的 0.45 倍；限制在 4 个大核后约 0.83 倍（`pin_to_big_cores`）。这两个数是用同一套库在手机上单独测的；装好的应用里听《理想国》约三分钟，推理线程确实只在大核上，每 3 秒看一次界面，30 次里有 4 次在「正在准备语音」。合成仍慢于播放，所以这台 2020 年的旗舰上听书会有停顿，界面会提示「有点卡，换在线语音更流畅」。点「停止」后正在合成的那一句要算完才停，这台手机上最长见到约一分钟。int8 量化的语音包（147 MB）在这台手机上反而更慢（0.43 倍），没有采用。更新的芯片应当能跟上，但没有实机数据。
-- 与 llama.cpp 共存：Android 上 sherpa-onnx 是动态库，没有出现 Linux 桌面那种 `std::regex` 冲突；K30 上先用离线语音再用本机对话，未闪退。
-- 语音包来源：上游 Release 里的 `kokoro-multi-lang-v1_1.tar.bz2` 在 2026-10-05 之后被重新上传过，大小与摘要都变了，按记录的摘要校验必然不过。下载顺序已改为先镜像（GitCode 上我们自己放的那份，与摘要一致）、后 GitHub；GitHub 那份现在等于不可用。**GitCode 连不上的用户目前下不了语音包**，需要另找一处放原来的那份，或者验证新包后换摘要。
+- **旧语音包**：以前下载的 Kokoro 语音包（应用数据目录 `tts-models/kokoro*`）由 `legacy_kokoro.rs` 在启动时后台删除，可重复执行，结果记入诊断日志。
+- **旧设置**：保存的 `ttsEngine: 'local'` 由 `retiredKokoro.ts` 换掉：设备提供本机语音就换成 `qwen`，否则换成 `edge`。`App.vue` 启动时换一次并提示一次，`tts.ts` 在朗读时再兜一次。
+- **在线语音失败**：不再接着用离线语音包读。App 报告失败，桌面改用系统语音。
+- **打包**：`build-android.mjs` 不再取 sherpa 的库；APK 里还有 `libsherpa-onnx-c-api.so` 或 `libonnxruntime.so` 就拒绝出包。`prepare-windows-arm64.ps1` 只负责选 clang 工具链。
+- **GitCode 的 `tts-models` Release**：新代码不再引用，但已发布的旧版本还从它下载 Kokoro 语音包，所以先留着；旧版本没人用了再撤。
 
 ## 还没做
 
@@ -240,5 +242,5 @@ Android App 的「离线」朗读与桌面是同一套：sherpa-onnx + Kokoro v1
 - 界面与原生层在同一个应用里的完整流程：2026-11-12 在 MacAir 的真实应用里经 IPC 验证了下载（含退出后续传与校验）、流式翻译、语音合成和带着模型退出；界面一侧（翻译面板、听书面板）用的仍是原生层替身，没有人在装好的应用里点着用过，也没有用本机语音读完一章。
 - 本机语音的音质、自然度、长时间朗读的稳定性；正在合成时停止朗读的取消路径只有单元测试。
 - 手机上的本机语音：真机上的完整流程、其他芯片（联发科、骁龙 7 系）；Android 显卡（OpenCL 只在较新的高通芯片上稳定，联发科没有可用路径）。
-- Linux 上的隔离方案。
+- Linux 桌面启用引擎并重新验证；qtts 引擎库移植到 Linux、Intel Mac、Windows ARM64（进行中）。
 - MacAir 上 `http_upload` 的一个测试失败（系统代理把连不上的地址变成 502），与这部分改动无关，t9 上通过。
