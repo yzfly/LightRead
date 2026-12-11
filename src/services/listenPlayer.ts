@@ -377,6 +377,8 @@ export class ListenPlayer {
       this.heldChunk = null
       back.push(...prefetcher.drain())
       source.unshift(back)
+      // 本机语音模型: 按旧设置发出的合成马上停下, 新设置不用排在它后面
+      engine.cancel?.()
     }
     this.invalidateHook = hook
     prefetcher.start()
@@ -439,6 +441,8 @@ export class ListenPlayer {
 
   /** 一块的合成 + 解码 + 处理 (在预取里并发执行) */
   private async prepare(engine: NeuralEngine, chunk: ListenChunk, rate: number, alive: () => boolean): Promise<Prepared> {
+    // 这一轮已经结束 (停止 / 换设置): 不再发新的合成, 免得占着引擎
+    if (!alive()) throw new DOMException('aborted', 'AbortError')
     let blob: Blob
     try {
       blob = await engine.synth(chunk.text)

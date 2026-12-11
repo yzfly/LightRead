@@ -194,18 +194,24 @@ export function neuralEngine(): NeuralEngine | null {
     // 本机语音模型: 没下载、带不动、实测跟不上朗读或因闪退停用时, 自动改用在线语音 (设置不变, 条件恢复后自动用回)
     if (!localVoiceReady()) return { kind: 'edge', local: false, synth: text => edgeSynthesize(text, settings.edgeVoice, settings.ttsRate) }
     // 只取消这个引擎对象自己发出的请求: 下一次朗读是新的对象, 不会被上一次的收尾误伤
-    let lastRequest = 0
+    const pending = new Set<number>()
     return {
       kind: 'qwenPhone',
       local: true,
-      synth: text => localSpeak(text, {
-        model: localVoiceModelId(),
-        lang: speechLang(text),
-        voice: settings.qwenVoice,
-        rate: settings.ttsRate,
-        onRequest: id => { lastRequest = id },
-      }),
-      cancel: () => cancelLocalSpeech(lastRequest),
+      synth: text => {
+        let request = 0
+        return localSpeak(text, {
+          model: localVoiceModelId(),
+          lang: speechLang(text),
+          voice: settings.qwenVoice,
+          rate: settings.ttsRate,
+          onRequest: id => { request = id; pending.add(id) },
+        }).finally(() => { pending.delete(request) })
+      },
+      cancel: () => {
+        for (const id of pending) cancelLocalSpeech(id)
+        pending.clear()
+      },
     }
   }
   if (kind === 'local' && localTtsAvailable()) {
