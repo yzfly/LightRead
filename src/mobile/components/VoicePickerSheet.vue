@@ -464,6 +464,7 @@ onBeforeUnmount(stopPreview)
 .vp-more {
   display: block;
   width: 100%;
+  min-height: 44px;
   margin: calc(var(--space-1) * -1) 0 var(--space-2);
   padding: var(--space-2) 0;
   border: 0;
