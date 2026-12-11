@@ -354,3 +354,20 @@ export function monthlyTotals(daily: DailyMap, year: number): Array<{ month: str
   }
   return out
 }
+
+/** 一本书 (loadDaily 的书键) 的阅读记录汇总: 总秒数、读过的天数、首末日期 */
+export function bookReadingSummary(daily: DailyMap, key: string): { seconds: number; days: number; first?: string; last?: string } {
+  let seconds = 0
+  let days = 0
+  let first: string | undefined
+  let last: string | undefined
+  for (const day of Object.keys(daily).sort()) {
+    const n = daily[day].books.filter(b => b.key === key).reduce((s, b) => s + b.seconds, 0)
+    if (!(n > 0)) continue
+    seconds += n
+    days++
+    first ??= day
+    last = day
+  }
+  return { seconds, days, first, last }
+}

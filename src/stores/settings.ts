@@ -8,6 +8,7 @@ import { readingViewport } from '../services/readingViewport.ts'
 import { isTauri } from '../storage/types.ts'
 import type { ZhConvertMode } from '../services/zhConvert.ts'
 import type { TranslateTarget } from '../services/translateCore.ts'
+import { TRANSLATE_VIEWS, type TranslateView } from '../services/bookTranslateCore.ts'
 import { BASIC_MARK_DEFAULT, migrateLevel, normalizeLevel, savedBasicMark, type BasicMark, type DjLevel } from '../services/dianjing/level.ts'
 
 export interface ReaderPrefs {
@@ -295,14 +296,21 @@ interface SettingsState {
   aiBaseUrl: string
   aiApiKey: string
   aiModel: string
+  /** 划词「AI 解读」的自定义提示词; 空白用默认 (services/ai.ts 的 explainPrompt) */
+  aiExplainPrompt: string
   /** 划词翻译的目标语言; auto 为中文译英文、其他语言译成界面语言 (services/translateCore.ts) */
   translateTarget: TranslateTarget
   /** 已下载本机翻译模型时优先用它 (不联网、不计次数); 关掉则只用在线翻译 */
   localTranslate: boolean
   /** 正文简繁转换: 关闭 / 繁→简 / 简→繁 (本地 OpenCC, 见 services/zhConvert.ts) */
   zhConvert: ZhConvertMode
-  /** 双语对照 (issue #23): 用本机翻译模型逐段翻译, 译文接在每段原文下面 (services/bilingual.ts); 没下载模型时不生效 */
-  bilingual: boolean
+  /**
+   * 正文翻译的显示 (services/bookTranslate.ts): 关 / 双语对照 (译文接在每段原文下面) / 仅译文。
+   * 用本机翻译模型, 从当前段往后翻; 没下载模型时不生效。旧存档的双语对照开关 (bilingual) 迁成 bilingual。
+   */
+  bookTranslate: TranslateView
+  /** 整本翻译只在充电时进行 (系统给得出电池状态时才有这个开关) */
+  bookTranslateChargingOnly: boolean
   /** 摸鱼模式 (桌面): 无边框 + 半透明 + 老板键, 见 services/stealth.ts */
   stealth: StealthPrefs
   /** AI 辅读: 设置页选择的本机引擎与可选手动可执行文件路径 */
@@ -399,10 +407,12 @@ const defaults: SettingsState = {
   aiBaseUrl: 'https://lightread-ai.jiangshu.ai/v1',
   aiApiKey: '',
   aiModel: 'deepseek-ai/DeepSeek-V4-Flash',
+  aiExplainPrompt: '',
   translateTarget: 'auto',
   localTranslate: true,
   zhConvert: 'off',
-  bilingual: false,
+  bookTranslate: 'off',
+  bookTranslateChargingOnly: false,
   stealth: {
     autoEnter: false,
     bgOpacity: 0.85,
@@ -623,6 +633,10 @@ function load(): SettingsState {
       merged.webdavFileDownload = 'all'
     }
     if (merged.webdavFileDownload !== 'all') merged.webdavFileDownload = 'onOpen'
+    // 双语对照开关并入正文翻译的显示方式 (2026-12 整本翻译); 字段改名, 不改默认值, 不需要升版本
+    if (saved.bookTranslate == null && saved.bilingual === true) merged.bookTranslate = 'bilingual'
+    if (!(TRANSLATE_VIEWS as readonly string[]).includes(merged.bookTranslate)) merged.bookTranslate = 'off'
+    delete (merged as { bilingual?: unknown }).bilingual
     merged.readingMode.lyric.lines = normalizeFocusLines(merged.readingMode.lyric.lines)
     merged.readingMode.lyric.anchor = normalizeLyricAnchor(merged.readingMode.lyric.anchor)
     let stamps = {}

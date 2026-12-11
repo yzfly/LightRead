@@ -35,6 +35,7 @@ import {
 import { t } from '../../i18n/index.ts'
 import { aiConfigured, providerById, chatStream } from '../../services/ai.ts'
 import AiProviderPicker from '../../components/settings/AiProviderPicker.vue'
+import AiExplainPromptField from '../../components/AiExplainPromptField.vue'
 import LocalModelPack from '../../components/LocalModelPack.vue'
 import LocalChatModels from '../../components/LocalChatModels.vue'
 import { LOCAL_AI_PROVIDER } from '../../services/localChatCore'
@@ -1416,7 +1417,9 @@ const APPEARANCE_OPTIONS = [
         <button v-if="aiDocsUrl" type="button" class="link-btn" @click="download(aiDocsUrl)">{{ t('settings.aiGetKey') }}</button>
       </div>
       <div v-if="aiTestResult" class="dav-info ai-result" role="status">{{ aiTestResult }}</div>
+      <AiExplainPromptField />
       <LocalModelPack />
+      <LocalModelPack kind="book" />
     </section>
 
     <section

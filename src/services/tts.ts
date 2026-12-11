@@ -99,8 +99,8 @@ import {
 import { isLocalCrashError, localPack, localTtsAvailable, localTtsSynthesize, localTtsWarmup } from './localTts'
 import { cloudErrorCode, cloudSignature, cloudSynthesize, isTransientCloudError } from './cloudTts.ts'
 import { sapiPlatform, sapiSynthesize } from './sapiTts.ts'
-import { cancelLocalSpeech, isLocalLlmCrash, localModel, localSpeak, refreshLocalLlm } from './localLlm.ts'
-import { LOCAL_VOICE_MODEL, speechLang, voiceModelUsable } from './localVoiceCore.ts'
+import { cancelLocalSpeech, isLocalLlmCrash, localModel, localSpeak, localVoiceModelId, refreshLocalLlm } from './localLlm.ts'
+import { QTTS_VOICE_MODEL, speechLang, voiceModelUsable } from './localVoiceCore.ts'
 
 /** 神经引擎失败后本次会话回退系统语音, 避免每段都等超时 */
 let neuralFailed = false
@@ -159,7 +159,7 @@ export function splitSpeechText(text: string, maxLen = 80): string[] {
 }
 
 export interface NeuralEngine {
-  kind: 'edge' | 'local' | 'cloud' | 'sapi' | 'qwen'
+  kind: 'edge' | 'local' | 'cloud' | 'sapi' | 'qwen' | 'qwenPhone'
   synth: (text: string) => Promise<Blob>
   /** 离线引擎: 单线程推理, 合成请求串行排队并按句切块 */
   local: boolean
@@ -189,14 +189,16 @@ export function neuralEngine(): NeuralEngine | null {
   }
   if (settings.ttsEngine === 'qwen' && edgeAvailable()) {
     // 本机语音模型: 没下载、带不动、实测跟不上朗读或因闪退停用时, 自动改用在线语音 (设置不变, 条件恢复后自动用回)
-    if (voiceModelUsable(localModel(LOCAL_VOICE_MODEL))) {
+    const model = localVoiceModelId()
+    if (voiceModelUsable(localModel(model))) {
       // 只取消这个引擎对象自己发出的请求: 下一次朗读是新的对象, 不会被上一次的收尾误伤
       let lastRequest = 0
       return {
-        kind: 'qwen',
+        // 0.6B (本机语音引擎库) 一块拆成 4 组句子同步生成才快, 分块与手机相同
+        kind: model === QTTS_VOICE_MODEL ? 'qwenPhone' : 'qwen',
         local: true,
         synth: text => localSpeak(text, {
-          model: LOCAL_VOICE_MODEL,
+          model,
           lang: speechLang(text),
           voice: settings.qwenVoice,
           rate: settings.ttsRate,
@@ -361,7 +363,7 @@ const synthCache = new Map<string, CacheEntry>()
 const MAX_CACHE = 32
 const cacheKey = (text: string) => {
   const s = useSettings()
-  return `${s.ttsEngine}|${s.edgeVoice}|${s.localVoiceId}|${s.ttsRate}|${s.ttsEngine === 'cloud' ? cloudSignature(s) : ''}|${s.ttsEngine === 'sapi' ? s.sapiVoice : ''}|${s.ttsEngine === 'qwen' ? `${s.qwenVoice}:${voiceModelUsable(localModel(LOCAL_VOICE_MODEL))}` : ''}|${text}`
+  return `${s.ttsEngine}|${s.edgeVoice}|${s.localVoiceId}|${s.ttsRate}|${s.ttsEngine === 'cloud' ? cloudSignature(s) : ''}|${s.ttsEngine === 'sapi' ? s.sapiVoice : ''}|${s.ttsEngine === 'qwen' ? `${s.qwenVoice}:${localVoiceModelId()}:${voiceModelUsable(localModel(localVoiceModelId()))}` : ''}|${text}`
 }
 
 /** 取 (或发起) 一块文本的合成; priority 越小越先合成 */

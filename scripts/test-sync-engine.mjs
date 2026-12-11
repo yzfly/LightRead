@@ -63,7 +63,7 @@ test('已知私密内容的未缓存副本: 首次计算指纹后也不上传书
     device: 'dev-private-duplicate', day, bookId: duplicate,
     title: '三体', kind: 'book', seconds: 120, updatedAt: clock,
   }
-  const readingLog = { list: async () => [row], addSynced: async () => {} }
+  const readingLog = { list: async () => [row], addSynced: async () => {}, clears: async () => ({}), applyClear: async () => {} }
   tick(); const result = await sync(A, dav, { readingLog })
   assert.equal((await A.store.getHashes()).get(duplicate), hash)
   assert.equal(result.uploadedFiles, 0)

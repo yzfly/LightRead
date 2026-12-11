@@ -1,7 +1,7 @@
 # 本机模型（离线翻译、本机对话、本机语音）
 
-轻阅用 llama.cpp 在设备上跑小模型：划词翻译（混元 Hy-MT2）、阅读助手的本机对话（通义千问 Qwen3.5，按设备分三档）和听书的本机语音（Qwen3-TTS，只在电脑上）。模型不随安装包分发，由用户在应用里下载。
-手机上的离线朗读不走 llama.cpp，用的是 Kokoro（sherpa-onnx），见文末「手机上的离线语音」。
+轻阅用 llama.cpp 在设备上跑小模型：划词翻译（混元 Hy-MT2）、阅读助手的本机对话（通义千问 Qwen3.5，按设备分三档）和听书的本机语音（Qwen3-TTS：有显卡加速的 Mac 用 1.7B；Android、Windows x64 笔记本和其余 Apple 芯片 Mac 用 0.6B 与专门的引擎库 libqtts，实验性）。模型不随安装包分发，由用户在应用里下载。
+手机上的「离线」朗读另有 Kokoro（sherpa-onnx），见文末「手机上的离线语音」；手机上的「本机」语音见下文「手机上的本机语音」。
 参考了 `pocketpal-ai-zh`（设备分档、内存估算、闪退降级、下载来源顺序）和 `pocketwisdom-desktop`（Qwen3-TTS 的调用方式）。
 
 ## 现状（2026-11-12）
@@ -22,6 +22,7 @@
 | 用途 | 模型 | 大小 | 许可 | 实测 |
 |---|---|---|---|---|
 | 翻译 | 腾讯混元 Hy-MT2 1.8B，Q4_K_M | 1.13 GB | Apache-2.0 | M5 显卡约 95 token/s、内存 1.5 GB；仅处理器约 61 token/s、2.4 GB；t9（8 核 x86，4 线程）约 28 token/s |
+| 整本翻译 | 腾讯混元 Hy-MT3 1.8B，Q4_K_M | 1.35 GB | Apache-2.0 | 见下文「整本翻译」 |
 | 翻译（轻量，实验，只给手机） | 同一模型的 1.25bit 版（AngelSlim Sherry 量化，STQ1_0） | 0.44 GB | Apache-2.0 | 见下文「轻量翻译模型」 |
 | 语音 | 通义 Qwen3-TTS 12Hz 1.7B Base：主干 Q4_K_M + 声码器 Q8_0 | 1.04 + 0.45 GB | Apache-2.0 | M5 显卡：合成速度约为播放速度的 2 倍，首次加载不到 1 秒，内存峰值 3.2 GB（与翻译模型同时在内存里 3.3 GB） |
 
@@ -30,6 +31,19 @@
 - 下载来源：中文界面先 ModelScope，再 hf-mirror，最后 Hugging Face；其他语言反过来。Hugging Face 固定到提交 `a0c709d`，所有来源按同一个 SHA-256 校验，支持断点续传。
 - 提示词按模型卡片的两种写法（`translateCore.ts` 的 `localTranslatePrompt`），采样参数 temperature 0.2、top_p 0.6、top_k 20、repeat_penalty 1.05。
 - 一个自然段一次请求，超过 600 字的段落在句末再拆（`splitForLocalTranslate`）：小模型逐段翻更稳，也保证装得进 4096 的上下文。
+
+### 整本翻译（Hy-MT3，2026-12-10 起）
+
+阅读页「排版」里的正文翻译（关 / 双语对照 / 仅译文）和「整本翻译」用 `hy-mt3-1.8b-q4`。装了它划词翻译也用它（同一套提示词与采样），一个模型就够；新装只提供 Hy-MT3（带不动它的 4 GB 手机仍提供 Hy-MT2 轻量档），已经装了 Hy-MT2 的照旧可用（`translateCore.ts` 的 `pickTranslateModel`）。
+
+- **为什么换模型**：要保留段内格式（粗体、斜体、链接、注释号、图片、诗行换行），原文里的这些元素写成占位符 `<n>…</n>` / `{n}` 一起送给模型（协议见 `bookTranslateCore.ts`）。在 73 段带格式的公有领域正文上实测，Hy-MT3 首次就把占位符保全的占 92%，带提醒重试一次后 96%；Hy-MT2 只有 27% / 41%。只装了 Hy-MT2 时整本翻译照样能用，但只送纯文字、译文不带格式，面板里会说明。
+- **文件**：Hugging Face `tencent/Hy-MT3-1.8B-GGUF` 提交 `0296962`（ModelScope `Tencent-Hunyuan/Hy-MT3-1.8B-GGUF` 同一文件），1,348,432,160 字节，SHA-256 `bae6e591…a942`。架构（hunyuan-dense）和对话模板与 Hy-MT2 逐字节相同，提示词照旧由 `prompt.rs` 拼。
+- **上下文与采样**：模型支持 8192，登记为 4096（一次只送一段，≤600 字），省一半缓存内存。采样沿用 Hy-MT2 的 temperature 0.2、top_p 0.6、top_k 20、repeat_penalty 1.05：占位符的实测就是在这个温度下做的；模型卡片推荐 0.7，没测过，没用。
+- **设备评估**：与 Hy-MT2 相同（`Requirements::text`），电脑与手机都提供。
+- **校验与退化**：译文的占位符要与原文一一对应；不全时带一行提醒再试一次，还不全就去掉成对的格式，只保留图片、注释号等（补在段末）。抄了提示词或空输出的不收，这一段记为没译出来，下次打开再试。
+- **存储**：译文按「书籍文件的 SHA-256 + 目标语言」分包，一段一行（原生 `translations.rs` 的 `translations.db`，网页单独的 IndexedDB）。重新导入、换书库文件夹后译文还在；它是可重建的缓存，不进备份，不同步。
+- **整本翻译**：按离阅读位置由近到远翻完整本，可暂停、继续、停止；进度只从译文库推出来，关掉阅读页再打开会接着翻（状态按书记在本机）。只在阅读页开着时翻。系统给得出电池状态时（Chromium 系的 WebView），电量低于 20% 且没充电会暂停，也可以设成只在充电时翻。
+- **整本翻译实测**（2026-12-10，t9 8 核 x86，6 线程，上游 llama.cpp `a691b23` 的 llama-server，走应用自己的切段 / 提示词 / 校验代码；同机还有别的任务，1 分钟负载中位 16.7）：Standard Ebooks《傲慢与偏见》第 52 章，61 段，其中 15 段带格式。带格式的 10 段首次就保全占位符（67%），带提醒重试的 5 段一段也没救回（重试时模型把提醒也译进了译文，2 次被当成抄提示词拒收），最后 5 段退化为纯文字；不带格式的 46 段全部收下，没有空输出。生成中位 5.1 token/s（0.4–6.5），整章约 18 分钟。这台机器负载高，速度只说明量级，不代表用户设备。
 
 ### 轻量翻译模型（Hy-MT2 1.25bit，2026-11-17 起，实验）
 
@@ -65,8 +79,8 @@
 
 ### 本机语音
 
-- 只在有显卡加速的构建上提供，目前是 Apple 芯片的 Mac，且内存 12 GB 以上、8 线程以上。仅用处理器跟不上朗读（M5 约持平，Windows 4 核 CI 机器只有 0.4 倍）；Windows 要等 Vulkan 构建。下载后还要看实测：「合成速度 ÷ 播放速度」低于 1.15 就不用它，朗读自动走在线语音（设置不变，界面说明原因）。
-- 手机不提供。2026-11-14 在 K30 Pro（骁龙 865，4 线程）用同一套调用实测：合成速度只有播放速度的 0.14 倍（主干 2.7 帧/秒，持平要 12 帧/秒；8 秒的声音光声码器就要 19 秒），换更小的 0.6B 主干也补不回来。手机上的离线朗读改用 Kokoro，见文末。
+- 1.7B 只在有显卡加速的构建上提供，目前是 Apple 芯片的 Mac，且内存 12 GB 以上、8 线程以上。仅用处理器跟不上朗读（M5 约持平，Windows 4 核 CI 机器只有 0.4 倍）。带不动 1.7B 的电脑用 0.6B，见下文「电脑上的 0.6B」。下载后还要看实测：「合成速度 ÷ 播放速度」低于 1.15 就不用它，朗读自动走在线语音（设置不变，界面说明原因）。
+- 1.7B 这条路（绑定的 llama.cpp 的 mtmd 接口）手机不提供。2026-11-14 在 K30 Pro（骁龙 865，4 线程）用同一套调用实测：合成速度只有播放速度的 0.14 倍（主干 2.7 帧/秒，持平要 12 帧/秒；8 秒的声音光声码器就要 19 秒）。手机走另一套引擎，见下文「手机上的本机语音」。
 - 音色：Base 模型按一段参考录音的音色朗读。应用自带两段（女声、男声，各约 6 秒，`src-tauri/voices/`），由离线语音 Kokoro 的两个推荐音色合成（Kokoro 模型 Apache-2.0），重新生成的方法见 `local_tts` 的 `makes_reference_voices` 测试。
 - 语速：模型没有语速参数，合成后在原生层做变速不变调（WSOLA，`local_llm/stretch.rs`）。
 - 朗读语言按文字种类判断（`localVoiceCore.ts` 的 `speechLang`）：中、日、韩、俄能分辨，拉丁字母一律按英语读。
@@ -93,6 +107,60 @@
 6. **内存释放**：模型空闲 5 分钟（手机 2 分钟）后自动卸载；内存不足 12 GB 的设备上翻译模型和语音模型不同时留在内存里。
 7. **退出**：应用退出时先停下推理并释放模型。llama.cpp 的 Metal 后端在进程退出时若还有模型没释放会直接 abort（MacAir 实测），不处理的话表现为「退出时闪退」。
 
+### 手机上的本机语音（Qwen3-TTS 0.6B + libqtts.so，2026-12-10 起，实验）
+
+- **模型**：`qwen3-tts-0.6b-q4`，mradermacher 转换的 Qwen3-TTS 12Hz 0.6B Base，主干 Q4_K_M（361 MB）+ 声码器 mmproj Q8_0（401 MB），固定在 Hugging Face 的 `0762b31` 提交，来源顺序 hf-mirror → huggingface（ModelScope 没有这个仓库）。Apache-2.0。
+- **引擎**：不走绑定的 llama.cpp，走 Android 专用的动态库 `libqtts.so`：llama.cpp `a691b23` 加入库补丁 `src-tauri/vendor/patches/qtts-llama-a691b23.patch`（手写 NEON 计算程序、C 接口 `qtts.h`），由 `scripts/build-qtts-android.mjs` 用 NDK 编译（按补丁摘要缓存在 `~/.cache/lightread/qtts-android/`），`npm run android:build` 放进 APK。Rust 侧（`local_llm/qtts.rs`）运行时 `dlopen`，不在构建时链接：包里没有这个库或加载失败时，状态里给出「这个版本没有带本机语音引擎」，应用照常启动。
+- **快的原因**：代码预测器受内存带宽限制（K30 Pro 约 22–24 GB/s，每帧要读约 1.3 GB 的 8 位权重），所以一块文字由库自己按句分成最多 4 组同步生成，读一次权重供 4 组共用；声码器换成手写的半精度 + 8 位点积计算程序。库里的 ggml 按 `armv8.2-a+dotprod+fp16` 编译，线程自己绑到最快的核上。预测器权重降到 4 位会明显改变输出分布（总变差 0.25，8 位是 0.02），没有采用。
+- **K30 Pro 实测**（2026-12-10，骁龙 865，4 个大核 4 线程，速度 = 音频时长 ÷ 合成耗时）：
+
+  | 做法 | 速度 |
+  |---|---|
+  | 1.7B，应用绑定的 llama.cpp（本文档原来记的数） | 0.14 倍 |
+  | 1.7B，新版 llama.cpp 同样的编译方式 | 0.27 倍 |
+  | 1.7B，开点积与半精度指令 | 0.41 倍 |
+  | 0.6B，同上（每帧 89.7 ms，声码器每 72 帧约 3.6 秒） | 0.50 倍 |
+  | 0.6B + 手写预测器，单组（每帧 74 ms） | 约 0.9 倍 |
+  | 同上 4 组同步（每帧 24.4 ms）+ 手写声码器（每 72 帧 1.1 秒） | 1.41 倍 |
+  | `libqtts.so`，按普通 armv8-a 编译 | 1.31 倍 |
+  | `libqtts.so` 最终版，命令行 | 1.72–1.75 倍 |
+  | 同上连续 8 遍（机身 54 °C） | 1.74 → 1.50 倍 |
+
+  内存峰值 2.26 GB。应用里（`local_llm_speak`，31.8 秒的一段，连续 4 次）：1.54 / 1.65 / 1.66 / 1.51 倍。听书整条链路（《理想国》，「本机 · 女声」）：前 3 分钟 234 秒音频用 169 秒（1.38 倍），凑满 4 组的长块 1.37–1.56 倍，只有 2–3 组的短块 0.87–1.18 倍；接着 4 分钟机身 52–56 °C、大核降频，7 块 1.27–1.37 倍，合计 256 秒音频用 193 秒（1.33 倍）。开始播放后每 5 秒看一次状态，83 次里没有一次停下来等语音。导出的音频用语音识别回听，文字完整、顺序正确，只有同音字差别。
+- **首段出声**：应用里单独合成一句约 6.5 秒的话，冷启动（含加载模型）10.4 秒，模型已在内存时 5.8–8.2 秒。听书时首块若是一个长句就更久：实测那一章第一句约 25 秒，等了约 15 秒；「第一块一两句」的规则对它帮不上，要把长句按逗号再拆才行（句子上限在 `readAloud.ts` 的 `MAX_SENTENCE`，各引擎共用，还没动）。
+- **取消**：合成 3 秒后调 `local_llm_cancel`，21 毫秒返回 `LOCAL_LLM_CANCELLED`，随后再合成正常。
+- **设备要求**（`device.rs`，`Requirements::qtts`）：手机上处理器要有点积与半精度浮点指令（ARMv8.2，`qtts_cpu_supported()`）；至少 4 个大核（`mobile_min_perf_cores`，测不到大核时不拦）；内存 6 GB 以上（加载后峰值按 2.4 GB 估，K30 Pro 实测 2.26 GB；常量在 `mod.rs` 的 `QWEN3_TTS_PHONE.req.memory`）。
+- **分块**（`listenPlan.ts` 的 `CHUNK_PROFILES.qwenPhone`）：按下播放后第一块一两句（约 7 秒）好早点出声，之后每块放大 1.5 倍（`ramp`），稳定后一块约 25–40 秒、至少 4 句（`minSentences`），让库凑满 4 组。速度记录只看 15 秒以上的块（短块凑不满 4 组，会把够用的手机误判成跟不上），低于 1.15 倍照旧自动改用在线语音。
+- **线程**：大核数（`device::qtts_threads` 在手机上沿用 `inference_threads`，K30 Pro 为 4），最多 4 组同步。
+- **界面**：App 听书面板的「本机」按钮与桌面共用 `QwenVoiceRow.vue` / `LocalModelPack.vue`；模型 id 按构建平台选（`localVoiceCore.ts` 的 `voiceModelFor`）。
+- **实验性功能**（2026-12-11 用户要求）：用 0.6B 的地方界面都写明「实验性功能」——按钮提示、下载说明、朗读提示用 `localVoice.descQtts` / `offerQtts`、`tts.engineQwenTitleQtts` / `hintQwenQtts`（四个字典都有），由 `localLlm.ts` 的 `localVoiceExperimental()` 判断。电脑上 1.7B 那条路不算实验。
+- **还没验证**：K30 Pro 以外的手机；竖屏下五个引擎按钮的排布；8 位声码器的音质只做过信噪比（对 32 位浮点 36.7 dB，原版 ggml 是 35.9 dB）和语音识别回听，没有人耳评过。
+
+### 电脑上的 0.6B（Windows x64 与 Apple 芯片 Mac，2026-12-10 起，实验）
+
+- **谁能用**：Windows x64 和 Apple 芯片 Mac 的安装包带引擎库（Windows 安装目录里的 `qtts.dll`，Mac 在 `LightRead.app/Contents/Frameworks/libqtts.dylib`）。同一个模型 `qwen3-tts-0.6b-q4`，`desktop_ok` 打开，另要 8 个线程、8 GB 内存（`desktop_min_cores`；峰值约 2.2–2.5 GB）。x86 处理器还要 AVX2 + FMA + F16C（`qtts_cpu_supported()`；不满足时显示通用的「不支持 AVX2」）。Linux 桌面、Intel Mac、Windows ARM 的包没有这个库，状态里是「这个版本没有带本机语音引擎」。带得动 1.7B 的 Mac（12 GB 以上，见上文）仍用 1.7B：`localVoiceCore.ts` 的 `pickVoiceModel` 先看 1.7B 能不能用。界面上用 0.6B 的地方都标「实验性功能」，与手机相同。
+- **线程**（`device::qtts_threads`，按实测定）：Apple 芯片固定 4；Intel 大小核（CPUID 的 hybrid 标志）用全部逻辑核，上限 16；其余 x86 同 `inference_threads`（一半逻辑核，4 核 8 线程的笔记本为 4）。
+- **声码器工作线程**：补丁里只在 Apple 上默认打开（M5 4 线程 5.6 → 4.4 秒）；x86 默认关闭（i7-1265U 12 线程时打开会从 9.8 秒变成 23 秒）。环境变量 `QTTS_VOC_ASYNC=0/1` 可强制。
+- **实测**（整段合成速度 ÷ 播放速度，4 组同步，2026-12-10）：
+
+  | 机器 | 方式 | 线程 | 速度 |
+  |---|---|---|---|
+  | Surface Pro 9，i7-1265U（2 大核 + 8 小核） | 应用的加载与线程规则（`qtts.rs` + `device.rs` 原样编进测试程序）+ `build-qtts-desktop.mjs` 编出的 `qtts.dll`，32.8 秒的一段连续 3 次 | 12 | 3.25 / 3.48 / 3.45 倍 |
+  | 同上，9.8 秒的一句 | 冷启动（含加载模型 1.2 秒）5.8 秒出声，模型已在内存 4.4 秒 | 12 | 2.2 倍 |
+  | Win10 笔记本，i5-1035G1（4 核 8 线程，有 AVX512-VNNI） | 命令行 `qtts-cli`（同一份补丁） | 4 | 1.78 倍 |
+  | MacBook Air M5（16 GB） | 应用内：按发版方式打的 `.app`（`--config` 打包配置，库在 `Contents/Frameworks`），经 `local_llm_speak` 合成 30.7 秒的一段，连续 3 次，量调用的墙钟时间 | 4 | 三轮：8.0 / 8.1 / 8.0 倍（机器凉）；5.4–5.6 倍（刚编完应用，无风扇机型降频）；6.7–7.0 倍（几分钟后） |
+  | 同上，10 秒的一句 | 冷启动（含加载模型）3.1–3.7 秒拿到音频，模型已在内存 2.1–2.7 秒 | 4 | 2.7–4.7 倍 |
+  | 同上 | 命令行 `qtts-cli`：发版用的固定指令集（`armv8.2-a+dotprod+fp16`）对 `GGML_NATIVE`（按 M5 编），交替跑两轮 | 4 | 7.1–7.8 倍 对 7.2–7.5 倍：看不出差别 |
+  | K30 Pro（参照） | 应用内 | 4 | 1.5–1.7 倍 |
+
+- **构建**：`node scripts/build-qtts-desktop.mjs --target <x86_64-pc-windows-msvc|aarch64-apple-darwin> --tauri-config <输出.json>`。llama.cpp 提交与补丁和手机相同，缓存在 `~/.cache/lightread/qtts-desktop/<提交>-<补丁摘要>/`（中断后再跑接着编）。
+  - Windows：Visual Studio 生成器的 ClangCL 工具集（补丁里 x86 的快速计算程序只在 Clang 下编进去），静态 C 运行库，ggml 按 AVX2 + FMA + F16C；AVX-VNNI / AVX512-VNNI 的计算程序运行时按 CPUID 选。`QTTS_WIN_TOOLCHAIN=<clang-cl 交叉工具链>` 时改用 Ninja，t9 上用 cargo-xwin 的工具链验证过脚本（约 1 分钟编完，7.9 MB）。
+  - macOS：只编 arm64，最低 macOS 11，`GGML_NATIVE=OFF` + `GGML_CPU_ARM_ARCH=armv8.2-a+dotprod+fp16`（M1 起都有），不带 Metal；只依赖系统库（脚本用 `otool -L` 检查）。5.4 MB。
+- **打包**：脚本写出的配置经 `tauri build --config` 合并进去——Windows 是 `bundle.resources`（映射到安装目录根），Mac 是 `bundle.macOS.frameworks`（tauri 复制进 `Contents/Frameworks` 并与应用一起签名，Developer ID 签名与公证覆盖它）。不写进 `tauri.conf.json`：库不在时 tauri 打包会失败，开发构建和 x64 的 Mac 包不该依赖它。`release.yml` 的 Windows 任务先编库（按补丁摘要缓存）再打包；`build-macos-signed.sh` 只给 aarch64 的包加这份配置，并核对库存在且与应用同一团队签名，`macos-signed` 任务再查一遍（x64 的包里不能有）。`test:app-boundary` 检查这几处没被改掉。
+- **Mac 的签名与加载**：强化运行时只加载与应用同一团队签名的库。没有证书时的兜底签名（`signingIdentity: "-"`，临时签名，没有团队）加上强化运行时，加载会被拒绝（MacAir 实测：`mapping process and mapped file (non-platform) have different Team IDs`），状态显示「这个版本没有带本机语音引擎」，应用照常运行。所以上面 Mac 的实测是把打好的应用重新做一次不带强化运行时的临时签名后测的；正式包由 Developer ID 签名，应用和库同一团队。
+- **退出**：模型在内存里时退出应用（Cmd+Q），日志正常记到 `exit`，没有崩溃报告。
+- **还没验证**：Windows 的完整安装包（交叉编译整个应用没有搭起来，要等 CI 出包后在 Windows 上装一次，确认 `qtts.dll` 在安装目录、应用能加载）；Developer ID 签名后的加载（同一团队签名，按规则可以加载，没实测）；没有 VNNI 的 x86（只有 AVX2 的计算程序，没测过速度）；AMD 处理器；音质没有人耳评过。
+
 ## 代码位置
 
 | 位置 | 内容 |
@@ -104,10 +172,17 @@
 | `src-tauri/vendor/llama-cpp-sys-2`、`vendor/patches/` | 打了 STQ1_0 补丁的 llama.cpp 绑定（`scripts/vendor-llama-cpp-sys.mjs` 生成） |
 | `src-tauri/src/local_llm/engine.rs` | 文本生成：模型常驻一份，每次请求新建上下文，逐段吐字，可取消 |
 | `src-tauri/src/local_llm/tts.rs` | 语音生成：llama.cpp 的实验性接口 `mtmd_helper_gen_audio_*`（直接用 `llama-cpp-sys-2`） |
+| `src-tauri/src/local_llm/qtts.rs` | 0.6B 语音生成：运行时加载的 libqtts（Android `libqtts.so`、Windows x64 `qtts.dll`、Apple 芯片 Mac `libqtts.dylib`） |
+| `scripts/build-qtts-android.mjs` | 用 NDK 编 `libqtts.so`（llama.cpp `a691b23` + `vendor/patches/qtts-llama-a691b23.patch`），按补丁摘要缓存 |
+| `scripts/build-qtts-desktop.mjs` | 编 `qtts.dll` / `libqtts.dylib`，写出 `tauri build --config` 用的打包配置 |
 | `src-tauri/src/local_llm/stretch.rs` | 变速不变调与 WAV 读写（纯函数，带测试） |
 | `src-tauri/src/model_download.rs` | 大文件下载（代理 → 直连、续传、SHA-256），离线语音包也用它 |
 | `src/services/localLlm.ts` | 前端状态与流式生成 |
 | `src/services/translateCore.ts` | 提示词、分段、「用不用本机」的规则（纯函数） |
+| `src/services/bookTranslateCore.ts` | 整本翻译的纯函数：占位符协议、校验 / 重试 / 退化、排队、整本进度、选模型、电源规则 |
+| `src/services/bookTranslateDom.ts` | 段落 ↔ 带占位符的原文、译文套回原元素、正文里的双语 / 仅译文显示 |
+| `src/services/bookTranslate.ts` | 阅读页控制器：跟读、整本翻译、译文库读写、旧双语缓存迁移 |
+| `src-tauri/src/translations.rs` | 原生译文库 `translations.db` |
 | `src/services/translate.ts` | 翻译路由：本机 → 自己的 Key → 账号额度；本机出错回退在线 |
 | `src/services/localVoiceCore.ts` | 朗读语言判定、「用不用本机语音」的规则（纯函数） |
 | `src/services/tts.ts` | 朗读引擎 `qwen`：可用时本机合成，否则自动用在线语音 |
@@ -132,6 +207,7 @@ macOS 上两者共存已实测正常。Windows 没有验证，如果出现同类
 - Windows：预编译的 sherpa-onnx 是静态 CRT（/MT），llama.cpp 必须一致，否则链接报 LNK2038；仓库根的 `.cargo/config.toml` 设了 `LLAMA_STATIC_CRT=1`。
 - 绑定库 `llama-cpp-2` 固定在 `=0.1.161`：C 接口随 llama.cpp 变，升级后要重跑真实模型测试。
 - Android 静态链接 C++ 运行库，APK 不需要 `libc++_shared.so`。llama.cpp 是否按优化模式编译取决于 Cargo 的 `DEBUG`；`android:build` 固定 `CARGO_PROFILE_DEV_DEBUG=0`，所以是优化版。
+- **Android 上 llama.cpp 是动态库，处理器后端按指令集各编一份**（2026-12-11，`Cargo.toml` 的 `dynamic-backends`，即 ggml 的 `GGML_CPU_ALL_VARIANTS`）：APK 带 `libllama.so`、`libggml.so`、`libggml-base.so`、`libmtmd.so`（主库链接，缺了应用启动即崩溃）和 `libggml-cpu-android_armv8.6_1 / 8.2_2 / 8.0_1.so`。第一次用本机模型时 `engine.rs` 从新到旧按库名加载，处理器不支持的那份 ggml 打分为 0 不用，诊断日志记 `[local_llm] cpu backend: <名>`；全都加载不了时本机模型报错，应用照常运行。清单只写在 `src/local_llm/android_libs.rs`：`build.rs` 按它把库（去掉符号表）放进 `gen/android` 的 `jniLibs`，`build-android.mjs` 与 `check-release.mjs --apk` 按它查 APK，缺一个就不出包。K30 Pro（骁龙 865）上选中 `armv8.2_2`（点积 + 半精度），Hy-MT2 一段 134 token 的原文：读入 64 token/秒、输出 17.5–18.2 token/秒；同一台手机强制用 `armv8.0_1`（老手机那份）为 19.8 / 13.3–13.6；原来静态链接 armv8-a、不限大核的应用为 20 / 10.3。没带 armv9（SVE）几份：手机上的 SVE 只有 128 位，这些手机用 `armv8.6_1`。
 - t9 上：`cmake` 在 `~/.local/bin`；crates.io 直连不通，用 `--config 'source.crates-io.replace-with="rsproxy"' --config 'source.rsproxy.registry="sparse+https://rsproxy.cn/index/"'`。
 
 ## 测试
@@ -163,6 +239,6 @@ Android App 的「离线」朗读与桌面是同一套：sherpa-onnx + Kokoro v1
 - Windows 上装好的应用里的翻译流程（原生层已在 CI 上用真实模型验证）；Windows 的显卡构建（Vulkan）；Android 上长时间翻译的发热，以及 K30 以外的手机（内存更小、联发科芯片）。
 - 界面与原生层在同一个应用里的完整流程：2026-11-12 在 MacAir 的真实应用里经 IPC 验证了下载（含退出后续传与校验）、流式翻译、语音合成和带着模型退出；界面一侧（翻译面板、听书面板）用的仍是原生层替身，没有人在装好的应用里点着用过，也没有用本机语音读完一章。
 - 本机语音的音质、自然度、长时间朗读的稳定性；正在合成时停止朗读的取消路径只有单元测试。
-- 手机上的本机语音（等可用的 0.6B 转换）；Android 显卡（OpenCL 只在较新的高通芯片上稳定，联发科没有可用路径）。
+- 手机上的本机语音：真机上的完整流程、其他芯片（联发科、骁龙 7 系）；Android 显卡（OpenCL 只在较新的高通芯片上稳定，联发科没有可用路径）。
 - Linux 上的隔离方案。
 - MacAir 上 `http_upload` 的一个测试失败（系统代理把连不上的地址变成 502），与这部分改动无关，t9 上通过。

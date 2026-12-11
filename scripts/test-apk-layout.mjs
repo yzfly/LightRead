@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { deflateRawSync } from 'node:zlib'
-import { verifyApkLayout, verifyNativeLibraries } from './apk-layout.mjs'
+import { androidLlamaLibs, verifyApkLayout, verifyLlamaLibraries, verifyNativeLibraries } from './apk-layout.mjs'
 function fixture(padding) {
  const local = Buffer.alloc(34); local.writeUInt32LE(0x04034b50); local.writeUInt32LE(4,18)
  const central = Buffer.alloc(46); central.writeUInt32LE(0x02014b50); central.writeUInt32LE(4,20)
@@ -46,3 +46,16 @@ test('accepts native libraries without DWARF',()=>{
 test('rejects Rust dev-profile debug info (stored .so)',()=>assert.throws(()=>verifyNativeLibraries(apk([{ name:so, data:elf(['.text','.debug_info','.debug_str']) }])),/debug_info, \.debug_str.*CARGO_PROFILE_DEV_DEBUG=0/))
 test('rejects debug info in a compressed .so',()=>assert.throws(()=>verifyNativeLibraries(apk([{ name:so, data:elf(['.debug_line']), deflate:true }])),/debug sections/))
 test('rejects an APK without native libraries',()=>assert.throws(()=>verifyNativeLibraries(apk([{ name:'classes.dex', data:Buffer.alloc(8) }])),/no native libraries/))
+
+test('reads the llama.cpp library list from android_libs.rs',()=>{
+ const libs = androidLlamaLibs()
+ for (const name of ['libllama.so','libggml-base.so','libggml-cpu-android_armv8.0_1.so','libggml-cpu-android_armv8.2_2.so']) assert.ok(libs.includes(name), name)
+})
+test('requires every llama.cpp library in the APK',()=>{
+ const required = ['libllama.so','libggml-base.so','libggml-cpu-android_armv8.0_1.so','libggml-cpu-android_armv8.2_2.so']
+ const all = ['lib/arm64-v8a/liblightread_lib.so', ...required.map(n=>`lib/arm64-v8a/${n}`)]
+ assert.deepEqual(verifyLlamaLibraries(all.map(name=>({ name, bytes:1 })), required), required)
+ // 漏了基础后端 (老手机唯一能用的那份) 或主库链接的库都不行
+ assert.throws(()=>verifyLlamaLibraries(all.filter(n=>!n.endsWith('armv8.0_1.so')), required),/libggml-cpu-android_armv8\.0_1\.so/)
+ assert.throws(()=>verifyLlamaLibraries(all.filter(n=>!n.endsWith('/libllama.so')), required),/missing llama\.cpp libraries: libllama\.so/)
+})

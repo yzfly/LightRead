@@ -23,9 +23,11 @@ mod engine;
 mod stretch;
 #[cfg(llm_engine)]
 mod tts;
+#[cfg(qtts_engine)]
+mod qtts;
 
 use crate::model_download::{download_file, download_routes, normalize_proxy, Route};
-use device::{Device, Requirements};
+use device::{Device, QttsSupport, Requirements};
 use serde::Serialize;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -118,13 +120,39 @@ const HY_MT2_LITE: ModelSpec = ModelSpec {
     }],
 };
 
+/// 腾讯混元翻译 Hy-MT3 1.8B (Apache-2.0), Q4_K_M 量化: 整本翻译用它 (前端 bookTranslateCore 的 BOOK_TRANSLATE_MODEL),
+/// 装了它划词翻译也用它 (前端 pickTranslateModel), 已装 Hy-MT2 的照旧。架构 (hunyuan-dense) 与对话模板和 Hy-MT2 逐字节相同, 提示词照旧由 prompt.rs 拼。
+/// 2026-12 在 73 段带格式的公有领域正文上实测: 段内格式的占位符保住 96% (Hy-MT2 只有 41%), 所以保留版式要用它。
+/// 采样沿用混元翻译的 0.2 温度 (占位符实测就是在这个温度下做的; 模型卡片推荐 0.7)。模型支持 8192 上下文,
+/// 整本翻译一次只送一段 (≤600 字), 4096 足够, 省一半缓存内存。
+/// 大小与摘要取自 Hugging Face tencent/Hy-MT3-1.8B-GGUF 的 0296962 版本 (ModelScope 同一文件, 2026-12-10 核对)。
+const HY_MT3: ModelSpec = ModelSpec {
+    id: "hy-mt3-1.8b-q4",
+    kind: "translate",
+    n_ctx: 4096,
+    tier: 0,
+    req: Requirements::text(1_348_432_160, 4096),
+    files: &[ModelFile {
+        name: "Hy-MT3-1.8B-Q4_K_M.gguf",
+        size: 1_348_432_160,
+        sha256: "bae6e591103654ff43ef0de7d1492f6e6df1f955505f6bb2cc52e86fc399a942",
+        retype: None,
+        urls_cn: &[
+            "https://modelscope.cn/models/Tencent-Hunyuan/Hy-MT3-1.8B-GGUF/resolve/master/Hy-MT3-1.8B-Q4_K_M.gguf",
+            "https://hf-mirror.com/tencent/Hy-MT3-1.8B-GGUF/resolve/02969629feae5b30a9c084179517a5de188f8862/Hy-MT3-1.8B-Q4_K_M.gguf",
+        ],
+        urls_global: &[
+            "https://huggingface.co/tencent/Hy-MT3-1.8B-GGUF/resolve/02969629feae5b30a9c084179517a5de188f8862/Hy-MT3-1.8B-Q4_K_M.gguf",
+        ],
+    }],
+};
+
 /// 通义 Qwen3-TTS 12Hz 1.7B Base (Apache-2.0): 主干 Q4_K_M + 声码器 (mmproj) Q8_0, llama.cpp 官方转换。
 /// 2026-11-12 在 M5 MacBook Air 实测 (Metal, 上下文 2048): 合成速度约为播放速度的 2 倍, 内存峰值 3.2GB;
 /// 仅处理器时跟不上朗读 (M5 约持平, Windows 4 核 CI 机器 0.4 倍), 所以只在有显卡加速的构建上提供
 /// (目前是 Apple 芯片的 Mac; Windows 要等 Vulkan 构建), 下载后再按实测速度决定用不用。
-/// 手机不提供: 2026-11-14 在 K30 Pro (骁龙 865, 4 线程) 用同一套调用实测, 合成速度只有播放速度的 0.14 倍
-/// (主干 2.7 帧/秒, 要 12 帧/秒才持平; 8 秒的声音光声码器就要 19 秒), 换更小的 0.6B 主干也补不回来。
-/// 手机上的离线朗读用 Kokoro (local_tts.rs, 与 pocketpal-ai-zh 的做法一致)。
+/// 手机不提供: 2026-11-14 在 K30 Pro (骁龙 865, 4 线程) 用同一套调用 (mtmd) 实测, 合成速度只有播放速度的 0.14 倍
+/// (主干 2.7 帧/秒, 要 12 帧/秒才持平; 8 秒的声音光声码器就要 19 秒)。手机用下面的 QWEN3_TTS_PHONE。
 /// 大小与摘要取自 Hugging Face ggml-org/Qwen3-TTS-12Hz-1.7B-Base-GGUF 的 ca27d74 版本。
 const QWEN3_TTS: ModelSpec = ModelSpec {
     id: "qwen3-tts-1.7b-q4",
@@ -143,6 +171,8 @@ const QWEN3_TTS: ModelSpec = ModelSpec {
         desktop_min_ram: 11_500 << 20,
         desktop_min_ram_gb: 12,
         desktop_min_cores: 8,
+        qtts: false,
+        mobile_min_perf_cores: 0,
     },
     files: &[
         ModelFile {
@@ -170,6 +200,50 @@ const QWEN3_TTS: ModelSpec = ModelSpec {
             urls_global: &[
                 "https://huggingface.co/ggml-org/Qwen3-TTS-12Hz-1.7B-Base-GGUF/resolve/ca27d74bc954b73dadab5b71ca265d87fc861a7c/mmproj-Qwen3-TTS-12Hz-1.7B-Base-Q8_0.gguf",
             ],
+        },
+    ],
+};
+
+/// 只用处理器的本机语音 (实验性): 通义 Qwen3-TTS 12Hz 0.6B Base (Apache-2.0), 主干 Q4_K_M + 声码器 Q8_0 (mradermacher 转换)。
+/// 不走绑定的 llama.cpp, 走本机语音引擎库 libqtts (qtts.rs): 打了补丁的 llama.cpp + 手写计算程序 (ARM NEON / x86 AVX2),
+/// 一段文字拆成 4 组句子同步生成。实测 (整段合成速度 ÷ 播放速度, 线程数见 device::qtts_threads):
+/// - 手机: 2026-12-10 K30 Pro (骁龙 865, 4 个大核) 约 1.5–1.7 倍 (发热后约 1.3 倍, 单句约 0.9 倍), 内存峰值 2.26GB;
+///   所以要求点积与半精度指令 (qtts_cpu_supported)、4 个大核、6GB 手机;
+/// - 电脑 (Windows x64 与 Apple 芯片 Mac 的包带这个库): Surface Pro 9 i7-1265U 3.3 倍, i5-1035G1 笔记本 1.78 倍,
+///   M5 MacBook Air 约 7.3 倍; x86 要 AVX2 + FMA + F16C。要 8 个线程、8GB 内存 (峰值约 2.2–2.5GB)。
+///   带得动 1.7B (上面的 QWEN3_TTS, 要显卡加速) 的 Mac 仍优先用 1.7B (前端 localVoiceCore 的 pickVoiceModel)。
+/// ModelScope 没有这个仓库。大小与摘要取自 Hugging Face mradermacher/Qwen3-TTS-12Hz-0.6B-Base-GGUF 的 0762b31 版本。
+const QWEN3_TTS_PHONE: ModelSpec = ModelSpec {
+    id: "qwen3-tts-0.6b-q4",
+    kind: "tts",
+    n_ctx: 2048,
+    tier: 0,
+    req: Requirements {
+        // 加载后的内存峰值 (主干 + 声码器 + 4 组句子的缓存): K30 Pro 实测 2.0GB, 留一点余量
+        memory: 2_400 << 20,
+        mobile_min_ram: 5_500 << 20,
+        mobile_min_ram_gb: 6,
+        desktop_min_cores: 8,
+        qtts: true,
+        mobile_min_perf_cores: 4,
+        ..Requirements::text(361_023_168 + 401_129_632, 2048)
+    },
+    files: &[
+        ModelFile {
+            name: "Qwen3-TTS-12Hz-0.6B-Base.Q4_K_M.gguf",
+            size: 361_023_168,
+            sha256: "2dec66bcf1595f48a6dfb64c14e7e8437315e1606eba03094ed7372e60a4b9af",
+            retype: None,
+            urls_cn: &["https://hf-mirror.com/mradermacher/Qwen3-TTS-12Hz-0.6B-Base-GGUF/resolve/0762b31e9cd99274d49dca4e895bd81863134f08/Qwen3-TTS-12Hz-0.6B-Base.Q4_K_M.gguf"],
+            urls_global: &["https://huggingface.co/mradermacher/Qwen3-TTS-12Hz-0.6B-Base-GGUF/resolve/0762b31e9cd99274d49dca4e895bd81863134f08/Qwen3-TTS-12Hz-0.6B-Base.Q4_K_M.gguf"],
+        },
+        ModelFile {
+            name: "Qwen3-TTS-12Hz-0.6B-Base.mmproj-Q8_0.gguf",
+            size: 401_129_632,
+            sha256: "202c1fbf3a0f00b7586ca45b8328d696cc6cd980c3798979eaa4fefe8efd8320",
+            retype: None,
+            urls_cn: &["https://hf-mirror.com/mradermacher/Qwen3-TTS-12Hz-0.6B-Base-GGUF/resolve/0762b31e9cd99274d49dca4e895bd81863134f08/Qwen3-TTS-12Hz-0.6B-Base.mmproj-Q8_0.gguf"],
+            urls_global: &["https://huggingface.co/mradermacher/Qwen3-TTS-12Hz-0.6B-Base-GGUF/resolve/0762b31e9cd99274d49dca4e895bd81863134f08/Qwen3-TTS-12Hz-0.6B-Base.mmproj-Q8_0.gguf"],
         },
     ],
 };
@@ -244,7 +318,7 @@ const QWEN35_4B: ModelSpec = ModelSpec {
     }],
 };
 
-pub(crate) const MODELS: &[&ModelSpec] = &[&HY_MT2, &HY_MT2_LITE, &QWEN3_TTS, &QWEN35_08B, &QWEN35_2B, &QWEN35_4B];
+pub(crate) const MODELS: &[&ModelSpec] = &[&HY_MT2, &HY_MT2_LITE, &HY_MT3, &QWEN3_TTS, &QWEN3_TTS_PHONE, &QWEN35_08B, &QWEN35_2B, &QWEN35_4B];
 
 /// 本机语音的参考音色: Qwen3-TTS Base 按一段参考录音的音色朗读。
 /// 两段录音由离线语音 Kokoro 的两个推荐音色合成 (zf_001 / zm_010, 生成方法见
@@ -408,6 +482,8 @@ pub fn shutdown(app: &AppHandle) {
         tts::cancel_all();
         // 推理循环每个 token / 每帧检查一次取消, 很快就会放开锁
         tts::unload(None);
+        #[cfg(qtts_engine)]
+        qtts::unload(None);
         engine::unload(None);
     }
     if let Ok(root) = models_root(app) {
@@ -479,7 +555,38 @@ fn this_device(root: &Path) -> Device {
         free_disk: crate::tts_device::free_disk(root),
         // 编译期就能确定, 不必为了回答状态去初始化引擎
         gpu: cfg!(any(all(target_os = "macos", target_arch = "aarch64"), feature = "local-llm-vulkan")),
+        qtts: qtts_support(),
+        cpu: cpu_kind(),
     }
+}
+
+#[cfg(all(target_os = "macos", target_arch = "aarch64"))]
+fn cpu_kind() -> device::CpuKind {
+    device::CpuKind::AppleSilicon
+}
+
+#[cfg(target_arch = "x86_64")]
+#[allow(unused_unsafe)]
+fn cpu_kind() -> device::CpuKind {
+    use std::arch::x86_64::{__cpuid, __cpuid_count};
+    // CPUID 7.0 EDX 第 15 位: 大小核 (Intel 12 代起)
+    let hybrid = unsafe { __cpuid(0).eax >= 7 && __cpuid_count(7, 0).edx & (1 << 15) != 0 };
+    if hybrid { device::CpuKind::X86Hybrid } else { device::CpuKind::Other }
+}
+
+#[cfg(not(any(all(target_os = "macos", target_arch = "aarch64"), target_arch = "x86_64")))]
+fn cpu_kind() -> device::CpuKind {
+    device::CpuKind::Other
+}
+
+#[cfg(qtts_engine)]
+fn qtts_support() -> QttsSupport {
+    qtts::support()
+}
+
+#[cfg(not(qtts_engine))]
+fn qtts_support() -> QttsSupport {
+    QttsSupport::Missing
 }
 
 /// 内存不宽裕 (手机, 或不足 12GB 的电脑): 翻译模型与语音模型不同时留在内存里
@@ -706,6 +813,8 @@ pub async fn local_llm_remove(app: AppHandle, model: String) -> Result<(), Strin
         {
             engine::unload(Some(spec.id));
             tts::unload(Some(spec.id));
+            #[cfg(qtts_engine)]
+            qtts::unload(Some(spec.id));
         }
         for path in [marker_path(&root, spec.id), cpu_only_path(&root, spec.id), speed_path(&root, spec.id)] {
             let _ = std::fs::remove_file(path);
@@ -762,6 +871,8 @@ pub async fn local_llm_unload() -> Result<(), String> {
     tauri::async_runtime::spawn_blocking(|| {
         engine::unload(None);
         tts::unload(None);
+        #[cfg(qtts_engine)]
+        qtts::unload(None);
     })
     .await
     .map_err(|e| format!("任务失败: {e}"))?;
@@ -895,27 +1006,57 @@ pub async fn local_llm_speak(
     }
     let dev = this_device(&root);
     let dir = model_dir(&root, spec.id);
-    let request = tts::TtsRequest {
-        model_id: spec.id.into(),
-        model_path: dir.join(spec.files[0].name),
-        mmproj_path: dir.join(spec.files[1].name),
-        speaker_path: Some(voice_file(&root, &voice)?),
-        text,
-        lang,
-        threads: device::inference_threads(&dev),
-        use_gpu: !cpu_only_path(&root, spec.id).exists(),
-        request_id,
-        exclusive: memory_is_tight(&dev),
+    let speaker_path = voice_file(&root, &voice)?;
+    let threads = if spec.req.qtts { device::qtts_threads(&dev) } else { device::inference_threads(&dev) };
+    let exclusive = memory_is_tight(&dev);
+    let synth: Box<dyn FnOnce() -> Result<(Vec<u8>, tts::TtsStats), String> + Send> = if spec.req.qtts {
+        // 本机语音引擎 (qtts.rs): 只有带这个库的包能用, 其他平台的状态里这个模型本来就不可用
+        #[cfg(qtts_engine)]
+        {
+            let request = qtts::QttsRequest {
+                model_id: spec.id.into(),
+                model_path: dir.join(spec.files[0].name),
+                mmproj_path: dir.join(spec.files[1].name),
+                speaker_path,
+                text,
+                lang,
+                threads,
+                request_id,
+                exclusive,
+            };
+            Box::new(move || qtts::synthesize(&request))
+        }
+        #[cfg(not(qtts_engine))]
+        return Err("这个版本没有带这个语音模型的引擎".into());
+    } else {
+        let request = tts::TtsRequest {
+            model_id: spec.id.into(),
+            model_path: dir.join(spec.files[0].name),
+            mmproj_path: dir.join(spec.files[1].name),
+            speaker_path: Some(speaker_path),
+            text,
+            lang,
+            threads,
+            use_gpu: !cpu_only_path(&root, spec.id).exists(),
+            request_id,
+            exclusive,
+        };
+        Box::new(move || tts::synthesize(&request))
     };
+    // 本机语音引擎库 (libqtts) 只用处理器
+    let gpu = !spec.req.qtts && !cpu_only_path(&root, spec.id).exists() && engine::gpu_supported();
     let wav = run_engine_task(move || {
-        let _guard = CrashGuard::arm(&root, spec.id, request.use_gpu && engine::gpu_supported());
-        let (wav, stats) = tts::synthesize(&request)?;
+        let _guard = CrashGuard::arm(&root, spec.id, gpu);
+        let (wav, stats) = synth()?;
         if stats.cancelled {
             return Err(CANCELLED_ERROR.into());
         }
         // 两秒以上的音频才记速度 (太短的不准): 合成速度 ÷ 播放速度。
-        // 刚加载完的第一段不记: 它含预热, 偏慢 (M5 实测首段 1.0、之后 1.9), 会把够用的机器误判成跟不上
-        if stats.audio_ms >= 2000 && stats.gen_ms > 0 && stats.load_ms == 0 {
+        // 刚加载完的第一段不记: 它含预热, 偏慢 (M5 实测首段 1.0、之后 1.9), 会把够用的机器误判成跟不上。
+        // 本机语音引擎库只记 15 秒以上的段: 按下播放后的第一段故意很短 (一两句, 早点出声), 句子组凑不满,
+        // 单句只有约 0.9 倍; 跟不跟得上取决于之后的长段 (listenPlan 的 qwenPhone 分段)
+        let min_audio_ms = if spec.req.qtts { 15_000 } else { 2000 };
+        if stats.audio_ms >= min_audio_ms && stats.gen_ms > 0 && stats.load_ms == 0 {
             let factor = stats.audio_ms as f32 / stats.gen_ms as f32;
             let old = read_speed(&root, spec.id).filter(|(_, gpu)| *gpu == stats.gpu).map(|s| s.0);
             let _ = std::fs::write(speed_path(&root, spec.id), format!("{:.2} {}", blend_speed(old, factor), if stats.gpu { "gpu" } else { "cpu" }));
@@ -972,6 +1113,8 @@ fn schedule_idle_unload() {
             // 两个都要问到 (不能短路): 各自空闲够久就各自释放
             let text_loaded = engine::unload_if_idle(IDLE_UNLOAD_MS);
             let voice_loaded = tts::unload_if_idle(IDLE_UNLOAD_MS);
+            #[cfg(qtts_engine)]
+            let voice_loaded = qtts::unload_if_idle(IDLE_UNLOAD_MS) | voice_loaded;
             if !text_loaded && !voice_loaded {
                 break;
             }
@@ -1018,7 +1161,8 @@ mod tests {
         assert_eq!(HY_MT2_LITE.files[0].retype, Some((42, 43)));
         let patch = include_str!("../../vendor/patches/llama-cpp-stq1_0.patch");
         assert!(patch.contains("+        GGML_TYPE_STQ1_0  = 43,"));
-        assert_eq!(MODELS.iter().filter(|m| m.kind == "translate").count(), 2);
+        assert_eq!(MODELS.iter().filter(|m| m.kind == "translate").count(), 3);
+        assert!(spec("hy-mt3-1.8b-q4").is_ok());
         assert!(spec("nope").is_err());
         for m in MODELS {
             assert_eq!(m.req.download, m.total_size(), "{}: 要求里的下载量与文件对不上", m.id);
@@ -1026,6 +1170,10 @@ mod tests {
         }
         // 语音模型: 主干在前, 声码器在后 (local_llm_speak 按这个顺序取)
         assert!(QWEN3_TTS.files[1].name.starts_with("mmproj-"));
+        assert!(QWEN3_TTS_PHONE.files[1].name.contains(".mmproj-"));
+        // 1.7B 只给有显卡加速的电脑; 0.6B 走 libqtts, 手机与电脑都提供 (电脑上要这个库, 见 device 的测试)
+        assert!(QWEN3_TTS.req.desktop_ok && !QWEN3_TTS.req.mobile_ok && !QWEN3_TTS.req.qtts && QWEN3_TTS.req.needs_gpu);
+        assert!(QWEN3_TTS_PHONE.req.mobile_ok && QWEN3_TTS_PHONE.req.desktop_ok && QWEN3_TTS_PHONE.req.qtts && !QWEN3_TTS_PHONE.req.needs_gpu);
         // 对话模型: 三档各一个, 档位不重复
         let mut tiers: Vec<u8> = MODELS.iter().filter(|m| m.kind == "chat").map(|m| m.tier).collect();
         tiers.sort_unstable();

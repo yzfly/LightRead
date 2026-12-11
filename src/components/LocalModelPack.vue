@@ -2,7 +2,9 @@
 /**
  * 本机模型 (翻译 / 语音): 设备评估 / 下载 (后台进行, 可续传) / 开关 / 删除 / 闪退后的恢复。
  * 状态全局共享 (services/localLlm.ts); 这个版本不带引擎时什么都不显示。
- * kind: translate (默认, 设置页与翻译面板) 或 tts (听书面板, 用不用由朗读引擎的选择决定, 不放开关)。
+ * kind: translate (默认, 设置页与翻译面板; 新装时就是 Hy-MT3, 见 pickTranslateModel)、book (Hy-MT3, 给已装 Hy-MT2 的人升级用;
+ *   设置页里划词翻译那一栏已是 Hy-MT3 时不显示)
+ * 或 tts (听书面板, 用不用由朗读引擎的选择决定, 不放开关)。
  * compact: 面板里的精简形态 —— 没有标题与分隔线; 翻译面板里只在「还没下载」时出现。
  * 翻译分标准 / 轻量 (实验, 只给手机) 两档, 显示哪一档见 translateCore 的 pickTranslateModel;
  * 设置页里标准档还没下载时, 另给一个「轻量版」的下载按钮。
@@ -12,20 +14,22 @@ import { t } from '../i18n'
 import { useSettings } from '../stores/settings'
 import { askConfirm } from '../services/confirm'
 import { toast } from '../services/toast'
-import { clearLocalLlmCrash, downloadLocalModel, localLlm, localModel, localTranslateModel, refreshLocalLlm, removeLocalModel } from '../services/localLlm'
+import { clearLocalLlmCrash, downloadLocalModel, localLlm, localModel, localTranslateModel, localVoiceExperimental, localVoiceModelId, refreshLocalLlm, removeLocalModel } from '../services/localLlm'
 import { LOCAL_TRANSLATE_LITE_MODEL, LOCAL_TRANSLATE_MODEL, LOCAL_TRANSLATE_SLOW_TPS } from '../services/translateCore'
-import { LOCAL_VOICE_MODEL, LOCAL_VOICE_MIN_SPEED } from '../services/localVoiceCore'
+import { BOOK_TRANSLATE_MODEL } from '../services/bookTranslateCore'
+import { LOCAL_VOICE_MIN_SPEED } from '../services/localVoiceCore'
 
-const props = defineProps<{ compact?: boolean; kind?: 'translate' | 'tts' }>()
+const props = defineProps<{ compact?: boolean; kind?: 'translate' | 'tts' | 'book' }>()
 const emit = defineEmits<{ ready: [] }>()
 const settings = useSettings()
 const voice = computed(() => props.kind === 'tts')
-const modelId = computed(() => (voice.value ? LOCAL_VOICE_MODEL : (localTranslateModel()?.id ?? LOCAL_TRANSLATE_MODEL)))
+const book = computed(() => props.kind === 'book')
+const modelId = computed(() => (voice.value ? localVoiceModelId() : book.value ? BOOK_TRANSLATE_MODEL : (localTranslateModel()?.id ?? LOCAL_TRANSLATE_MODEL)))
 /** 当前显示的是轻量翻译 (实验) */
 const lite = computed(() => modelId.value === LOCAL_TRANSLATE_LITE_MODEL)
 /** 设置页: 标准档还没开始下载、而轻量档也带得动时, 多给一个轻量版的选择 */
 const liteOffer = computed(() => {
-  if (voice.value || props.compact || lite.value) return undefined
+  if (voice.value || book.value || props.compact || lite.value) return undefined
   const m = model.value
   const alt = localLlm.available ? localModel(LOCAL_TRANSLATE_LITE_MODEL) : undefined
   return m && !m.installed && !m.running && alt?.supported && !alt.installed ? alt : undefined
@@ -68,6 +72,8 @@ const speedText = computed(() => {
 const visible = computed(() => {
   const m = model.value
   if (!m) return false
+  // 设置页: 划词翻译那一栏已经是 Hy-MT3 时不重复列出
+  if (book.value && !props.compact && localTranslateModel()?.id === BOOK_TRANSLATE_MODEL) return false
   return props.compact && !voice.value ? !m.installed && m.supported : true
 })
 
@@ -105,13 +111,13 @@ async function retry() {
 <template>
   <div v-if="visible && model" class="model-pack" :class="{ compact }">
     <div v-if="!compact" class="mp-head">
-      <span class="mp-title">{{ t(`${ns}.title`) }}</span>
-      <label v-if="!voice && model.installed && !model.crashed" class="mp-switch" :title="t('localModel.use')">
+      <span class="mp-title">{{ t(book ? 'bookModel.title' : `${ns}.title`) }}</span>
+      <label v-if="!voice && !book && model.installed && !model.crashed" class="mp-switch" :title="t('localModel.use')">
         <input v-model="settings.localTranslate" type="checkbox" role="switch" :aria-label="t('localModel.use')" :aria-checked="settings.localTranslate" />
         <span class="mp-switch-track" aria-hidden="true"></span>
       </label>
     </div>
-    <p v-if="!(voice && model.installed)" class="mp-note">{{ t(compact ? `${ns}.offer` : lite ? 'localModel.liteDesc' : `${ns}.desc`, { size: sizeText }) }}</p>
+    <p v-if="!(voice && model.installed)" class="mp-note">{{ t(voice && localVoiceExperimental() ? (compact ? 'localVoice.offerQtts' : 'localVoice.descQtts') : compact ? (book ? 'bookModel.offer' : `${ns}.offer`) : lite ? 'localModel.liteDesc' : book ? 'bookModel.desc' : `${ns}.desc`, { size: sizeText }) }}</p>
 
     <template v-if="model.installed">
       <template v-if="model.crashed">

@@ -40,6 +40,7 @@ import { listSystemFonts } from '../services/fonts'
 import { resolvedTheme } from '../services/appearance'
 import { aiConfigured, providerById, chatStream } from '../services/ai'
 import AiProviderPicker from '../components/settings/AiProviderPicker.vue'
+import AiExplainPromptField from '../components/AiExplainPromptField.vue'
 import LocalModelPack from '../components/LocalModelPack.vue'
 import LocalChatModels from '../components/LocalChatModels.vue'
 import { LOCAL_AI_PROVIDER } from '../services/localChatCore'
@@ -1596,7 +1597,9 @@ const APPEARANCE_OPTIONS = [
         <button v-if="aiDocsUrl" type="button" class="link-btn" @click="download(aiDocsUrl)">{{ t('settings.aiGetKey') }}</button>
       </div>
       <div v-if="aiTestResult" class="dav-info ai-result" role="status">{{ aiTestResult }}</div>
+      <AiExplainPromptField />
       <LocalModelPack />
+      <LocalModelPack kind="book" />
       <LocalModelPack kind="tts" />
     </section>
 

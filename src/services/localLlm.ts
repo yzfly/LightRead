@@ -7,9 +7,9 @@ import { reactive } from 'vue'
 import { isTauri } from '../storage/types'
 import { useSettings } from '../stores/settings'
 import { logEvent } from './diagnostics'
-import { LOCAL_VOICE_MODEL, voiceModelUsable } from './localVoiceCore'
+import { QTTS_VOICE_MODEL, pickVoiceModel, voiceModelUsable } from './localVoiceCore'
 import { LOCAL_CHAT_MAX_TOKENS, chatCharBudget, fitChatMessages, pickChatModel, type ChatTurn } from './localChatCore'
-import { LOCAL_TRANSLATE_LITE_MODEL, LOCAL_TRANSLATE_MODEL, pickTranslateModel } from './translateCore'
+import { LOCAL_TRANSLATE_LITE_MODEL, LOCAL_TRANSLATE_MODEL, LOCAL_TRANSLATE_MT3_MODEL, pickTranslateModel } from './translateCore'
 
 export interface LocalModel {
   id: string
@@ -214,9 +214,9 @@ export async function* localGenerate(
 }
 
 /** 「AI 服务」选了本机模型时, 这次对话能用的模型 (一个都没下载为 undefined) */
-/** 离线翻译用的那一档 (标准 / 轻量, 规则见 translateCore 的 pickTranslateModel); 没有引擎时为空 */
+/** 离线翻译用的模型 (Hy-MT3 / Hy-MT2 标准 / 轻量, 规则见 translateCore 的 pickTranslateModel); 没有引擎时为空 */
 export function localTranslateModel(): LocalModel | undefined {
-  return pickTranslateModel(localModel(LOCAL_TRANSLATE_MODEL), localModel(LOCAL_TRANSLATE_LITE_MODEL))
+  return pickTranslateModel(localModel(LOCAL_TRANSLATE_MT3_MODEL), localModel(LOCAL_TRANSLATE_MODEL), localModel(LOCAL_TRANSLATE_LITE_MODEL))
 }
 
 export function localChatModel(): LocalModel | undefined {
@@ -251,15 +251,25 @@ export async function* localChat(
   }
 }
 
+/** 这台设备用的本机语音模型 (电脑上按原生层报告的状态在 1.7B 与 0.6B 之间选, 见 pickVoiceModel) */
+export function localVoiceModelId(): string {
+  return pickVoiceModel(typeof __APP_PLATFORM__ !== 'undefined' ? __APP_PLATFORM__ : 'web', localLlm.models)
+}
+
+/** 用的是实验性的 0.6B (本机语音引擎库): 界面文案要标明「实验性功能」(2026-12-11 用户要求) */
+export function localVoiceExperimental(): boolean {
+  return localVoiceModelId() === QTTS_VOICE_MODEL
+}
+
 /** 听书面板里要不要出现「本机」语音: 这个版本带引擎, 且这台设备带得动 (或已经下载过) */
 export function localVoiceOffered(): boolean {
-  const m = localLlm.available ? localModel(LOCAL_VOICE_MODEL) : undefined
+  const m = localLlm.available ? localModel(localVoiceModelId()) : undefined
   return !!m && (m.supported || m.installed)
 }
 
 /** 本机语音现在能不能用 (否则朗读暂时走在线语音) */
 export function localVoiceReady(): boolean {
-  return voiceModelUsable(localModel(LOCAL_VOICE_MODEL))
+  return voiceModelUsable(localModel(localVoiceModelId()))
 }
 
 /** Rust 侧表示「这次朗读被取消了」(翻页、停止), 不是故障 */

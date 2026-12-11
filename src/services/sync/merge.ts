@@ -4,7 +4,7 @@
  */
 import type { AnnotationRec, BooklistWantedRec, BookMeta, CatalogSourceRec } from '../../storage/types'
 import type {
-  AnnotationVal, ApplyOp, BooklistWantedVal, BookMetaVal, BookSyncRec, LocalState, ProgressVal, ReadingLogDoc, Reg,
+  AnnotationVal, ApplyOp, BooklistWantedVal, BookMetaVal, BookSyncRec, LocalState, ProgressVal, ReadingClearDoc, ReadingLogDoc, Reg,
   SettingsDoc, SourceVal, Stamp, SyncDoc,
 } from './types'
 import { storedHighlightStyle } from '../highlightStyle.ts'
@@ -31,6 +31,16 @@ function setOpt<T extends object, K extends keyof T>(target: T, key: K, value: T
 
 const sumReading = (r: Record<string, number>) =>
   Object.values(r).reduce((s, n) => s + (Number.isFinite(n) ? n : 0), 0)
+
+/** 扣掉删除墓碑后的累计时长: Σ max(0, 计数 − 墓碑); 没有墓碑时就是总和 */
+export function effectiveReading(reading: Record<string, number>, cut?: Record<string, number>): number {
+  if (!cut) return sumReading(reading)
+  let total = 0
+  for (const [d, n] of Object.entries(reading)) {
+    if (Number.isFinite(n)) total += Math.max(0, n - (cut[d] ?? 0))
+  }
+  return total
+}
 
 /** 先比 t, 相等比 d; a 新于 b 返回正数 */
 export function cmpStamp(a: Stamp, b: Stamp): number {
@@ -185,6 +195,8 @@ export function buildLocalDoc(
   const wanted: Record<string, Reg<BooklistWantedVal>> = base ? { ...(base.booklistWanted ?? {}) } : {}
   if (ctx.deviceName !== undefined) doc.deviceName = ctx.deviceName
   if (ctx.app !== undefined) doc.app = ctx.app
+  const cleared = mergeReadingCleared(base?.readingCleared, local.readingCleared)
+  if (cleared) doc.readingCleared = cleared
 
   const stamp = (t = now): Stamp => ({ t, d: me })
   /** diff 模式: 值未变沿用基线寄存器, 否则打新 stamp */
@@ -217,17 +229,20 @@ export function buildLocalDoc(
     // 本地实际有这本书: 存活 (首次同步也会复活远端已删的书)
     const alive: Reg<boolean> = prev?.alive.value === true ? prev.alive : { value: true, stamp: stamp() }
 
+    // 本地累计时长是扣掉删除墓碑后的值: 本机计数 = 墓碑里本机的部分 + 墓碑之后新读的
     let reading: Record<string, number>
     const localTotal = Math.max(0, lb.readingSeconds || 0)
+    const cut = local.readingCleared?.[hash]?.total
+    const cutMine = cut?.[me] ?? 0
     if (base) {
       const baseReading = base.books[hash]?.reading ?? {}
       reading = { ...baseReading }
-      const mine = (baseReading[me] ?? 0) + Math.max(0, localTotal - sumReading(baseReading))
+      const mine = Math.max(baseReading[me] ?? 0, cutMine) + Math.max(0, localTotal - effectiveReading(baseReading, cut))
       if (mine > 0 || me in baseReading) reading[me] = mine
     } else {
       const remoteReading = remoteMerged?.books[hash]?.reading ?? {}
-      const others = sumReading(remoteReading) - (remoteReading[me] ?? 0)
-      const mine = Math.max(localTotal - others, remoteReading[me] ?? 0, 0)
+      const others = effectiveReading(remoteReading, cut) - Math.max(0, (remoteReading[me] ?? 0) - cutMine)
+      const mine = Math.max(cutMine + Math.max(0, localTotal - others), remoteReading[me] ?? 0, 0)
       reading = mine > 0 ? { [me]: mine } : {}
     }
 
@@ -362,6 +377,39 @@ export function mergeReadingLog(...logs: Array<ReadingLogDoc | undefined | null>
   return any ? out : undefined
 }
 
+/** 墓碑里的一层计数 (设备 → 秒 / 日期 → 秒): 逐键取较大值, 非正数和非有限数丢弃 */
+function maxCounts(into: Record<string, number>, from: unknown, keyOk: (k: string) => boolean = () => true) {
+  if (!isPlainObj(from)) return
+  for (const [k, n] of Object.entries(from)) {
+    if (!keyOk(k) || typeof n !== 'number' || !Number.isFinite(n) || n <= 0) continue
+    if (!(k in into) || n > into[k]) into[k] = n
+  }
+}
+
+/**
+ * 阅读记录删除墓碑的合并: t 取较大值, 计数逐叶取较大值 (交换律/结合律/幂等).
+ * 畸形的条目跳过; 结果为空时返回 undefined (文档里不写该字段).
+ */
+export function mergeReadingCleared(...docs: Array<ReadingClearDoc | undefined | null>): ReadingClearDoc | undefined {
+  const out: ReadingClearDoc = {}
+  for (const doc of docs) {
+    if (!isPlainObj(doc)) continue
+    for (const [hash, rec] of Object.entries(doc)) {
+      if (!isPlainObj(rec) || typeof rec.t !== 'number' || !Number.isFinite(rec.t)) continue
+      const o = (out[hash] ??= { t: rec.t, log: {}, total: {} })
+      o.t = Math.max(o.t, rec.t)
+      if (isPlainObj(rec.log)) {
+        for (const [device, days] of Object.entries(rec.log)) maxCounts(o.log[device] ??= {}, days, d => DAY_RE.test(d))
+      }
+      maxCounts(o.total, rec.total)
+    }
+  }
+  for (const rec of Object.values(out)) {
+    for (const device of Object.keys(rec.log)) if (!Object.keys(rec.log[device]).length) delete rec.log[device]
+  }
+  return Object.keys(out).length ? out : undefined
+}
+
 /** 设置寄存器是否完好: stamp 合法, value 不是 null / undefined (设置没有墓碑) */
 function validSettingReg(reg: unknown): reg is Reg<unknown> {
   if (!isPlainObj(reg)) return false
@@ -411,6 +459,8 @@ export function mergeDocs(docs: SyncDoc[], ctx: { deviceId: string; now: number 
   if (self?.app !== undefined) out.app = self.app
   const readingLog = mergeReadingLog(...docs.map(d => d.readingLog))
   if (readingLog) out.readingLog = readingLog
+  const readingCleared = mergeReadingCleared(...docs.map(d => d.readingCleared))
+  if (readingCleared) out.readingCleared = readingCleared
   const settings = mergeSettingRegs(...docs.map(d => d.settings))
   if (settings) out.settings = settings
   return structuredClone(out)
@@ -469,7 +519,8 @@ export function planApply(merged: SyncDoc, local: LocalState): ApplyOp[] {
     const rec = merged.books[hash]
     const alive = rec.alive.value === true
     const lb = local.books[hash]
-    const total = sumReading(rec.reading)
+    const cut = merged.readingCleared?.[hash]?.total
+    const total = effectiveReading(rec.reading, cut)
     if (alive && !lb) {
       if (!rec.meta.value) continue
       addBooks.push({
@@ -494,8 +545,9 @@ export function planApply(merged: SyncDoc, local: LocalState): ApplyOp[] {
       if (p) {
         for (const k of PROGRESS_KEYS) if (!same(p[k], lb.progress[k])) patch[k] = p[k]
       }
-      // 本机贡献已计入合并结果, 总数只会更大; 更小说明 merged 不含本机文档, 不回退
-      if (total > (lb.readingSeconds || 0)) patch.readingSeconds = total
+      // 本机贡献已计入合并结果, 总数只会更大; 更小说明 merged 不含本机文档, 不回退.
+      // 例外: 这本书的阅读记录被删过 (有墓碑), 扣掉墓碑后的值可以比本地小
+      if (total > (lb.readingSeconds || 0) || (cut && total !== (lb.readingSeconds || 0))) patch.readingSeconds = total
       if (Object.keys(patch).length) updateBooks.push({ op: 'updateBook', hash, patch: patch as BookPatch })
     }
   }

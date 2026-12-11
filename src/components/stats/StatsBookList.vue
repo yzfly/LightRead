@@ -3,6 +3,7 @@ import { t } from '../../i18n'
 import type { BookMeta } from '../../storage'
 import BookThumb from './BookThumb.vue'
 import { fmtDuration, pct } from './format'
+import { confirmClearReading } from '../../services/bookInfo'
 
 export interface StatsBookRow {
   key: string
@@ -51,6 +52,15 @@ function progressOf(book?: BookMeta): number | null {
           </span>
         </span>
       </component>
+      <button
+        type="button"
+        class="clear"
+        :title="t('bookInfo.clearRow', { title: row.title })"
+        :aria-label="t('bookInfo.clearRow', { title: row.title })"
+        @click="confirmClearReading({ key: row.key, title: row.title, book: row.book })"
+      >
+        <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><path d="M4 7h16M10 11v6M14 11v6M6 7l1 13h10l1-13M9 7V4h6v3"/></svg>
+      </button>
     </li>
   </ul>
 </template>
@@ -62,13 +72,18 @@ function progressOf(book?: BookMeta): number | null {
   flex-direction: column;
   gap: 2px;
 }
-.row {
+.rows li {
   display: flex;
   align-items: center;
+}
+.row {
+  display: flex;
+  flex: 1;
+  align-items: center;
   gap: 12px;
-  width: calc(100% + 16px);
+  min-width: 0;
   min-height: var(--tap-min);
-  margin: 0 -8px;
+  margin: 0 0 0 -8px;
   padding: 8px;
   border: 0;
   border-radius: var(--radius);
@@ -169,6 +184,29 @@ button.row:focus-visible {
 }
 .missing .share span {
   background: var(--text-3);
+}
+.clear {
+  flex-shrink: 0;
+  display: grid;
+  place-items: center;
+  width: var(--tap-min);
+  height: var(--tap-min);
+  margin-right: -12px;
+  border: 0;
+  border-radius: var(--radius);
+  background: transparent;
+  color: var(--text-3);
+  cursor: pointer;
+}
+@media (hover: hover) {
+  .clear:hover {
+    background: var(--surface-2);
+    color: var(--danger);
+  }
+}
+.clear:focus-visible {
+  outline: none;
+  box-shadow: var(--ring);
 }
 .dense .row {
   padding-block: 6px;

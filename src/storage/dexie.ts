@@ -5,6 +5,8 @@ import type {
 } from './types'
 import { BUILTIN_SOURCES, isLocalFileRef, newId } from './types'
 import { isUsableCoverBytes } from '../services/coverRepair'
+import type { PackId, SegKey, SegTranslation } from '../services/bookTranslateCore'
+import { DexieTranslationStore } from './translationsDexie'
 import { t } from '../i18n'
 
 interface BookRow extends BookMeta {
@@ -152,6 +154,11 @@ export class DexieStorage implements LibraryStorage {
     if (!row) throw new Error('书籍不存在')
     if (!row.file) throw new Error(t('library.err.notDownloaded'))
     return toBlob(row.file)
+  }
+
+  async getBookFileSize(id: string) {
+    const file = (await this.db.books.get(id))?.file
+    return file ? toBlob(file).size : undefined
   }
 
   async getCoverUrl(id: string) {
@@ -313,5 +320,19 @@ export class DexieStorage implements LibraryStorage {
 
   async deleteSource(id: string) {
     await this.db.sources.delete(id)
+  }
+
+  private translations = new DexieTranslationStore()
+  getTranslations(pack: PackId, keys: SegKey[]) {
+    return this.translations.getTranslations(pack, keys)
+  }
+  putTranslations(pack: PackId, entries: Map<SegKey, SegTranslation>) {
+    return this.translations.putTranslations(pack, entries)
+  }
+  translationPackStats(pack: PackId) {
+    return this.translations.translationPackStats(pack)
+  }
+  deleteTranslationPack(pack: PackId) {
+    return this.translations.deleteTranslationPack(pack)
   }
 }

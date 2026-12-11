@@ -43,6 +43,7 @@ import {
   type TenQuestionWorksheet,
 } from '../services/paperAgentTenQuestions.ts'
 import { t } from '../i18n'
+import ChatMarkdown from './ChatMarkdown.vue'
 
 const props = defineProps<{
   paperId: string
@@ -700,7 +701,8 @@ onBeforeUnmount(() => {
           <p>{{ t('paper.agentEmptyHint') }}</p>
         </div>
         <div v-for="message in messages" :key="message.id" class="message" :class="message.role">
-          {{ message.text || '…' }}
+          <ChatMarkdown v-if="message.role === 'assistant' && message.text" :text="message.text" :streaming="message.streaming" />
+          <template v-else>{{ message.text || '…' }}</template>
         </div>
         <div v-for="tool in tools" :key="tool.id" class="tool-row" :class="tool.status">
           <strong>{{ tool.name }}</strong><span>{{ tool.summary }}</span>
@@ -779,7 +781,7 @@ onBeforeUnmount(() => {
                 :title="`${question.aiInitial.contextRevision} · ${question.aiInitial.nativeSessionId} · ${question.aiInitial.nativeTurnId}`"
               >{{ t('paper.agentTitle') }}</small>
             </header>
-            <div v-if="question.aiInitial" class="answer-text">{{ question.aiInitial.text }}</div>
+            <ChatMarkdown v-if="question.aiInitial" class="answer-text" :text="question.aiInitial.text" />
             <p v-if="question.aiInitial?.stale" class="stale-note">{{ t('paper.agentInitialStale') }}</p>
             <p v-else-if="question.pending?.phase === 'initial'" class="answer-pending">
               {{ t('paper.agentRunning') }}
@@ -831,7 +833,7 @@ onBeforeUnmount(() => {
                 {{ t('paper.agentTitle') }} · {{ t('paper.agentBasedOnRevision', { revision: question.aiReanswer.humanRevision }) }}
               </small>
             </header>
-            <div v-if="question.aiReanswer" class="answer-text">{{ question.aiReanswer.text }}</div>
+            <ChatMarkdown v-if="question.aiReanswer" class="answer-text" :text="question.aiReanswer.text" />
             <p v-else-if="question.pending?.phase === 'reanswer'" class="answer-pending">
               {{ t('paper.agentRunning') }}
             </p>
@@ -902,7 +904,7 @@ onBeforeUnmount(() => {
 .empty p { margin: 5px 0; }
 .message { max-width: 92%; padding: 8px 10px; border-radius: 10px; white-space: pre-wrap; line-height: 1.65; font-size: 12.5px; overflow-wrap: anywhere; }
 .message.user { align-self: flex-end; background: var(--brand); color: #fff; }
-.message.assistant { align-self: flex-start; background: var(--bg); }
+.message.assistant { align-self: flex-start; background: var(--bg); white-space: normal; min-width: 0; }
 .tool-row { display: grid; grid-template-columns: auto 1fr; gap: 7px; padding: 6px 8px; border: 1px solid var(--border); border-radius: 7px; color: var(--text-3); font-size: 10.5px; }
 .tool-row span { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .tool-row.failed { border-color: var(--danger, #d64b4b); }
@@ -930,7 +932,7 @@ onBeforeUnmount(() => {
 .answer-region > header { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 7px; }
 .answer-region > header strong { font-size: 11px; }
 .answer-region > header small { color: var(--text-3); font-size: 9.5px; }
-.answer-text { white-space: pre-wrap; overflow-wrap: anywhere; font-size: 11.5px; line-height: 1.65; }
+.answer-text { overflow-wrap: anywhere; font-size: 11.5px; line-height: 1.65; }
 .answer-pending, .answer-empty, .answer-error, .stale-note { margin: 4px 0 0; color: var(--text-3); font-size: 10.5px; }
 .answer-error { color: var(--danger, #c94545); }
 .human-answer { border: 1px solid color-mix(in srgb, var(--brand) 35%, var(--border)); }

@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict'
-import { verifyApkIcons, verifyApkLayout, verifyNativeLibraries } from './apk-layout.mjs'
+import { verifyApkIcons, verifyApkLayout, verifyLlamaLibraries, verifyNativeLibraries } from './apk-layout.mjs'
 import { createHash } from 'node:crypto'
 import { execFileSync } from 'node:child_process'
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
@@ -160,6 +160,7 @@ try {
       const bytes = readFileSync(values.apk)
       const layout = verifyApkLayout(bytes)
       const nativeLibraries = verifyNativeLibraries(bytes)
+      verifyLlamaLibraries(nativeLibraries)
       const launcherIcons = verifyApkIcons(bytes)
       const sha256 = createHash('sha256').update(bytes).digest('hex')
       writeFileSync(`${values.apk}.sha256`, `${sha256}  ${basename(values.apk)}\n`)

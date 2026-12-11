@@ -109,7 +109,8 @@ pub(crate) fn cancel_all() {
     CANCEL_UPTO.store(u64::MAX, Ordering::SeqCst);
 }
 
-fn cancelled(request_id: u64) -> bool {
+/// 手机的 qtts.rs 也用这个编号 (前端的请求编号全局递增)
+pub(super) fn cancelled(request_id: u64) -> bool {
     request_id <= CANCEL_UPTO.load(Ordering::SeqCst)
 }
 

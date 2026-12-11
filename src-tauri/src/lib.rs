@@ -2,6 +2,7 @@ mod agent;
 mod app_update;
 mod background_process;
 mod backup_zip;
+mod book_stats;
 mod babeldoc;
 mod calibre;
 mod comic;
@@ -28,6 +29,7 @@ mod local_tts;
 mod model_download;
 mod diagnostics;
 mod tts_device;
+mod translations;
 mod txt_epub;
 
 use std::{collections::HashSet, path::Path, sync::Mutex};
@@ -222,6 +224,7 @@ pub fn run() {
     .manage(agent::AgentSupervisor::default())
     .manage(babeldoc::BabeldocState::default())
     .manage(stealth::StealthState::default())
+    .manage(translations::TranslationsDb::default())
     .invoke_handler(tauri::generate_handler![
       diagnostics::diagnostics_append,
       ios_shell::ios_shell,
@@ -279,6 +282,7 @@ pub fn run() {
       comic::comic_cbr_cache,
       txt_epub::txt_epub_cache,
       epub_meta::epub_metadata,
+      book_stats::book_text_stats,
       epub_meta::epub_read_entry,
       calibre::calibre_read_file,
       local_tts::local_tts_status,
@@ -300,7 +304,11 @@ pub fn run() {
       babeldoc::babeldoc_status,
       babeldoc::babeldoc_translate,
       babeldoc::babeldoc_cancel,
-      babeldoc::babeldoc_read_output
+      babeldoc::babeldoc_read_output,
+      translations::translations_get,
+      translations::translations_put,
+      translations::translations_stats,
+      translations::translations_delete
     ])
     .plugin(tauri_plugin_sql::Builder::new().build())
     .plugin(tauri_plugin_fs::init())

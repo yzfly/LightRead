@@ -107,7 +107,8 @@ export class ChunkPrefetcher<T> {
   private reading = false
   private sourceDone = false
   private feedError: unknown = null
-  private first = true
+  /** 已经分出的块数 (起播后第几块决定块的大小) */
+  private cut = 0
   private cancelled = false
   private waiters: (() => void)[] = []
   /** 已开始合成的块数 (测试 / 诊断用) */
@@ -188,13 +189,13 @@ export class ChunkPrefetcher<T> {
     const o = this.opts
     // 1. 缓冲不够就再分一块; 句子不够就去读
     while (this.slots.length < o.maxChunks && this.bufferedSeconds() < o.lookaheadSeconds) {
-      const n = nextChunkSize(this.pending, o.profile, this.first, this.sourceDone)
+      const n = nextChunkSize(this.pending, o.profile, this.cut, this.sourceDone)
       if (!n) {
         if (!this.sourceDone && !this.reading) this.readMore()
         break
       }
       const chunk = makeChunk(this.pending.splice(0, n))
-      this.first = false
+      this.cut++
       this.slots.push({ chunk, est: estimateSeconds(chunkWeight(chunk), o.rate), state: 'queued' })
     }
     // 2. 按顺序开始合成

@@ -8,6 +8,7 @@ import RecommendedBooklists from '../components/RecommendedBooklists.vue'
 import { askConfirm, deleteConfirmOptions } from '../../services/confirm.ts'
 import AppSelect from '../../components/AppSelect.vue'
 import AppModal from '../../components/AppModal.vue'
+import BookInfoDialog from '../../components/BookInfoDialog.vue'
 import { shortAuthor, shortTitle } from '../../services/displayTitle.ts'
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
@@ -204,7 +205,7 @@ function onGlobalKeydown(e: KeyboardEvent) {
     e.preventDefault()
     return
   }
-  if (addSheet.value || menuBookId.value || batchMoreSheet.value || booklistSheet.value) return // AppModal 自己处理 Esc
+  if (addSheet.value || menuBookId.value || infoBookId.value || batchMoreSheet.value || booklistSheet.value) return // AppModal 自己处理 Esc
   if (showTagManage.value) showTagManage.value = false
   else if (showUrlModal.value) { if (!urlImporting.value) showUrlModal.value = false }
   else if (showTagModal.value) showTagModal.value = false
@@ -668,6 +669,8 @@ async function deleteTag(tag: string) {
 const phone = useMediaQuery(MQ.phone)
 const addSheet = ref(false)
 const menuBookId = ref('')
+/** 书籍信息弹窗 (书卡菜单 / 右键 / 操作面板「书籍信息」) */
+const infoBookId = ref('')
 const batchMoreSheet = ref(false)
 const booklistSheet = ref(false)
 const menuBook = computed(() => library.books.find(book => book.id === menuBookId.value))
@@ -1287,6 +1290,10 @@ async function batchClearTags() {
     <!-- 手机: 单本书操作面板 (书卡「⋯」) -->
     <AppModal v-if="menuBook" :title="shortTitle(menuBook.title)" :description="[menuBook.format.toUpperCase(), paperMode ? paperProgressText(menuBook) : menuBook.progress ? t('library.readPercent', { pct: Math.round(menuBook.progress * 100) }) : t('library.unread'), shortAuthor(menuBook.author) || t('common.anonymous')].join(' · ')" @close="menuBookId = ''">
       <div class="sheet-list">
+        <button class="sheet-row" @click="bookMenuAction(book => { infoBookId = book.id })">
+          <span class="sheet-ico"><svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 11v6M12 7.5v.5"/></svg></span>
+          <span class="sheet-text"><span class="sheet-label">{{ t('bookInfo.menu') }}</span></span>
+        </button>
         <button v-if="!paperMode" class="sheet-row" @click="bookMenuAction(book => openBooklistPicker([book.id]))">
           <span class="sheet-ico"><svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" aria-hidden="true"><path d="M6 3h12a1 1 0 0 1 1 1v17l-7-3.5L5 21V4a1 1 0 0 1 1-1z"/></svg></span>
           <span class="sheet-text"><span class="sheet-label">{{ t('library.addToBooklist') }}</span></span>
@@ -1321,6 +1328,8 @@ async function batchClearTags() {
         </button>
       </div>
     </AppModal>
+
+    <BookInfoDialog v-if="infoBookId" :book-id="infoBookId" @close="infoBookId = ''" />
 
     <!-- 手机: 批量「更多」 -->
     <AppModal v-if="batchMoreSheet" :title="t('library.selectedCount', { count: selectedIds.size })" @close="batchMoreSheet = false">

@@ -34,7 +34,7 @@ import { KOKORO_VOICES, DEFAULT_KOKORO_SID, kokoroVoiceLabel } from '../services
 import { localPack, localTtsSynthesize, refreshLocalPack } from '../services/localTts'
 import LocalTtsPack from '../components/LocalTtsPack.vue'
 import QwenVoiceRow from '../components/QwenVoiceRow.vue'
-import { localLlm, localTranslateModel, localVoiceOffered, localVoiceReady, refreshLocalLlm } from '../services/localLlm'
+import { localVoiceExperimental, localVoiceOffered, localVoiceReady } from '../services/localLlm'
 import LevelSlider from '../components/LevelSlider.vue'
 import { useReadingTimer } from '../composables/useReadingTimer'
 import { usePortraitView } from '../composables/usePortraitView'
@@ -52,7 +52,8 @@ import { t } from '../i18n'
 import { siteUrlForRepoPath } from '../services/siteLinks'
 import { matchesMQ, MQ } from '../composables/useMediaQuery'
 import { searchBook, type SearchHit } from '../services/bookSearch'
-import { chatStream, aiConfigured, readerSystemPrompt, explainPrompt, plainAiText, providerById, type AiMessage } from '../services/ai'
+import { chatStream, aiConfigured, readerSystemPrompt, explainPrompt, providerById, type AiMessage } from '../services/ai'
+import ChatMarkdown from '../components/ChatMarkdown.vue'
 import TocList, { type TocItem } from '../components/TocList.vue'
 import ReadingModePanel from '../components/ReadingModePanel.vue'
 import TypographyPanel, { type TypographySection } from '../components/TypographyPanel.vue'
@@ -61,7 +62,7 @@ import { useReadingModes } from '../composables/useReadingModes'
 import TranslateSheet from '../components/TranslateSheet.vue'
 import { isWholeParagraph, paragraphRange } from '../services/selectParagraph'
 import { zhConvertController } from '../services/zhConvert'
-import { bilingualController, bilingualModelReady } from '../services/bilingual'
+import { useBookTranslate } from '../composables/useBookTranslate'
 import ListenCapsule from '../components/ListenCapsule.vue'
 import AmbientPanel from '../components/AmbientPanel.vue'
 import ReadingModeLayer from '../components/ReadingModeLayer.vue'
@@ -409,7 +410,7 @@ function aiExplainSelection() {
   selection.value = null
   panel.value = 'ai'
   showBars()
-  sendAi(explainPrompt(text, settings.language))
+  sendAi(explainPrompt(text, settings.language, settings.aiExplainPrompt))
 }
 
 /** 一键改用内置试用通道 (服务端中转, 免注册免密钥) */
@@ -596,9 +597,9 @@ let leaving = false
 
 function onRelocate(e: CustomEvent) {
   if (leaving) return
-  // 页首落在双语译文里时, 保存的位置改到该段原文末尾 (要在读取 cfi 之前)
-  if (view) bi.fixRelocate(e.detail, (i, r) => view.getCFI(i, r))
-  bi.onRelocate(e.detail)
+  // 页首落在译文里时, 保存的位置改到该段原文末尾 (要在读取 cfi 之前)
+  if (view) tr.fixRelocate(e.detail, (i, r) => view.getCFI(i, r))
+  tr.onRelocate(e.detail)
   modes.onRelocate(e.detail)
   dj.onRelocate(e.detail)
   // 朗读跟随翻页 / 打字机、歌词自动推进都不能无限续命计时
@@ -1891,6 +1892,8 @@ async function startTTS(from: ListenFrom = 'auto') {
   restartOnResume = false
   reanchorSleep()
   ttsState.value = 'playing'
+  // 「仅译文」时原文只是隐藏着: 听书照旧读原文 (句子游标与进度都按原文), 说一声
+  if (settings.bookTranslate === 'translation') toast(t('reader.listenReadsOriginal'))
   listenPlayer.play(makeFeed(index!, pos))
   setupMediaSession()
 }
@@ -2057,16 +2060,8 @@ const zh = zhConvertController(
 )
 watch(() => settings.zhConvert, mode => { void zh.setMode(mode) }, { immediate: true })
 
-// ---- 双语对照 (services/bilingual, issue #23): 本机翻译模型逐段翻译, 译文挂在段落末尾, 划线与进度不受影响 ----
-const bi = bilingualController({
-  docs: () => (view?.renderer?.getContents?.() ?? []).map((c: { doc?: Document }) => c.doc).filter((d: Document | undefined): d is Document => !!d),
-  bookId: () => bookId,
-  onError: () => toast(t('reader.bilingualFailed'), 'error'),
-})
-if (settings.bilingual && !localLlm.loaded) void refreshLocalLlm()
-// 开关、模型下载好 / 删掉、换了模型档位都重新开始
-watch(() => (settings.bilingual && bilingualModelReady() ? localTranslateModel()?.id ?? '' : ''), id => { void bi.setEnabled(!!id) }, { immediate: true })
-onBeforeUnmount(() => bi.destroy())
+// ---- 正文翻译 (composables/useBookTranslate): 本机翻译模型跟读 / 整本翻译, 译文挂在段落末尾, 划线与进度不受影响 ----
+const tr = useBookTranslate({ view: () => view, bookId: () => bookId })
 
 /** 选中文字 → 从这里开始听 */
 function listenFromSelection() {
@@ -2326,8 +2321,8 @@ function onRendererUnload(e: Event) {
 function onSectionLoad(e: CustomEvent) {
   // 简繁转换最先做: 打字机 / 点睛读到的已是转换后的文字 (等长替换, 偏移不变)
   try { zh.onSectionLoad(e.detail.doc) } catch { /* 忽略 */ }
-  // 双语对照: 同步贴上已缓存的译文 (在定位之前, 不会跳动)
-  try { bi.onSectionLoad(e.detail.doc) } catch { /* 忽略 */ }
+  // 正文翻译: 贴上已缓存的译文
+  try { tr.onSectionLoad(e.detail) } catch { /* 忽略 */ }
   // 打字机: 在新章节首次绘制前隐藏未打出的文字
   modes.onSectionLoad(e.detail)
   dj.onSectionLoad(e.detail)
@@ -3752,7 +3747,7 @@ onBeforeUnmount(() => {
         <div class="seg" style="flex: 1">
           <button :class="{ active: settings.ttsEngine === 'edge' }" @click="settings.ttsEngine = 'edge'; resetEdgeFailure()">{{ t('tts.engineEdge') }}</button>
           <button :class="{ active: settings.ttsEngine === 'local' }" :title="t('tts.engineLocalTitle')" @click="settings.ttsEngine = 'local'; resetEdgeFailure(); refreshLocalStatus()">{{ t('tts.engineLocal') }}</button>
-          <button v-if="localVoiceOffered()" :class="{ active: settings.ttsEngine === 'qwen' }" :title="t('tts.engineQwenTitle')" @click="settings.ttsEngine = 'qwen'; resetEdgeFailure()">{{ t('tts.engineQwen') }}</button>
+          <button v-if="localVoiceOffered()" :class="{ active: settings.ttsEngine === 'qwen' }" :title="t(localVoiceExperimental() ? 'tts.engineQwenTitleQtts' : 'tts.engineQwenTitle')" @click="settings.ttsEngine = 'qwen'; resetEdgeFailure()">{{ t('tts.engineQwen') }}</button>
           <button :class="{ active: settings.ttsEngine === 'system' }" @click="settings.ttsEngine = 'system'">{{ t('tts.engineSystem') }}</button>
           <button :class="{ active: settings.ttsEngine === 'cloud' }" :title="t('tts.engineCloudTitle')" @click="settings.ttsEngine = 'cloud'; resetEdgeFailure()">{{ t('tts.engineCloud') }}</button>
           <button v-if="sapiPlatform()" :class="{ active: settings.ttsEngine === 'sapi' }" :title="t('tts.engineSapiTitle')" @click="settings.ttsEngine = 'sapi'; resetEdgeFailure()">{{ t('tts.engineSapi') }}</button>
@@ -3792,7 +3787,7 @@ onBeforeUnmount(() => {
         </AppSelect>
       </div>
       <p v-if="settings.ttsEngine !== 'cloud' || !edgeAvailable()" class="tts-hint">
-        {{ !edgeAvailable() ? t('tts.hintSystem') : settings.ttsEngine === 'edge' ? t('tts.hintEdge') : settings.ttsEngine === 'local' ? t('tts.hintLocal') : settings.ttsEngine === 'qwen' ? t(localVoiceReady() ? 'tts.hintQwen' : 'tts.hintQwenFallback') : settings.ttsEngine === 'sapi' ? t('tts.hintSapi') : t('tts.hintSystem') }}
+        {{ !edgeAvailable() ? t('tts.hintSystem') : settings.ttsEngine === 'edge' ? t('tts.hintEdge') : settings.ttsEngine === 'local' ? t('tts.hintLocal') : settings.ttsEngine === 'qwen' ? t(!localVoiceReady() ? 'tts.hintQwenFallback' : localVoiceExperimental() ? 'tts.hintQwenQtts' : 'tts.hintQwen') : settings.ttsEngine === 'sapi' ? t('tts.hintSapi') : t('tts.hintSystem') }}
       </p>
     </div>
 
@@ -3871,7 +3866,11 @@ onBeforeUnmount(() => {
           <div ref="aiListEl" class="panel-body ai-list">
             <p v-if="!aiMessages.length" class="panel-empty">{{ t('ai.intro') }}</p>
             <div v-for="(m, i) in aiMessages" :key="i" class="ai-msg" :class="m.role">
-              <div class="ai-bubble">{{ m.role === 'assistant' ? plainAiText(m.content) : m.content }}<span v-if="m.role === 'assistant' && aiStreaming && i === aiMessages.length - 1" class="ai-cursor">▍</span></div>
+              <div class="ai-bubble">
+                <ChatMarkdown v-if="m.role === 'assistant'" :text="m.content" :streaming="aiStreaming && i === aiMessages.length - 1" />
+                <template v-else>{{ m.content }}</template>
+                <span v-if="m.role === 'assistant' && aiStreaming && i === aiMessages.length - 1" class="ai-cursor">▍</span>
+              </div>
             </div>
           </div>
           <div class="ai-input-row">
@@ -4810,6 +4809,9 @@ onBeforeUnmount(() => {
 .ai-msg.assistant .ai-bubble {
   background: var(--bg);
   color: var(--text-2);
+  /* Markdown 自己排段落与换行 */
+  white-space: normal;
+  min-width: 0;
 }
 @keyframes tts-pulse {
   0%, 100% { opacity: 1; transform: scale(1); }

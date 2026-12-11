@@ -1,4 +1,6 @@
 /** 存储抽象层: Web 走 IndexedDB, 桌面 (Tauri) 走文件系统 + SQLite 索引 */
+import type { PackId, SegKey, SegTranslation } from '../services/bookTranslateCore'
+import type { BookTextStats } from '../services/bookInfoCore'
 
 export type BookFormat =
   | 'epub' | 'mobi' | 'azw3' | 'azw' | 'fb2' | 'fbz'
@@ -137,6 +139,10 @@ export interface LibraryStorage {
   getTextEpub?(id: string): Promise<Blob | undefined>
   /** 桌面: 原生读已入库 EPUB 的元数据与封面 (与 foliate + flattenMeta 一致); 不支持 / 失败时 undefined */
   getEpubMeta?(id: string): Promise<{ title: string; author: string; description: string; language: string; cover?: Blob } | undefined>
+  /** 书籍文件大小 (字节), 不把文件读进 JS; 云端书目 (cloudHash) 或不支持时 undefined */
+  getBookFileSize?(id: string): Promise<number | undefined>
+  /** 桌面 / 安卓: 原生统计字数、目录、出版信息 (src-tauri/src/book_stats.rs); 不支持的格式 / 失败时 undefined, 调用方退回 JS */
+  getNativeBookStats?(id: string): Promise<BookTextStats | undefined>
   /** 补设封面 (导入后由原生缓存取封面、修复损坏封面时用); 空 Blob 不算封面, 直接忽略 */
   setCover?(id: string, cover: Blob): Promise<void>
   /** 去掉封面 (删除封面文件并清「有封面」标记), 用于书里取不到封面时修正损坏的记录 */
@@ -190,6 +196,16 @@ export interface LibraryStorage {
   /** 整体改写自定义书源的可编辑字段 (builtin 不变); username / password 缺省或为空串时清除 */
   updateSource(id: string, s: Omit<CatalogSourceRec, 'id' | 'builtin'>): Promise<void>
   deleteSource(id: string): Promise<void>
+
+  /**
+   * 整本翻译的译文 (services/bookTranslateCore.ts): 按「书籍文件指纹 + 目标语言」分包, 一段一条。
+   * 桌面 / 安卓在原生层的 translations.db, 网页在单独的 IndexedDB (lightread-translations)。可重建的缓存, 不进备份。
+   */
+  getTranslations(pack: PackId, keys: SegKey[]): Promise<Map<SegKey, SegTranslation>>
+  /** 同一段再写就覆盖 */
+  putTranslations(pack: PackId, entries: Map<SegKey, SegTranslation>): Promise<void>
+  translationPackStats(pack: PackId): Promise<{ count: number; bytes: number }>
+  deleteTranslationPack(pack: PackId): Promise<void>
 }
 
 export const isTauri = () =>

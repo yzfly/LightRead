@@ -33,6 +33,14 @@ const modules = {
     return () => { globalThis.__ttsTest.dismissed++ }
   }`,
   '../../i18n/index.ts': 'export const t = key => key',
+  // 本机语音模型 (Qwen3-TTS): 这组测试只走离线 / 在线两条路, 本机语音不可用
+  '../../services/localLlm.ts': `export const cancelLocalSpeech = () => {};
+    export const isLocalLlmCrash = () => false;
+    export const localSpeak = async () => { throw new Error('not used') };
+    export const localVoiceModelId = () => 'qwen3-tts-0.6b-q4';
+    export const localVoiceReady = () => false;
+    export const refreshLocalLlm = async () => {}`,
+  '../../services/diagnostics.ts': 'export const logEvent = () => {}',
   './localTts.ts': `export const localTtsAvailable = () => true;
     export const localTtsWarmup = () => globalThis.__ttsTest.warmup();
     export const localTtsSynthesize = (...args) => globalThis.__ttsTest.synthesize(...args);

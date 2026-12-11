@@ -51,6 +51,7 @@ InfiniCLOUD 每个账号的 WebDAV 节点不同（`https://<节点>.teracloud.jp
 | booklistWanted（可选） | 待找条目 id | 书单里还不在藏书中的书 `{ booklistId, title, author, isbn?, year?, note?, originalTitle?, originalAuthor?, addedAt }`（见 `docs/booklists.md`） | LWW；旧客户端的文档没有此字段，合并时视为空 |
 | sources | 书源地址的规范化形式 `sourceKey(url)` | 自定义书源 / 私人书库 `{ title, url, kind, addedAt, username?, password? }`（含鉴权，内置书源不同步） | LWW，stamp.t 为该书源**最后一次被修改的时间**（`updatedAt`），见下文「私人书库（自定义书源）」 |
 | readingLog（可选） | `设备 id → 日期 YYYY-MM-DD → 书的 hash` | 该设备当天在该书上贡献的秒数 | G-Counter：逐叶取较大值 |
+| readingCleared（可选） | `书的 hash` | 删除阅读记录时已知的计数（每日 + 累计） | t 取较大值，计数逐叶取较大值 |
 | settings（可选） | 设置路径，如 `reader.fontSize`、`webdavUrl` | 该项的值 | LWW，stamp.t 为该项**最后一次被修改的时间**，见下文「设置同步」 |
 
 ## 设置同步
@@ -158,6 +159,11 @@ SyncDoc 增加可选字段 `readingLog: { [device]: { [day]: { [hash]: 秒 } } }
 - 合并：`mergeReadingLog` 逐叶取较大值（交换律 / 结合律 / 幂等）；非正数、非有限数的叶子和不像日期的键丢弃；结果为空时文档里不写该字段。
 - 落地：对合并结果里每个 (设备, 日期, hash)，本地已有的秒数（id 行 + h 行）小于合并值时，把差额累加进 `h:` 行。重复同步不会重复累计（本地值已等于合并值）。
 - 显示（`loadDaily`）：同一天同一本书跨设备合并——hash 能映射回书架上的书就归到那本（给出 bookId），否则按 hash，都没有时按书名快照。
+- 删除一本书的阅读记录（阅读记录页、书籍信息）：本地删掉这本书的每日记录行，书上的 `readingSeconds` 清零；阅读位置、书签、划线、笔记不动。两种计数都只增不减，所以删除记成墓碑 `readingCleared: { [hash]: { t, log: { [device]: { [day]: 秒 } }, total: { [device]: 秒 } } }`，内容是删除时本机已知的计数（`log` 对应 readingLog 里这本书的叶子，`total` 对应 `books[hash].reading`）。合并时 `t` 取较大值、计数逐叶取较大值。
+  - 本地存的是扣掉墓碑后的值；生成本机文档时加回墓碑（`addClearedCounts`、`buildLocalDoc` 里本机贡献 = max(基线, 墓碑) + 墓碑之后新读的）。
+  - 落地：合并结果里的墓碑与本机记下的不同时（别的设备删了、或两端都删过），这本书的本地每日记录整体换成「合并值 − 墓碑」，累计时长按同一规则改写（允许变小）；之后新读的时长照常累加、两端都保留。
+  - 删除时别的设备还没同步上来的时长不在删除范围内（每日叶子没有时间，分不出删除前后），之后会照常出现。没有 hash 的书（从未同步过）只删本地，不记墓碑；私密书的墓碑不发出。
+  - 旧客户端不认 `readingCleared`，只是在它自己那里还显示原来的时长。
 - 整库备份（`.okf.zip`）里另存 `reading-log.json`，导入时 id 行换成恢复后的新 id，按键取较大值合并；旧备份没有该文件时跳过。
 
 ## 一次同步的流程（engine）

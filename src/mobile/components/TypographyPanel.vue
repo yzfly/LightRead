@@ -23,7 +23,9 @@ import { DIM_MAX } from '../../services/readingModes/eyeCare.ts'
 import { volumeKeysSupported } from '../../services/systemBars.ts'
 import LocalModelPack from '../../components/LocalModelPack.vue'
 import { localLlm, refreshLocalLlm } from '../../services/localLlm.ts'
-import { bilingualModelReady } from '../../services/bilingual.ts'
+import { TRANSLATE_VIEWS, type TranslateView } from '../../services/bookTranslateCore.ts'
+import { bookModelChoice } from '../../services/bookTranslate.ts'
+import { bookRunText, useBookTranslateControls } from '../../composables/useBookTranslate.ts'
 import type { ReadingModes } from '../composables/useReadingModes.ts'
 
 export type TypographySection = 'text' | 'color' | 'page'
@@ -159,6 +161,15 @@ onMounted(async () => {
   await nextTick()
   root.value?.querySelector<HTMLElement>(`[data-section="${props.focus}"]`)?.scrollIntoView({ block: 'start' })
 })
+
+// ---- 正文翻译 (阅读页经 useBookTranslate 提供控制器; 别处打开面板时只有显示方式) ----
+const trCtl = useBookTranslateControls()
+const TRANSLATE_VIEW_LABEL: Record<TranslateView, string> = { off: 'reader.translateOff', bilingual: 'reader.translateBilingual', translation: 'reader.translateOnly' }
+const bookEngine = computed(() => {
+  const c = bookModelChoice()
+  return c ? (c.formatting ? 'formatting' : 'plain') : null
+})
+const bookRun = computed(() => trCtl?.state.run ?? null)
 </script>
 
 <script lang="ts">
@@ -372,13 +383,38 @@ let systemFontsLoading = false
       </div>
       <p v-if="settings.zhConvert !== 'off'" class="set-note" role="note">{{ t('reader.zhConvertHint') }}</p>
       <template v-if="localLlm.available">
-        <div class="tp-portrait">
-          <span>{{ t('reader.bilingual') }}<small>{{ t('reader.bilingualHint') }}</small></span>
-          <button type="button" class="tp-switch" role="switch" :aria-checked="settings.bilingual" :aria-label="t('reader.bilingual')" @click="settings.bilingual = !settings.bilingual"><span aria-hidden="true" /></button>
+        <div class="set-row">
+          <span class="tp-label">{{ t('reader.translate') }}</span>
+          <div class="seg" role="group" :aria-label="t('reader.translate')">
+            <button v-for="mode in TRANSLATE_VIEWS" :key="mode" type="button" :class="{ active: settings.bookTranslate === mode }" :aria-pressed="settings.bookTranslate === mode" @click="settings.bookTranslate = mode">{{ t(TRANSLATE_VIEW_LABEL[mode]) }}</button>
+          </div>
         </div>
-        <template v-if="settings.bilingual && !bilingualModelReady()">
-          <p class="set-note" role="note">{{ t('reader.bilingualNeedsModel') }}</p>
-          <LocalModelPack compact />
+        <template v-if="settings.bookTranslate !== 'off' || bookRun">
+          <template v-if="!bookEngine">
+            <p class="set-note" role="note">{{ t('reader.translateNeedsModel') }}</p>
+            <LocalModelPack compact />
+          </template>
+          <template v-else-if="bookEngine === 'plain'">
+            <p class="set-note" role="note">{{ t('reader.translatePlainOnly') }}</p>
+            <LocalModelPack compact kind="book" />
+          </template>
+          <p v-else-if="settings.bookTranslate !== 'off'" class="set-note">{{ t('reader.translateHint') }}</p>
+        </template>
+        <template v-if="trCtl && bookEngine">
+          <div class="tp-portrait">
+            <span>{{ t('reader.translateBook') }}<small>{{ bookRunText(bookRun) }}</small></span>
+            <span v-if="bookRun?.status !== 'done'" class="tp-run">
+              <button v-if="!bookRun" type="button" class="btn btn-sm" @click="trCtl.startRun()">{{ t('reader.translateBookStart') }}</button>
+              <button v-else-if="bookRun.status === 'paused'" type="button" class="btn btn-sm" @click="trCtl.resumeRun()">{{ t('reader.translateBookResume') }}</button>
+              <button v-else type="button" class="btn btn-sm" @click="trCtl.pauseRun()">{{ t('reader.translateBookPause') }}</button>
+              <button v-if="bookRun" type="button" class="btn btn-sm" @click="trCtl.cancelRun()">{{ t('reader.translateBookStop') }}</button>
+            </span>
+          </div>
+          <span v-if="bookRun?.total" class="tp-progress" role="progressbar" :aria-label="t('reader.translateBook')" :aria-valuenow="bookRun.done" aria-valuemin="0" :aria-valuemax="bookRun.total"><i :style="{ width: `${(bookRun.done / bookRun.total) * 100}%` }" /></span>
+          <div v-if="bookRun && trCtl.state.battery" class="tp-portrait">
+            <span>{{ t('reader.translateChargingOnly') }}</span>
+            <button type="button" class="tp-switch" role="switch" :aria-checked="settings.bookTranslateChargingOnly" :aria-label="t('reader.translateChargingOnly')" @click="settings.bookTranslateChargingOnly = !settings.bookTranslateChargingOnly"><span aria-hidden="true" /></button>
+          </div>
         </template>
       </template>
       <div class="tp-portrait">
@@ -395,6 +431,28 @@ let systemFontsLoading = false
 </template>
 
 <style scoped>
+.tp-run {
+  display: flex;
+  flex-shrink: 0;
+  gap: var(--space-2);
+}
+.tp-progress {
+  display: block;
+  height: 4px;
+  margin-top: calc(-1 * var(--space-2));
+  border-radius: var(--radius-pill);
+  background: var(--surface-2);
+  overflow: hidden;
+}
+.tp-progress > i {
+  display: block;
+  height: 100%;
+  background: var(--brand);
+  transition: width .3s;
+}
+.tp-run .btn {
+  min-height: 44px;
+}
 .settings-pop {
   position: absolute;
   top: calc(52px + var(--safe-top, 0px));

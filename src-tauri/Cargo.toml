@@ -53,6 +53,8 @@ regex = "1"
 roxmltree = "0.20"
 uuid = { version = "1.20.0", features = ["v4"] }
 libc = "0.2"
+# 运行时加载本机语音引擎库 (local_llm/qtts.rs)
+libloading = "0.8"
 tokio = { version = "1.52.3", features = ["macros", "rt", "sync", "time", "fs"] }
 rusqlite = { version = "0.31", features = ["bundled"] }
 fontdb = "0.23"
@@ -95,8 +97,11 @@ llama-cpp-sys-2 = { version = "=0.1.161", default-features = false, features = [
 sherpa-onnx = { version = "1.13.3", default-features = false, features = ["shared"] }
 bzip2 = "0.5.2"
 tar = "0.4.46"
-llama-cpp-2 = { version = "=0.1.161", default-features = false, features = ["mtmd", "android-static-stdcxx"], optional = true }
-llama-cpp-sys-2 = { version = "=0.1.161", default-features = false, features = ["mtmd", "static-stdcxx"], optional = true }
+# llama.cpp 在 Android 上编成动态库, 处理器后端按指令集各编一份 (dynamic-backends = GGML_CPU_ALL_VARIANTS):
+# 运行时挑这台手机能用的最新一份 (engine.rs), 老的 ARMv8.0 手机照常能用, ARMv8.2 起有点积指令的快一倍以上。
+# 要带进 APK 的库列在 src/local_llm/android_libs.rs, build.rs 放进 jniLibs, build-android.mjs 查 APK 里齐不齐。
+llama-cpp-2 = { version = "=0.1.161", default-features = false, features = ["mtmd", "android-static-stdcxx", "dynamic-backends"], optional = true }
+llama-cpp-sys-2 = { version = "=0.1.161", default-features = false, features = ["mtmd", "static-stdcxx", "dynamic-backends"], optional = true }
 
 # iOS 原生壳 (Swift), 与 Android 的 MainActivity.kt 对应
 [target.'cfg(target_os = "ios")'.dependencies]

@@ -37,6 +37,7 @@ const modules = {
     export const localPack = { crashed: false };
     export const isLocalCrashError = e => String(e?.message ?? e).includes('LOCAL_TTS_CRASHED')`,
   './localLlm.ts': `export const localModel = () => undefined;
+    export const localVoiceModelId = () => 'qwen3-tts-1.7b-q4';
     export const localSpeak = () => { throw new Error('unexpected on-device voice call') };
     export const cancelLocalSpeech = () => {};
     export const refreshLocalLlm = () => Promise.resolve();

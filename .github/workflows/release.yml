@@ -133,6 +133,16 @@ jobs:
       - name: 验证离线语音后台调度与错误传播
         run: cargo test --locked --manifest-path src-tauri/Cargo.toml local_tts::desktop::tests::engine_task
 
+      # 本机语音 (Qwen3-TTS 0.6B) 的引擎库 qtts.dll: 补丁不变时用缓存, 否则用 clang-cl 编 (约十分钟)
+      - uses: actions/cache@v4
+        with:
+          path: ~/.cache/lightread/qtts-desktop
+          key: qtts-desktop-x86_64-pc-windows-msvc-${{ hashFiles('src-tauri/vendor/patches/qtts-llama-a691b23.patch', 'scripts/build-qtts-desktop.mjs', 'scripts/build-qtts-android.mjs') }}
+
+      - name: 编译本机语音引擎库并写入打包配置
+        shell: bash
+        run: node scripts/build-qtts-desktop.mjs --target x86_64-pc-windows-msvc --tauri-config "$RUNNER_TEMP/tauri.qtts.json"
+
       - name: 构建并上传到 Release
         uses: tauri-apps/tauri-action@v0
         env:
@@ -144,7 +154,8 @@ jobs:
             ${{ github.event.head_commit.message }}
           releaseDraft: true
           prerelease: false
-          args: ${{ matrix.args }}
+          # 打包配置把 qtts.dll 放进安装目录 (程序旁边); 库不在时 tauri 打包直接失败, 不会发出缺库的安装包
+          args: ${{ matrix.args }} --config ${{ runner.temp }}/tauri.qtts.json
 
   windows-arm64:
     needs: preflight
@@ -249,6 +260,14 @@ jobs:
             has 'source=Notarized Developer ID' spctl -a -t exec -vv "$app"
             test "$(lipo -archs "$app/Contents/MacOS/lightread")" = "$arch"
             test "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$app/Contents/Info.plist")" = "$version"
+            # 本机语音引擎库只进 Apple 芯片的包, 并且与应用同一个团队签名 (强化运行时只加载同团队的库)
+            qtts="$app/Contents/Frameworks/libqtts.dylib"
+            if [ "$arch" = arm64 ]; then
+              test "$(lipo -archs "$qtts")" = arm64 || { echo "::error::$dmg 缺少本机语音引擎库"; exit 1; }
+              has "TeamIdentifier=$TEAM_ID" codesign -dvv "$qtts"
+            else
+              test ! -e "$qtts"
+            fi
             hdiutil detach "$mnt" >/dev/null
             echo "✓ $dmg"
           done

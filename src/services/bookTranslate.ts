@@ -1,0 +1,746 @@
+/**
+ * 阅读页的翻译 (2026-12-10 用户要求「整本翻译, 随着阅读实时翻译, 也可以一次翻译完整本, 尽可能保留版式」;
+ * 取代 issue #23 的双语对照): 只用本机翻译模型, 不联网、不计账号额度。
+ * - 跟读: 正文显示译文 (双语 / 仅译文) 时, 从当前段起往后翻附近几十段; 跳到别处时放弃手头那段, 按新位置重排;
+ * - 整本: 按离当前位置由近到远翻完整本 (FOLLOW 的那几段也包含在内), 可暂停 / 继续 / 停止, 进度只从译文库推出来,
+ *   关掉阅读页再打开接着翻 (状态按书记在本机); 电量低或设了「只在充电时」而没充电时暂停 (系统给得出电池状态时)。
+ * 段落切分、占位符协议、校验与退化、排队、进度在 bookTranslateCore.ts; 段落 ↔ 原文、译文渲染与显示在 bookTranslateDom.ts;
+ * 译文存在 LibraryStorage (桌面 / 安卓原生 translations.db, 网页单独的 IndexedDB), 按「书籍文件指纹 + 目标语言」分包。
+ * Hy-MT3 能用时译文保留段内格式; 只有 Hy-MT2 时只出纯文字 (界面上说明一次)。
+ */
+import { reactive } from 'vue'
+import { getStorage } from '../storage'
+import { t } from '../i18n'
+import { useSettings } from '../stores/settings'
+import { logEvent } from './diagnostics'
+import { localGenerate, localLlm, localModel, localTranslateModel, type LocalModel } from './localLlm'
+import { isInertNode, INERT_ATTR } from './bilingualCore'
+import { originalText } from './zhConvert'
+import { translateMaxTokens, type TranslateLang } from './translateCore'
+import {
+  BOOK_CTX_TOKENS, BOOK_TRANSLATE_MODEL, FOLLOW_AHEAD, LOCAL_PROMPT_VERSION, fatalModelError,
+  bookTarget, engineId, etaSeconds, joinParts, localSegPrompt, migrateBilingualEntries, packId, parseBookHash, parseRuns,
+  pickBookModel, planQueue, plainText, powerPause, runProgress, segNeedsTranslation, strictPrompt, translateSeg,
+  type BookHash, type Cursor, type PackId, type RunRecord, type Seg, type SegKey, type SegTranslation, type SpeedSample,
+  type TranslateEngine, type TranslateView,
+} from './bookTranslateCore'
+import {
+  clearTranslations, removeTranslation, renderTranslation, segmentSection, serializeBlock, showTranslations, translationOf,
+  type ShowItem,
+} from './bookTranslateDom'
+
+export type PauseReason = 'user' | 'battery' | 'charging' | 'error'
+export interface RunState {
+  status: 'preparing' | 'running' | 'paused' | 'done'
+  reason: PauseReason | null
+  done: number
+  total: number
+  failed: number
+  /** 估计还要多少秒; 测出速度之前为 null */
+  eta: number | null
+}
+
+export interface BookTranslateHost {
+  /** foliate-view (要 renderer.getContents() 与 book.sections) */
+  view: () => any
+  bookId: () => string | undefined
+  /** 本机模型出错: 跟读停下, 整本暂停 */
+  onError: (e: unknown) => void
+  /** 整本译完 */
+  onDone: () => void
+  /** 读不到书籍文件 (算不出指纹), 这本书暂时不能翻 */
+  onUnavailable: () => void
+}
+
+/** 整本翻译的状态 (书 id → 记录), 只在本机 */
+const RUNS_KEY = 'lightread-book-translate-runs'
+function readRuns(): Record<string, RunRecord> {
+  try {
+    return parseRuns(JSON.parse(localStorage.getItem(RUNS_KEY) ?? 'null'))
+  } catch {
+    return {}
+  }
+}
+function writeRun(bookId: string, rec: RunRecord | null) {
+  try {
+    const all = readRuns()
+    if (rec) all[bookId] = rec
+    else delete all[bookId]
+    localStorage.setItem(RUNS_KEY, JSON.stringify(all))
+  } catch { /* 存不下: 这次打开里照样翻, 只是重开后要重新开始 */ }
+}
+
+/** 书籍文件的 SHA-256: 先查同步层记下的 (书 id 与内容一一对应, 不会过期), 没有再算 (桌面 / 安卓在原生层读盘算) */
+async function bookHash(bookId: string): Promise<BookHash | null> {
+  const [{ createDexieSyncStore }, storage] = await Promise.all([import('./sync/baseline'), getStorage()])
+  const store = createDexieSyncStore()
+  let hash = (await store.getHashes()).get(bookId) ?? (await storage.getBook(bookId))?.cloudHash
+  if (!hash) {
+    // 「打开时下载」还在云端的书: getBookFile 抛错, 由调用方说明暂时不能翻
+    if (storage.hashBookFile) hash = await storage.hashBookFile(bookId)
+    else hash = await (await import('./sync/hash')).sha256Blob(await storage.getBookFile(bookId))
+    await store.setHash(bookId, hash)
+  }
+  return parseBookHash(hash)
+}
+
+// ---- 旧双语对照缓存 (IndexedDB lightread-bilingual, 一本书一条 `书|模型` → { `语言:段落指纹`: 译文 }) ----
+
+const LEGACY_DB = 'lightread-bilingual'
+const LEGACY_MODELS = ['hy-mt2-1.8b-q4', 'hy-mt2-1.8b-stq1']
+
+/** 打开旧库; 不存在时不创建 (升级回调里中止) */
+function openLegacy(): Promise<IDBDatabase | null> {
+  return new Promise(resolve => {
+    try {
+      const req = indexedDB.open(LEGACY_DB)
+      req.onupgradeneeded = () => req.transaction?.abort()
+      req.onsuccess = () => resolve(req.result)
+      req.onerror = () => resolve(null)
+      req.onblocked = () => resolve(null)
+    } catch {
+      resolve(null)
+    }
+  })
+}
+
+async function takeLegacy(bookId: string): Promise<{ model: string; entries: Map<string, string> }[]> {
+  const db = await openLegacy()
+  if (!db) return []
+  try {
+    if (!db.objectStoreNames.contains('books')) return []
+    const out: { model: string; entries: Map<string, string> }[] = []
+    for (const model of LEGACY_MODELS) {
+      const key = `${bookId}|${model}`
+      const value = await new Promise<unknown>(resolve => {
+        const req = db.transaction('books').objectStore('books').get(key)
+        req.onsuccess = () => resolve(req.result)
+        req.onerror = () => resolve(undefined)
+      })
+      if (value && typeof value === 'object') out.push({ model, entries: new Map(Object.entries(value as Record<string, string>).filter(([, v]) => typeof v === 'string')) })
+    }
+    return out
+  } finally {
+    db.close()
+  }
+}
+
+async function dropLegacy(bookId: string) {
+  const db = await openLegacy()
+  if (!db) return
+  try {
+    const tx = db.transaction('books', 'readwrite')
+    for (const model of LEGACY_MODELS) tx.objectStore('books').delete(`${bookId}|${model}`)
+    await new Promise<void>(resolve => { tx.oncomplete = tx.onerror = tx.onabort = () => resolve() })
+  } finally {
+    db.close()
+  }
+}
+
+// ---- 本机模型 ----
+
+function localEngine(model: LocalModel, formatting: boolean): TranslateEngine {
+  return {
+    id: engineId('local', model.id, LOCAL_PROMPT_VERSION),
+    maxBatch: 1,
+    contextTokens: BOOK_CTX_TOKENS,
+    formatting,
+    async translate(req, signal) {
+      const seg = req.context.segs[0]
+      // 保不住格式的模型只送纯文字 (占位符留给它只会被弄丢或弄乱), 原样保留的元素由退化补在段末
+      const sent = formatting ? seg : { ...seg, source: plainText(seg.source) }
+      let prompt = localSegPrompt({ ...req.context, segs: [sent] }, req.target)
+      if (req.strict && formatting) prompt = strictPrompt(prompt, sent, req.target)
+      let raw = ''
+      for await (const piece of localGenerate(model.id, prompt, translateMaxTokens(sent.source), { signal })) raw += piece
+      return new Map([[seg.key, { raw, prompt }]])
+    },
+  }
+}
+
+/** 这台设备上整本翻译用哪个模型 (没有引擎时为 null) */
+export function bookModelChoice() {
+  if (!localLlm.available) return null
+  return pickBookModel(localModel(BOOK_TRANSLATE_MODEL), localTranslateModel())
+}
+
+// ---- 控制器 ----
+
+interface Item {
+  seg: Seg
+  el: Element
+}
+interface Loaded {
+  index: number
+  items: Item[]
+  /** 段落元素 → 它的几块 (超长段落拆开翻) */
+  byEl: Map<Element, Item[]>
+}
+
+/** 接连这么多段没译出来就停下 (模型多半坏了), 不再一段段试下去 */
+const FAIL_STREAK_MAX = 3
+
+export function bookTranslateController(host: BookTranslateHost) {
+  const settings = useSettings()
+  const uiLang = (): 'zh' | 'en' => (settings.language === 'en' ? 'en' : 'zh')
+  const state = reactive({
+    /** 这台设备给得出电池状态 (才显示「只在充电时」) */
+    battery: false,
+    run: null as RunState | null,
+  })
+
+  let view: TranslateView = 'off'
+  let engine: TranslateEngine | null = null
+  let lang: TranslateLang | null = null
+  let pack: PackId | null = null
+  let packing: Promise<void> | null = null
+  let unavailable = false
+  let legacyChecked = false
+  const cache = new Map<SegKey, SegTranslation>()
+  /** 这次打开里两次都没译出来的段落 (下次打开重试) */
+  const failed = new Set<SegKey>()
+  /** 已经向译文库查过的段落键 */
+  const asked = new Set<SegKey>()
+  const loaded = new Map<Document, Loaded>()
+  let bookSegs: Seg[] | null = null
+  let preparing: Promise<void> | null = null
+  /** 阅读位置: 最近一次 relocate 的范围; 排队时才换算成 (分节, 段落序号), 那时段落一定已切好 */
+  let lastRange: Range | null = null
+  let cursor: Cursor = { section: 0, order: 0 }
+  let inflight: { key: SegKey; abort: AbortController } | null = null
+  let pumping = false
+  /** 本机模型出错后停下, 直到换了模型 / 用户点继续 */
+  let halted = false
+  /** 接连没译出来的段数: 到 FAIL_STREAK_MAX 说明模型坏了, 停下 */
+  let failStreak = 0
+  let destroyed = false
+  const samples: SpeedSample[] = []
+
+  const docs = (): { doc: Document; index: number }[] =>
+    (host.view()?.renderer?.getContents?.() ?? []).filter((c: { doc?: Document }) => !!c.doc)
+  const isDone = (k: SegKey) => cache.has(k)
+  const isFailed = (k: SegKey) => failed.has(k)
+
+  // ---- 落盘 (最多 1.5 秒一次; 切到后台 / 关页前立即) ----
+  const unsaved = new Map<SegKey, SegTranslation>()
+  let saveTimer: ReturnType<typeof setTimeout> | undefined
+  function scheduleSave() {
+    if (saveTimer === undefined) saveTimer = setTimeout(flushSave, 1500)
+  }
+  function flushSave() {
+    clearTimeout(saveTimer)
+    saveTimer = undefined
+    if (!pack || !unsaved.size) return
+    const batch = new Map(unsaved)
+    unsaved.clear()
+    const target = pack
+    void getStorage()
+      .then(s => s.putTranslations(target, batch))
+      .catch(e => logEvent('warn', 'book-translate', `save failed n=${batch.size}`, e))
+  }
+  const onHide = () => { if (document.visibilityState === 'hidden') flushSave() }
+  document.addEventListener('visibilitychange', onHide)
+
+  // ---- 电池 ----
+  let battery: { charging: boolean; level: number; addEventListener(t: string, f: () => void): void } | null = null
+  try {
+    void (navigator as any).getBattery?.().then((b: typeof battery) => {
+      if (!b || destroyed) return
+      battery = b
+      state.battery = true
+      b.addEventListener('chargingchange', onPower)
+      b.addEventListener('levelchange', onPower)
+      onPower()
+    }).catch(() => {})
+  } catch { /* 没有电池接口 */ }
+  const powerReason = () => powerPause(battery ? { charging: battery.charging, level: battery.level } : null, settings.bookTranslateChargingOnly)
+  function onPower() {
+    const run = state.run
+    if (!run) return
+    const why = powerReason()
+    if (run.status === 'running' && why) pause(why)
+    else if (run.status === 'paused' && (run.reason === 'battery' || run.reason === 'charging') && !why) resume()
+  }
+
+  // ---- 译文包 ----
+
+  function sampleText(): string {
+    for (const { doc, index } of docs()) {
+      const text = segmentSection(doc, index, originalText).slice(0, 40).map(i => plainText(i.seg.source)).join(' ')
+      if (text.trim()) return text
+    }
+    return ''
+  }
+
+  async function ensurePack(): Promise<boolean> {
+    if (pack) return true
+    const id = host.bookId()
+    if (!id || unavailable) return false
+    const rec = readRuns()[id]
+    const sample = sampleText()
+    // 目标语言自动时要看正文; 还没有加载出正文又没有整本记录时等分节加载再来
+    if (!sample && !(rec && settings.translateTarget === 'auto')) return false
+    packing ??= (async () => {
+      try {
+        const hash = await bookHash(id)
+        if (!hash) throw new Error('bad hash')
+        // 自动目标: 已有整本记录时沿用它的语言 (取样随打开的章节变, 免得同一本书分成两份)
+        lang = rec && settings.translateTarget === 'auto' ? rec.lang : bookTarget(settings.translateTarget, uiLang(), sample)
+        if (rec && rec.lang !== lang) writeRun(id, null) // 改了目标语言: 旧的整本记录作废 (译文仍在旧包里)
+        pack = packId(hash, lang)
+      } catch (e) {
+        unavailable = true
+        logEvent('warn', 'book-translate', 'book file unavailable', e)
+        host.onUnavailable()
+      } finally {
+        packing = null
+      }
+    })()
+    await packing
+    return !!pack
+  }
+
+  /** 换了目标语言 / 界面语言: 从头来 (已显示的译文撤下) */
+  function reset() {
+    abortInflight()
+    flushSave()
+    for (const { doc } of docs()) {
+      try { clearTranslations(doc) } catch { /* 已卸载 */ }
+    }
+    pack = null
+    lang = null
+    cache.clear()
+    failed.clear()
+    asked.clear()
+    loaded.clear()
+    bookSegs = null
+    state.run = null
+    void refresh()
+  }
+
+  async function fetchKeys(keys: SegKey[]) {
+    const target = pack
+    if (!target) return
+    const need = [...new Set(keys)].filter(k => !cache.has(k) && !asked.has(k))
+    if (!need.length) return
+    for (const k of need) asked.add(k)
+    const storage = await getStorage()
+    for (let i = 0; i < need.length; i += 2000) {
+      const got = await storage.getTranslations(target, need.slice(i, i + 2000))
+      if (pack !== target) return
+      for (const [k, v] of got) if (!cache.has(k)) cache.set(k, v)
+    }
+  }
+
+  // ---- 正文里的显示 ----
+
+  function loadedFor(doc: Document, index: number): Loaded | null {
+    if (!lang) return null
+    let l = loaded.get(doc)
+    if (l) return l
+    const target = lang
+    const items = segmentSection(doc, index, originalText).filter(i => segNeedsTranslation(i.seg, target, uiLang()))
+    const byEl = new Map<Element, Item[]>()
+    for (const it of items) byEl.set(it.el, [...(byEl.get(it.el) ?? []), it])
+    l = { index, items, byEl }
+    loaded.set(doc, l)
+    return l
+  }
+
+  /** 当前加载着的分节 (卸载了的丢掉) */
+  function liveLoaded(): Loaded[] {
+    const live = new Set<Document>()
+    const out: Loaded[] = []
+    for (const { doc, index } of docs()) {
+      live.add(doc)
+      const l = loadedFor(doc, index)
+      if (l) out.push(l)
+    }
+    for (const doc of [...loaded.keys()]) if (!live.has(doc)) loaded.delete(doc)
+    return out
+  }
+
+  function render(l: Loaded, els: Iterable<Element> = l.byEl.keys()) {
+    if (view === 'off' || !lang) return
+    const items: ShowItem[] = []
+    for (const el of els) {
+      const parts = l.byEl.get(el)
+      if (!parts || !el.isConnected) continue
+      const got = parts.map(p => cache.get(p.seg.key))
+      const working = parts.some(p => inflight?.key === p.seg.key)
+      if (!got.some(Boolean)) {
+        if (working) items.push({ el, content: null, lang, pending: true })
+        else if (parts.some(p => failed.has(p.seg.key))) items.push({ el, content: el.ownerDocument.createDocumentFragment(), lang, pending: false, failed: t('reader.translateSegFailed') })
+        else if (translationOf(el)) removeTranslation(el)
+        continue
+      }
+      const text = joinParts(got.filter((g): g is SegTranslation => !!g).map(g => g.text), lang)
+      const slots = parts.length > 1 ? serializeBlock(el, originalText).slots : parts[0].seg.slots
+      // 拆开翻的段落译好一块显示一块; 还有没译好 (且没失败) 的块时标成「在翻」
+      items.push({ el, content: renderTranslation({ slots }, text, el, originalText), lang, pending: parts.some((p, i) => !got[i] && !failed.has(p.seg.key)) })
+    }
+    try {
+      showTranslations(items, view === 'translation')
+    } catch (e) {
+      logEvent('warn', 'book-translate', 'render failed', e)
+    }
+  }
+
+  function renderKey(key: SegKey) {
+    for (const l of liveLoaded()) {
+      const els = l.items.filter(i => i.seg.key === key).map(i => i.el)
+      if (els.length) render(l, els)
+    }
+  }
+
+  // ---- 排队与翻译 ----
+
+  function followSegs(): Seg[] {
+    return liveLoaded()
+      .flatMap(l => l.items.map(i => i.seg))
+      .sort((a, b) => a.section - b.section || a.order - b.order)
+  }
+
+  /** 范围所在的分节 (foliate 的 relocate 不带分节序号, 按文档在已加载的内容里找) */
+  function sectionOf(range: Range | null | undefined): { doc: Document; index: number } | null {
+    const node = range?.startContainer
+    const doc = node ? (node.nodeType === 9 ? (node as Document) : node.ownerDocument) : null
+    return (doc && docs().find(c => c.doc === doc)) || null
+  }
+
+  /** 当前阅读位置: 屏上第一段 (含跨进来的) 在分节里的序号 */
+  function cursorNow(): Cursor {
+    const at = sectionOf(lastRange)
+    const node = lastRange?.startContainer
+    if (!at || !node) return cursor
+    const l = loadedFor(at.doc, at.index)
+    if (!l) return cursor
+    const hit = l.items.find(i => i.el.contains(node) || !!(node.compareDocumentPosition(i.el) & 4 /* FOLLOWING */))
+    cursor = { section: at.index, order: hit ? hit.seg.order : Number.MAX_SAFE_INTEGER }
+    return cursor
+  }
+
+  function plan(): Seg[] {
+    if (state.run?.status === 'running' && bookSegs) return planQueue(bookSegs, cursorNow(), 'book', k => isDone(k) || isFailed(k))
+    if (view !== 'off') return planQueue(followSegs(), cursorNow(), 'follow', k => isDone(k) || isFailed(k))
+    return []
+  }
+
+  function abortInflight() {
+    inflight?.abort.abort()
+  }
+
+  async function pump() {
+    if (pumping || destroyed) return
+    pumping = true
+    try {
+      while (!halted && !destroyed && engine && pack && lang) {
+        if (state.run?.status === 'running') {
+          const why = powerReason()
+          if (why) pause(why)
+        }
+        const next = plan()[0]
+        if (!next) break
+        await translateOne(next, engine, lang)
+      }
+    } finally {
+      pumping = false
+    }
+    progress()
+  }
+
+  async function translateOne(seg: Seg, eng: TranslateEngine, target: TranslateLang) {
+    const abort = new AbortController()
+    inflight = { key: seg.key, abort }
+    renderKey(seg.key)
+    const t0 = performance.now()
+    try {
+      const res = await translateSeg(eng, seg, target, abort.signal)
+      if (abort.signal.aborted) return
+      if (res) {
+        failStreak = 0
+        cache.set(seg.key, res)
+        unsaved.set(seg.key, res)
+        scheduleSave()
+        samples.push({ chars: seg.chars, ms: performance.now() - t0 })
+        if (res.quality === 'degraded' && eng.formatting) logEvent('info', 'book-translate', `degraded slots=${seg.slots.length}`)
+      } else {
+        failed.add(seg.key)
+        logEvent('info', 'book-translate', `no usable output chars=${seg.chars}`)
+      }
+    } catch (e: any) {
+      if (e?.name === 'AbortError' || abort.signal.aborted) return
+      logEvent('warn', 'book-translate', `local translate failed model=${eng.id} chars=${seg.chars}`, e)
+      // 这一段的问题 (太长、生成出错): 记为没译出来, 接着翻下一段; 模型本身用不了或接连出错才停下并告诉读者
+      failed.add(seg.key)
+      if (fatalModelError(e) || ++failStreak >= FAIL_STREAK_MAX) {
+        halted = true
+        if (state.run && state.run.status !== 'done') pause('error')
+        host.onError(e)
+      }
+    } finally {
+      if (inflight?.abort === abort) inflight = null
+      renderKey(seg.key)
+      progress()
+    }
+  }
+
+  // ---- 整本 ----
+
+  async function segmentBook(target: TranslateLang): Promise<Seg[]> {
+    const book = host.view()?.book
+    const out: Seg[] = []
+    if (!book?.sections || book.rendition?.layout === 'pre-paginated') return out
+    for (const [index, section] of (book.sections as any[]).entries()) {
+      if (destroyed) break
+      if (typeof section?.createDocument !== 'function') continue
+      let doc: Document
+      try {
+        doc = await section.createDocument()
+      } catch {
+        continue
+      }
+      for (const { seg } of segmentSection(doc, index)) if (segNeedsTranslation(seg, target, uiLang())) out.push(seg)
+      // 让出主线程, 大书切分不挡翻页
+      if (index % 4 === 3) await new Promise(r => setTimeout(r, 0))
+    }
+    return out
+  }
+
+  function prepareBook(): Promise<void> {
+    preparing ??= (async () => {
+      const target = lang
+      const p = pack
+      if (!target || !p) return
+      const segs = bookSegs ?? (await segmentBook(target))
+      if (pack !== p) return
+      bookSegs = segs
+      await fetchKeys(segs.map(s => s.key))
+    })().finally(() => { preparing = null })
+    return preparing
+  }
+
+  function progress() {
+    const run = state.run
+    if (!run || !bookSegs || run.status === 'preparing') return
+    const p = runProgress(bookSegs, isDone, isFailed)
+    run.done = p.done
+    run.total = p.total
+    run.failed = p.failed
+    run.eta = etaSeconds(p.remainingChars, samples)
+    if (run.status === 'running' && p.done + p.failed >= p.total) {
+      run.status = 'done'
+      run.eta = null
+      saveRun('done')
+      flushSave()
+      host.onDone()
+    }
+  }
+
+  function saveRun(status: RunRecord['status'] | null) {
+    const id = host.bookId()
+    if (!id) return
+    writeRun(id, status && lang ? { lang, status, at: Date.now() } : null)
+  }
+
+  /** 手头那段不在跟读范围内 (只为整本在翻) 时放弃它 */
+  function abortIfOutsideFollow() {
+    if (!inflight) return
+    const near = view !== 'off' && planQueue(followSegs(), cursorNow(), 'follow', k => isDone(k) || isFailed(k)).slice(0, FOLLOW_AHEAD).some(s => s.key === inflight?.key)
+    if (!near) abortInflight()
+  }
+
+  function pause(reason: PauseReason) {
+    const run = state.run
+    if (!run || run.status === 'done') return
+    run.status = 'paused'
+    run.reason = reason
+    saveRun('paused')
+    abortIfOutsideFollow()
+  }
+
+  function resume() {
+    const run = state.run
+    if (!run) return
+    halted = false
+    run.reason = null
+    run.status = 'running'
+    saveRun('running')
+    progress()
+    void pump()
+  }
+
+  /** 打开书时接上整本记录: 先统计进度, 记录是「进行中」(或上次有段落没译出来) 时接着翻 */
+  async function restoreRun(rec: RunRecord) {
+    state.run = { status: 'preparing', reason: null, done: 0, total: 0, failed: 0, eta: null }
+    await prepareBook()
+    const run = state.run
+    if (!run || run.status !== 'preparing' || !bookSegs) return
+    const left = runProgress(bookSegs, isDone, isFailed)
+    run.status = rec.status === 'paused' ? 'paused' : left.done < left.total ? 'running' : 'done'
+    run.reason = rec.status === 'paused' ? 'user' : null
+    if (run.status !== rec.status) saveRun(run.status === 'paused' ? 'paused' : run.status)
+    progress()
+    void pump()
+  }
+
+  // ---- 旧双语缓存: 每本书迁一次, 迁完删掉 ----
+
+  async function migrateLegacy() {
+    const id = host.bookId()
+    if (legacyChecked || !id || !lang || !pack) return
+    legacyChecked = true
+    try {
+      const old = await takeLegacy(id)
+      if (!old.length) return
+      const hash = pack.slice(0, 64) as BookHash
+      const segs = bookSegs ?? (await segmentBook(lang))
+      bookSegs ??= segs
+      const storage = await getStorage()
+      let moved = 0
+      for (const { model, entries } of old) {
+        const langs = new Set([...entries.keys()].map(k => k.slice(0, k.indexOf(':'))))
+        for (const l of langs) {
+          if (!['zh-Hans', 'zh-Hant', 'en', 'ja', 'ko', 'fr', 'de', 'es', 'ru'].includes(l)) continue
+          const migrated = migrateBilingualEntries(segs, l as TranslateLang, entries, engineId('local', model, 0), Date.now())
+          if (!migrated.size) continue
+          await storage.putTranslations(packId(hash, l as TranslateLang), migrated)
+          if (l === lang) for (const [k, v] of migrated) if (!cache.has(k)) cache.set(k, v)
+          moved += migrated.size
+        }
+      }
+      await dropLegacy(id)
+      logEvent('info', 'book-translate', `migrated legacy bilingual cache entries=${moved}`)
+      for (const l of liveLoaded()) render(l)
+    } catch (e) {
+      logEvent('warn', 'book-translate', 'legacy migration failed', e)
+    }
+  }
+
+  // ---- 对外 ----
+
+  /** 设置、模型状态变了: 重新决定用什么模型、显示方式, 接着翻 */
+  async function refresh() {
+    if (destroyed) return
+    const choice = bookModelChoice()
+    const next = choice ? localEngine(choice.model, choice.formatting) : null
+    if (next?.id !== engine?.id) halted = false
+    engine = next
+    const prevView = view
+    view = settings.bookTranslate
+    if (prevView !== view) {
+      halted = false // 出错后换一下显示方式即重试
+      for (const { doc } of docs()) {
+        try { clearTranslations(doc) } catch { /* 已卸载 */ }
+      }
+    }
+    const id = host.bookId()
+    const rec = id ? readRuns()[id] : undefined
+    if (view === 'off' && !rec && !state.run) {
+      abortInflight()
+      return
+    }
+    if (view === 'off') abortIfOutsideFollow()
+    if (!(await ensurePack()) || destroyed) return
+    for (const l of liveLoaded()) {
+      await fetchKeys(l.items.map(i => i.seg.key))
+      render(l)
+    }
+    afterBookOpen()
+    void pump()
+  }
+
+  /** 要整本切分的事 (接上整本记录、迁旧缓存) 等 foliate 打开了书再做; 分节加载时再查一次 */
+  function afterBookOpen() {
+    const id = host.bookId()
+    if (!id || !pack || !host.view()?.book?.sections) return
+    void migrateLegacy()
+    const rec = readRuns()[id]
+    if (rec && !state.run) void restoreRun(rec)
+  }
+
+  return {
+    state,
+    refresh,
+    reset,
+    onPower,
+    /** 分节加载: 有缓存的段落马上贴上译文, 其余查译文库后贴上, 再接着翻 */
+    onSectionLoad(detail: { doc: Document; index: number }) {
+      if (destroyed || (settings.bookTranslate === 'off' && !state.run)) return
+      if (!pack) {
+        void refresh()
+        return
+      }
+      afterBookOpen()
+      const l = loadedFor(detail.doc, detail.index)
+      if (!l) return
+      render(l)
+      void fetchKeys(l.items.map(i => i.seg.key)).then(() => {
+        if (loaded.get(detail.doc) === l) render(l)
+        void pump()
+      })
+    },
+    onRelocate(detail: { range?: Range | null }) {
+      if (detail.range) lastRange = detail.range
+      if (!inflight) {
+        void pump()
+        return
+      }
+      // 跳到别处: 手头那段已不在新位置附近就放弃 (整本在翻时同理), 翻页不等它
+      const head = plan().slice(0, FOLLOW_AHEAD).some(s => s.key === inflight?.key)
+      if (!head) abortInflight()
+      void pump()
+    },
+    /**
+     * 页首落在译文里时, 把要保存的阅读位置改到该段原文末尾 (译文的节点不属于原书,
+     * 关掉翻译后那个 CFI 就找不到了)。要在阅读页读取 detail.cfi 之前调用。
+     */
+    fixRelocate(detail: { range?: Range | null; cfi?: string }, getCFI: (index: number, range: Range) => string) {
+      const range = detail.range
+      const at = sectionOf(range)
+      if (!range || !at || !isInertNode(range.startContainer)) return
+      let span: Node | null = range.startContainer
+      while (span && !(span.nodeType === 1 && (span as Element).hasAttribute(INERT_ATTR))) span = span.parentNode
+      if (!span) return
+      try {
+        const r = (span as Element).ownerDocument.createRange()
+        r.setStartBefore(span)
+        r.collapse(true)
+        detail.cfi = getCFI(at.index, r)
+      } catch { /* 保留原值 */ }
+    },
+    async startRun() {
+      if (!engine || state.run) return
+      if (!(await ensurePack())) return
+      state.run = { status: 'preparing', reason: null, done: 0, total: 0, failed: 0, eta: null }
+      saveRun('running')
+      await prepareBook()
+      const run = state.run
+      if (!run || run.status !== 'preparing') {
+        progress() // 统计期间就点了暂停
+        return
+      }
+      run.status = 'running'
+      halted = false
+      progress()
+      void pump()
+    },
+    pauseRun: () => pause('user'),
+    resumeRun: resume,
+    /** 停止整本 (已译的保留, 跟读照常) */
+    cancelRun() {
+      state.run = null
+      saveRun(null)
+      abortIfOutsideFollow()
+      void pump()
+    },
+    destroy() {
+      destroyed = true
+      abortInflight()
+      document.removeEventListener('visibilitychange', onHide)
+      flushSave()
+    },
+  }
+}
+
+export type BookTranslateController = ReturnType<typeof bookTranslateController>

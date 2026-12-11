@@ -553,6 +553,177 @@ test('旧客户端 (不带 readingLog) 写回的文档不丢别人的记录; 重
   assert.equal((await A2.logStore.all())[0].seconds, 200, '幂等')
 })
 
+// ---- 删除一本书的阅读记录 (2026-12-11 读者需求) ----
+
+/** 与 library.addReadingTime 相同: 书上的累计时长与每日记录一起加 */
+async function readBook(dev, id, title, seconds, at = AT) {
+  const meta = await dev.storage.getBook(id)
+  await dev.storage.updateBook(id, { readingSeconds: (meta.readingSeconds ?? 0) + seconds })
+  await dev.log.recordReading({ id, title }, seconds, at)
+}
+/** 与 library.clearReadingRecord 相同 */
+async function clearBook(dev, id) {
+  const before = (await dev.storage.getBook(id)).readingSeconds ?? 0
+  const res = await dev.log.clearBook(`id:${id}`, before)
+  await dev.storage.updateBook(id, { readingSeconds: 0 })
+  return res
+}
+const bookSeconds = async (dev, title) => (await dev.storage.listBooks()).find(b => b.title === title)?.readingSeconds ?? 0
+const daySecondsOf = async (dev, title) => Object.values(await dev.log.loadDaily())
+  .flatMap(e => e.books).filter(b => b.title === title).reduce((s, b) => s + b.seconds, 0)
+
+test('删除一本书的记录: 只删这本, 别的书不动; 没同步过的书不留墓碑', async () => {
+  const { log, store } = makeLog({ hashes: { b1: 'h1' } })
+  await log.recordReading({ id: 'b1', title: '三体' }, 300, AT)
+  await log.recordReading({ id: 'b2', title: '活着' }, 100, AT)
+  await log.recordReading({ id: 'b1', title: '三体' }, 60, AT + 86_400_000)
+  let changed = 0
+  log.onChange(() => changed++)
+  assert.deepEqual(await log.clearBook('id:b1', 360), { seconds: 360, hash: 'h1' })
+  assert.equal(changed, 1)
+  const daily = await log.loadDaily()
+  assert.deepEqual(Object.values(daily).flatMap(e => e.books.map(b => [b.title, b.seconds])), [['活着', 100]])
+  const tomb = (await store.clears()).h1
+  assert.deepEqual(tomb.log, { 'dev-A': { [DAY]: 300, [localDay(AT + 86_400_000)]: 60 } })
+  assert.deepEqual(tomb.total, { 'dev-A': 360 })
+  // 没有 hash (从未同步) 的书: 删掉记录, 不记墓碑
+  assert.deepEqual(await log.clearBook('id:b2', 100), { seconds: 100, hash: undefined })
+  assert.deepEqual(Object.keys(await store.clears()), ['h1'])
+  assert.deepEqual(await log.loadDaily(), {})
+  // 删完以后再读: 正常记录
+  await log.recordReading({ id: 'b1', title: '三体' }, 30, AT)
+  assert.equal((await log.loadDaily())[DAY].seconds, 30)
+})
+
+test('mergeReadingCleared: 逐叶取大, 交换/结合/幂等, 容忍畸形输入', async () => {
+  const { mergeReadingCleared } = await import('../src/services/sync/merge.ts')
+  const a = { h: { t: 5, log: { A: { '2026-10-04': 100 } }, total: { A: 100 } } }
+  const b = { h: { t: 9, log: { A: { '2026-10-04': 80, '2026-10-05': 20 }, B: { '2026-10-04': 50 } }, total: { A: 90, B: 50 } } }
+  const c = { g: { t: 1, log: {}, total: { C: 7 } }, bad: { t: 'x' }, h2: { t: 3, log: { A: { nope: 4, '2026-10-04': -1 } }, total: { A: NaN } } }
+  const ab = mergeReadingCleared(a, b)
+  assert.deepEqual(ab.h, { t: 9, log: { A: { '2026-10-04': 100, '2026-10-05': 20 }, B: { '2026-10-04': 50 } }, total: { A: 100, B: 50 } })
+  assert.deepEqual(mergeReadingCleared(b, a), ab)
+  assert.deepEqual(mergeReadingCleared(mergeReadingCleared(a, b), c), mergeReadingCleared(a, mergeReadingCleared(b, c)))
+  assert.deepEqual(mergeReadingCleared(ab, ab), ab)
+  const abc = mergeReadingCleared(a, b, c)
+  assert.equal(abc.bad, undefined)
+  assert.deepEqual(abc.h2, { t: 3, log: {}, total: {} })
+  assert.equal(mergeReadingCleared(undefined, null, {}), undefined)
+})
+
+test('两台设备: A 删除一本书的记录, B 同步后也消失; 删除之后 B 新读的保留; 重复同步幂等', async () => {
+  const dav = createFakeDav()
+  const A = await device('A')
+  const B = await device('B')
+  const D1 = localDay(AT)
+  const D2 = localDay(AT + 86_400_000)
+  const a1 = await addBook(A, '三体', BOOK1)
+  const a2 = await addBook(A, '活着', BOOK2)
+  await readBook(A, a1, '三体', 300)
+  await readBook(A, a2, '活着', 100)
+  clock += 1000
+  await sync(A, dav)
+  clock += 1000
+  await sync(B, dav)
+  const b1 = (await B.storage.listBooks()).find(b => b.title === '三体').id
+  await readBook(B, b1, '三体', 120, AT + 86_400_000)
+  clock += 1000
+  await sync(B, dav)
+  clock += 1000
+  await sync(A, dav)
+  assert.equal(await bookSeconds(A, '三体'), 420)
+  assert.equal(await daySecondsOf(A, '三体'), 420)
+  assert.equal(await bookSeconds(B, '三体'), 420)
+  assert.equal(await daySecondsOf(B, '三体'), 420)
+
+  // A 删除: 本机立即清零, 进度等不受影响
+  await A.storage.updateBook(a1, { progress: 0.4, location: 'cfi-x' })
+  clock += 1000
+  assert.equal((await clearBook(A, a1)).seconds, 420)
+  assert.equal(await daySecondsOf(A, '三体'), 0)
+  assert.equal(await bookSeconds(A, '三体'), 0)
+  assert.equal(await daySecondsOf(A, '活着'), 100, '别的书不动')
+
+  // 同步: A 不会被 B 的旧记录复活; B 还留着的记录 (A 删除时已知的) 跟着消失
+  clock += 1000
+  await sync(A, dav)
+  assert.equal(await daySecondsOf(A, '三体'), 0)
+  assert.equal(await bookSeconds(A, '三体'), 0)
+  const h1 = await sha256Hex(BOOK1)
+  assert.ok(dav.readJson('devices/dev-A.json').readingCleared[h1], '墓碑写进 A 的文档')
+  clock += 1000
+  await sync(B, dav)
+  assert.equal(await daySecondsOf(B, '三体'), 0)
+  assert.equal(await bookSeconds(B, '三体'), 0)
+  assert.equal(await daySecondsOf(B, '活着'), 100)
+  const bBook = (await B.storage.listBooks()).find(b => b.title === '三体')
+  assert.equal(bBook.progress, 0.4, '阅读位置保留')
+  assert.equal(bBook.location, 'cfi-x')
+
+  // 删除之后 B 新读: 两边都保留这一段
+  await readBook(B, b1, '三体', 70, AT + 86_400_000)
+  clock += 1000
+  await sync(B, dav)
+  clock += 1000
+  await sync(A, dav)
+  for (const dev of [A, B]) {
+    assert.equal(await daySecondsOf(dev, '三体'), 70, `${dev.name} 每日记录`)
+    assert.equal(await bookSeconds(dev, '三体'), 70, `${dev.name} 累计时长`)
+    const daily = await dev.log.loadDaily()
+    assert.deepEqual(daily[D2].books.map(b => [b.title, b.seconds]), [['三体', 70]])
+    assert.equal(daily[D1].books.some(b => b.title === '三体'), false)
+  }
+  // A 删除之后也新读: 与 B 的新记录相加
+  await readBook(A, a1, '三体', 30, AT)
+  for (let i = 0; i < 3; i++) {
+    clock += 1000
+    await sync(A, dav)
+    clock += 1000
+    await sync(B, dav)
+  }
+  for (const dev of [A, B]) {
+    assert.equal(await daySecondsOf(dev, '三体'), 100, `${dev.name} 幂等`)
+    assert.equal(await bookSeconds(dev, '三体'), 100, `${dev.name} 累计时长幂等`)
+  }
+
+  // B 再删一次 (第二个墓碑): A 也清零
+  clock += 1000
+  await clearBook(B, b1)
+  clock += 1000
+  await sync(B, dav)
+  clock += 1000
+  await sync(A, dav)
+  assert.equal(await daySecondsOf(A, '三体'), 0)
+  assert.equal(await bookSeconds(A, '三体'), 0)
+  assert.equal(await daySecondsOf(A, '活着'), 100)
+})
+
+test('删除时别的设备还没同步上来的时长: 不算在删除范围内, 之后照常出现 (删的是删除时这台设备看得到的记录)', async () => {
+  const dav = createFakeDav()
+  const A = await device('A')
+  const B = await device('B')
+  const a1 = await addBook(A, '三体', BOOK1)
+  await readBook(A, a1, '三体', 200)
+  clock += 1000
+  await sync(A, dav)
+  clock += 1000
+  await sync(B, dav)
+  const b1 = (await B.storage.listBooks())[0].id
+  await readBook(B, b1, '三体', 45) // B 离线读的, 还没同步
+  clock += 1000
+  await clearBook(A, a1)
+  clock += 1000
+  await sync(A, dav)
+  clock += 1000
+  await sync(B, dav)
+  clock += 1000
+  await sync(A, dav)
+  for (const dev of [A, B]) {
+    assert.equal(await daySecondsOf(dev, '三体'), 45, dev.name)
+    assert.equal(await bookSeconds(dev, '三体'), 45, dev.name)
+  }
+})
+
 // ---- readingClock: 防挂机计时 ----
 import {
   createReadingClock, READING_AUTO_MAX_MS, READING_IDLE_MS, READING_TAIL_MS,

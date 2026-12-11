@@ -93,14 +93,12 @@ import {
   pauseSpeech,
   resumeSpeech,
   resetEdgeFailure,
-  listVoicesSorted,
   systemSpeechAvailable,
 } from '../services/tts'
-import { EDGE_VOICES, edgeAvailable, playAudio } from '../../services/edgeTts'
-import CloudTtsConfig from '../../components/CloudTtsConfig.vue'
-import { KOKORO_VOICES, DEFAULT_KOKORO_SID, kokoroVoiceLabel } from '../../services/kokoroVoices'
-import { localPack, localTtsAvailable, localTtsSynthesize, refreshLocalPack } from '../services/localTts'
-import LocalTtsPack from '../../components/LocalTtsPack.vue'
+import { edgeAvailable } from '../../services/edgeTts'
+import { localTtsAvailable, refreshLocalPack } from '../services/localTts'
+import VoicePickerSheet from '../components/VoicePickerSheet.vue'
+import { useVoiceSummary } from '../composables/useVoiceSummary'
 import {
   dispatchPdfReaderShortcut,
   getPdfShortcutHelpRows,
@@ -109,6 +107,7 @@ import {
 } from '../../services/keyboardShortcuts'
 import TocList, { type TocItem } from '../../components/TocList.vue'
 import PaperAgentSidebar from '../../components/PaperAgentSidebar.vue'
+import ChatMarkdown from '../../components/ChatMarkdown.vue'
 import { paperAgentRuntimeAvailable } from '../../services/paperAgent.ts'
 import { cachedPdfKind, defaultPdfView, pdfOpenView, setPdfViewChoice } from '../../services/pdfReflow/viewMode'
 import { canReflow } from '../../services/pdfReflow/classify'
@@ -2301,7 +2300,7 @@ async function translateSelection() {
             role: 'system',
             content: readerSystemPrompt({ title: meta.value?.title, author: meta.value?.author }, '', lang),
           },
-          { role: 'user', content: explainPrompt(s.text, lang) },
+          { role: 'user', content: explainPrompt(s.text, lang, settings.aiExplainPrompt) },
         ]
     for await (const delta of chatStream(messages)) {
       if (session !== selTrSession) return
@@ -3297,23 +3296,10 @@ watch(() => settings.autoReadSeconds, () => {
 /* ---- 听书 (Edge 在线 / 本地离线 / 系统语音) ---- */
 const ttsPanel = ref(false)
 const ttsState = ref<'stopped' | 'playing' | 'paused'>('stopped')
-const ttsVoices = ref<{ name: string; lang: string }[]>([])
 useListenKeepAlive(ttsState, () => meta.value?.title ?? '')
-/** 点了当前用不了的语音来源时, 在选择器下方说明原因 (触屏上没有悬停提示) */
-const engineNote = ref('')
-function chooseEngine(engine: 'local' | 'system') {
-  const ok = engine === 'local' ? localTtsAvailable() : systemSpeechAvailable()
-  if (!ok) {
-    engineNote.value = t(engine === 'local' ? 'tts.localUnsupported' : 'tts.systemUnsupported')
-    return
-  }
-  engineNote.value = ''
-  settings.ttsEngine = engine
-  if (engine === 'local') {
-    resetEdgeFailure()
-    refreshLocalStatus()
-  }
-}
+/** 音色选择面板 (VoicePickerSheet) 与入口行上的「音色名 · 来源」 */
+const voiceSheet = ref(false)
+const voiceSummary = useVoiceSummary()
 const unavailableVoice = computed(() => settings.ttsEngine === 'local' && !localTtsAvailable()
   ? t('tts.localUnsupported')
   : (settings.ttsEngine === 'system' || !edgeAvailable()) && !systemSpeechAvailable()
@@ -3347,17 +3333,7 @@ const waitWhilePaused = async () => {
 /** await 期间状态可能被外部修改, 用函数取值绕开 TS 控制流收窄 */
 const ttsStopped = () => ttsState.value === 'stopped'
 
-/** 语音包已装好且可用 (未因闪退暂停); 下载 / 恢复由 LocalTtsPack 处理 */
-const localInstalled = computed(() => localPack.installed && !localPack.crashed)
 const refreshLocalStatus = () => refreshLocalPack()
-
-async function auditionLocal() {
-  try {
-    await playAudio(await localTtsSynthesize(t('tts.sampleText'), settings.localVoiceId, settings.ttsRate))
-  } catch (e: any) {
-    toast(e?.message ?? t('tts.auditionFailed'), 'error')
-  }
-}
 
 async function openTTSPanel() {
   ttsPanel.value = !ttsPanel.value
@@ -3366,9 +3342,6 @@ async function openTTSPanel() {
     refreshLocalStatus()
     // 离线模型首次加载需 10–20s, 打开面板时就在后台加载
     warmUpSpeech()
-    if (!ttsVoices.value.length) {
-      ttsVoices.value = (await listVoicesSorted()).map(v => ({ name: v.name, lang: v.lang }))
-    }
   }
 }
 
@@ -5020,7 +4993,9 @@ onBeforeUnmount(() => clearTimeout(phoneBarsTimer))
         <button class="icon-btn" :aria-label="t('common.close')" @click="closeSelTr"><svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true"><path fill="currentColor" d="M6.3 6.3a1 1 0 0 1 1.4 0L12 10.58l4.3-4.3a1 1 0 1 1 1.4 1.42L13.42 12l4.3 4.3a1 1 0 0 1-1.42 1.4L12 13.42l-4.3 4.3a1 1 0 0 1-1.4-1.42L10.58 12l-4.3-4.3a1 1 0 0 1 0-1.4z"/></svg></button>
       </div>
       <p class="sel-tr-src">{{ selTr.src }}</p>
-      <p class="sel-tr-out">{{ selTr.out || '…' }}</p>
+      <!-- 藏书 PDF 的划词解读是对话回答, 按 Markdown 显示; 论文划词是译文, 保持纯文本 -->
+      <ChatMarkdown v-if="selTr.out && !isPaper" class="sel-tr-out" :text="selTr.out" :streaming="selTr.busy" />
+      <p v-else class="sel-tr-out">{{ selTr.out || '…' }}</p>
     </div>
 
     <!-- 高亮想法编辑浮层 -->
@@ -5085,44 +5060,13 @@ onBeforeUnmount(() => clearTimeout(phoneBarsTimer))
         />
         <span class="tts-value">{{ rateText(settings.ttsRate) }}</span>
       </div>
-      <div v-if="edgeAvailable()" class="tts-row">
-        <label>{{ t('tts.engine') }}</label>
-        <div class="seg" style="flex: 1">
-          <button :class="{ active: settings.ttsEngine === 'edge' }" @click="settings.ttsEngine = 'edge'; engineNote = ''; resetEdgeFailure()">{{ t('tts.engineEdge') }}</button>
-          <button :class="{ active: settings.ttsEngine === 'local', unavailable: !localTtsAvailable() }" :aria-disabled="!localTtsAvailable()" :title="localTtsAvailable() ? t('tts.engineLocalTitle') : t('tts.localUnsupported')" @click="chooseEngine('local')">{{ t('tts.engineLocal') }}</button>
-          <button :class="{ active: settings.ttsEngine === 'system', unavailable: !systemSpeechAvailable() }" :aria-disabled="!systemSpeechAvailable()" :title="systemSpeechAvailable() ? t('tts.engineSystem') : t('tts.systemUnsupported')" @click="chooseEngine('system')">{{ t('tts.engineSystem') }}</button>
-          <button :class="{ active: settings.ttsEngine === 'cloud' }" :title="t('tts.engineCloudTitle')" @click="settings.ttsEngine = 'cloud'; engineNote = ''; resetEdgeFailure()">{{ t('tts.engineCloud') }}</button>
-        </div>
-      </div>
-      <p v-if="engineNote" class="tts-engine-note" role="status">{{ engineNote }}</p>
-      <div v-if="edgeAvailable() && settings.ttsEngine === 'edge'" class="tts-row">
-        <label>{{ t('tts.voice') }}</label>
-        <AppSelect v-model="settings.edgeVoice" class="input" :aria-label="t('tts.voice')">
-          <option v-for="v in EDGE_VOICES" :key="v.id" :value="v.id">{{ v.label }}</option>
-        </AppSelect>
-      </div>
-      <div v-else-if="edgeAvailable() && settings.ttsEngine === 'cloud'" class="tts-row">
-        <CloudTtsConfig :busy="ttsState !== 'stopped'" />
-      </div>
-      <div v-else-if="edgeAvailable() && settings.ttsEngine === 'local' && localTtsAvailable()" class="tts-row">
-        <label>{{ t('tts.voice') }}</label>
-        <template v-if="localInstalled">
-          <AppSelect v-model="settings.localVoiceId" class="input" :aria-label="t('tts.voice')">
-            <option v-for="v in KOKORO_VOICES" :key="v.sid" :value="v.sid">{{ kokoroVoiceLabel(v, settings.language === 'en' ? 'en' : 'zh') }}{{ v.sid === DEFAULT_KOKORO_SID ? t('tts.voiceDefault') : '' }}</option>
-          </AppSelect>
-          <button class="btn btn-sm" :disabled="ttsState !== 'stopped'" @click="auditionLocal">{{ t('tts.audition') }}</button>
-        </template>
-        <LocalTtsPack v-else />
-      </div>
-      <div v-else-if="systemSpeechAvailable()" class="tts-row">
-        <label>{{ t('tts.voice') }}</label>
-        <AppSelect v-model="settings.ttsVoice" class="input" :aria-label="t('tts.voice')">
-          <option value="">{{ t('tts.autoVoice') }}</option>
-          <option v-for="v in ttsVoices" :key="v.name" :value="v.name">{{ v.name }} ({{ v.lang }})</option>
-        </AppSelect>
-      </div>
+      <button class="tts-voice-row" @click="voiceSheet = true">
+        <span>{{ t('tts.voice') }}</span>
+        <strong>{{ voiceSummary }}</strong>
+        <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m9 5 7 7-7 7" /></svg>
+      </button>
       <p v-if="unavailableVoice" class="tts-local-hint" role="status">{{ unavailableVoice }}</p>
-      <p v-else-if="edgeAvailable() && settings.ttsEngine === 'local'" class="tts-local-hint">{{ t('tts.hintLocal') }}</p>
+      <VoicePickerSheet v-if="voiceSheet" :busy="ttsState !== 'stopped'" @close="voiceSheet = false" />
     </div>
 
     <!-- 自动翻页控制条：运行后自动收起到顶部状态按钮，避免遮挡正文。 -->
@@ -5296,6 +5240,32 @@ onBeforeUnmount(() => clearTimeout(phoneBarsTimer))
   font-size: 12px;
   line-height: 1.6;
 }
+.tts-voice-row {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  width: 100%;
+  min-height: 44px;
+  padding: 0 var(--space-2) 0 var(--space-3);
+  border: 0;
+  border-radius: var(--radius);
+  background: var(--surface-2);
+  color: var(--text-2);
+  font: inherit;
+  font-size: var(--fs-small);
+  text-align: start;
+  cursor: pointer;
+}
+.tts-voice-row strong {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  color: var(--text);
+  font-weight: var(--fw-medium);
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.tts-voice-row svg { flex: none; color: var(--text-3); }
 .paper {
   height: 100%;
   display: flex;
@@ -6748,6 +6718,9 @@ onBeforeUnmount(() => clearTimeout(phoneBarsTimer))
   overflow: auto;
   white-space: pre-wrap;
 }
+.sel-tr-out.chat-md {
+  white-space: normal;
+}
 
 /* ---- 想法编辑浮层 ---- */
 .anno-pop {
@@ -6841,16 +6814,6 @@ onBeforeUnmount(() => clearTimeout(phoneBarsTimer))
   background: var(--card);
   color: var(--text-2);
   font-size: 12.5px;
-}
-.seg button.unavailable {
-  color: var(--text-3);
-  opacity: 0.6;
-}
-.tts-engine-note {
-  margin: 0;
-  font-size: var(--fs-caption);
-  line-height: 1.6;
-  color: var(--text-2);
 }
 .seg button.active {
   background: var(--brand-light, #e8f0ff);
