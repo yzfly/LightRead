@@ -285,7 +285,7 @@
 
 ## 7. 落地记录：API 语音与 SAPI 5（2026-11-04，issue #19）
 
-**已接入：** MiniMax（国内站 / 国际站）与火山豆包，用户自带 Key，Rust 发请求（`src-tauri/src/cloud_tts.rs`），目录与映射见 `src/services/cloudTts.ts`。只在桌面和 App 提供：网页版没有原生层，豆包也不放行浏览器跨域的鉴权头。阿里百炼、Azure 仍是候选，加一家只需在这两个文件各加一支。
+**已接入：** MiniMax（国内站 / 国际站）与火山豆包，用户自带 Key，Rust 发请求（`src-tauri/src/cloud_tts.rs`），目录与映射见 `src/services/cloudTts.ts`。只在桌面和 App 提供：网页版没有原生层，豆包也不放行浏览器跨域的鉴权头。阿里云百炼已于 2026-12-11 接入（见下一节），Azure 仍是候选，加一家只需在这两个文件各加一支。
 
 **接口依据（官方文档，2026-11-04 抓取）：**
 
@@ -293,6 +293,56 @@
 - 豆包：`POST https://openspeech.bytedance.com/api/v3/tts/unidirectional`，新版控制台 `X-Api-Key`，旧版 `X-Api-App-Id` + `X-Api-Access-Key`，都要 `X-Api-Resource-Id`；`speech_rate` -50–100（-50 为 0.5 倍速、100 为 2 倍速）；响应是相接的 JSON，以 code 20000000 结束。
 
 **未核实：** 没有真实 Key，请求和响应只对照文档用回环服务测过；音色 ID 抄自官方列表，未逐个合成。复刻音色（`S_` 开头）的 Resource Id 按 `seed-icl-2.0` 处理，1.0 复刻音色会报音色错误。
+
+### 阿里云百炼 Qwen3-TTS（2026-12-11 接入）
+
+读者自带百炼 API Key，服务商一栏选「阿里云百炼 · 北京」或「阿里云百炼 · 新加坡（国际）」。朗读的文字从设备直接发给阿里云，不经过轻阅的服务器。
+
+**接口依据（官方文档，2026-12-11 抓取）：**
+
+| 事项 | 文档 | 采用的做法 |
+|---|---|---|
+| 接口 | [Qwen-TTS HTTP API](https://help.aliyun.com/zh/model-studio/qwen-tts-api) | `POST /api/v1/services/aigc/multimodal-generation/generation`，`Authorization: Bearer <Key>`，请求体 `{"model":"qwen3-tts-flash","input":{"text","voice","language_type"}}` |
+| 域名 | [地域和服务部署范围](https://help.aliyun.com/zh/model-studio/regions) | 北京 `dashscope.aliyuncs.com`，新加坡 `dashscope-intl.aliyuncs.com`。两个地域的 Key 不通用 |
+| 响应 | 同接口文档 | 非流式：`output.audio.url` 是完整 WAV 的地址，24 小时后过期，原生层拿到后立刻下载。失败时响应体是 `{"code","message","request_id"}` |
+| 单次上限 | 同接口文档 | `input.text` 最多 600 字符 |
+| 计费 | [模型价格](https://help.aliyun.com/zh/model-studio/model-pricing) | 按输入字符，一个汉字算 2 个字符，其余算 1 个。标价：北京每万字符 0.8 元，新加坡（国际）每万字符约 0.73 元；北京开通后 90 天内有 1 万字符免费额度 |
+| 限流 | [限流](https://help.aliyun.com/zh/model-studio/rate-limit) | 两个地域都是每分钟 180 次 |
+| 音色 | [Qwen-TTS 音色列表](https://help.aliyun.com/zh/model-studio/qwen-tts-voice-list) | `qwen3-tts-flash` 共 48 个音色，每个都能读中文（普通话或方言）、英、法、德、俄、意、西、葡、日、韩 |
+| 模型 | [非实时语音合成](https://help.aliyun.com/zh/model-studio/qwen-tts) | 两个地域的 Qwen3-TTS 都只列了 `qwen3-tts-flash`，所以界面不给选模型 |
+| 错误码 | [错误码](https://help.aliyun.com/zh/model-studio/error-code) | 见下表 |
+
+**几处取舍：**
+
+- **用 DashScope 域名，不用业务空间专属域名。** 文档推荐 `{WorkspaceId}.cn-beijing.maas.aliyuncs.com`，并写明 DashScope 域名自 2026-09-30 起不再支持新特性（仍提供服务，SLA 99.9%）。专属域名要读者再去控制台找一个业务空间 ID，多一个填错的地方；DashScope 域名只要 Key。哪天 DashScope 域名停用，再加一个「业务空间 ID」输入框，把域名换掉即可。
+- **非流式。** 听书管线一块文字要一段完整音频。流式（SSE）中途返回 Base64 的 PCM 片段，最后一条仍是同一个地址，对这里没有好处。
+- **音频地址改走 https。** 文档示例里的地址是 `http://dashscope-result-bj.oss-cn-beijing.aliyuncs.com/…`。域名以 `.aliyuncs.com` 结尾时原生层把它换成 `https://` 再下载，朗读内容不走明文。下载请求不带 Key（地址自带签名），出错信息里也不留地址。
+- **600 字符的上限从严算。** 接口文档没说这个上限里汉字算几个，按计费口径（汉字 2 个）处理：一块控制在约 270 个汉字内（`cloudTts.ts` 的 `BAILIAN_CHUNK_PROFILE`），通常一次请求读完；西文按字母数会更长，超出的由原生层在句末切开、分几次请求，再把几段 WAV 接成一段。
+- **语速在本机处理。** Qwen3-TTS 没有语速参数。原生层合成后做变速不变调（`local_llm/stretch.rs`，与本机语音模型同一套），范围 0.5–2×。
+- **语种。** `language_type` 默认 `Auto`；文档说单一语种时指明语种读得更准。整块只有汉字时传 `Chinese`，其余传 `Auto`。
+
+**错误归类**（界面按类别显示与另外两家相同的提示）：
+
+| 百炼的 code | 类别 |
+|---|---|
+| `InvalidApiKey`、`AccessDenied*`、`Model.AccessDenied` | Key 无效或没有权限 |
+| `Arrearage`、`AllocationQuota.FreeTierOnly`、消息为 Free allocated quota exceeded | 余额或额度不足 |
+| `Throttling*`、`LimitRequests` | 请求太频繁（重试一次） |
+| `DataInspectionFailed`，或 `InvalidParameter` 且消息提到长度 | 服务商拒绝了这段文字 |
+| `InvalidParameter` 且消息提到 voice | 音色不可用 |
+| `InternalError*`、`ServiceUnavailable`、`ModelUnavailable`、`RequestTimeOut`、5xx、音频下载失败 | 服务暂时出错（重试一次） |
+| 其他（如 `ModelNotFound`） | 返回了无法识别的结果 |
+
+**目录里的音色**（官方中文名 · voice 参数）：女声 芊悦 Cherry（默认）、苏瑶 Serena、四月 Maia、墨讲师 Elias、小婉 Seren、燕铮莺 Bellona；男声 晨煦 Ethan、安德雷 Andre、凯 Kai、阿闻 Neil、沧明子 Eldric Sage、徐大爷 Arthur。其余音色与方言音色用「自定义音色 ID」。
+
+**未核实：** 没有真实 Key，请求与响应只对照文档用回环服务测过。上线前要实测的有：DashScope 域名对新开通的账号是否可用；音频地址改成 https 后能否下载；返回的 WAV 是不是 24 kHz 16 位单声道（不是的话变速与多段拼接不生效，单段仍能播放）；600 字符上限的实际口径；12 个目录音色逐个合成。实测命令（在装了 Rust 的构建机上，Key 只从环境变量读，不打印）：
+
+```bash
+BAILIAN_API_KEY_CN=… BAILIAN_API_KEY_INTL=… \
+  cargo test --manifest-path src-tauri/Cargo.toml --lib -- --ignored --nocapture bailian_live
+```
+
+每个设置了 Key 的地域合成一句，音频写到系统临时目录的 `lightread-bailian-<地域>.wav`，只打印成功与否、字节数和时长。可选 `BAILIAN_VOICE`（默认 Cherry）、`BAILIAN_PROXY`。
 
 **SAPI 5 是什么：** Windows 自带的语音编程接口，语音引擎注册到系统后，所有支持 SAPI 的程序都能用。它本身不提供更好的音色，音质取决于注册的引擎。issue 提到的项目应是 [NaturalVoiceSAPIAdapter](https://github.com/gexgd0419/NaturalVoiceSAPIAdapter)（发帖人尚未给出地址，这是按描述的推断）：把 Windows 11 讲述人本地自然语音、Edge 在线语音、Azure 语音注册成 SAPI 5 语音。其 README 自称更像 hack，并说明微软未允许第三方使用这些音色、系统更新后可能失效。
 

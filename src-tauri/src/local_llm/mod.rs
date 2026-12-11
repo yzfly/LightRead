@@ -20,7 +20,7 @@ mod gguf;
 mod prompt;
 #[cfg(llm_engine)]
 mod engine;
-mod stretch;
+pub(crate) mod stretch;
 #[cfg(llm_engine)]
 mod tts;
 #[cfg(qtts_engine)]

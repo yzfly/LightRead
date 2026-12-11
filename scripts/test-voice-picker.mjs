@@ -4,7 +4,7 @@ import assert from 'node:assert/strict'
 import { registerHooks } from 'node:module'
 import { test } from 'node:test'
 
-import { DOUBAO_VOICES, MINIMAX_VOICES, DEFAULT_DOUBAO_VOICE, DEFAULT_MINIMAX_VOICE } from '../src/services/cloudTts.ts'
+import { BAILIAN_VOICES, DOUBAO_VOICES, MINIMAX_VOICES, DEFAULT_BAILIAN_VOICE, DEFAULT_DOUBAO_VOICE, DEFAULT_MINIMAX_VOICE } from '../src/services/cloudTts.ts'
 import { OFFLINE_VOICES, OFFLINE_VOICE_MAX_PER_GENDER, offlineVoiceGroups, offlineVoiceOf } from '../src/services/offlineVoices.ts'
 import { avatarOf, cloudVoiceRows, edgeVoiceRows, pickerTabs, tabOfEngine, SHORTLISTS, SHORTLIST_MAX, shortlistRows, capSystemRows } from '../src/services/voicePicker.ts'
 
@@ -66,8 +66,9 @@ const allRows = {
   edge: () => Object.values(edgeVoiceRows(EDGE_VOICES, DEFAULT_EDGE_VOICE)).flat(),
   minimax: () => Object.values(cloudVoiceRows(MINIMAX_VOICES, DEFAULT_MINIMAX_VOICE)).flat(),
   doubao: () => Object.values(cloudVoiceRows(DOUBAO_VOICES, DEFAULT_DOUBAO_VOICE)).flat(),
+  bailian: () => Object.values(cloudVoiceRows(BAILIAN_VOICES, DEFAULT_BAILIAN_VOICE)).flat(),
 }
-const defaults = { edge: DEFAULT_EDGE_VOICE, minimax: DEFAULT_MINIMAX_VOICE, doubao: DEFAULT_DOUBAO_VOICE }
+const defaults = { edge: DEFAULT_EDGE_VOICE, minimax: DEFAULT_MINIMAX_VOICE, doubao: DEFAULT_DOUBAO_VOICE, bailian: DEFAULT_BAILIAN_VOICE }
 
 for (const src of Object.keys(allRows)) {
   test(`shortlist ${src}: at most 6 per gender, every id exists with the right gender, default present, no repeats`, () => {
