@@ -1,8 +1,9 @@
 /**
  * 离线语音 (本机语音 QwenTTS) 的音色目录: 听书面板按它列出音色, 设置里的 qwenVoice 存的是 id。
- * 目录本身由 services/localVoiceCore.ts 提供 (每种性别最多 6 个); 它还没有导出目录时,
- * 用下面这两个一直有的音色。接上时只改 OFFLINE_VOICES 这一行。
+ * 目录本身是 services/localVoiceCore.ts 的 QWEN_VOICE_CATALOG (Qwen3-TTS 官方预置音色, 每种性别最多 6 个)。
  */
+import { QWEN_VOICE_CATALOG } from './localVoiceCore.ts'
+
 export interface OfflineVoice {
   id: string
   gender: 'female' | 'male'
@@ -14,12 +15,7 @@ export interface OfflineVoice {
 
 export const OFFLINE_VOICE_MAX_PER_GENDER = 6
 
-const BUILT_IN_VOICES: readonly OfflineVoice[] = [
-  { id: 'female', gender: 'female', nameKey: 'localVoice.female', default: true },
-  { id: 'male', gender: 'male', nameKey: 'localVoice.male' },
-]
-
-export const OFFLINE_VOICES: readonly OfflineVoice[] = BUILT_IN_VOICES
+export const OFFLINE_VOICES: readonly OfflineVoice[] = QWEN_VOICE_CATALOG
 
 /** 设置里存的 id 对应的音色; 目录里没有的 id (旧版本、别的设备同步来的) 用默认音色 */
 export function offlineVoiceOf(id: string, voices: readonly OfflineVoice[] = OFFLINE_VOICES): OfflineVoice {

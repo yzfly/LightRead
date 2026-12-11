@@ -41,9 +41,8 @@ function downloadLabel(m: LocalModel): string {
 
 function speedText(m: LocalModel): string {
   if (m.speed === null) return t('localModel.speedUnknown')
-  const how = m.gpu ? t('localModel.onGpu') : t('localModel.onCpu')
-  if (m.speed < LOCAL_CHAT_SLOW_TPS) return t('localChat.speedSlow', { how })
-  return t(m.speed >= 30 ? 'localModel.speedFast' : 'localModel.speedOk', { how })
+  if (m.speed < LOCAL_CHAT_SLOW_TPS) return t('localChat.speedSlow')
+  return t(m.speed >= 30 ? 'localModel.speedFast' : 'localModel.speedOk')
 }
 
 const anotherRunning = (m: LocalModel) => localLlm.models.some(x => x.running && x.id !== m.id)

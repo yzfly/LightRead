@@ -63,10 +63,9 @@ const downloadLabel = computed(() => {
 const speedText = computed(() => {
   const m = model.value
   if (!m || m.speed === null) return t(voice.value ? 'localVoice.speedUnknown' : 'localModel.speedUnknown')
-  const how = m.gpu ? t('localModel.onGpu') : t('localModel.onCpu')
-  if (voice.value) return t(m.speed < LOCAL_VOICE_MIN_SPEED ? 'localVoice.speedSlow' : 'localVoice.speedOk', { how })
-  if (m.speed < LOCAL_TRANSLATE_SLOW_TPS) return t('localModel.speedSlow', { how })
-  return t(m.speed >= 30 ? 'localModel.speedFast' : 'localModel.speedOk', { how })
+  if (voice.value) return t(m.speed < LOCAL_VOICE_MIN_SPEED ? 'localVoice.speedSlow' : 'localVoice.speedOk')
+  if (m.speed < LOCAL_TRANSLATE_SLOW_TPS) return t('localModel.speedSlow')
+  return t(m.speed >= 30 ? 'localModel.speedFast' : 'localModel.speedOk')
 })
 /** 翻译面板的精简形态只负责「邀请下载」: 装好或带不动时不占地方; 语音的状态始终要看得到 */
 const visible = computed(() => {

@@ -48,7 +48,7 @@ const target = computed({
 /** 面板底部的来源说明 */
 const routeNote = computed(() => {
   if (route.value === 'local') return t('translate.viaLocal')
-  if (route.value === 'own') return t('translate.viaOwn', { name: providerById(settings.aiProvider).label })
+  if (route.value === 'own') return t('translate.viaOwn', { name: t(`aiProvider.${providerById(settings.aiProvider).id}`) })
   if (route.value === 'account') {
     return remaining.value === null ? t('translate.viaAccount') : t('translate.viaAccountLeft', { n: remaining.value })
   }

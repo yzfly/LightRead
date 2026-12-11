@@ -49,7 +49,7 @@ struct Api {
     cpu_supported: unsafe extern "C" fn() -> i32,
     load: unsafe extern "C" fn(*const c_char, *const c_char, *const Params) -> *mut c_void,
     last_load_error: unsafe extern "C" fn() -> *const c_char,
-    set_speaker: unsafe extern "C" fn(*mut c_void, *const c_char) -> i32,
+    set_speaker_embedding: unsafe extern "C" fn(*mut c_void, *const f32, usize) -> i32,
     #[allow(clippy::type_complexity)]
     speak: unsafe extern "C" fn(*mut c_void, *const c_char, *const c_char, u32, Option<CancelFn>, *mut c_void, *mut *mut i16, *mut usize, *mut Stats) -> i32,
     last_error: unsafe extern "C" fn(*mut c_void) -> *const c_char,
@@ -93,7 +93,7 @@ fn api() -> Result<&'static Api, String> {
             cpu_supported: symbol(lib, c"qtts_cpu_supported")?,
             load: symbol(lib, c"qtts_load")?,
             last_load_error: symbol(lib, c"qtts_last_load_error")?,
-            set_speaker: symbol(lib, c"qtts_set_speaker")?,
+            set_speaker_embedding: symbol(lib, c"qtts_set_speaker_embedding")?,
             speak: symbol(lib, c"qtts_speak")?,
             last_error: symbol(lib, c"qtts_last_error")?,
             free_pcm: symbol(lib, c"qtts_free_pcm")?,
@@ -124,7 +124,8 @@ fn c_message(p: *const c_char, fallback: &str) -> String {
 struct Loaded {
     id: String,
     ctx: *mut c_void,
-    speaker_path: Option<PathBuf>,
+    /// 模型里现在放着哪个音色
+    voice: Option<String>,
 }
 
 // 指针只在持有 ENGINE 锁时使用
@@ -177,7 +178,9 @@ pub(crate) struct QttsRequest {
     pub model_id: String,
     pub model_path: PathBuf,
     pub mmproj_path: PathBuf,
-    pub speaker_path: PathBuf,
+    /// 音色的名字 (换了才重新设置) 与它的说话人向量 (长度是模型的输入宽度)
+    pub voice: String,
+    pub speaker: Vec<f32>,
     pub text: String,
     pub lang: String,
     pub threads: i32,
@@ -225,17 +228,17 @@ pub(crate) fn synthesize(req: &QttsRequest) -> Result<(Vec<u8>, TtsStats), Strin
             return Err(format!("语音模型加载失败: {why}"));
         }
         stats.load_ms = started.elapsed().as_millis() as u64;
-        *guard = Some(Loaded { id: req.model_id.clone(), ctx, speaker_path: None });
+        *guard = Some(Loaded { id: req.model_id.clone(), ctx, voice: None });
     }
     let loaded = guard.as_mut().expect("qtts model loaded above");
 
-    // 参考音色换了才重新编码
-    if loaded.speaker_path.as_deref() != Some(req.speaker_path.as_path()) {
-        loaded.speaker_path = None;
-        if unsafe { (api.set_speaker)(loaded.ctx, c_path(&req.speaker_path)?.as_ptr()) } != 0 {
-            return Err(format!("参考音色读取失败: {}", c_message(unsafe { (api.last_error)(loaded.ctx) }, "未知原因")));
+    // 音色换了才重新设置 (只是把向量拷进去, 不经过说话人编码器)
+    if loaded.voice.as_deref() != Some(req.voice.as_str()) {
+        loaded.voice = None;
+        if unsafe { (api.set_speaker_embedding)(loaded.ctx, req.speaker.as_ptr(), req.speaker.len()) } != 0 {
+            return Err(format!("音色设置失败: {}", c_message(unsafe { (api.last_error)(loaded.ctx) }, "未知原因")));
         }
-        loaded.speaker_path = Some(req.speaker_path.clone());
+        loaded.voice = Some(req.voice.clone());
     }
 
     let prompt = CString::new(text.replace('\0', " ")).map_err(|_| "文字无效".to_string())?;

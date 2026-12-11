@@ -5,6 +5,7 @@
 import { computed, ref } from 'vue'
 import { chatStream, type AiMessage } from '../../services/ai.ts'
 import { stripThink } from '../../services/localChatCore.ts'
+import { aiErrorText } from '../../services/aiErrorCore.ts'
 import { t } from '../../i18n/index.ts'
 
 export type ChatTurn =
@@ -66,7 +67,7 @@ export function useReaderChat(systemPrompt: () => string) {
     } catch (e: any) {
       if (own.signal.aborted) return
       reply.status = 'error'
-      reply.error = String(e?.message ?? e)
+      reply.error = aiErrorText(e, t)
     } finally {
       if (controller === own) controller = null
     }

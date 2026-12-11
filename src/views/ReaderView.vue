@@ -50,6 +50,7 @@ import { siteUrlForRepoPath } from '../services/siteLinks'
 import { matchesMQ, MQ } from '../composables/useMediaQuery'
 import { searchBook, type SearchHit } from '../services/bookSearch'
 import { chatStream, aiConfigured, readerSystemPrompt, explainPrompt, providerById, type AiMessage } from '../services/ai'
+import { aiFailureText } from '../services/aiErrorCore'
 import ChatMarkdown from '../components/ChatMarkdown.vue'
 import TocList, { type TocItem } from '../components/TocList.vue'
 import ReadingModePanel from '../components/ReadingModePanel.vue'
@@ -393,7 +394,7 @@ async function sendAi(text?: string) {
     if (!reply.content) reply.content = t('ai.emptyReply')
   } catch (e: any) {
     if (session === aiSession) {
-      reply.content = `⚠️ ${t('ai.requestFailed')}: ${e?.message ?? e}`
+      reply.content = aiFailureText(e, t)
     }
   } finally {
     if (session === aiSession) aiStreaming.value = false

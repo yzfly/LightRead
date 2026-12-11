@@ -23,6 +23,7 @@ import {
 } from '../services/paperText'
 import { translatePage, cachedTranslation } from '../services/paperTranslate'
 import { aiConfigured, chatStream, explainPrompt, plainAiText, readerSystemPrompt, type AiMessage } from '../services/ai'
+import { aiErrorText, aiFailureText } from '../services/aiErrorCore'
 import {
   PdfiumDoc,
   PdfEngineError,
@@ -2516,7 +2517,7 @@ async function translateSelection() {
       selTr.value.out += delta
     }
   } catch (e: any) {
-    if (session === selTrSession) toast(`${t('paper.translateFailed')}: ${e?.message ?? e}`, 'error', 6000)
+    if (session === selTrSession) toast(isPaper.value ? `${t('paper.translateFailed')}: ${aiErrorText(e, t)}` : aiFailureText(e, t), 'error', 6000)
   } finally {
     if (session === selTrSession && selTr.value) selTr.value.busy = false
   }
