@@ -24,11 +24,11 @@ mod ipc_contract_tests;
 mod library_files;
 mod library_import;
 mod media_controls;
+mod legacy_kokoro;
 mod local_llm;
-mod local_tts;
 mod model_download;
 mod diagnostics;
-mod tts_device;
+mod sys_info;
 mod translations;
 mod txt_epub;
 
@@ -285,14 +285,6 @@ pub fn run() {
       book_stats::book_text_stats,
       epub_meta::epub_read_entry,
       calibre::calibre_read_file,
-      local_tts::local_tts_status,
-      local_tts::local_tts_download,
-      local_tts::local_tts_download_state,
-      local_tts::local_tts_clear_crash,
-      tts_device::local_tts_device_check,
-      local_tts::local_tts_remove,
-      local_tts::local_tts_warmup,
-      local_tts::local_tts_synthesize,
       local_llm::local_llm_status,
       local_llm::local_llm_download,
       local_llm::local_llm_remove,
@@ -336,6 +328,14 @@ pub fn run() {
         }
       }
       diagnostics::install(app.handle())?;
+      // 以前下载的 Kokoro 离线语音包用不上了: 后台删掉, 不拖慢启动
+      if let Ok(data) = app.path().app_data_dir() {
+        std::thread::spawn(move || match legacy_kokoro::remove_legacy_pack(&data) {
+          Ok(0) => {}
+          Ok(n) => log::info!(target: "app", "removed legacy kokoro voice pack ({n} entries)"),
+          Err(e) => log::warn!(target: "app", "legacy kokoro voice pack not removed: {e}"),
+        });
+      }
       // Windows: 无系统标题栏 + 圆角 (与 macOS 对齐), 超出工作区的窗口缩进来
       #[cfg(desktop)]
       if let Some(window) = app.get_webview_window("main") {
@@ -358,7 +358,6 @@ pub fn run() {
     }
     if matches!(&event, tauri::RunEvent::Exit) {
       log::info!(target: "app", "exit");
-      local_tts::clear_crash_marker_on_exit(app_handle);
       local_llm::shutdown(app_handle);
       // Windows: tao 0.35 的事件循环销毁后若还收到窗口消息 (退出途中 / 关机注销时的 WM_ENDSESSION),
       // 会 panic「cannot move state from Destroyed」(tauri-apps/tao#1310; 2026-11-15 用户诊断日志)。

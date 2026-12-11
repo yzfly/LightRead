@@ -89,13 +89,10 @@ import {
   resetEdgeFailure,
   listVoicesSorted,
 } from '../services/tts'
-import { EDGE_VOICES, edgeAvailable, playAudio } from '../services/edgeTts'
+import { EDGE_VOICES, edgeAvailable } from '../services/edgeTts'
 import CloudTtsConfig from '../components/CloudTtsConfig.vue'
 import SapiVoiceSelect from '../components/SapiVoiceSelect.vue'
 import { sapiPlatform } from '../services/sapiTts'
-import { KOKORO_VOICES, DEFAULT_KOKORO_SID, kokoroVoiceLabel } from '../services/kokoroVoices'
-import { localPack, localTtsSynthesize, refreshLocalPack } from '../services/localTts'
-import LocalTtsPack from '../components/LocalTtsPack.vue'
 import QwenVoiceRow from '../components/QwenVoiceRow.vue'
 import { localVoiceExperimental, localVoiceOffered, localVoiceReady } from '../services/localLlm'
 import {
@@ -3537,24 +3534,10 @@ const waitWhilePaused = async () => {
 /** await 期间状态可能被外部修改, 用函数取值绕开 TS 控制流收窄 */
 const ttsStopped = () => ttsState.value === 'stopped'
 
-/** 语音包已装好且可用 (未因闪退暂停); 下载 / 恢复由 LocalTtsPack 处理 */
-const localInstalled = computed(() => localPack.installed && !localPack.crashed)
-const refreshLocalStatus = () => refreshLocalPack()
-
-async function auditionLocal() {
-  try {
-    await playAudio(await localTtsSynthesize(t('tts.sampleText'), settings.localVoiceId, settings.ttsRate))
-  } catch (e: any) {
-    toast(e?.message ?? t('tts.auditionFailed'), 'error')
-  }
-}
-
 async function openTTSPanel() {
   ttsPanel.value = !ttsPanel.value
   if (ttsPanel.value) {
     autoPanel.value = false
-    refreshLocalStatus()
-    // 离线模型首次加载需 10–20s, 打开面板时就在后台加载
     warmUpSpeech()
     if (!ttsVoices.value.length) {
       ttsVoices.value = (await listVoicesSorted()).map(v => ({ name: v.name, lang: v.lang }))
@@ -5089,8 +5072,7 @@ onBeforeUnmount(() => {
         <label>{{ t('tts.engine') }}</label>
         <div class="seg" style="flex: 1">
           <button :class="{ active: settings.ttsEngine === 'edge' }" @click="settings.ttsEngine = 'edge'; resetEdgeFailure()">{{ t('tts.engineEdge') }}</button>
-          <button :class="{ active: settings.ttsEngine === 'local' }" :title="t('tts.engineLocalTitle')" @click="settings.ttsEngine = 'local'; resetEdgeFailure(); refreshLocalStatus()">{{ t('tts.engineLocal') }}</button>
-          <button v-if="localVoiceOffered()" :class="{ active: settings.ttsEngine === 'qwen' }" :title="t(localVoiceExperimental() ? 'tts.engineQwenTitleQtts' : 'tts.engineQwenTitle')" @click="settings.ttsEngine = 'qwen'; resetEdgeFailure()">{{ t('tts.engineQwen') }}</button>
+          <button v-if="localVoiceOffered()" :class="{ active: settings.ttsEngine === 'qwen' }" :title="t(localVoiceExperimental() ? 'tts.engineQwenTitleQtts' : 'tts.engineQwenTitle')" @click="settings.ttsEngine = 'qwen'; resetEdgeFailure()">{{ t('tts.engineLocal') }}</button>
           <button :class="{ active: settings.ttsEngine === 'system' }" @click="settings.ttsEngine = 'system'">{{ t('tts.engineSystem') }}</button>
           <button :class="{ active: settings.ttsEngine === 'cloud' }" :title="t('tts.engineCloudTitle')" @click="settings.ttsEngine = 'cloud'; resetEdgeFailure()">{{ t('tts.engineCloud') }}</button>
           <button v-if="sapiPlatform()" :class="{ active: settings.ttsEngine === 'sapi' }" :title="t('tts.engineSapiTitle')" @click="settings.ttsEngine = 'sapi'; resetEdgeFailure()">{{ t('tts.engineSapi') }}</button>
@@ -5112,16 +5094,6 @@ onBeforeUnmount(() => {
       <div v-else-if="edgeAvailable() && settings.ttsEngine === 'qwen'" class="tts-row">
         <QwenVoiceRow />
       </div>
-      <div v-else-if="edgeAvailable() && settings.ttsEngine === 'local'" class="tts-row">
-        <label>{{ t('tts.voice') }}</label>
-        <template v-if="localInstalled">
-          <AppSelect v-model="settings.localVoiceId" class="input" :aria-label="t('tts.voice')">
-            <option v-for="v in KOKORO_VOICES" :key="v.sid" :value="v.sid">{{ kokoroVoiceLabel(v, settings.language === 'en' ? 'en' : 'zh') }}{{ v.sid === DEFAULT_KOKORO_SID ? t('tts.voiceDefault') : '' }}</option>
-          </AppSelect>
-          <button class="btn btn-sm" :disabled="ttsState !== 'stopped'" @click="auditionLocal">{{ t('tts.audition') }}</button>
-        </template>
-        <LocalTtsPack v-else />
-      </div>
       <div v-else class="tts-row">
         <label>{{ t('tts.voice') }}</label>
         <AppSelect v-model="settings.ttsVoice" class="input" :aria-label="t('tts.voice')">
@@ -5129,8 +5101,7 @@ onBeforeUnmount(() => {
           <option v-for="v in ttsVoices" :key="v.name" :value="v.name">{{ v.name }} ({{ v.lang }})</option>
         </AppSelect>
       </div>
-      <p v-if="edgeAvailable() && settings.ttsEngine === 'local'" class="tts-local-hint">{{ t('tts.hintLocal') }}</p>
-      <p v-else-if="edgeAvailable() && settings.ttsEngine === 'qwen'" class="tts-local-hint">{{ t(!localVoiceReady() ? 'tts.hintQwenFallback' : localVoiceExperimental() ? 'tts.hintQwenQtts' : 'tts.hintQwen') }}</p>
+      <p v-if="edgeAvailable() && settings.ttsEngine === 'qwen'" class="tts-local-hint">{{ t(!localVoiceReady() ? 'tts.hintQwenFallback' : localVoiceExperimental() ? 'tts.hintQwenQtts' : 'tts.hintQwen') }}</p>
     </div>
 
     <!-- 自动翻页控制条：运行后自动收起到顶部状态按钮，避免遮挡正文。 -->

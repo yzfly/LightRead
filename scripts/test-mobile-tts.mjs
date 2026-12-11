@@ -4,14 +4,13 @@ import { test } from 'node:test'
 
 // Exercise the real scheduler with controllable native synthesis and playback.
 const state = {
-  settings: { ttsEngine: 'local', localVoiceId: 50, ttsRate: 1, ttsVoice: '' },
-  pack: { installed: false, crashed: false },
+  settings: { ttsEngine: 'qwen', qwenVoice: 'female', ttsRate: 1, ttsVoice: '' },
+  /** 本机语音 (QwenTTS) 在这台手机上: 提不提供、能不能用 */
+  voice: { offered: true, ready: true },
   edge: () => Promise.reject(new Error('unexpected Edge call')),
   synthesize: () => Promise.resolve(new Blob(['wav'])),
-  warmup: () => Promise.resolve(),
   play: () => Promise.resolve('end'),
   played: [],
-  dismissed: 0,
   spoken: [],
   notices: [],
 }
@@ -30,22 +29,18 @@ const modules = {
   '../../stores/settings.ts': 'export const useSettings = () => globalThis.__ttsTest.settings',
   '../../services/toast.ts': `export const toast = (...args) => {
     globalThis.__ttsTest.notices.push(args)
-    return () => { globalThis.__ttsTest.dismissed++ }
+    return () => {}
   }`,
   '../../i18n/index.ts': 'export const t = key => key',
-  // 本机语音模型 (Qwen3-TTS): 这组测试只走离线 / 在线两条路, 本机语音不可用
+  // 本机语音模型 (Qwen3-TTS): 离线朗读的唯一引擎, 合成走替身
   '../../services/localLlm.ts': `export const cancelLocalSpeech = () => {};
     export const isLocalLlmCrash = () => false;
-    export const localSpeak = async () => { throw new Error('not used') };
+    export const localSpeak = text => globalThis.__ttsTest.synthesize(text);
     export const localVoiceModelId = () => 'qwen3-tts-0.6b-q4';
-    export const localVoiceReady = () => false;
+    export const localVoiceOffered = () => globalThis.__ttsTest.voice.offered;
+    export const localVoiceReady = () => globalThis.__ttsTest.voice.ready;
     export const refreshLocalLlm = async () => {}`,
   '../../services/diagnostics.ts': 'export const logEvent = () => {}',
-  './localTts.ts': `export const localTtsAvailable = () => true;
-    export const localTtsWarmup = () => globalThis.__ttsTest.warmup();
-    export const localTtsSynthesize = (...args) => globalThis.__ttsTest.synthesize(...args);
-    export const localPack = globalThis.__ttsTest.pack;
-    export const isLocalCrashError = e => String(e?.message ?? e).includes('LOCAL_TTS_CRASHED')`,
   '../../services/edgeTts.ts': `export const edgeAvailable = () => true;
     export const edgePause = () => {};
     export const edgeResume = () => {};
@@ -63,7 +58,7 @@ const hook = registerHooks({
 })
 const {
   speakText, stopSpeech, resetEdgeFailure, prefetchSpeech, pauseSpeech, resumeSpeech,
-  splitSpeechText, forgetLocalModel, LOCAL_LOADING_HINT_MS, getVoices, reportNeuralFailure, listenErrorKey,
+  splitSpeechText, getVoices, reportNeuralFailure, listenErrorKey, neuralEngine,
 } = await import(ttsUrl)
 hook.deregister()
 
@@ -73,9 +68,10 @@ function reset() {
   state.played.length = 0
   state.spoken.length = 0
   state.notices.length = 0
-  state.dismissed = 0
+  state.settings.ttsEngine = 'qwen'
+  Object.assign(state.voice, { offered: true, ready: true })
+  state.edge = () => Promise.reject(new Error('unexpected Edge call'))
   state.play = () => Promise.resolve('end')
-  state.warmup = () => Promise.resolve()
 }
 
 const tick = () => new Promise(resolve => setTimeout(resolve, 0))
@@ -264,24 +260,6 @@ test('pause between chunks holds the next chunk until resume', async () => {
   assert.equal(state.played.length, 2)
 })
 
-test('slow first model load shows a loading hint and dismisses it when ready', async () => {
-  reset()
-  state.synthesize = async text => new Blob([text])
-  const load = Promise.withResolvers()
-  forgetLocalModel()
-  state.warmup = () => load.promise
-  const speech = speakText('加载完成后朗读。')
-  await new Promise(r => setTimeout(r, LOCAL_LOADING_HINT_MS + 50))
-  assert.ok(state.notices.some(n => n[0] === 'tts.localLoading'), 'loading hint shown')
-  load.resolve()
-  assert.equal(await speech, 'end')
-  assert.equal(state.dismissed, 1, 'hint dismissed once the model is loaded')
-  // 已加载: 不再提示
-  state.notices.length = 0
-  assert.equal(await speakText('第二次。'), 'end')
-  assert.equal(state.notices.length, 0)
-})
-
 // Android WebView has no Web Speech API: never claim a silent fallback succeeded.
 test('missing system speech returns no voices and reports an unavailable fallback', async () => {
   reset()
@@ -317,46 +295,44 @@ test('native synthesis can play, pause, resume and stop without Web Speech globa
   } finally {
     globalThis.speechSynthesis = speech
     globalThis.SpeechSynthesisUtterance = utterance
-    state.settings.ttsEngine = 'local'
     reset()
   }
 })
 
-test('a reset Edge connection continues offline from the failed text and retries Edge next session', async () => {
+// Kokoro 已去掉 (2026-12-11): 在线失败不再用离线语音包补读, 如实报错, 下次开始重试在线
+test('a reset Edge connection reports the failure, never continues with an offline pack, and retries Edge next session', async () => {
   reset()
   const webSpeech = globalThis.speechSynthesis
   const failure = '连接语音服务失败: IO error: Connection reset by peer (os error 104)'
-  const text = '这一句要补读。'
+  const text = '这一句没读出来。'
   const offline = []
   try {
     delete globalThis.speechSynthesis
     state.settings.ttsEngine = 'edge'
     state.edge = async () => { throw failure }
-    state.pack.installed = true
     state.synthesize = async text => { offline.push(text); return new Blob([text]) }
-    prefetchSpeech(text)
-    assert.equal(await speakText(text), 'end')
-    assert.equal(await speakText('下一句。'), 'end')
-    assert.deepEqual(offline, [text, '下一句。'])
-    assert.equal(state.notices.filter(n => n[0] === 'tts.continueOffline').length, 1)
+    await assert.rejects(speakText(text), error => error === failure && listenErrorKey(error) === 'tts.onlineConnectionFailed')
+    assert.deepEqual(offline, [])
     assert.equal(state.settings.ttsEngine, 'edge')
     resetEdgeFailure()
     state.edge = async () => new Blob(['online'])
     assert.equal(await speakText(text), 'end')
-    assert.equal(offline.length, 2)
-
-    for (const pack of [{ installed: false, crashed: false }, { installed: true, crashed: true }]) {
-      Object.assign(state.pack, pack)
-      state.edge = async () => { throw failure }
-      resetEdgeFailure()
-      await assert.rejects(speakText(text), error => error === failure && listenErrorKey(error) === 'tts.onlineConnectionFailed')
-    }
-    assert.equal(offline.length, 2)
     assert.equal(listenErrorKey(new Error('decode failed')), 'tts.error')
   } finally {
     globalThis.speechSynthesis = webSpeech
-    state.settings.ttsEngine = 'local'
-    Object.assign(state.pack, { installed: false, crashed: false })
     reset()
   }
+})
+
+test('a setting that still says Kokoro reads with QwenTTS when the phone offers it, otherwise online', async () => {
+  reset()
+  state.settings.ttsEngine = 'local'
+  assert.equal(neuralEngine().kind, 'qwenPhone')
+  state.voice.ready = false
+  assert.equal(neuralEngine().kind, 'edge')
+  Object.assign(state.voice, { offered: false, ready: false })
+  state.edge = async text => new Blob([text])
+  assert.equal(neuralEngine().kind, 'edge')
+  assert.equal(await speakText('在线朗读。'), 'end')
+  reset()
 })

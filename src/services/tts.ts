@@ -96,10 +96,11 @@ import { t } from '../i18n'
 import {
   edgeAvailable, edgePause, edgeResume, edgeStop, edgeSynthesize, playAudio,
 } from './edgeTts'
-import { isLocalCrashError, localPack, localTtsAvailable, localTtsSynthesize, localTtsWarmup } from './localTts'
 import { cloudErrorCode, cloudSignature, cloudSynthesize, isTransientCloudError } from './cloudTts.ts'
 import { sapiPlatform, sapiSynthesize } from './sapiTts.ts'
-import { cancelLocalSpeech, isLocalLlmCrash, localModel, localSpeak, localVoiceModelId, refreshLocalLlm } from './localLlm.ts'
+import { cancelLocalSpeech, isLocalLlmCrash, localModel, localSpeak, localVoiceModelId, localVoiceOffered, refreshLocalLlm } from './localLlm.ts'
+import { withoutKokoro } from './retiredKokoro.ts'
+import { offlineVoiceOf } from './offlineVoices.ts'
 import { QTTS_VOICE_MODEL, speechLang, voiceModelUsable } from './localVoiceCore.ts'
 
 /** 神经引擎失败后本次会话回退系统语音, 避免每段都等超时 */
@@ -159,7 +160,7 @@ export function splitSpeechText(text: string, maxLen = 80): string[] {
 }
 
 export interface NeuralEngine {
-  kind: 'edge' | 'local' | 'cloud' | 'sapi' | 'qwen' | 'qwenPhone'
+  kind: 'edge' | 'cloud' | 'sapi' | 'qwen' | 'qwenPhone'
   synth: (text: string) => Promise<Blob>
   /** 离线引擎: 单线程推理, 合成请求串行排队并按句切块 */
   local: boolean
@@ -169,14 +170,16 @@ export interface NeuralEngine {
   cancel?: () => void
 }
 
-/** 当前设置下的神经合成器 (edge 在线 / local 离线); 不可用或本次会话已失败返回 null (用系统语音) */
+/** 当前设置下的神经合成器 (在线 / API / SAPI / 本机语音); 不可用或本次会话已失败返回 null (用系统语音) */
 export function neuralEngine(): NeuralEngine | null {
   const settings = useSettings()
   if (neuralFailed) return null
-  if (settings.ttsEngine === 'edge' && edgeAvailable()) {
+  // 设置里还存着已去掉的 Kokoro 时 (App.vue 改写之前的一瞬间), 按同一条规则朗读
+  const chosen = withoutKokoro(settings.ttsEngine, localVoiceOffered())
+  if (chosen === 'edge' && edgeAvailable()) {
     return { kind: 'edge', local: false, synth: text => edgeSynthesize(text, settings.edgeVoice, settings.ttsRate) }
   }
-  if (settings.ttsEngine === 'cloud' && edgeAvailable()) {
+  if (chosen === 'cloud' && edgeAvailable()) {
     return {
       kind: 'cloud',
       local: false,
@@ -184,10 +187,10 @@ export function neuralEngine(): NeuralEngine | null {
       synth: text => cloudSynthesize(settings, text, settings.ttsRate),
     }
   }
-  if (settings.ttsEngine === 'sapi' && edgeAvailable() && sapiPlatform()) {
+  if (chosen === 'sapi' && edgeAvailable() && sapiPlatform()) {
     return { kind: 'sapi', local: true, synth: text => sapiSynthesize(text, settings.sapiVoice, settings.ttsRate) }
   }
-  if (settings.ttsEngine === 'qwen' && edgeAvailable()) {
+  if (chosen === 'qwen' && edgeAvailable()) {
     // 本机语音模型: 没下载、带不动、实测跟不上朗读或因闪退停用时, 自动改用在线语音 (设置不变, 条件恢复后自动用回)
     const model = localVoiceModelId()
     if (voiceModelUsable(localModel(model))) {
@@ -202,7 +205,7 @@ export function neuralEngine(): NeuralEngine | null {
           return localSpeak(text, {
             model,
             lang: speechLang(text),
-            voice: settings.qwenVoice,
+            voice: offlineVoiceOf(settings.qwenVoice).id,
             rate: settings.ttsRate,
             onRequest: id => { request = id; pending.add(id) },
           }).finally(() => { pending.delete(request) })
@@ -215,44 +218,7 @@ export function neuralEngine(): NeuralEngine | null {
     }
     return { kind: 'edge', local: false, synth: text => edgeSynthesize(text, settings.edgeVoice, settings.ttsRate) }
   }
-  if (settings.ttsEngine === 'local' && localTtsAvailable()) {
-    return {
-      kind: 'local',
-      local: true,
-      synth: async text => {
-        await warmLocal()
-        return localTtsSynthesize(text, settings.localVoiceId, settings.ttsRate)
-      },
-    }
-  }
   return null
-}
-
-// ---- 离线模型加载提示 ----
-/** 加载超过该时长才提示, 已加载的模型不闪提示 */
-export const LOCAL_LOADING_HINT_MS = 600
-let localWarm: Promise<void> | null = null
-
-/** 确保离线模型已加载 (首次 10–20s); 加载较慢时显示「正在加载语音模型」并在完成后撤下 */
-function warmLocal(): Promise<void> {
-  if (!localWarm) {
-    localWarm = (async () => {
-      let dismiss: (() => void) | undefined
-      const timer = setTimeout(() => {
-        dismiss = toast(t('tts.localLoading'), 'info', 60_000)
-      }, LOCAL_LOADING_HINT_MS)
-      try {
-        await localTtsWarmup()
-      } catch (e) {
-        localWarm = null
-        throw e
-      } finally {
-        clearTimeout(timer)
-        dismiss?.()
-      }
-    })()
-  }
-  return localWarm
 }
 
 /** 神经引擎出错: 本次会话改用系统语音 (resetEdgeFailure 后恢复), 提示一次 */
@@ -265,11 +231,6 @@ export function reportNeuralFailure(error: unknown) {
     toast(t(`tts.cloudError.${cloudCode}`), 'error', 6000)
     return
   }
-  if (isLocalCrashError(error)) {
-    localPack.crashed = true
-    toast(t('tts.localCrashedPaused'), 'error', 8000)
-    return
-  }
   if (isLocalLlmCrash(error)) {
     // 原生层已停用本机语音模型; 刷新状态后 neuralEngine 会改用在线语音
     void refreshLocalLlm()
@@ -279,22 +240,13 @@ export function reportNeuralFailure(error: unknown) {
   toast(t('tts.neuralUnavailable'), 'error', 4000)
 }
 
-/** 语音包被删除/重装后调用, 下次合成重新提示加载 */
-export function forgetLocalModel() {
-  localWarm = null
-}
-
-/** 打开听书面板时预加载离线模型, 点「开始」时就不必再等; 失败静默 (未安装等) */
+/** 打开听书面板时刷新本机语音模型的状态 (是否下载、实测速度): 本地调用, 很快 */
 export function warmUpSpeech() {
-  const settings = useSettings()
-  // 本机语音模型的状态 (是否下载、实测速度): 本地调用, 很快
   void refreshLocalLlm()
-  if (neuralFailed || settings.ttsEngine !== 'local' || !localTtsAvailable() || localPack.crashed) return
-  warmLocal().catch(() => { /* 开始朗读时再报错 */ })
 }
 
 // ---- 合成队列 / 预取缓存 ----
-// 离线推理在 Rust 侧共用一个引擎 (单把锁), 并发请求只会抢锁且顺序不定.
+// 本机推理在 Rust 侧共用一个引擎 (单把锁), 并发请求只会抢锁且顺序不定.
 // 这里在前端串行排队: 当前段的句子优先于预取的后续段, 先请求的先合成;
 // 停止时丢弃尚未开始的请求, 不让过期预取占住引擎.
 class SpeechCancelled extends Error {}
@@ -369,7 +321,7 @@ const synthCache = new Map<string, CacheEntry>()
 const MAX_CACHE = 32
 const cacheKey = (text: string) => {
   const s = useSettings()
-  return `${s.ttsEngine}|${s.edgeVoice}|${s.localVoiceId}|${s.ttsRate}|${s.ttsEngine === 'cloud' ? cloudSignature(s) : ''}|${s.ttsEngine === 'sapi' ? s.sapiVoice : ''}|${s.ttsEngine === 'qwen' ? `${s.qwenVoice}:${localVoiceModelId()}:${voiceModelUsable(localModel(localVoiceModelId()))}` : ''}|${text}`
+  return `${s.ttsEngine}|${s.edgeVoice}|${s.ttsRate}|${s.ttsEngine === 'cloud' ? cloudSignature(s) : ''}|${s.ttsEngine === 'sapi' ? s.sapiVoice : ''}|${s.ttsEngine === 'qwen' ? `${s.qwenVoice}:${localVoiceModelId()}:${voiceModelUsable(localModel(localVoiceModelId()))}` : ''}|${text}`
 }
 
 /** 取 (或发起) 一块文本的合成; priority 越小越先合成 */

@@ -29,7 +29,7 @@ GitHub Release 公开后，自动把同一版本的全部安装包同步到 GitC
 
 ## 本机用 GitCode CLI 镜像（当前做法）
 
-镜像仓库 `langgpt/LightRead` 已于 2026-10-05 用 GitCode CLI 创建（GitCode 上没有 yzfly 用户，账号是 langgpt），离线语音包 `tts-models` 和 v1.8.0 已同步。CI 没有配置 `GITCODE_TOKEN` 时，`mirror-gitcode` job 会跳过；此时在发版公开后，在已登录 CLI 的机器上运行：
+镜像仓库 `langgpt/LightRead` 已于 2026-10-05 用 GitCode CLI 创建（GitCode 上没有 yzfly 用户，账号是 langgpt），Kokoro 离线语音包 `tts-models` 和 v1.8.0 已同步。CI 没有配置 `GITCODE_TOKEN` 时，`mirror-gitcode` job 会跳过；此时在发版公开后，在已登录 CLI 的机器上运行：
 
 ```bash
 scripts/mirror-gitcode-cli.sh vX.Y.Z        # 桌面
@@ -38,7 +38,7 @@ scripts/mirror-gitcode-cli.sh app-vX.Y.Z    # App
 
 GitCode 上还没有该版本 tag 时，脚本先从本地仓库推送（本地 tag 必须与 GitHub 指向同一提交）。令牌取自 CLI 登录文件 `~/.config/gc/auth.json`，经临时 credential helper 交给 git，不打印、不写入 git 配置；`gitcode auth token` 要求交互确认，无法在脚本里使用。已有的 tag 不推送也不移动，只核对是否一致。
 
-脚本是幂等的：已存在且校验一致的文件会跳过。**GitCode 上每条发版线只留最新版**：本版本全部上传并校验后，脚本会尝试删除同一条线上更旧的 Release（桌面 `vX.Y.Z` 与 App `app-vX.Y.Z` 分开计算；离线语音包 `tts-models` 保留；设 `KEEP_OLD=1` 可跳过）。GitCode API 目前不支持删除 Release（HTTP 405），脚本会列出需要手动删除的版本，到 GitCode 网页的 Releases 页面删除即可；应用内更新各取自己那条线的最新版，旧版本残留不影响更新。CLI 自带的 `release upload` 有 30 秒超时，传不完大文件，所以脚本用 CLI 获取预签名上传地址，再用 curl 直传。
+脚本是幂等的：已存在且校验一致的文件会跳过。**GitCode 上每条发版线只留最新版**：本版本全部上传并校验后，脚本会尝试删除同一条线上更旧的 Release（桌面 `vX.Y.Z` 与 App `app-vX.Y.Z` 分开计算；`tts-models` 保留；设 `KEEP_OLD=1` 可跳过）。GitCode API 目前不支持删除 Release（HTTP 405），脚本会列出需要手动删除的版本，到 GitCode 网页的 Releases 页面删除即可；应用内更新各取自己那条线的最新版，旧版本残留不影响更新。CLI 自带的 `release upload` 有 30 秒超时，传不完大文件，所以脚本用 CLI 获取预签名上传地址，再用 curl 直传。
 
 ## 负责人一次性设置（让 CI 自动镜像，可选）
 
@@ -59,7 +59,7 @@ GitCode 上还没有该版本 tag 时，脚本先从本地仓库推送（本地 
 
    如果改了 `GITCODE_REPO`，`src/services/updater.ts` 里的 `MIRROR_REPO` 也要一起改，并且下个版本才会生效。
 
-5. **补镜像当前版本，并镜像离线语音包**（各运行一次）：
+5. **补镜像当前版本**（`tts-models` 已镜像过，一般不用再跑第二条）：
 
    ```bash
    gh workflow run mirror-gitcode.yml -R yzfly/LightRead -f tag=v1.8.0
@@ -67,7 +67,7 @@ GitCode 上还没有该版本 tag 时，脚本先从本地仓库推送（本地 
    gh run list -R yzfly/LightRead -w mirror-gitcode.yml -L 2   # 查看结果
    ```
 
-   `mirror_tts_models=true` 会从 `k2-fsa/sherpa-onnx` 下载 `kokoro-multi-lang-v1_1.tar.bz2`，核对大小（364816464 字节）和 SHA-256（`a3f4c73d…87dbad`），然后放到 GitCode 的 `tts-models` Release 里。离线语音包下载失败时，会退到这个地址。
+   `mirror_tts_models=true` 会从 `k2-fsa/sherpa-onnx` 下载 `kokoro-multi-lang-v1_1.tar.bz2`，核对大小（364816464 字节）和 SHA-256（`a3f4c73d…87dbad`），然后放到 GitCode 的 `tts-models` Release 里。2026-12-11 起应用不再提供 Kokoro 离线语音，新代码不引用这个 Release；它只给已发布的旧版本下载语音包用，这些版本没人用了就可以撤掉，在那之前不要删。
 6. **在大陆网络下验收**：打开 <https://gitcode.com/langgpt/LightRead/releases>，下载一个安装包测速。然后在应用的设置页点「检查更新」。
 
 完成后，以后每次发版都会自动镜像，不用再手动操作。

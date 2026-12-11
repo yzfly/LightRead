@@ -88,7 +88,6 @@ import {
   listenErrorKey,
   speakText,
   prefetchSpeech,
-  warmUpSpeech,
   stopSpeech,
   pauseSpeech,
   resumeSpeech,
@@ -96,7 +95,6 @@ import {
   systemSpeechAvailable,
 } from '../services/tts'
 import { edgeAvailable } from '../../services/edgeTts'
-import { localTtsAvailable, refreshLocalPack } from '../services/localTts'
 import VoicePickerSheet from '../components/VoicePickerSheet.vue'
 import { useVoiceSummary } from '../composables/useVoiceSummary'
 import {
@@ -3300,10 +3298,8 @@ useListenKeepAlive(ttsState, () => meta.value?.title ?? '')
 /** 音色选择面板 (VoicePickerSheet) 与入口行上的「音色名 · 来源」 */
 const voiceSheet = ref(false)
 const voiceSummary = useVoiceSummary()
-const unavailableVoice = computed(() => settings.ttsEngine === 'local' && !localTtsAvailable()
-  ? t('tts.localUnsupported')
-  : (settings.ttsEngine === 'system' || !edgeAvailable()) && !systemSpeechAvailable()
-    ? t('tts.systemUnsupported') : '')
+const unavailableVoice = computed(() => (settings.ttsEngine === 'system' || !edgeAvailable()) && !systemSpeechAvailable()
+  ? t('tts.systemUnsupported') : '')
 let ttsSession = 0
 
 /** 长文本按标点切块, 避免超长 utterance 在部分引擎上卡死 */
@@ -3333,16 +3329,9 @@ const waitWhilePaused = async () => {
 /** await 期间状态可能被外部修改, 用函数取值绕开 TS 控制流收窄 */
 const ttsStopped = () => ttsState.value === 'stopped'
 
-const refreshLocalStatus = () => refreshLocalPack()
-
 async function openTTSPanel() {
   ttsPanel.value = !ttsPanel.value
-  if (ttsPanel.value) {
-    autoPanel.value = false
-    refreshLocalStatus()
-    // 离线模型首次加载需 10–20s, 打开面板时就在后台加载
-    warmUpSpeech()
-  }
+  if (ttsPanel.value) autoPanel.value = false
 }
 
 async function startTTS() {

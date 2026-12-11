@@ -1,5 +1,5 @@
 //! 大文件 (离线语音包、本机模型) 的下载: 代理 → 直连回退, 断点续传, 边下边算 SHA-256。
-//! 离线语音 (local_tts) 与本机模型 (local_llm) 共用; 全平台可用。
+//! 本机模型 (local_llm) 使用; 全平台可用。
 #![cfg_attr(target_os = "ios", allow(dead_code))]
 
 use std::io::Write as _;

@@ -344,7 +344,7 @@ const SPEED = 50 // 时钟加速: 1 秒音频 = 20ms
 const SR = 1000
 
 const env = {
-  settings: { ttsEngine: 'edge', ttsRate: 1, edgeVoice: '', localVoiceId: 0, ttsVoice: '', qwenVoice: 'female' },
+  settings: { ttsEngine: 'edge', ttsRate: 1, edgeVoice: '', ttsVoice: '', qwenVoice: 'female' },
   voiceModel: undefined,
   voiceCalls: [],
   voiceCancels: [],
@@ -496,6 +496,7 @@ const mocks = {
   // 本机语音模型 (Qwen3-TTS): 状态与合成都走替身, 记录每次请求的参数与取消
   './localLlm.ts': `export const localModel = () => globalThis.__listenEnv.voiceModel;
     export const localVoiceModelId = () => globalThis.__listenEnv.voiceModelId ?? 'qwen3-tts-1.7b-q4';
+    export const localVoiceOffered = () => !!globalThis.__listenEnv.voiceModel;
     export const localSpeak = (text, opts) => {
       const env = globalThis.__listenEnv
       const id = ++env.voiceSeq
@@ -506,11 +507,6 @@ const mocks = {
     export const cancelLocalSpeech = id => { globalThis.__listenEnv.voiceCancels.push(id) };
     export const refreshLocalLlm = () => Promise.resolve();
     export const isLocalLlmCrash = () => false`,
-  './localTts': `export const localTtsAvailable = () => true;
-    export const localTtsWarmup = () => Promise.resolve();
-    export const localTtsSynthesize = ${fakeSynth};
-    export const localPack = { crashed: false };
-    export const isLocalCrashError = () => false`,
 }
 const hook = registerHooks({
   resolve(specifier, context, nextResolve) {
@@ -608,16 +604,27 @@ test('播放器: 合成跟不上时缓冲, 不丢句', async () => {
   assert.deepEqual(log.buffering.slice(0, 4), [true, false, true, false])
 })
 
-test('播放器: 离线引擎串行合成', async () => {
+// 桌面去掉 Kokoro (2026-12-11): 设置里还存着它时, 有本机语音就用本机语音, 没有就用在线
+test('播放器: 设置里还是 Kokoro 时用本机语音串行合成; 这台电脑不提供本机语音时用在线语音', async () => {
   resetEnv('local')
+  env.voiceModel = { installed: true, supported: true, crashed: false, speed: 1.9 }
   const sentences = book(30)
   env.synth = async text => { await tick(3); return new Blob([text]) }
-  const { player, log } = makePlayer()
+  let { player, log } = makePlayer()
   player.play(makeFeed(sentences))
   await log.done
   assert.deepEqual(log.keys, sentences.map(s => s.key))
   assert.equal(env.maxInFlight, 1)
-  assert.ok(env.synthCalls[0].length <= CHUNK_PROFILES.local.firstMax)
+  assert.equal(env.voiceCalls.length, env.synthCalls.length)
+  assert.ok(env.synthCalls[0].length <= CHUNK_PROFILES.qwen.firstMax)
+
+  resetEnv('local')
+  ;({ player, log } = makePlayer())
+  player.play(makeFeed(sentences))
+  await log.done
+  assert.deepEqual(log.keys, sentences.map(s => s.key))
+  assert.equal(env.voiceCalls.length, 0)
+  assert.ok(env.synthCalls.length > 0)
 })
 
 test('播放器: 本机语音模型逐块串行合成, 带上语言 / 音色 / 语速; 读完后收尾取消不影响已完成的块', async () => {

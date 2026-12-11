@@ -4,9 +4,9 @@ import assert from 'node:assert/strict'
 import { registerHooks } from 'node:module'
 import { test } from 'node:test'
 
-import { KOKORO_VOICES, DEFAULT_KOKORO_SID } from '../src/services/kokoroVoices.ts'
 import { DOUBAO_VOICES, MINIMAX_VOICES, DEFAULT_DOUBAO_VOICE, DEFAULT_MINIMAX_VOICE } from '../src/services/cloudTts.ts'
-import { avatarOf, cloudVoiceRows, edgeVoiceRows, kokoroGroupOf, kokoroVoiceRow, kokoroVoiceRows, offlineEngineOf, pickerTabs, tabOfEngine, SHORTLISTS, SHORTLIST_MAX, shortlistRows, capSystemRows } from '../src/services/voicePicker.ts'
+import { OFFLINE_VOICES, OFFLINE_VOICE_MAX_PER_GENDER, offlineVoiceGroups, offlineVoiceOf } from '../src/services/offlineVoices.ts'
+import { avatarOf, cloudVoiceRows, edgeVoiceRows, pickerTabs, tabOfEngine, SHORTLISTS, SHORTLIST_MAX, shortlistRows, capSystemRows } from '../src/services/voicePicker.ts'
 
 // edgeTts.ts 引用 '../storage/types' (无扩展名), 换成桩
 const edgeUrl = new URL('../src/services/edgeTts.ts', import.meta.url).href
@@ -21,7 +21,6 @@ const hook = registerHooks({
 const { EDGE_VOICES, DEFAULT_EDGE_VOICE } = await import(edgeUrl)
 hook.deregister()
 
-const labels = { female: '女声', male: '男声', zh: '中文', us: '美式英语', uk: '英式英语' }
 
 test('avatar: first character, Latin upper-cased', () => {
   assert.equal(avatarOf('晓晓'), '晓')
@@ -45,28 +44,6 @@ test('Edge: every voice lands in one group, names drop the bracketed marks', () 
   assert.ok(rows.foreign.some(r => r.id === 'en-US-AriaNeural'))
 })
 
-test('Kokoro: 103 voices split into female / male / English, recommended starts with the default', () => {
-  const rows = kokoroVoiceRows(KOKORO_VOICES, DEFAULT_KOKORO_SID, labels)
-  assert.equal(rows.female.length + rows.male.length + rows.english.length, 103)
-  assert.equal(rows.english.length, 3)
-  assert.equal(rows.recommended[0].id, String(DEFAULT_KOKORO_SID))
-  assert.equal(rows.recommended[0].tag, 'default')
-  assert.ok(rows.recommended.some(r => r.name === '女声 001' && r.tag === 'recommended'))
-  assert.ok(rows.recommended.some(r => r.name === '男声 010'))
-  const maple = rows.english.find(r => r.id === '0')
-  assert.deepEqual([maple.name, maple.avatar, maple.traits], ['Maple', 'M', ['美式英语', '女声']])
-  assert.deepEqual(rows.english.find(r => r.id === '2').traits, ['英式英语', '女声'])
-})
-
-test('Kokoro: the sheet opens on the group that holds the current voice', () => {
-  const rows = kokoroVoiceRows(KOKORO_VOICES, DEFAULT_KOKORO_SID, labels)
-  assert.equal(kokoroGroupOf(DEFAULT_KOKORO_SID, rows), 'recommended')
-  assert.equal(kokoroGroupOf(4, rows), 'female')
-  assert.equal(kokoroGroupOf(60, rows), 'male')
-  assert.equal(kokoroGroupOf(1, rows), 'english')
-  assert.equal(kokoroGroupOf(999, rows), 'recommended')
-})
-
 test('API voices: grouped by gender, default marked', () => {
   const doubao = cloudVoiceRows(DOUBAO_VOICES, DEFAULT_DOUBAO_VOICE)
   assert.equal(doubao.female.length + doubao.male.length, DOUBAO_VOICES.length)
@@ -75,39 +52,22 @@ test('API voices: grouped by gender, default marked', () => {
   assert.equal(minimax.male[0].avatar, '温')
 })
 
-// ---- 离线分页里的两套引擎 (标准 Kokoro / QwenTTS), 2026-12-11 ----
-test('tabs: QwenTTS has no tab of its own, it lives under 离线', () => {
+// ---- 离线分页只有本机语音 QwenTTS (Kokoro 已去掉, 2026-12-11) ----
+test('tabs: QwenTTS has no tab of its own, it is the 离线 page', () => {
   assert.deepEqual(pickerTabs(true), ['edge', 'local', 'system', 'cloud'])
   assert.deepEqual(pickerTabs(false), ['system'])
   assert.equal(tabOfEngine('qwen'), 'local')
-  assert.equal(tabOfEngine('local'), 'local')
   assert.equal(tabOfEngine('cloud'), 'cloud')
-})
-
-test('offline: opens on the engine in use, else the installed one, else the standard pack', () => {
-  const off = { qwenOffered: true, qwenInstalled: false, packInstalled: false }
-  assert.equal(offlineEngineOf('qwen', off), 'qwen')
-  assert.equal(offlineEngineOf('local', { ...off, qwenInstalled: true }), 'local')
-  assert.equal(offlineEngineOf('edge', { ...off, qwenInstalled: true }), 'qwen')
-  assert.equal(offlineEngineOf('edge', { ...off, qwenInstalled: true, packInstalled: true }), 'local')
-  assert.equal(offlineEngineOf('edge', off), 'local')
-  // not offered on this device: QwenTTS is never picked, even when settings still say qwen
-  assert.equal(offlineEngineOf('qwen', { ...off, qwenOffered: false, qwenInstalled: true }), 'local')
-})
-
-test('offline: the source dot sits on 离线 for either engine', () => {
-  assert.equal(tabOfEngine('qwen'), tabOfEngine('local'))
-  assert.notEqual(tabOfEngine('edge'), tabOfEngine('local'))
+  assert.notEqual(tabOfEngine('edge'), tabOfEngine('qwen'))
 })
 
 // ---- 6 女 + 6 男 短名单 ----
 const allRows = {
   edge: () => Object.values(edgeVoiceRows(EDGE_VOICES, DEFAULT_EDGE_VOICE)).flat(),
-  kokoro: () => KOKORO_VOICES.map(v => kokoroVoiceRow(v, DEFAULT_KOKORO_SID, labels)),
   minimax: () => Object.values(cloudVoiceRows(MINIMAX_VOICES, DEFAULT_MINIMAX_VOICE)).flat(),
   doubao: () => Object.values(cloudVoiceRows(DOUBAO_VOICES, DEFAULT_DOUBAO_VOICE)).flat(),
 }
-const defaults = { edge: DEFAULT_EDGE_VOICE, kokoro: String(DEFAULT_KOKORO_SID), minimax: DEFAULT_MINIMAX_VOICE, doubao: DEFAULT_DOUBAO_VOICE }
+const defaults = { edge: DEFAULT_EDGE_VOICE, minimax: DEFAULT_MINIMAX_VOICE, doubao: DEFAULT_DOUBAO_VOICE }
 
 for (const src of Object.keys(allRows)) {
   test(`shortlist ${src}: at most 6 per gender, every id exists with the right gender, default present, no repeats`, () => {
@@ -129,20 +89,17 @@ test('shortlist: Chinese-first, recommended voices are in, Cantonese and English
   assert.equal(edge.female[0].id, DEFAULT_EDGE_VOICE)
   assert.ok(edge.female.some(r => r.id === 'zh-CN-XiaoxiaoNeural') && edge.male.some(r => r.id === 'zh-CN-YunxiNeural'))
   for (const g of ['female', 'male']) assert.ok(edge[g].filter(r => /^(zh-HK|en-|ja-)/.test(r.id)).length <= 2)
-  const kokoro = shortlistRows(allRows.kokoro(), SHORTLISTS.kokoro)
-  assert.deepEqual([kokoro.female[0].id, kokoro.female[1].name], ['50', '女声 001'])
-  assert.ok(kokoro.male.some(r => r.name === '男声 010'))
-  assert.equal(kokoro.male.filter(r => r.traits[0] !== '中文').length, 0)
 })
 
 test('shortlist: a saved voice outside the list stays visible as an extra top row of its gender', () => {
-  const rows = allRows.kokoro()
-  const out = shortlistRows(rows, SHORTLISTS.kokoro, '90')
-  assert.equal(out.male[0].id, '90')
+  const rows = allRows.edge()
+  const extra = rows.find(r => r.gender === 'male' && !SHORTLISTS.edge.male.includes(r.id))
+  const out = shortlistRows(rows, SHORTLISTS.edge, extra.id)
+  assert.equal(out.male[0].id, extra.id)
   assert.equal(out.male.length, SHORTLIST_MAX + 1)
   assert.equal(out.female.length, SHORTLIST_MAX)
-  assert.equal(shortlistRows(rows, SHORTLISTS.kokoro, '59').male.length, SHORTLIST_MAX, 'already listed: no duplicate')
-  assert.equal(shortlistRows(rows, SHORTLISTS.kokoro, 'my-cloned-voice').male.length, SHORTLIST_MAX, 'custom ids are not catalogue rows')
+  assert.equal(shortlistRows(rows, SHORTLISTS.edge, SHORTLISTS.edge.male[1]).male.length, SHORTLIST_MAX, 'already listed: no duplicate')
+  assert.equal(shortlistRows(rows, SHORTLISTS.edge, 'my-cloned-voice').male.length, SHORTLIST_MAX, 'custom ids are not catalogue rows')
 })
 
 test('system voices: no gender from the OS, at most 12, the chosen one is kept', () => {
@@ -151,4 +108,33 @@ test('system voices: no gender from the OS, at most 12, the chosen one is kept',
   assert.ok(capSystemRows(rows, 'v25').some(r => r.id === 'v25'))
   assert.equal(capSystemRows(rows, 'v25').length, 12)
   assert.equal(capSystemRows(rows.slice(0, 5), 'v1').length, 5)
+})
+
+// ---- 离线语音的音色目录 (services/offlineVoices.ts): 面板按目录列出, 不写死女声 / 男声 ----
+test('offline voices: the built-in catalogue has a default and one voice per gender at least', () => {
+  assert.equal(OFFLINE_VOICES.filter(v => v.default).length, 1)
+  assert.equal(new Set(OFFLINE_VOICES.map(v => v.id)).size, OFFLINE_VOICES.length)
+  const groups = offlineVoiceGroups()
+  assert.ok(groups.female.length >= 1 && groups.male.length >= 1)
+  assert.ok(OFFLINE_VOICES.every(v => v.nameKey))
+})
+
+test('offline voices: any catalogue is grouped by gender, capped at six each, default first', () => {
+  const many = Array.from({ length: 17 }, (_, i) => ({ id: `v${i}`, gender: i % 2 ? 'male' : 'female', nameKey: `n${i}`, descKey: `d${i}`, ...(i === 8 ? { default: true } : {}) }))
+  const groups = offlineVoiceGroups(many)
+  assert.equal(groups.female.length, OFFLINE_VOICE_MAX_PER_GENDER)
+  assert.equal(groups.male.length, OFFLINE_VOICE_MAX_PER_GENDER)
+  assert.equal(groups.female[0].id, 'v8')
+  assert.deepEqual(groups.male.map(v => v.id), ['v1', 'v3', 'v5', 'v7', 'v9', 'v11'])
+  assert.ok(groups.female.every(v => v.gender === 'female') && groups.male.every(v => v.gender === 'male'))
+})
+
+test('offline voices: a saved id the catalogue does not know reads with the default voice', () => {
+  const voices = [{ id: 'a', gender: 'male', nameKey: 'a' }, { id: 'b', gender: 'female', nameKey: 'b' }, { id: 'c', gender: 'female', nameKey: 'c', default: true }]
+  assert.equal(offlineVoiceOf('a', voices).id, 'a')
+  assert.equal(offlineVoiceOf('gone', voices).id, 'c')
+  assert.equal(offlineVoiceOf('gone', voices.slice(0, 2)).id, 'b', 'no default marked: the first female voice')
+  assert.equal(offlineVoiceOf('gone', voices.slice(0, 1)).id, 'a')
+  assert.equal(offlineVoiceOf('').id, 'female')
+  assert.equal(offlineVoiceOf('male').id, 'male')
 })

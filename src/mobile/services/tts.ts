@@ -100,14 +100,15 @@ import { t } from '../../i18n/index.ts'
 import {
   edgeAvailable, edgePause, edgeResume, edgeStop, edgeSynthesize, playAudio,
 } from '../../services/edgeTts.ts'
-import { isLocalCrashError, localPack, localTtsAvailable, localTtsSynthesize, localTtsWarmup } from './localTts.ts'
 import { cloudErrorCode, cloudSignature, cloudSynthesize, isTransientCloudError } from '../../services/cloudTts.ts'
-import { cancelLocalSpeech, isLocalLlmCrash, localSpeak, localVoiceModelId, localVoiceReady, refreshLocalLlm } from '../../services/localLlm.ts'
+import { cancelLocalSpeech, isLocalLlmCrash, localSpeak, localVoiceModelId, localVoiceOffered, localVoiceReady, refreshLocalLlm } from '../../services/localLlm.ts'
+import { withoutKokoro } from '../../services/retiredKokoro.ts'
+import { offlineVoiceOf } from '../../services/offlineVoices.ts'
 import { logEvent } from '../../services/diagnostics.ts'
 import { speechLang } from '../../services/localVoiceCore.ts'
 
-/** 仅为本次朗读选择备用引擎；下次开始时重试用户选择的音色 */
-let fallback: 'local' | 'system' | null = null
+/** 神经引擎失败后本次朗读改用系统语音；下次开始时重试用户选择的音色 */
+let fallback: 'system' | null = null
 // 停止期间后台合成可能仍在运行；完成后不得重新开始播放。
 let speechGeneration = 0
 export const resetEdgeFailure = () => { fallback = null }
@@ -164,7 +165,7 @@ export function splitSpeechText(text: string, maxLen = 80): string[] {
 
 export interface NeuralEngine {
   /** qwenPhone: 本机语音 (libqtts.so), 分块与预取见 listenPlan 的 CHUNK_PROFILES.qwenPhone */
-  kind: 'edge' | 'local' | 'cloud' | 'qwenPhone'
+  kind: 'edge' | 'cloud' | 'qwenPhone'
   /** 这次朗读结束: 放弃已发出、还没合成完的请求 (本机语音模型用) */
   cancel?: () => void
   synth: (text: string) => Promise<Blob>
@@ -174,11 +175,12 @@ export interface NeuralEngine {
   retryable?: (error: unknown) => boolean
 }
 
-/** 当前设置下的神经合成器 (edge 在线 / local 离线); 不可用或本次会话已失败返回 null (用系统语音) */
+/** 当前设置下的神经合成器 (在线 / API / 本机语音); 不可用或本次会话已失败返回 null (用系统语音) */
 export function neuralEngine(): NeuralEngine | null {
   const settings = useSettings()
-  if (fallback === 'system') return null
-  const kind = fallback ?? settings.ttsEngine
+  if (fallback) return null
+  // 设置里还存着已去掉的 Kokoro 时 (App.vue 改写之前的一瞬间), 按同一条规则朗读
+  const kind = withoutKokoro(settings.ttsEngine, localVoiceOffered())
   if (kind === 'edge' && edgeAvailable()) {
     return { kind: 'edge', local: false, synth: text => edgeSynthesize(text, settings.edgeVoice, settings.ttsRate) }
   }
@@ -203,7 +205,7 @@ export function neuralEngine(): NeuralEngine | null {
         return localSpeak(text, {
           model: localVoiceModelId(),
           lang: speechLang(text),
-          voice: settings.qwenVoice,
+          voice: offlineVoiceOf(settings.qwenVoice).id,
           rate: settings.ttsRate,
           onRequest: id => { request = id; pending.add(id) },
         }).finally(() => { pending.delete(request) })
@@ -214,44 +216,7 @@ export function neuralEngine(): NeuralEngine | null {
       },
     }
   }
-  if (kind === 'local' && localTtsAvailable()) {
-    return {
-      kind: 'local',
-      local: true,
-      synth: async text => {
-        await warmLocal()
-        return localTtsSynthesize(text, settings.localVoiceId, settings.ttsRate)
-      },
-    }
-  }
   return null
-}
-
-// ---- 离线模型加载提示 ----
-/** 加载超过该时长才提示, 已加载的模型不闪提示 */
-export const LOCAL_LOADING_HINT_MS = 600
-let localWarm: Promise<void> | null = null
-
-/** 确保离线模型已加载 (首次 10–20s); 加载较慢时显示「正在加载语音模型」并在完成后撤下 */
-function warmLocal(): Promise<void> {
-  if (!localWarm) {
-    localWarm = (async () => {
-      let dismiss: (() => void) | undefined
-      const timer = setTimeout(() => {
-        dismiss = toast(t('tts.localLoading'), 'info', 60_000)
-      }, LOCAL_LOADING_HINT_MS)
-      try {
-        await localTtsWarmup()
-      } catch (e) {
-        localWarm = null
-        throw e
-      } finally {
-        clearTimeout(timer)
-        dismiss?.()
-      }
-    })()
-  }
-  return localWarm
 }
 
 // 原生命令在连接、传输和超时时区分错误；解码 / 播放失败另行报告。
@@ -261,15 +226,10 @@ export function listenErrorKey(error: unknown): string {
     ? 'tts.onlineConnectionFailed' : 'tts.error'
 }
 
-/** 神经引擎出错: 在线失败可用已安装的离线语音补读；离线也失败时再尝试系统语音 */
+/** 神经引擎出错: 本次朗读改用系统语音 */
 export function reportNeuralFailure(error: unknown) {
   console.error(error)
-  if (fallback === 'system') return
-  if (!fallback && useSettings().ttsEngine === 'edge' && localTtsAvailable() && localPack.installed && !localPack.crashed) {
-    fallback = 'local'
-    toast(t('tts.continueOffline'), 'info', 6000)
-    return
-  }
+  if (fallback) return
   if (useSettings().ttsEngine === 'qwen') {
     logEvent('warn', 'local-voice', 'phone voice failed', error)
     if (isLocalLlmCrash(error)) {
@@ -285,24 +245,7 @@ export function reportNeuralFailure(error: unknown) {
     toast(t(`tts.cloudError.${cloudCode}`), 'error', 6000)
     return
   }
-  if (isLocalCrashError(error)) {
-    localPack.crashed = true
-    toast(t('tts.localCrashedPaused'), 'error', 8000)
-    return
-  }
   toast(t(systemSpeechAvailable() ? 'tts.neuralUnavailable' : 'tts.neuralUnavailableNoFallback'), 'error', 6000)
-}
-
-/** 语音包被删除/重装后调用, 下次合成重新提示加载 */
-export function forgetLocalModel() {
-  localWarm = null
-}
-
-/** 打开听书面板时预加载离线模型, 点「开始」时就不必再等; 失败静默 (未安装等) */
-export function warmUpSpeech() {
-  const settings = useSettings()
-  if (fallback || settings.ttsEngine !== 'local' || !localTtsAvailable() || localPack.crashed) return
-  warmLocal().catch(() => { /* 开始朗读时再报错 */ })
 }
 
 // ---- 合成队列 / 预取缓存 ----
@@ -381,7 +324,7 @@ const synthCache = new Map<string, CacheEntry>()
 const MAX_CACHE = 32
 const cacheKey = (engine: NeuralEngine, text: string) => {
   const s = useSettings()
-  return `${engine.kind}|${s.edgeVoice}|${s.localVoiceId}|${s.ttsRate}|${s.ttsEngine === 'cloud' ? cloudSignature(s) : ''}|${engine.kind === 'qwenPhone' ? s.qwenVoice : ''}|${text}`
+  return `${engine.kind}|${s.edgeVoice}|${s.ttsRate}|${s.ttsEngine === 'cloud' ? cloudSignature(s) : ''}|${engine.kind === 'qwenPhone' ? s.qwenVoice : ''}|${text}`
 }
 
 /** 取 (或发起) 一块文本的合成; priority 越小越先合成 */
@@ -470,7 +413,6 @@ export async function speakText(text: string): Promise<'end' | 'cancelled'> {
       if (generation !== speechGeneration || e instanceof SpeechCancelled) return 'cancelled'
       reportNeuralFailure(e)
       remaining = parts.slice(index).join(' ') || text
-      if (fallback === 'local') return speakText(remaining)
       if (!systemSpeechAvailable()) throw e
     }
   }

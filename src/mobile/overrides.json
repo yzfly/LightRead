@@ -21,7 +21,6 @@
   "services/cardFonts.ts",
   "services/dianjing/theme.ts",
   "services/fonts.ts",
-  "services/localTts.ts",
   "services/readerRoute.ts",
   "services/readerTheme.ts",
   "services/toast.ts",

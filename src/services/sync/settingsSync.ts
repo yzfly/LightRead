@@ -74,7 +74,6 @@ export const SETTINGS_SYNC_SPEC: SettingsSpec = {
   /** 系统语音的音色名因系统而异 */
   ttsVoice: LOCAL,
   edgeVoice: SYNC,
-  localVoiceId: SYNC,
   qwenVoice: SYNC,
   /** SAPI 语音取决于这台 Windows 装了什么 */
   sapiVoice: LOCAL,

@@ -39,7 +39,6 @@ function installNative() {
   const MB = 1 << 20
   const native = window.__native = {
     calls: [],
-    kokoro: { installed: false, crashed: false, total: 350 * MB, downloaded: 0, failNext: false, deviceOk: true },
     model: { id: 'qwen3-tts-0.6b-q4', kind: 'tts', size: 708 * MB, installed: false, downloaded: 0, running: false, supported: true, reasons: [], crashed: false, speed: null, gpu: null },
   }
   const emit = (event, payload) => callbacks.get(handlers[event])?.({ event, id: 1, payload })
@@ -50,26 +49,11 @@ function installNative() {
     async invoke(cmd, args = {}) {
       const { onEvent: _ignored, ...rest } = args
       native.calls.push({ cmd, args: rest })
-      const k = native.kokoro, m = native.model
+      const m = native.model
       switch (cmd) {
         case 'plugin:event|listen': handlers[args.event] = args.handler; return ++id
-        case 'edge_tts_synthesize': case 'local_tts_synthesize': case 'cloud_tts_synthesize': await wait(80); return new ArrayBuffer(8)
-        case 'local_tts_status': return { installed: k.installed, crashed: k.crashed }
-        case 'local_tts_download_state': return { running: false, downloaded: k.downloaded, total: k.total, phase: 'idle' }
-        case 'local_tts_device_check': return k.deviceOk ? { ok: true, reasons: [] } : { ok: false, reasons: ['内存不足 4 GB'] }
-        case 'local_tts_download': {
-          for (const part of [0.2, 0.5]) {
-            k.downloaded = Math.round(k.total * part)
-            emit('local-tts-progress', { downloaded: k.downloaded, total: k.total, phase: 'downloading' })
-            await wait(250)
-          }
-          if (k.failNext) { k.failNext = false; throw new Error('网络中断') }
-          emit('local-tts-progress', { downloaded: k.total, total: k.total, phase: 'done' })
-          k.installed = true
-          return null
-        }
-        case 'local_tts_remove': k.installed = false; k.downloaded = 0; return null
-        case 'local_tts_clear_crash': k.crashed = false; return null
+        case 'edge_tts_synthesize': case 'cloud_tts_synthesize': await wait(80); return new ArrayBuffer(8)
+        case 'local_llm_speak': await wait(400); return new ArrayBuffer(8)
         case 'local_llm_status': return { available: true, models: [{ ...m }] }
         case 'local_llm_download': {
           m.running = true
@@ -184,85 +168,59 @@ for (const width of widths) {
       await audit('L2-edge-selected')
     })
 
-    await step('L2 offline: download fails, resumes, then voices appear and are used', async () => {
-      await p.evaluate(() => { window.__native.kokoro.failNext = true })
+    // 离线只有本机语音 QwenTTS (Kokoro 已去掉, 2026-12-11): 没有「标准 / QwenTTS」切换, 没有语音包
+    await step('L2 offline: experimental label, download, voices by gender, preview, fallback and crash', async () => {
       await tab('离线').click()
-      await sheet.getByText('不联网也能听').waitFor()
-      assert.equal(await sheet.getByRole('button', { name: '标准', exact: true }).getAttribute('aria-pressed'), 'true', 'offline opens on the standard pack')
-      await audit('L2-local-download')
-      await sheet.getByRole('button', { name: /下载离线语音包/ }).click()
-      await sheet.getByRole('progressbar').waitFor()
-      await audit('L2-local-progress')
-      await sheet.getByRole('button', { name: /继续下载/ }).waitFor()
-      await audit('L2-local-failed')
-      await sheet.getByRole('button', { name: /继续下载/ }).click()
-      await sheet.getByRole('radio', { name: /女声 001/ }).waitFor()
-      assert.equal((await settings()).ttsEngine, 'local', 'finished download switches to offline')
-      await capCheck('offline standard')
-      await audit('L2-local-list')
-      await p.evaluate(() => { document.querySelector('#app').__vue_app__.config.globalProperties.$pinia._s.get('settings').localVoiceId = 90 })
-      await sheet.getByRole('radio', { name: /男声 066/ }).waitFor()
-      assert.equal(await sheet.getByRole('radio', { name: /男声 066/ }).getAttribute('aria-checked'), 'true', 'a saved voice outside the shortlist stays visible and selected')
-      await capCheck('offline standard with a saved voice outside the list', 1)
-      await audit('L2-local-saved-extra')
-      await sheet.getByRole('radio', { name: /男声 010/ }).click()
-      assert.equal((await settings()).localVoiceId, 59)
-      await sheet.getByRole('button', { name: '试听男声 010', exact: true }).click()
-      await p.waitForFunction(() => window.__native.calls.some(c => c.cmd === 'local_tts_synthesize' && c.args.sid === 59))
-      await sheet.getByRole('radio', { name: /Maple/ }).waitFor()
-      await audit('L2-local-english')
-    })
-
-    await step('L3 offline: delete asks first, then falls back to online', async () => {
-      await sheet.getByRole('button', { name: '删除', exact: true }).click()
-      const confirm = p.getByRole('alertdialog').or(p.getByRole('dialog').filter({ hasText: '删除离线语音包' }))
-      await confirm.waitFor()
-      await shot('L3-local-delete-confirm')
-      await confirm.getByRole('button', { name: '删除', exact: true }).click()
-      await sheet.getByRole('button', { name: /下载离线语音包/ }).waitFor()
-      assert.equal((await settings()).ttsEngine, 'edge', 'listening falls back to online')
-      assert.equal(await tab('离线').getAttribute('aria-selected'), 'true', 'the offline page stays open so the pack can be downloaded again')
-      assert.ok(await tab('在线').locator('.vp-tab-dot').count(), 'the dot marks online as the source in use')
-    })
-
-    await step('L2 on-device: experimental label, download, voices, fallback and crash', async () => {
       assert.equal(await sheet.getByRole('tab', { name: 'QwenTTS' }).count(), 0, 'QwenTTS has no tab of its own')
-      await sheet.getByRole('button', { name: 'QwenTTS', exact: true }).click()
-      assert.equal(await tab('离线').getAttribute('aria-selected'), 'true', 'QwenTTS lives under offline')
+      assert.equal(await sheet.locator('.vp-seg').count(), 0, 'no engine switch inside offline')
+      assert.equal(await sheet.getByRole('button', { name: /下载离线语音包/ }).count(), 0, 'no Kokoro pack')
       await sheet.getByText('实验性功能', { exact: false }).first().waitFor()
-      await audit('L2-qwen-download')
-      await sheet.getByRole('button', { name: /^下载（/ }).click()
-      await sheet.getByRole('radio', { name: '男声' }).waitFor()
-      assert.equal((await settings()).ttsEngine, 'qwen', 'finished download switches to on-device')
-      assert.ok(await tab('离线').locator('.vp-tab-dot').count(), 'the dot sits on offline while QwenTTS is in use')
+      await audit('L2-offline-download')
+      await sheet.getByRole('button', { name: /^下载离线语音（/ }).click()
+      await sheet.getByRole('radio', { name: /男声/ }).waitFor()
+      assert.equal((await settings()).ttsEngine, 'qwen', 'finished download switches to offline')
+      assert.ok(await tab('离线').locator('.vp-tab-dot').count(), 'the dot sits on offline while it is in use')
       assert.equal(await tab('在线').locator('.vp-tab-dot').count(), 0)
-      await sheet.getByText('实验性功能', { exact: true }).waitFor()
-      await sheet.getByRole('radio', { name: '男声' }).click()
+      for (const g of ['女声', '男声']) await sheet.getByRole('heading', { name: g, exact: true }).waitFor()
+      await sheet.getByRole('radio', { name: /男声/ }).click()
       assert.equal((await settings()).qwenVoice, 'male')
-      await audit('L2-qwen-ready')
+      // 试听要等几秒: 等待时有说明, 再点一次取消
+      await sheet.getByRole('button', { name: '试听男声', exact: true }).click()
+      await sheet.getByText('正在准备试听', { exact: false }).waitFor()
+      await sheet.getByRole('button', { name: '停止试听', exact: true }).click()
+      await p.waitForFunction(() => window.__native.calls.some(c => c.cmd === 'local_llm_cancel' && c.args.speech))
+      assert.equal(await sheet.getByText('正在准备试听', { exact: false }).count(), 0)
+      await sheet.getByRole('button', { name: '试听男声', exact: true }).click()
+      await p.waitForFunction(() => window.__native.calls.filter(c => c.cmd === 'local_llm_speak' && c.args.voice === 'male').length === 2)
+      await audit('L2-offline-ready')
+      // 目录里没有的 id (别的设备同步来的): 按默认音色读, 面板里选中的也是它
+      await p.evaluate(() => { document.querySelector('#app').__vue_app__.config.globalProperties.$pinia._s.get('settings').qwenVoice = 'gone' })
+      await p.waitForFunction(() => document.querySelector('.vp-pick[aria-checked=true] .vp-name')?.textContent.includes('女声'))
+      await sheet.getByRole('radio', { name: /男声/ }).click()
       await closeSheet()
-      assert.match(await p.locator('.listen-options button').filter({ hasText: '音色' }).innerText(), /男声 · QwenTTS/)
+      assert.match(await p.locator('.listen-options button').filter({ hasText: '音色' }).innerText(), /男声 · 离线/)
       await p.evaluate(() => { window.__native.model.crashed = true })
       await openSheet()
-      await sheet.getByText('上次用本机语音时应用意外退出', { exact: false }).waitFor()
-      assert.equal(await sheet.getByText('本机语音还不能用，朗读暂时用在线语音。').count(), 0, 'crash note already says it, no second note')
-      await audit('L2-qwen-crashed')
+      await sheet.getByText('上次用离线语音时轻阅意外退出', { exact: false }).waitFor()
+      assert.equal(await sheet.getByText('离线语音还没准备好，先用在线语音朗读。').count(), 0, 'crash note already says it, no second note')
+      await audit('L2-offline-crashed')
       await sheet.getByRole('button', { name: '再试一次', exact: true }).click()
       await p.waitForFunction(() => window.__native.calls.some(c => c.cmd === 'local_llm_clear_crash'))
       await closeSheet()
+      // 带不动、也没下载过: 离线页只有一句说明
       await p.evaluate(() => { Object.assign(window.__native.model, { installed: false, downloaded: 0, supported: false, reasons: ['内存不足 6 GB'] }) })
       await openSheet()
       await tab('离线').click()
-      await sheet.getByRole('button', { name: /下载离线语音包/ }).waitFor()
-      assert.equal(await sheet.getByRole('button', { name: 'QwenTTS', exact: true }).count(), 0, 'unsupported and not installed: no switch, no QwenTTS section')
-      await shot('L2-qwen-unsupported-hidden')
+      await sheet.getByText('这台设备用不了离线语音', { exact: false }).waitFor()
+      assert.equal(await sheet.getByRole('tabpanel').getByRole('button').count(), 0, 'nothing to tap on an unsupported device')
+      await audit('L2-offline-unsupported')
       await closeSheet()
       await p.evaluate(() => { Object.assign(window.__native.model, { supported: true, reasons: [] }) })
       await openSheet()
-      await p.waitForFunction(() => document.querySelector('.vp-tab.active')?.textContent.trim() === '离线' && document.querySelector('.vp-seg-btn[aria-pressed=true]')?.textContent.trim() === 'QwenTTS')
-      await sheet.getByText('本机语音还不能用，朗读暂时用在线语音。').waitFor()
+      await p.waitForFunction(() => document.querySelector('.vp-tab.active')?.textContent.trim() === '离线')
+      await sheet.getByText('离线语音还没准备好，先用在线语音朗读。').waitFor()
       assert.match(await p.locator('.listen-options button').filter({ hasText: '音色' }).innerText(), /· 在线/, 'summary tells the truth while falling back')
-      await audit('L2-qwen-fallback')
+      await audit('L2-offline-fallback')
     })
 
     await step('L2 system: auto plus device voices', async () => {

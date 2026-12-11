@@ -22,7 +22,7 @@ import { useListenKeepAlive } from '../composables/useListenKeepAlive.ts'
 import { copyText } from '../../services/shareOut.ts'
 import { injectFontIntoDoc, resolveFontFamily } from '../../services/fonts.ts'
 import { isTauri } from '../../storage/types.ts'
-import { listenErrorKey, warmUpSpeech, resetEdgeFailure, systemSpeechAvailable } from '../services/tts.ts'
+import { listenErrorKey, resetEdgeFailure, systemSpeechAvailable } from '../services/tts.ts'
 import { ListenPlayer, type ListenFeed } from '../../services/listenPlayer.ts'
 import { mediaKeyCommand } from '../../services/listenMediaKeys.ts'
 import { setListenMediaKeyHandler } from '../services/listenKeepAlive.ts'
@@ -30,7 +30,6 @@ import { SentenceCursor, loadListenBookmark, saveListenBookmark, agoBucket, type
 import { readingArea, followTarget, jumpLine, isOnScreen, followHeld, scrollMotion, prefersReducedMotion, type Area } from '../../services/readingFocus.ts'
 import { edgeAvailable } from '../../services/edgeTts.ts'
 import { cloudSignature } from '../../services/cloudTts'
-import { refreshLocalPack, localTtsAvailable } from '../services/localTts.ts'
 import VoicePickerSheet from '../components/VoicePickerSheet.vue'
 import { useVoiceSummary } from '../composables/useVoiceSummary.ts'
 import TtsRateControl from '../components/TtsRateControl.vue'
@@ -58,7 +57,7 @@ import TranslateSheet from '../../components/TranslateSheet.vue'
 import { isWholeParagraph, paragraphRange } from '../../services/selectParagraph.ts'
 import { zhConvertController } from '../../services/zhConvert.ts'
 import { useBookTranslate } from '../../composables/useBookTranslate'
-import { localLlm, localVoiceReady, refreshLocalLlm } from '../../services/localLlm.ts'
+import { localLlm, localVoiceOffered, localVoiceReady, refreshLocalLlm } from '../../services/localLlm.ts'
 import ListenCapsule from '../../components/ListenCapsule.vue'
 import AmbientPanel from '../../components/AmbientPanel.vue'
 import ReadingModeLayer from '../../components/ReadingModeLayer.vue'
@@ -257,17 +256,16 @@ const listenChapter = computed(() => {
   return ttsState.value !== 'stopped' && pos ? chapterAtFraction(pos.fraction, pos.index) || chapterLabel.value : chapterLabel.value
 })
 const ttsStatus = computed(() => unavailableVoice.value || (ttsFailure.value ? t(ttsFailure.value) : ttsBuffering.value ? t('tts.buffering') : ttsState.value === 'playing' ? t('tts.reading') : ttsState.value === 'paused' ? t('tts.paused') : ttsEnded.value ? t('tts.bookFinished') : t('v2.listenReady')))
-/** 在线语音连不上时「设置离线语音」: 切到离线, 在音色面板里下载语音包或选音色 */
+/** 在线语音连不上时「设置离线语音」: 切到本机语音, 在音色面板里下载模型或选音色 */
 function openOfflineVoices() {
-  if (localTtsAvailable()) {
-    settings.ttsEngine = 'local'
+  if (localVoiceOffered()) {
+    settings.ttsEngine = 'qwen'
     resetEdgeFailure()
-    refreshLocalStatus()
   }
   ttsFailure.value = ''
   ttsOptions.value = 'voice'
 }
-const unavailableVoice = computed(() => settings.ttsEngine === 'local' && !localTtsAvailable() ? t('tts.localUnsupported') : (settings.ttsEngine === 'system' || !edgeAvailable()) && !systemSpeechAvailable() ? t('tts.systemUnsupported') : '')
+const unavailableVoice = computed(() => (settings.ttsEngine === 'system' || !edgeAvailable()) && !systemSpeechAvailable() ? t('tts.systemUnsupported') : '')
 const voiceSummary = useVoiceSummary()
 function openListenToc() { closeOverlays(); listenToc.value = true; panel.value = 'toc' }
 function openListenLyrics() { ttsPanel.value = false; void modes.startLyric('tts') }
@@ -1349,19 +1347,11 @@ watch(() => ttsState.value !== 'stopped' || ttsPanel.value, on => {
   }
 })
 
-// ---- 本地离线语音包 (下载 / 选音色在 VoicePickerSheet) ----
-const refreshLocalStatus = () => refreshLocalPack()
-
 async function openTTSPanel() {
   const next = !ttsPanel.value
   closeOverlays()
   ttsPanel.value = next
-  if (ttsPanel.value) {
-    refreshLocalStatus()
-    // 离线模型首次加载需 10–20s, 打开面板时就在后台加载
-    warmUpSpeech()
-    void refreshBookmarkOnPage()
-  }
+  if (ttsPanel.value) void refreshBookmarkOnPage()
 }
 
 // ---- 听书主流程: 句子游标定位 + 连续播放器出声 (见 services/readAloud, services/listenPlayer) ----
@@ -1399,13 +1389,7 @@ function rememberListenPosition(key: string, index: number, range: Range | null)
   listenPositions.set(key, { index, fraction: (before + ratio * secSizes[index]!) / total })
   if (listenPositions.size > 400) listenPositions.delete(listenPositions.keys().next().value!)
 }
-/** 本次会话离线合成跟不上的次数; 达到 2 次在面板上给出「改用在线模型」 */
-let localStutters = 0
-const localTooSlow = ref(false)
-
 function switchToOnline() {
-  localTooSlow.value = false
-  localStutters = 0
   resetEdgeFailure()
   settings.ttsEngine = 'edge'
 }
@@ -1432,14 +1416,6 @@ const listenPlayer = new ListenPlayer({
   },
   onBuffering: waiting => {
     ttsBuffering.value = waiting
-    // 已经出声后又缓冲 = 合成跟不上播放; 离线模型连续两次即提示改用在线模型
-    if (waiting && currentListenKey.value && settings.ttsEngine === 'local') {
-      localStutters++
-      if (localStutters === 2) {
-        localTooSlow.value = true
-        toast(t('tts.localSlow'), 'info', 5000)
-      }
-    }
   },
 })
 
@@ -1852,8 +1828,6 @@ async function startTTS(from: ListenFrom = 'auto') {
   }
   listenDetached.value = false
   lastSentenceStart = null
-  localStutters = 0
-  localTooSlow.value = false
   restartOnResume = false
   reanchorSleep()
   ttsState.value = 'playing'
@@ -2154,7 +2128,7 @@ useListenKeepAlive(ttsState, () => meta.value?.title ?? '', () => chapterLabel.v
 // 换音色 / 倍速 / 引擎: 从正在读的这一句开头按新设置重读 (拖语速滑条时停手 0.4 秒再重读一次);
 // 暂停中改的, 继续时从这句开头读
 let settingsRestartTimer: ReturnType<typeof setTimeout> | undefined
-watch(() => [settings.ttsEngine, settings.ttsRate, settings.edgeVoice, settings.localVoiceId, settings.qwenVoice, localVoiceReady(), settings.ttsVoice, cloudSignature(settings), settings.minimaxApiKey, settings.doubaoApiKey, settings.doubaoAppId], () => {
+watch(() => [settings.ttsEngine, settings.ttsRate, settings.edgeVoice, settings.qwenVoice, localVoiceReady(), settings.ttsVoice, cloudSignature(settings), settings.minimaxApiKey, settings.doubaoApiKey, settings.doubaoAppId], () => {
   if (ttsState.value === 'stopped') return
   clearTimeout(settingsRestartTimer)
   if (ttsState.value === 'paused') {
@@ -3829,7 +3803,7 @@ onBeforeUnmount(() => {
         <button @click="ttsOptions = 'rate'"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><path d="M4 19a9 9 0 1 1 16 0M12 13l5-6"/></svg><small>{{ t('tts.rate') }}</small><strong>{{ rateText(settings.ttsRate) }}</strong></button>
       </div>
       <p class="listen-state" :class="{ error: ttsFailure }" role="status">{{ ttsStatus }}</p>
-      <div v-if="ttsFailure === 'tts.onlineConnectionFailed' && settings.ttsEngine === 'edge' && localTtsAvailable()" class="tts-notice">
+      <div v-if="ttsFailure === 'tts.onlineConnectionFailed' && settings.ttsEngine === 'edge' && localVoiceOffered()" class="tts-notice">
         <button class="btn btn-sm" @click="openOfflineVoices">{{ t('tts.offlineVoiceOptions') }}</button>
       </div>
       <div v-if="unavailableVoice && edgeAvailable()" class="tts-notice">
@@ -3858,11 +3832,6 @@ onBeforeUnmount(() => {
         <p v-if="!pace.samples" class="tts-progress-hint">{{ t('tts.etaLearning') }}</p>
       </div>
 
-      <!-- 离线合成跟不上: 推荐在线语音 -->
-      <div v-if="localTooSlow && settings.ttsEngine === 'local'" class="tts-notice">
-        <span class="tts-notice-text">{{ t('tts.localSlow') }}</span>
-        <button class="btn btn-sm btn-primary" @click="switchToOnline">{{ t('tts.switchToOnline') }}</button>
-      </div>
       <!-- 朗读中翻到了别处 -->
       <div v-if="listenDetached && ttsState !== 'stopped'" class="tts-notice">
         <span class="tts-notice-text">{{ t('tts.detached') }}</span>

@@ -6,9 +6,9 @@
 
 | 版本 | 说明 |
 |---|---|
-| **桌面版** | Windows、macOS（Apple 芯片 / Intel）、Linux（deb / rpm / AppImage）。功能最完整：本地离线语音、Calibre 书库、论文 Agent、自定义存储位置、文件关联等只在桌面版提供 |
+| **桌面版** | Windows、macOS（Apple 芯片 / Intel）、Linux（deb / rpm / AppImage）。功能最完整：Calibre 书库、论文 Agent、自定义存储位置、文件关联等只在桌面版提供 |
 | **网页版** | 在浏览器中使用，可安装为 PWA。数据保存在当前浏览器里；听书只能用系统语音，部分书源需要配置代理 |
-| **Android 版** | **实验版本**，仅 arm64。支持阅读、在线听书和同步，界面仍在持续适配 |
+| **Android 版** | **实验版本**，仅 arm64。支持阅读、在线听书和同步，配置够的手机还能用离线语音；界面仍在持续适配 |
 
 下载与安装步骤见项目 [README](../../README.md#下载与安装)。
 
