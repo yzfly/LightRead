@@ -75,7 +75,7 @@ npm run test:book-info      # 书籍信息: 字数规则 (中文按字 / 英文�
 E2E_BASE=http://localhost:<端口> npm run e2e:book-info   # 右键书卡 → 书籍信息 (字数出现) → 删除阅读记录 → 阅读记录页不再列这本、进度保留; E2E_MOBILE=1 测 App
 npm run test:compat / test:tts   # 旧 WebView 兼容 (构建目标/polyfill/CSS 回退); 离线听书调度
 npm run test:reader-pages / test:listen-eta   # 重排书页码 (实测+推算/双栏/跳页往返); 听书剩余时间 (语速学习/人话时长)
-npm run test:cloud-tts       # API 语音 (MiniMax / 豆包): 音色目录 / 设置到请求的映射 / 错误分类; 原生请求见 cargo test cloud_tts
+npm run test:cloud-tts       # API 语音 (MiniMax / 豆包 / 阿里云百炼): 音色目录 / 设置到请求的映射 / 错误分类; 原生请求见 cargo test cloud_tts; 百炼真实接口 (要 Key, 花钱) 见 docs/tts-online-voices.md「阿里云百炼」
 npm run test:diagnostics     # 诊断日志: 脱敏 / 单行格式 / 环形缓冲 / 反馈链接 + wasm 崩溃判定
 npm run test:feedback        # 应用内反馈: 提交前校验 / 请求体 (勾选才带日志) / 错误文案; 后端契约在 sync-server 测试里
 node scripts/feedback-digest.mjs   # 拉新反馈 (每三天一次; --all / --since / --logs <目录> / --json / --mark-seen), 令牌读 ~/.config/lightread/stats-admin-token
