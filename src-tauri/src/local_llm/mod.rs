@@ -320,19 +320,40 @@ const QWEN35_4B: ModelSpec = ModelSpec {
 
 pub(crate) const MODELS: &[&ModelSpec] = &[&HY_MT2, &HY_MT2_LITE, &HY_MT3, &QWEN3_TTS, &QWEN3_TTS_PHONE, &QWEN35_08B, &QWEN35_2B, &QWEN35_4B];
 
-/// 本机语音的音色: Qwen3-TTS 官方的 9 个预置音色 (Qwen3-TTS-12Hz-0.6B-CustomVoice, Apache-2.0), 每项是
-/// (设置里的 id, 官方音色名), 次序就是 SPEAKER_ROWS 里各行的次序 (scripts/qtts-quality/pack-speaker-rows.py)。
-/// female / male 是早先两个内置音色的 id, 留给两种性别的默认音色 (Serena / Uncle_Fu), 已有的设置不用迁移。
+/// 本机语音的音色, 每项是 (设置里的 id, 音色名), 次序就是 SPEAKER_ROWS 里各行的次序, 也是界面上的次序。
+/// 两种来源: Qwen3-TTS 官方的 9 个预置音色 (Qwen3-TTS-12Hz-0.6B-CustomVoice, Apache-2.0; 向量取自官方模型),
+/// 与 ExNihilus 用官方 1.7B VoiceDesign 生成的 20 个参考音色 (10 种语言各一男一女, CC0; 向量由 0.6B Base 从录音编出,
+/// 与应用用录音克隆时得到的完全相同)。female / male 是早先两个内置音色的 id, 留给两种性别的默认音色 (Serena / Uncle_Fu)。
 const VOICES: &[(&str, &str)] = &[
     ("female", "serena"),
     ("vivian", "vivian"),
+    ("zh_female", "zh_female"),
     ("ono_anna", "ono_anna"),
     ("sohee", "sohee"),
+    ("en_female", "en_female"),
+    ("ja_female", "ja_female"),
+    ("ko_female", "ko_female"),
+    ("ru_female", "ru_female"),
+    ("de_female", "de_female"),
+    ("fr_female", "fr_female"),
+    ("es_female", "es_female"),
+    ("it_female", "it_female"),
+    ("pt_female", "pt_female"),
     ("male", "uncle_fu"),
     ("dylan", "dylan"),
+    ("zh_male", "zh_male"),
     ("eric", "eric"),
     ("ryan", "ryan"),
     ("aiden", "aiden"),
+    ("en_male", "en_male"),
+    ("ja_male", "ja_male"),
+    ("ko_male", "ko_male"),
+    ("ru_male", "ru_male"),
+    ("de_male", "de_male"),
+    ("fr_male", "fr_male"),
+    ("es_male", "es_male"),
+    ("it_male", "it_male"),
+    ("pt_male", "pt_male"),
 ];
 
 /// 0.6B (本机语音引擎库): 每个音色在官方模型里的那一行说话人向量, 小端 f32, 直接交给 Base 模型, 不经过参考录音
@@ -353,18 +374,38 @@ fn speaker_row(name: &str) -> Vec<f32> {
     SPEAKER_ROWS[start..start + SPEAKER_DIM * 4].chunks_exact(4).map(|b| f32::from_le_bytes([b[0], b[1], b[2], b[3]])).collect()
 }
 
-/// 1.7B (绑定的 llama.cpp 只收参考录音): 官方 0.6B CustomVoice 用各音色读的一段话, 次序同 VOICES。只有电脑用 1.7B
+/// 1.7B (绑定的 llama.cpp 只收参考录音): 官方音色是官方 0.6B CustomVoice 读的一段话, 社区音色是它们自带的参考录音, 次序同 VOICES。只有电脑用 1.7B
 #[cfg(desktop)]
 const VOICE_CLIPS: &[&[u8]] = &[
     include_bytes!("../../voices/serena.wav"),
     include_bytes!("../../voices/vivian.wav"),
+    include_bytes!("../../voices/zh_female.wav"),
     include_bytes!("../../voices/ono_anna.wav"),
     include_bytes!("../../voices/sohee.wav"),
+    include_bytes!("../../voices/en_female.wav"),
+    include_bytes!("../../voices/ja_female.wav"),
+    include_bytes!("../../voices/ko_female.wav"),
+    include_bytes!("../../voices/ru_female.wav"),
+    include_bytes!("../../voices/de_female.wav"),
+    include_bytes!("../../voices/fr_female.wav"),
+    include_bytes!("../../voices/es_female.wav"),
+    include_bytes!("../../voices/it_female.wav"),
+    include_bytes!("../../voices/pt_female.wav"),
     include_bytes!("../../voices/uncle_fu.wav"),
     include_bytes!("../../voices/dylan.wav"),
+    include_bytes!("../../voices/zh_male.wav"),
     include_bytes!("../../voices/eric.wav"),
     include_bytes!("../../voices/ryan.wav"),
     include_bytes!("../../voices/aiden.wav"),
+    include_bytes!("../../voices/en_male.wav"),
+    include_bytes!("../../voices/ja_male.wav"),
+    include_bytes!("../../voices/ko_male.wav"),
+    include_bytes!("../../voices/ru_male.wav"),
+    include_bytes!("../../voices/de_male.wav"),
+    include_bytes!("../../voices/fr_male.wav"),
+    include_bytes!("../../voices/es_male.wav"),
+    include_bytes!("../../voices/it_male.wav"),
+    include_bytes!("../../voices/pt_male.wav"),
 ];
 #[cfg(not(desktop))]
 const VOICE_CLIPS: &[&[u8]] = &[];

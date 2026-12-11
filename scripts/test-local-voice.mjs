@@ -2,17 +2,17 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { readFileSync } from 'node:fs'
-import { LOCAL_VOICE_MIN_SPEED, LOCAL_VOICE_MODEL, QWEN_VOICES, QWEN_VOICE_CATALOG, pickVoiceModel, speechLang, voiceModelFor, voiceModelTooSlow, voiceModelUsable, qwenVoiceFor } from '../src/services/localVoiceCore.ts'
+import { LOCAL_VOICE_MIN_SPEED, LOCAL_VOICE_MODEL, QWEN_VOICES, QWEN_VOICE_CATALOG, pickVoiceModel, speechLang, voiceModelFor, voiceModelTooSlow, voiceModelUsable, qwenVoiceFor, VOICE_SAMPLES } from '../src/services/localVoiceCore.ts'
 import { CHUNK_PROFILES, WEIGHT_PER_SECOND } from '../src/services/listenPlan.ts'
 
-test('朗读语言: 按文字种类, 日文有假名就算日语, 拉丁字母按英语', () => {
+test('朗读语言: 按文字种类, 日文有假名就算日语, 拉丁字母再分语言', () => {
   assert.equal(speechLang('满纸荒唐言，一把辛酸泪。'), 'zh')
   assert.equal(speechLang('“Polis” 一词指城邦'), 'zh')
   assert.equal(speechLang('I went down yesterday to the Piraeus.'), 'en')
   assert.equal(speechLang('吾輩は猫である。名前はまだ無い。'), 'ja')
   assert.equal(speechLang('나는 고양이로소이다.'), 'ko')
   assert.equal(speechLang('Все счастливые семьи похожи друг на друга.'), 'ru')
-  assert.equal(speechLang('La justice est la première vertu.'), 'en')
+  assert.equal(speechLang('La justice est la première vertu.'), 'fr')
   assert.equal(speechLang('1984 ……'), 'zh', '没有字母时用默认')
 })
 
@@ -40,7 +40,7 @@ test('分块: 一块装得进语音模型的上下文, 首块更短', () => {
   assert.ok(seconds * 12 < 2048 - 600, `${seconds}s per chunk`)
 })
 
-test('音色目录: 官方预置音色, 每种性别一个默认、最多 6 个, 与原生层的表一一对应', () => {
+test('音色目录: 官方预置音色 + CC0 社区音色, 每种性别一个默认, 与原生层的表一一对应', () => {
   const registry = readFileSync(new URL('../src-tauri/src/local_llm/mod.rs', import.meta.url), 'utf8')
   const native = [...registry.slice(registry.indexOf('const VOICES'), registry.indexOf('];', registry.indexOf('const VOICES'))).matchAll(/\("(\w+)", "(\w+)"\)/g)]
   assert.deepEqual(native.map(m => m[1]), [...QWEN_VOICES], '次序就是向量表里各行的次序')
@@ -51,7 +51,7 @@ test('音色目录: 官方预置音色, 每种性别一个默认、最多 6 个,
   for (const v of QWEN_VOICE_CATALOG) assert.ok(readFileSync(new URL(`../src-tauri/voices/${v.speaker.toLowerCase()}.wav`, import.meta.url)).length > 100_000, v.id)
   for (const gender of ['female', 'male']) {
     const voices = QWEN_VOICE_CATALOG.filter(v => v.gender === gender)
-    assert.ok(voices.length <= 6, gender)
+    assert.ok(voices.length > 3, gender)
     assert.equal(voices.filter(v => v.default).length, 1, gender)
     // 早先两个内置音色的 id 留给默认音色: 已有的设置不用迁移
     assert.equal(voices.find(v => v.default).id, gender)
@@ -64,6 +64,11 @@ test('音色目录: 官方预置音色, 每种性别一个默认、最多 6 个,
   assert.equal(qwenVoiceFor('sohee', 'ko'), 'sohee')
   assert.equal(qwenVoiceFor('dylan', 'zh'), 'dylan')
   assert.equal(qwenVoiceFor('someone-else', 'zh'), 'female')
+  // 社区音色只读自己的语言; 德文书用德语女声, 中文段落换成默认女声
+  assert.equal(qwenVoiceFor('de_female', 'de'), 'de_female')
+  assert.equal(qwenVoiceFor('de_female', 'zh'), 'female')
+  assert.equal(qwenVoiceFor('zh_male', 'zh'), 'zh_male')
+  assert.equal(QWEN_VOICE_CATALOG.filter(v => v.source === 'community').length, 20)
 })
 
 test('模型按平台分: 电脑 1.7B (显卡), 手机 0.6B (libqtts.so); 两个都在原生登记表里', () => {
@@ -98,4 +103,19 @@ test('手机分块: 稳定后一块不超过 40 秒, 首块一两句', () => {
   assert.ok(p.firstMax / WEIGHT_PER_SECOND <= 8)
   assert.ok(p.target / WEIGHT_PER_SECOND >= 25 && p.max / WEIGHT_PER_SECOND <= 40)
   assert.ok((p.minSentences ?? 1) >= 4, '库按句分 4 组同步生成')
+})
+
+test('朗读语言: 拉丁字母的德 / 法 / 西 / 意 / 葡按虚词与特有字母认出, 分不清时按英语', () => {
+  const cases = {
+    de: 'Guten Morgen. Die Sonne scheint durch das Fenster, und draußen ist es noch ruhig.',
+    fr: 'Bonjour. Ce matin, la lumière traverse doucement la fenêtre. Je prépare mon café.',
+    es: 'Buenos días. La luz del sol entra por la ventana y la calle todavía está tranquila.',
+    it: 'Buongiorno. La luce del sole entra dalla finestra e la strada è ancora tranquilla.',
+    pt: 'Bom dia. A luz do sol entra pela janela, e a rua ainda está tranquila.',
+    en: 'It is a truth universally acknowledged, that a single man in possession of a good fortune, must be in want of a wife.',
+  }
+  for (const [lang, text] of Object.entries(cases)) assert.equal(speechLang(text), lang, text)
+  assert.equal(speechLang('Chapter 1'), 'en')
+  assert.equal(speechLang('Mr. Darcy was dancing with Elizabeth at the ball.'), 'en')
+  for (const [lang, text] of Object.entries(VOICE_SAMPLES)) assert.equal(speechLang(text), lang, `试听句 ${lang}`)
 })

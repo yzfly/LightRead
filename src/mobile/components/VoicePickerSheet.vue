@@ -15,8 +15,8 @@ import { toast } from '../../services/toast'
 import { DEFAULT_EDGE_VOICE, EDGE_VOICES, edgeAvailable, edgeStop, edgeSynthesize, playAudio } from '../../services/edgeTts'
 import { applyCloudService, CLOUD_SERVICES as SERVICES, cloudErrorCode, cloudKeyField, cloudServiceOf, cloudSynthesize, cloudVoiceField, defaultCloudVoice, MINIMAX_MODELS, voicesOf, type CloudService } from '../../services/cloudTts'
 import { cancelLocalSpeech, localLlm, localModel, localSpeak, localVoiceExperimental, localVoiceModelId, localVoiceOffered, localVoiceReady, refreshLocalLlm } from '../../services/localLlm'
-import { QWEN_VOICE_CATALOG, speechLang } from '../../services/localVoiceCore'
-import { offlineVoiceGroups, offlineVoiceOf, type OfflineVoice } from '../../services/offlineVoices'
+import { QWEN_VOICE_CATALOG, VOICE_SAMPLES, speechLang } from '../../services/localVoiceCore'
+import { offlineVoiceGroups, offlineVoiceOf, visibleOfflineVoices, type OfflineVoice } from '../../services/offlineVoices'
 import { capSystemRows, cloudVoiceRows, edgeVoiceRows, avatarOf, pickerTabs, shortlistRows, SHORTLISTS, tabOfEngine, type PickerEngine, type PickerTab, type VoiceRow } from '../../services/voicePicker'
 import { listVoicesSorted, resetEdgeFailure, systemSpeechAvailable } from '../services/tts'
 
@@ -73,6 +73,9 @@ const qwenUsable = computed(() => localVoiceReady())
 // 音色目录 (services/offlineVoices.ts): 女声 / 男声两节, 每节最多 6 个
 const offlineRow = (v: OfflineVoice): VoiceRow => ({ id: v.id, name: t(v.nameKey), traits: v.descKey ? [t(v.descKey)] : [], avatar: avatarOf(t(v.nameKey)), gender: v.gender, ...(v.default ? { tag: 'default' as const } : {}) })
 const qwenGroups = computed(() => { const g = offlineVoiceGroups(); return { female: g.female.map(offlineRow), male: g.male.map(offlineRow) } })
+// 每种性别先列 3 个, 「更多」展开其余 (正在用的音色排在后面时也列出来)
+const qwenExpanded = ref<Record<'female' | 'male', boolean>>({ female: false, male: false })
+const qwenShown = (group: 'female' | 'male', rows: VoiceRow[]) => qwenExpanded.value[group] ? rows : visibleOfflineVoices(rows, settings.qwenVoice)
 /** 选了本机但还没下载: 说明朗读暂用在线语音 (闪退、太慢时 LocalModelPack 自己会说明) */
 const qwenFallback = computed(() => settings.ttsEngine === 'qwen' && !localModel(localVoiceModelId())?.installed)
 
@@ -130,12 +133,12 @@ function stopPreview() {
   offlinePreviewRequest = 0
   preview.value = null
 }
-/** 试听的那句话; 离线音色读不好界面语言时 (如韩语女声读中文), 用它读得好的英文试听, 免得听到的是替它读的默认音色 */
+/** 试听的那句话; 离线音色读不好界面语言时 (如德语女声读中文), 用它自己的语言试听, 免得听到的是替它读的默认音色 */
 function previewText(engine: 'edge' | 'cloud' | 'qwen', id: string): string {
   const text = t('tts.sampleText')
   if (engine !== 'qwen') return text
   const spec = QWEN_VOICE_CATALOG.find(v => v.id === id)
-  return !spec || spec.reads.includes(speechLang(text)) ? text : 'Hello. This is the voice that will read your books aloud.'
+  return !spec || spec.reads.includes(speechLang(text)) ? text : VOICE_SAMPLES[spec.native]
 }
 async function play(engine: 'edge' | 'cloud' | 'qwen', id: string) {
   const key = `${engine}:${id}`
@@ -237,7 +240,7 @@ onBeforeUnmount(stopPreview)
               <template v-for="(rows, group) in qwenGroups" :key="group">
                 <h3 v-if="rows.length" class="vp-group">{{ t(GENDER_LABEL[group]) }}</h3>
                 <ul v-if="rows.length" class="vp-list">
-                  <li v-for="r in rows" :key="r.id" class="vp-row" :class="{ current: isCurrent('qwen', r.id) }">
+                  <li v-for="r in qwenShown(group, rows)" :key="r.id" class="vp-row" :class="{ current: isCurrent('qwen', r.id) }">
                     <button class="vp-pick" role="radio" :aria-checked="isCurrent('qwen', r.id)" @click="use('qwen', () => { settings.qwenVoice = r.id })">
                       <span class="vp-avatar" aria-hidden="true">{{ r.avatar }}</span>
                       <span class="vp-text"><span class="vp-name">{{ r.name }}<em v-if="r.tag" class="vp-tag">{{ t(r.tag === 'default' ? 'tts.tagDefault' : 'tts.tagRecommended') }}</em></span><span v-if="r.traits.length" class="vp-traits">{{ r.traits.join(' · ') }}</span></span>
@@ -249,6 +252,9 @@ onBeforeUnmount(stopPreview)
                     </button>
                   </li>
                 </ul>
+                <button v-if="rows.length > qwenShown(group, rows).length || qwenExpanded[group]" type="button" class="vp-more" :aria-expanded="qwenExpanded[group]" @click="qwenExpanded[group] = !qwenExpanded[group]">
+                  {{ qwenExpanded[group] ? t('tts.offlineFewerVoices') : t('tts.offlineMoreVoices', { n: rows.length - qwenShown(group, rows).length }) }}
+                </button>
               </template>
               <p v-if="preview?.key.startsWith('qwen:') && preview.phase === 'loading'" class="vp-note" role="status">{{ t('tts.previewOfflineWaiting') }}</p>
             </template>
@@ -454,5 +460,17 @@ onBeforeUnmount(stopPreview)
 @media (prefers-reduced-motion: reduce) {
   .vp-tab, .vp-row { transition: none; }
   .vp-play.loading { animation: none; opacity: 0.6; }
+}
+.vp-more {
+  display: block;
+  width: 100%;
+  margin: calc(var(--space-1) * -1) 0 var(--space-2);
+  padding: var(--space-2) 0;
+  border: 0;
+  background: none;
+  color: var(--brand);
+  font-size: var(--fs-small);
+  text-align: left;
+  cursor: pointer;
 }
 </style>

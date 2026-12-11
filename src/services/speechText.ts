@@ -9,7 +9,7 @@
  * 规则只收评测集 (scripts/qtts-quality) 上量出过效果的; 没量过的读法不加。
  */
 
-export type SpeechTextLang = 'zh' | 'en' | 'ja' | 'ko' | 'ru'
+export type SpeechTextLang = 'zh' | 'en' | 'ja' | 'ko' | 'ru' | 'de' | 'fr' | 'es' | 'it' | 'pt'
 
 export interface SpeechTextOptions {
   /**
