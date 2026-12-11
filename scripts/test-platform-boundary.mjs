@@ -43,12 +43,7 @@ test('desktop and App release separate version lines', () => {
 // 本机语音引擎库 (Qwen3-TTS 0.6B, 2026-12-10): 只进 Windows x64 与 Apple 芯片 Mac 的桌面包, 发版流程必须把它打进去
 test('desktop voice engine ships with Windows x64 and Apple-silicon packages only', async () => {
   const { QTTS_DESKTOP_TARGETS, tauriConfigFor } = await import('./build-qtts-desktop.mjs')
-  // 脚本能编六个桌面目标; 哪些包真的带上它, 由下面 release.yml 与 build-macos-signed.sh 的断言管
-  assert.deepEqual(Object.keys(QTTS_DESKTOP_TARGETS).sort(), [
-    'aarch64-apple-darwin', 'aarch64-pc-windows-msvc', 'aarch64-unknown-linux-gnu',
-    'x86_64-apple-darwin', 'x86_64-pc-windows-msvc', 'x86_64-unknown-linux-gnu',
-  ])
-  assert.deepEqual(tauriConfigFor('x86_64-unknown-linux-gnu', '/cache/libqtts.so'), { bundle: { resources: { '/cache/libqtts.so': 'libqtts.so' } } })
+  assert.deepEqual(Object.keys(QTTS_DESKTOP_TARGETS).sort(), ['aarch64-apple-darwin', 'x86_64-pc-windows-msvc'])
   // Windows: 安装目录 (程序旁边); Mac: Contents/Frameworks (local_llm/qtts.rs 的 library_paths 在这两处找)
   assert.deepEqual(tauriConfigFor('x86_64-pc-windows-msvc', 'C:\\cache\\qtts.dll'), { bundle: { resources: { 'C:\\cache\\qtts.dll': 'qtts.dll' } } })
   assert.deepEqual(tauriConfigFor('aarch64-apple-darwin', '/cache/libqtts.dylib'), { bundle: { macOS: { frameworks: ['/cache/libqtts.dylib'] } } })
