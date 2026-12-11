@@ -852,16 +852,20 @@ pub struct ChatMessage {
     pub content: String,
 }
 
-/// 取消编号不大于 request_id 的生成 (前端编号单调递增)
+/// 取消生成。文字 (`speech` 为 false) 只取消这一条; 朗读取消编号不大于 request_id 的所有段落
+/// (前端编号单调递增)。两边互不影响: 停止朗读不能截断正在翻译的段落, 停掉回答也不能打断朗读
 #[tauri::command]
-pub fn local_llm_cancel(request_id: u64) {
+pub fn local_llm_cancel(request_id: u64, speech: bool) {
     #[cfg(llm_engine)]
     {
-        engine::cancel(request_id);
-        tts::cancel(request_id);
+        if speech {
+            tts::cancel(request_id);
+        } else {
+            engine::cancel(request_id);
+        }
     }
     #[cfg(not(llm_engine))]
-    let _ = request_id;
+    let _ = (request_id, speech);
 }
 
 /// 立刻释放内存里的模型 (应用退到后台等)
