@@ -210,8 +210,43 @@ impl Drop for GateGuard<'_> {
 
 static BACKEND: OnceLock<Result<LlamaBackend, String>> = OnceLock::new();
 static ENGINE: Mutex<Option<Loaded>> = Mutex::new(None);
-/// 编号不大于它的请求都已取消 (前端编号单调递增)
-static CANCEL_UPTO: AtomicU64 = AtomicU64::new(0);
+/// 已取消的文字请求编号 (只留最近的一些)。按编号逐个取消: 停掉一条回答不能带走还在翻译的另一条
+static CANCELLED: Mutex<Vec<u64>> = Mutex::new(Vec::new());
+const CANCELLED_KEPT: usize = 64;
+/// 应用退出: 所有请求都算取消
+static CANCEL_ALL: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// 文字生成一次只进一条: 让路给语音的那条还拿着 ENGINE, 另一条这时拿到计算位置就会互相等死
+static TEXT_TURN: TextTurn = TextTurn { taken: Mutex::new(false), changed: Condvar::new() };
+
+struct TextTurn {
+    taken: Mutex<bool>,
+    changed: Condvar,
+}
+
+struct TurnGuard(&'static TextTurn);
+
+impl TextTurn {
+    /// 等待中被取消返回 None
+    fn take(&'static self, cancelled: &dyn Fn() -> bool) -> Option<TurnGuard> {
+        let mut taken = self.taken.lock().unwrap_or_else(|e| e.into_inner());
+        while *taken {
+            if cancelled() {
+                return None;
+            }
+            taken = self.changed.wait_timeout(taken, std::time::Duration::from_millis(100)).unwrap_or_else(|e| e.into_inner()).0;
+        }
+        *taken = true;
+        Some(TurnGuard(self))
+    }
+}
+
+impl Drop for TurnGuard {
+    fn drop(&mut self) {
+        *self.0.taken.lock().unwrap_or_else(|e| e.into_inner()) = false;
+        self.0.changed.notify_all();
+    }
+}
 /// 最近一次用完引擎的时刻 (毫秒, 相对 EPOCH), 0 = 没有加载
 static LAST_USED_MS: AtomicU64 = AtomicU64::new(0);
 static EPOCH: OnceLock<Instant> = OnceLock::new();
@@ -266,16 +301,22 @@ pub(crate) fn gpu_supported() -> bool {
 }
 
 pub(crate) fn cancel(request_id: u64) {
-    CANCEL_UPTO.fetch_max(request_id, Ordering::SeqCst);
+    let mut ids = CANCELLED.lock().unwrap_or_else(|e| e.into_inner());
+    if !ids.contains(&request_id) {
+        if ids.len() >= CANCELLED_KEPT {
+            ids.remove(0);
+        }
+        ids.push(request_id);
+    }
 }
 
 /// 应用退出: 让正在生成的请求尽快停下
 pub(crate) fn cancel_all() {
-    CANCEL_UPTO.store(u64::MAX, Ordering::SeqCst);
+    CANCEL_ALL.store(true, Ordering::SeqCst);
 }
 
 fn cancelled(request_id: u64) -> bool {
-    request_id <= CANCEL_UPTO.load(Ordering::SeqCst)
+    CANCEL_ALL.load(Ordering::SeqCst) || CANCELLED.lock().unwrap_or_else(|e| e.into_inner()).contains(&request_id)
 }
 
 /// 释放模型 (删除文件前、长时间不用后)。`only` 给出时只释放这个模型。
@@ -515,6 +556,10 @@ fn feed(session: &mut Session, tokens: &[LlamaToken], want_logits: bool, request
 pub(crate) fn generate(req: &GenRequest, on_piece: &mut dyn FnMut(&str)) -> Result<GenStats, String> {
     let backend = backend()?;
     let mut stats = GenStats::default();
+    let Some(_turn) = TEXT_TURN.take(&|| cancelled(req.request_id)) else {
+        stats.cancelled = true;
+        return Ok(stats);
+    };
     let Some(slot) = SLOT.lock_text(&|| cancelled(req.request_id)) else {
         stats.cancelled = true;
         return Ok(stats);
@@ -637,6 +682,10 @@ struct Slot {
 pub(crate) fn generate_batch(req: &BatchGenRequest, on_piece: &mut dyn FnMut(usize, BatchPiece)) -> Result<GenStats, String> {
     let backend = backend()?;
     let mut stats = GenStats::default();
+    let Some(_turn) = TEXT_TURN.take(&|| cancelled(req.request_id)) else {
+        stats.cancelled = true;
+        return Ok(stats);
+    };
     let Some(slot) = SLOT.lock_text(&|| cancelled(req.request_id)) else {
         stats.cancelled = true;
         return Ok(stats);
@@ -783,9 +832,26 @@ mod tests {
     }
 
     #[test]
-    fn cancelling_covers_earlier_requests_only() {
+    fn cancelling_one_request_leaves_the_others() {
         cancel(41);
-        assert!(cancelled(40) && cancelled(41) && !cancelled(42));
+        assert!(cancelled(41) && !cancelled(40) && !cancelled(42));
+        for id in 100..100 + CANCELLED_KEPT as u64 {
+            cancel(id);
+        }
+        assert!(!cancelled(41), "只留最近的一些");
+    }
+
+    #[test]
+    fn a_second_text_request_waits_for_the_first_to_finish() {
+        use std::time::Duration;
+        let turn: &'static TextTurn = Box::leak(Box::new(TextTurn { taken: Mutex::new(false), changed: Condvar::new() }));
+        let first = turn.take(&|| false).expect("free");
+        assert!(turn.take(&|| true).is_none(), "等待中取消");
+        let waiter = std::thread::spawn(move || turn.take(&|| false).is_some());
+        std::thread::sleep(Duration::from_millis(30));
+        assert!(!waiter.is_finished());
+        drop(first);
+        assert!(waiter.join().unwrap());
     }
 
     #[test]

@@ -182,11 +182,13 @@ export async function* localGenerate(
     if (event.type === 'piece') queue.push(event.text)
     else {
       opts.onStats?.(event)
+      // 不是自己要停的 (应用正在退出等): 已出的字不完整, 不能当成结果
+      if (event.cancelled && !opts.signal?.aborted) failure = new Error(LOCAL_LLM_CANCELLED)
       finished = true
     }
     wake?.()
   }
-  const cancel = () => void invoke('local_llm_cancel', { requestId }).catch(() => {})
+  const cancel = () => void invoke('local_llm_cancel', { requestId, speech: false }).catch(() => {})
   opts.signal?.addEventListener('abort', cancel)
   // 命令返回只说明原生层结束了; 正常结束以通道里的 done 为准 (它排在所有文本之后), 出错则没有 done
   invoke('local_llm_generate', { model, prompt, maxTokens, requestId, onEvent: channel, messages: opts.messages ?? null, temperature: opts.temperature ?? null }).catch(e => {
@@ -293,7 +295,7 @@ export async function localSpeak(
 
 /** 停止朗读: 让原生层放弃编号不大于 upTo 的、已经发出还没合成完的段落 (不再占着处理器 / 显卡) */
 export function cancelLocalSpeech(upTo: number): void {
-  if (upTo > 0) void invoke('local_llm_cancel', { requestId: upTo }).catch(() => {})
+  if (upTo > 0) void invoke('local_llm_cancel', { requestId: upTo, speech: true }).catch(() => {})
 }
 
 /** 应用退到后台等时机: 立刻释放内存里的模型 */
