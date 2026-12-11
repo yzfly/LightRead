@@ -5,7 +5,7 @@ import { registerHooks } from 'node:module'
 import { test } from 'node:test'
 
 import { BAILIAN_VOICES, DOUBAO_VOICES, MINIMAX_VOICES, DEFAULT_BAILIAN_VOICE, DEFAULT_DOUBAO_VOICE, DEFAULT_MINIMAX_VOICE } from '../src/services/cloudTts.ts'
-import { OFFLINE_VOICES, OFFLINE_VOICE_MAX_PER_GENDER, offlineVoiceGroups, offlineVoiceOf } from '../src/services/offlineVoices.ts'
+import { OFFLINE_VOICES, OFFLINE_VOICE_VISIBLE_PER_GENDER, offlineVoiceGroups, offlineVoiceOf, visibleOfflineVoices } from '../src/services/offlineVoices.ts'
 import { avatarOf, cloudVoiceRows, edgeVoiceRows, pickerTabs, tabOfEngine, SHORTLISTS, SHORTLIST_MAX, shortlistRows, capSystemRows } from '../src/services/voicePicker.ts'
 
 // edgeTts.ts 引用 '../storage/types' (无扩展名), 换成桩
@@ -122,14 +122,22 @@ test('offline voices: the built-in catalogue has one default per gender and at l
   assert.ok(OFFLINE_VOICES.every(v => v.nameKey))
 })
 
-test('offline voices: any catalogue is grouped by gender, capped at six each, default first', () => {
+test('offline voices: grouped by gender, default first; three shown until More, the current voice always shown', () => {
   const many = Array.from({ length: 17 }, (_, i) => ({ id: `v${i}`, gender: i % 2 ? 'male' : 'female', nameKey: `n${i}`, descKey: `d${i}`, ...(i === 8 ? { default: true } : {}) }))
   const groups = offlineVoiceGroups(many)
-  assert.equal(groups.female.length, OFFLINE_VOICE_MAX_PER_GENDER)
-  assert.equal(groups.male.length, OFFLINE_VOICE_MAX_PER_GENDER)
+  assert.equal(groups.female.length, 9)
+  assert.equal(groups.male.length, 8)
   assert.equal(groups.female[0].id, 'v8')
-  assert.deepEqual(groups.male.map(v => v.id), ['v1', 'v3', 'v5', 'v7', 'v9', 'v11'])
   assert.ok(groups.female.every(v => v.gender === 'female') && groups.male.every(v => v.gender === 'male'))
+  // 2026-12-12 用户: 默认展示男女各 3 个, 点更多看到其余
+  assert.equal(OFFLINE_VOICE_VISIBLE_PER_GENDER, 3)
+  assert.deepEqual(visibleOfflineVoices(groups.male, 'v1').map(v => v.id), ['v1', 'v3', 'v5'])
+  assert.deepEqual(visibleOfflineVoices(groups.male, 'v13').map(v => v.id), ['v1', 'v3', 'v5', 'v13'])
+  // 真实目录: 每种性别都多于 3 个, 默认音色在最前
+  const real = offlineVoiceGroups()
+  assert.ok(real.female.length > 3 && real.male.length > 3)
+  assert.equal(real.female[0].id, 'female')
+  assert.equal(real.male[0].id, 'male')
 })
 
 test('offline voices: a saved id the catalogue does not know reads with the default voice', () => {

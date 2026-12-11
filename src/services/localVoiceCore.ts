@@ -28,7 +28,8 @@ export function pickVoiceModel(platform: string, models: readonly { id: string; 
 }
 
 /**
- * 本机语音的音色目录: Qwen3-TTS 官方的 9 个预置音色 (Qwen3-TTS-12Hz-0.6B-CustomVoice, Apache-2.0)。
+ * 本机语音的音色目录: Qwen3-TTS 官方的 9 个预置音色 (Qwen3-TTS-12Hz-0.6B-CustomVoice, Apache-2.0),
+ * 加上 20 个社区音色 (10 种语言各一男一女, CC0, 见 source)。界面每种性别先列 3 个, 其余点「更多」。
  * 应用带的是每个音色在官方模型里的那一行说话人向量 (src-tauri/voices/qwen3-tts-0.6b-speakers.f32),
  * 直接交给 Base 模型, 不经过参考录音。次序与依据见 docs/local-models.md「朗读效果与音色」。
  *
@@ -49,19 +50,43 @@ export interface QwenVoiceSpec {
   reads: readonly SpeechLang[]
   /** 这种性别的默认音色 */
   default?: boolean
+  /**
+   * 来源: 官方预置音色 (缺省), 或 community: ExNihilus 用官方 1.7B VoiceDesign 生成的参考音色
+   * (huggingface.co/ExNihilus/qwen3-tts-reference-voices, CC0; 向量由 0.6B Base 从录音编出)
+   */
+  source?: 'community'
 }
 
 export const QWEN_VOICE_CATALOG: readonly QwenVoiceSpec[] = [
   { id: 'female', speaker: 'Serena', gender: 'female', nameKey: 'localVoice.serena', descKey: 'localVoice.serenaDesc', native: 'zh', reads: ['zh', 'en'], default: true },
   { id: 'vivian', speaker: 'Vivian', gender: 'female', nameKey: 'localVoice.vivian', descKey: 'localVoice.vivianDesc', native: 'zh', reads: ['zh', 'en'] },
+  { id: 'zh_female', speaker: 'zh_female', gender: 'female', nameKey: 'localVoice.zhFemale', descKey: 'localVoice.zhFemaleDesc', native: 'zh', reads: ['zh'], source: 'community' },
   { id: 'ono_anna', speaker: 'Ono_Anna', gender: 'female', nameKey: 'localVoice.onoAnna', descKey: 'localVoice.onoAnnaDesc', native: 'ja', reads: ['ja', 'zh', 'en'] },
-  // 直接用官方向量读中文时口音很重 (评测集拼音错误率 18%, 其他音色 1–3%): 中文段落改用默认女声
   { id: 'sohee', speaker: 'Sohee', gender: 'female', nameKey: 'localVoice.sohee', descKey: 'localVoice.soheeDesc', native: 'ko', reads: ['ko', 'en'] },
+  { id: 'en_female', speaker: 'en_female', gender: 'female', nameKey: 'localVoice.enFemale', descKey: 'localVoice.enFemaleDesc', native: 'en', reads: ['en'], source: 'community' },
+  { id: 'ja_female', speaker: 'ja_female', gender: 'female', nameKey: 'localVoice.jaFemale', descKey: 'localVoice.jaFemaleDesc', native: 'ja', reads: ['ja'], source: 'community' },
+  { id: 'ko_female', speaker: 'ko_female', gender: 'female', nameKey: 'localVoice.koFemale', descKey: 'localVoice.koFemaleDesc', native: 'ko', reads: ['ko'], source: 'community' },
+  { id: 'ru_female', speaker: 'ru_female', gender: 'female', nameKey: 'localVoice.ruFemale', descKey: 'localVoice.ruFemaleDesc', native: 'ru', reads: ['ru'], source: 'community' },
+  { id: 'de_female', speaker: 'de_female', gender: 'female', nameKey: 'localVoice.deFemale', descKey: 'localVoice.deFemaleDesc', native: 'de', reads: ['de'], source: 'community' },
+  { id: 'fr_female', speaker: 'fr_female', gender: 'female', nameKey: 'localVoice.frFemale', descKey: 'localVoice.frFemaleDesc', native: 'fr', reads: ['fr'], source: 'community' },
+  { id: 'es_female', speaker: 'es_female', gender: 'female', nameKey: 'localVoice.esFemale', descKey: 'localVoice.esFemaleDesc', native: 'es', reads: ['es'], source: 'community' },
+  { id: 'it_female', speaker: 'it_female', gender: 'female', nameKey: 'localVoice.itFemale', descKey: 'localVoice.itFemaleDesc', native: 'it', reads: ['it'], source: 'community' },
+  { id: 'pt_female', speaker: 'pt_female', gender: 'female', nameKey: 'localVoice.ptFemale', descKey: 'localVoice.ptFemaleDesc', native: 'pt', reads: ['pt'], source: 'community' },
   { id: 'male', speaker: 'Uncle_Fu', gender: 'male', nameKey: 'localVoice.uncleFu', descKey: 'localVoice.uncleFuDesc', native: 'zh', reads: ['zh', 'en'], default: true },
   { id: 'dylan', speaker: 'Dylan', gender: 'male', nameKey: 'localVoice.dylan', descKey: 'localVoice.dylanDesc', native: 'zh', reads: ['zh', 'en'] },
+  { id: 'zh_male', speaker: 'zh_male', gender: 'male', nameKey: 'localVoice.zhMale', descKey: 'localVoice.zhMaleDesc', native: 'zh', reads: ['zh'], source: 'community' },
   { id: 'eric', speaker: 'Eric', gender: 'male', nameKey: 'localVoice.eric', descKey: 'localVoice.ericDesc', native: 'zh', reads: ['zh', 'en'] },
   { id: 'ryan', speaker: 'Ryan', gender: 'male', nameKey: 'localVoice.ryan', descKey: 'localVoice.ryanDesc', native: 'en', reads: ['en', 'zh'] },
   { id: 'aiden', speaker: 'Aiden', gender: 'male', nameKey: 'localVoice.aiden', descKey: 'localVoice.aidenDesc', native: 'en', reads: ['en', 'zh'] },
+  { id: 'en_male', speaker: 'en_male', gender: 'male', nameKey: 'localVoice.enMale', descKey: 'localVoice.enMaleDesc', native: 'en', reads: ['en'], source: 'community' },
+  { id: 'ja_male', speaker: 'ja_male', gender: 'male', nameKey: 'localVoice.jaMale', descKey: 'localVoice.jaMaleDesc', native: 'ja', reads: ['ja'], source: 'community' },
+  { id: 'ko_male', speaker: 'ko_male', gender: 'male', nameKey: 'localVoice.koMale', descKey: 'localVoice.koMaleDesc', native: 'ko', reads: ['ko'], source: 'community' },
+  { id: 'ru_male', speaker: 'ru_male', gender: 'male', nameKey: 'localVoice.ruMale', descKey: 'localVoice.ruMaleDesc', native: 'ru', reads: ['ru'], source: 'community' },
+  { id: 'de_male', speaker: 'de_male', gender: 'male', nameKey: 'localVoice.deMale', descKey: 'localVoice.deMaleDesc', native: 'de', reads: ['de'], source: 'community' },
+  { id: 'fr_male', speaker: 'fr_male', gender: 'male', nameKey: 'localVoice.frMale', descKey: 'localVoice.frMaleDesc', native: 'fr', reads: ['fr'], source: 'community' },
+  { id: 'es_male', speaker: 'es_male', gender: 'male', nameKey: 'localVoice.esMale', descKey: 'localVoice.esMaleDesc', native: 'es', reads: ['es'], source: 'community' },
+  { id: 'it_male', speaker: 'it_male', gender: 'male', nameKey: 'localVoice.itMale', descKey: 'localVoice.itMaleDesc', native: 'it', reads: ['it'], source: 'community' },
+  { id: 'pt_male', speaker: 'pt_male', gender: 'male', nameKey: 'localVoice.ptMale', descKey: 'localVoice.ptMaleDesc', native: 'pt', reads: ['pt'], source: 'community' },
 ]
 
 /**
@@ -85,7 +110,7 @@ export type QwenVoice = string
 export const LOCAL_VOICE_MIN_SPEED = 1.15
 
 /** Qwen3-TTS 支持的朗读语言里, 能从文字本身分辨出来的几种; 拉丁字母的语言一律按英语读 */
-export type SpeechLang = 'zh' | 'en' | 'ja' | 'ko' | 'ru'
+export type SpeechLang = 'zh' | 'en' | 'ja' | 'ko' | 'ru' | 'de' | 'fr' | 'es' | 'it' | 'pt'
 
 /** 一段文字用哪种语言读 (按文字种类占比) */
 export function speechLang(text: string): SpeechLang {
@@ -104,7 +129,52 @@ export function speechLang(text: string): SpeechLang {
   if (hangul / letters >= 0.3) return 'ko'
   if (han / letters >= 0.3) return 'zh'
   if (cyrillic / letters >= 0.3) return 'ru'
-  return 'en'
+  return latinLang(text)
+}
+
+/**
+ * 拉丁字母的文字是哪种语言: 按常见虚词与特有字母打分, 分不清时按英语。
+ * 只为挑音色与告诉模型用哪种语言读 (Qwen3-TTS 认 10 种语言), 不求精确。
+ */
+const LATIN: Record<'en' | 'de' | 'fr' | 'es' | 'it' | 'pt', { words: Set<string>; letters: RegExp }> = {
+  en: { words: new Set('the and of to is that it was he she for with his her you not but be at this had which'.split(' ')), letters: /(?!)/g },
+  de: { words: new Set('der die das und ist nicht ich sie es zu mit den dem ein eine auf für sich auch als wie aber noch nach bei aus wenn nur war hat'.split(' ')), letters: /[äöüß]/g },
+  fr: { words: new Set('le les et est une des du qui dans pas pour sur avec ce il elle je vous nous mais au aux plus était ne'.split(' ')), letters: /[éèêëçœîôû]/g },
+  es: { words: new Set('el los las y es que en un una por con para no se lo su al del pero como más fue muy esta este te tus mis hola todavía'.split(' ')), letters: /[ñ¿¡áíóú]/g },
+  it: { words: new Set('il di che è un una per non con sono del della gli ma come più anche era nel'.split(' ')), letters: /[àèìòù]/g },
+  pt: { words: new Set('o os as e é que do da em um uma não com para por mais se como mas foi ele ela pela pelo ainda são também muito meus seus vou na no olá'.split(' ')), letters: /[ãõâêôç]/g },
+}
+
+function latinLang(text: string): SpeechLang {
+  const lower = text.toLowerCase()
+  const words = lower.match(/\p{L}+/gu) ?? []
+  let best: keyof typeof LATIN = 'en'
+  let bestScore = 0
+  const scores = {} as Record<keyof typeof LATIN, number>
+  for (const lang of Object.keys(LATIN) as (keyof typeof LATIN)[]) {
+    const { words: set, letters } = LATIN[lang]
+    let score = 0
+    for (const w of words) if (set.has(w)) score++
+    score += 2 * (lower.match(letters)?.length ?? 0)
+    scores[lang] = score
+    if (score > bestScore) { best = lang; bestScore = score }
+  }
+  // 证据太少或不比英语明显多, 按英语
+  return best !== 'en' && bestScore >= 3 && bestScore > scores.en * 1.2 ? best : 'en'
+}
+
+/** 试听用的一句话 (界面语言读不了时, 用音色自己的语言) */
+export const VOICE_SAMPLES: Record<SpeechLang, string> = {
+  zh: '你好，我会用这个声音为你读书。',
+  en: 'Hello. This is the voice that will read your books aloud.',
+  ja: 'こんにちは。この声で本を読み上げます。',
+  ko: '안녕하세요. 이 목소리로 책을 읽어 드릴게요.',
+  ru: 'Здравствуйте. Этим голосом я буду читать вам книги.',
+  de: 'Hallo. Mit dieser Stimme lese ich Ihnen Bücher vor.',
+  fr: 'Bonjour. C’est avec cette voix que je vous lirai vos livres.',
+  es: 'Hola. Con esta voz te leeré tus libros.',
+  it: 'Ciao. Con questa voce ti leggerò i tuoi libri.',
+  pt: 'Olá. Com esta voz vou ler os seus livros.',
 }
 
 /** 本机模型状态里与朗读有关的几项 (services/localLlm.ts 的 LocalModel) */

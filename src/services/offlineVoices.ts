@@ -13,7 +13,8 @@ export interface OfflineVoice {
   default?: boolean
 }
 
-export const OFFLINE_VOICE_MAX_PER_GENDER = 6
+/** 每种性别先列几个 (其余点「更多」) */
+export const OFFLINE_VOICE_VISIBLE_PER_GENDER = 3
 
 export const OFFLINE_VOICES: readonly OfflineVoice[] = QWEN_VOICE_CATALOG
 
@@ -22,11 +23,17 @@ export function offlineVoiceOf(id: string, voices: readonly OfflineVoice[] = OFF
   return voices.find(v => v.id === id) ?? voices.find(v => v.default) ?? voices.find(v => v.gender === 'female') ?? voices[0]
 }
 
-/** 面板里的两节: 女声 / 男声, 每节最多 6 个, 默认音色排在它那一节最前 */
+/** 面板里的两节: 女声 / 男声, 默认音色排在它那一节最前, 其余按目录次序 */
 export function offlineVoiceGroups(voices: readonly OfflineVoice[] = OFFLINE_VOICES): Record<'female' | 'male', OfflineVoice[]> {
   const of = (gender: OfflineVoice['gender']) => voices
     .filter(v => v.gender === gender)
     .sort((a, b) => Number(!!b.default) - Number(!!a.default))
-    .slice(0, OFFLINE_VOICE_MAX_PER_GENDER)
   return { female: of('female'), male: of('male') }
+}
+
+/** 收起时列出的: 前 3 个, 正在用的音色不在其中时补在后面 */
+export function visibleOfflineVoices<T extends { id: string }>(rows: readonly T[], currentId: string): T[] {
+  const shown = rows.slice(0, OFFLINE_VOICE_VISIBLE_PER_GENDER)
+  const current = rows.find(r => r.id === currentId)
+  return current && !shown.includes(current) ? [...shown, current] : shown
 }
