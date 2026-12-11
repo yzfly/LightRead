@@ -363,7 +363,7 @@ export class ListenPlayer {
     const alive = () => session === this.session && !switching
     const prefetcher: ChunkPrefetcher<Prepared> = new ChunkPrefetcher<Prepared>({
       source,
-      profile: CHUNK_PROFILES[engine.kind],
+      profile: engine.profile ?? CHUNK_PROFILES[engine.kind],
       ...PIPELINE[engine.kind],
       rate,
       synth: chunk => this.prepare(engine, chunk, rate, () => alive() && !prefetcher.isCancelled),
