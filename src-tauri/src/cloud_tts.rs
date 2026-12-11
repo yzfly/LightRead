@@ -1,5 +1,6 @@
-//! API 语音 (用户自带 Key): MiniMax 与火山豆包的语音合成.
-//! 接口文档: platform.minimax.cn/docs/api-reference/speech-t2a-http、docs.volcengine.com/docs/6561/1598757
+//! API 语音 (用户自带 Key): MiniMax、火山豆包与阿里云百炼 (Qwen3-TTS) 的语音合成.
+//! 接口文档: platform.minimax.cn/docs/api-reference/speech-t2a-http、docs.volcengine.com/docs/6561/1598757、
+//! help.aliyun.com/zh/model-studio/qwen-tts-api (百炼的协议要点与核对日期见 docs/tts-online-voices.md)
 //! 错误统一成 `cloud_tts:<类别>:<服务商说明>`, 前端按类别显示 (见 src/services/cloudTts.ts); Key 不进错误信息和日志。
 
 use base64::Engine;
@@ -7,12 +8,20 @@ use serde::Deserialize;
 use serde_json::{json, Value};
 use std::time::Duration;
 
+use crate::local_llm::stretch;
+
 const MINIMAX_CN: &str = "https://api.minimax.cn";
 const MINIMAX_GLOBAL: &str = "https://api.minimax.io";
 const DOUBAO: &str = "https://openspeech.bytedance.com";
 const MINIMAX_PATH: &str = "/v1/t2a_v2";
 const DOUBAO_PATH: &str = "/api/v3/tts/unidirectional";
 const DOUBAO_OK: i64 = 20_000_000;
+/// 百炼的 DashScope 域名: 只凭 API Key 就能调用 (业务空间专属域名还要读者再填一个业务空间 ID)
+const BAILIAN_CN: &str = "https://dashscope.aliyuncs.com";
+const BAILIAN_INTL: &str = "https://dashscope-intl.aliyuncs.com";
+const BAILIAN_PATH: &str = "/api/v1/services/aigc/multimodal-generation/generation";
+/// 单次请求最多 600 字符。文档没说这个上限怎么数汉字, 按计费口径 (一个汉字 2 个字符) 从严算
+const BAILIAN_MAX_UNITS: usize = 600;
 
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -159,6 +168,151 @@ fn doubao_audio(body: &[u8]) -> Result<Vec<u8>, String> {
     Ok(audio)
 }
 
+/// 百炼计费口径的字符数: 汉字记 2, 其余记 1。这里把所有东亚文字与全角标点都记 2, 只会多算不会少算
+fn bailian_units(ch: char) -> usize {
+    if ch as u32 >= 0x2E80 { 2 } else { 1 }
+}
+
+/// 把超过单次上限的文本切成几段: 优先在句末断, 其次在逗号处, 再次在空格处, 都没有才硬切
+fn bailian_pieces(text: &str) -> Vec<&str> {
+    let mut pieces = Vec::new();
+    let mut rest = text.trim();
+    while !rest.is_empty() {
+        let mut units = 0;
+        let (mut stop, mut soft, mut space, mut hard) = (None, None, None, rest.len());
+        for (at, ch) in rest.char_indices() {
+            units += bailian_units(ch);
+            if units > BAILIAN_MAX_UNITS {
+                hard = at;
+                break;
+            }
+            let end = at + ch.len_utf8();
+            if "。！？!?；;…\n".contains(ch) {
+                stop = Some(end);
+            } else if "，,、：:.".contains(ch) {
+                soft = Some(end);
+            } else if ch.is_whitespace() {
+                space = Some(end);
+            }
+        }
+        let cut = if hard == rest.len() { hard } else { stop.or(soft).or(space).unwrap_or(hard) };
+        let (piece, tail) = rest.split_at(cut);
+        if !piece.trim().is_empty() {
+            pieces.push(piece.trim());
+        }
+        rest = tail.trim_start();
+    }
+    pieces
+}
+
+/// 整段只有汉字 (没有假名、谚文和西文字母) 时指明中文, 文档说比自动识别读得准; 其余交给自动识别
+fn bailian_language(text: &str) -> &'static str {
+    let han = |c: char| matches!(c as u32, 0x3400..=0x4DBF | 0x4E00..=0x9FFF | 0xF900..=0xFAFF | 0x20000..=0x2FA1F);
+    let other = |c: char| c.is_alphabetic() && !han(c);
+    if text.chars().any(han) && !text.chars().any(other) { "Chinese" } else { "Auto" }
+}
+
+fn bailian_body(req: &CloudTtsRequest, text: &str) -> Value {
+    json!({
+        "model": req.model.as_deref().unwrap_or("qwen3-tts-flash"),
+        "input": { "text": text, "voice": req.voice, "language_type": bailian_language(text) },
+    })
+}
+
+/// 错误体是 {"code":"InvalidApiKey","message":"…"}; 类别看 code, HTTP 状态码只作兜底 (欠费与参数错误都是 400)
+fn bailian_error(status: u16, body: &[u8]) -> String {
+    let value: Value = serde_json::from_slice(body).unwrap_or(Value::Null);
+    let code = value["code"].as_str().unwrap_or("");
+    let message = value["message"].as_str().unwrap_or("");
+    if code.is_empty() {
+        return status_error(status, &String::from_utf8_lossy(body))
+            .unwrap_or_else(|| fail("bad_response", "服务未返回音频"));
+    }
+    let detail = format!("{code} {message}");
+    let lower = message.to_lowercase();
+    let has = |part: &str| code.contains(part);
+    let class = if has("InvalidApiKey") || has("invalid_api_key") {
+        "auth"
+    } else if has("Arrearage") || code.starts_with("AllocationQuota") || lower.contains("free allocated quota") {
+        "quota"
+    } else if has("Throttling") || has("LimitRequests") || has("limit_requests") || has("insufficient_quota") {
+        "rate"
+    } else if has("DataInspection") || has("data_inspection") {
+        "text"
+    } else if has("AccessDenied") || has("access_denied") {
+        "auth"
+    } else if has("InvalidParameter") && lower.contains("voice") {
+        "voice"
+    } else if has("InvalidParameter") && (lower.contains("length") || lower.contains("too long")) {
+        "text"
+    } else if has("InternalError") || has("Unavailable") || has("RequestTimeOut") || status >= 500 {
+        "server"
+    } else {
+        "bad_response"
+    };
+    fail(class, detail)
+}
+
+/// 成功响应里取音频地址; 地址 24 小时后过期, 调用方立刻下载
+fn bailian_audio_url(status: u16, body: &[u8]) -> Result<String, String> {
+    let value: Value = serde_json::from_slice(body).unwrap_or(Value::Null);
+    let url = value["output"]["audio"]["url"].as_str().unwrap_or("");
+    if !(200..300).contains(&status) || url.is_empty() {
+        return Err(bailian_error(status, body));
+    }
+    // 文档示例里的地址是 http://…aliyuncs.com: 朗读内容不走明文, 对象存储同一域名支持 https
+    match url.strip_prefix("http://") {
+        Some(rest) if rest.split(['/', '?']).next().is_some_and(|host| host.ends_with(".aliyuncs.com")) => {
+            Ok(format!("https://{rest}"))
+        }
+        _ if url.starts_with("http://") || url.starts_with("https://") => Ok(url.to_string()),
+        _ => Err(fail("bad_response", "音频地址无效")),
+    }
+}
+
+/// 几段 WAV 接成一段; 只有一段时原样返回 (不要求认得它的格式)
+fn join_wavs(mut parts: Vec<Vec<u8>>) -> Result<Vec<u8>, String> {
+    if parts.len() == 1 {
+        return Ok(parts.remove(0));
+    }
+    let mut joined = Vec::new();
+    let mut sample_rate = 0;
+    for part in &parts {
+        let (rate, samples) = stretch::parse_wav(part).ok_or_else(|| fail("bad_response", "音频不是 16 位单声道 WAV"))?;
+        if sample_rate != 0 && rate != sample_rate {
+            return Err(fail("bad_response", "各段音频采样率不一致"));
+        }
+        sample_rate = rate;
+        joined.extend(samples);
+    }
+    if joined.is_empty() {
+        return Err(fail("bad_response", "服务未返回音频"));
+    }
+    Ok(stretch::write_wav(&joined, sample_rate))
+}
+
+async fn bailian_synthesize(http: &reqwest::Client, req: &CloudTtsRequest, base: Option<&str>) -> Result<Vec<u8>, String> {
+    let host = base.unwrap_or(if req.region.as_deref() == Some("intl") { BAILIAN_INTL } else { BAILIAN_CN });
+    let mut parts = Vec::new();
+    for piece in bailian_pieces(&req.text) {
+        let builder = http
+            .post(format!("{host}{BAILIAN_PATH}"))
+            .bearer_auth(req.api_key.trim());
+        let (status, body) = send(builder, &bailian_body(req, piece)).await?;
+        let url = bailian_audio_url(status, &body)?;
+        // 地址带签名: 出错时只留原因, 不留地址
+        let response = http.get(url).send().await.map_err(|e| fail("network", e.without_url()))?;
+        let status = response.status().as_u16();
+        let audio = response.bytes().await.map_err(|e| fail("network", e.without_url()))?;
+        if !(200..300).contains(&status) || audio.is_empty() {
+            return Err(fail("server", format!("音频下载失败 HTTP {status}")));
+        }
+        parts.push(audio.to_vec());
+    }
+    // Qwen3-TTS 没有语速参数: 合成后在本机变速不变调, 与本机语音模型同一套
+    Ok(stretch::stretch_wav(join_wavs(parts)?, req.rate.clamp(0.5, 2.0) as f32))
+}
+
 fn client(proxy: Option<&str>) -> Result<reqwest::Client, String> {
     let mut builder = reqwest::Client::builder()
         .connect_timeout(Duration::from_secs(10))
@@ -170,7 +324,7 @@ fn client(proxy: Option<&str>) -> Result<reqwest::Client, String> {
     builder.build().map_err(|e| fail("network", e))
 }
 
-async fn post(builder: reqwest::RequestBuilder, body: &Value) -> Result<Vec<u8>, String> {
+async fn send(builder: reqwest::RequestBuilder, body: &Value) -> Result<(u16, Vec<u8>), String> {
     // without_url: reqwest 的错误不带地址, 日志里只留原因
     let response = builder
         .header("Content-Type", "application/json")
@@ -183,10 +337,15 @@ async fn post(builder: reqwest::RequestBuilder, body: &Value) -> Result<Vec<u8>,
         .bytes()
         .await
         .map_err(|e| fail("network", e.without_url()))?;
+    Ok((status, bytes.to_vec()))
+}
+
+async fn post(builder: reqwest::RequestBuilder, body: &Value) -> Result<Vec<u8>, String> {
+    let (status, bytes) = send(builder, body).await?;
     if let Some(error) = status_error(status, &String::from_utf8_lossy(&bytes)) {
         return Err(error);
     }
-    Ok(bytes.to_vec())
+    Ok(bytes)
 }
 
 async fn synthesize_at(req: &CloudTtsRequest, base: Option<&str>) -> Result<Vec<u8>, String> {
@@ -219,11 +378,12 @@ async fn synthesize_at(req: &CloudTtsRequest, base: Option<&str>) -> Result<Vec<
             };
             doubao_audio(&post(builder, &doubao_body(req)).await?)
         }
+        "bailian" => bailian_synthesize(&http, req, base).await,
         other => Err(fail("bad_response", format!("未知服务商 {other}"))),
     }
 }
 
-/// 合成一段文本, 返回 mp3 字节流
+/// 合成一段文本, 返回音频字节流 (MiniMax / 豆包是 mp3, 百炼是 wav)
 #[tauri::command]
 pub async fn cloud_tts_synthesize(request: CloudTtsRequest) -> Result<tauri::ipc::Response, String> {
     Ok(tauri::ipc::Response::new(synthesize_at(&request, None).await?))
@@ -251,6 +411,10 @@ mod tests {
 
     /// 回环服务: 收一个请求, 回固定响应, 把收到的原始请求交给断言
     async fn serve_once(status: &'static str, body: String) -> (String, tokio::task::JoinHandle<String>) {
+        serve_bytes(status, body.into_bytes()).await
+    }
+
+    async fn serve_bytes(status: &'static str, body: Vec<u8>) -> (String, tokio::task::JoinHandle<String>) {
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let base = format!("http://{}", listener.local_addr().unwrap());
         let handle = tokio::spawn(async move {
@@ -271,11 +435,9 @@ mod tests {
                     }
                 }
             }
-            let response = format!(
-                "HTTP/1.1 {status}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
-                body.len()
-            );
-            socket.write_all(response.as_bytes()).await.unwrap();
+            let head = format!("HTTP/1.1 {status}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n", body.len());
+            socket.write_all(head.as_bytes()).await.unwrap();
+            socket.write_all(&body).await.unwrap();
             String::from_utf8_lossy(&data).into_owned()
         });
         (base, handle)
@@ -357,6 +519,196 @@ mod tests {
         assert!(raw.contains("x-api-app-id: 12345"));
         assert!(raw.contains("x-api-access-key: secret-key"));
         assert!(!raw.contains("x-api-key:"));
+    }
+
+    fn wav(samples: &[i16]) -> Vec<u8> {
+        stretch::write_wav(samples, 24_000)
+    }
+
+    /// 回环服务按顺序各答一个请求: 合成请求的响应里带着下一个服务 (音频地址) 的地址
+    async fn serve_bailian(audio: Vec<u8>) -> (String, tokio::task::JoinHandle<String>, tokio::task::JoinHandle<String>) {
+        let (audio_base, audio_seen) = serve_bytes("200 OK", audio).await;
+        let reply = format!(
+            r#"{{"status_code":200,"request_id":"r","code":"","message":"","output":{{"text":null,"finish_reason":"stop","choices":null,"audio":{{"data":"","url":"{audio_base}/1d/ab/x.wav?Expires=1&Signature=sig","id":"audio_r","expires_at":1766113409}}}},"usage":{{"input_tokens":0,"output_tokens":0,"characters":16}}}}"#
+        );
+        let (base, seen) = serve_once("200 OK", reply).await;
+        (base, seen, audio_seen)
+    }
+
+    #[test]
+    fn bailian_counts_and_splits_by_billing_characters() {
+        assert_eq!("你好".chars().map(bailian_units).sum::<usize>(), 4);
+        assert_eq!("中A文123".chars().map(bailian_units).sum::<usize>(), 8);
+        assert_eq!(bailian_pieces("  短句。 "), vec!["短句。"]);
+
+        let sentence = "夜色像一块浸了水的墨布，慢慢盖住了远处的山。";
+        let long = sentence.repeat(40);
+        let pieces = bailian_pieces(&long);
+        assert!(pieces.len() > 1);
+        assert_eq!(pieces.concat(), long);
+        for piece in &pieces {
+            assert!(piece.chars().map(bailian_units).sum::<usize>() <= BAILIAN_MAX_UNITS);
+            assert!(piece.ends_with('。'), "应在句末断开: {piece}");
+        }
+
+        let english = "word ".repeat(300);
+        for piece in bailian_pieces(&english) {
+            assert!(piece.len() <= BAILIAN_MAX_UNITS);
+            assert!(piece.ends_with("word"), "不在单词中间断开");
+        }
+        let solid = "字".repeat(700);
+        let pieces = bailian_pieces(&solid);
+        assert_eq!(pieces.iter().map(|p| p.chars().count()).collect::<Vec<_>>(), vec![300, 300, 100]);
+    }
+
+    #[test]
+    fn bailian_names_the_language_only_when_sure() {
+        assert_eq!(bailian_language("夜色像一块墨布，2024 年。"), "Chinese");
+        assert_eq!(bailian_language("他说 hello。"), "Auto");
+        assert_eq!(bailian_language("こんにちは、世界"), "Auto");
+        assert_eq!(bailian_language("Plain English."), "Auto");
+    }
+
+    #[test]
+    fn bailian_maps_error_codes() {
+        let class = |status: u16, code: &str, message: &str| {
+            let body = format!(r#"{{"request_id":"r","code":"{code}","message":"{message}"}}"#);
+            let error = bailian_error(status, body.as_bytes());
+            error.split(':').nth(1).unwrap().to_string()
+        };
+        assert_eq!(class(401, "InvalidApiKey", "Invalid API-key provided."), "auth");
+        assert_eq!(class(403, "AccessDenied.Unpurchased", "Access to model denied."), "auth");
+        assert_eq!(class(403, "Model.AccessDenied", "Model access denied."), "auth");
+        assert_eq!(class(400, "Arrearage", "Access denied, please make sure your account is in good standing."), "quota");
+        assert_eq!(class(403, "AllocationQuota.FreeTierOnly", "The free tier of the model has been exhausted."), "quota");
+        assert_eq!(class(429, "Throttling.AllocationQuota", "Free allocated quota exceeded."), "quota");
+        assert_eq!(class(429, "Throttling.RateQuota", "Requests rate limit exceeded, please try again later."), "rate");
+        assert_eq!(class(429, "Throttling", "Requests throttling triggered."), "rate");
+        assert_eq!(class(400, "DataInspectionFailed", "Input data may contain inappropriate content."), "text");
+        assert_eq!(class(400, "InvalidParameter", "Input should be 'Cherry', 'Serena', 'Ethan' or 'Chelsie': parameters.audio.voice"), "voice");
+        assert_eq!(class(400, "InvalidParameter", "Range of input length should be [1, 600]"), "text");
+        assert_eq!(class(500, "InternalError.Algo.InvalidParameter", "Range of input length should be [1, 600]"), "text");
+        assert_eq!(class(500, "InternalError", "Internal server error!"), "server");
+        assert_eq!(class(503, "ModelUnavailable", "Model is unavailable, please try again later."), "server");
+        assert_eq!(class(404, "ModelNotFound", "Model can not be found."), "bad_response");
+        // 没有 code 的响应按 HTTP 状态码兜底
+        assert!(bailian_error(401, b"denied").starts_with("cloud_tts:auth:"));
+        assert!(bailian_error(502, b"<html>").starts_with("cloud_tts:server:"));
+        assert!(bailian_error(200, b"{}").starts_with("cloud_tts:bad_response:"));
+    }
+
+    #[test]
+    fn bailian_audio_url_is_fetched_over_https() {
+        let body = |url: &str| format!(r#"{{"code":"","output":{{"audio":{{"data":"","url":"{url}"}}}}}}"#);
+        let oss = "dashscope-result-bj.oss-cn-beijing.aliyuncs.com/1d/x.wav?Expires=1&Signature=s";
+        assert_eq!(bailian_audio_url(200, body(&format!("http://{oss}")).as_bytes()).unwrap(), format!("https://{oss}"));
+        assert_eq!(bailian_audio_url(200, body(&format!("https://{oss}")).as_bytes()).unwrap(), format!("https://{oss}"));
+        assert!(bailian_audio_url(200, body("ftp://x/y.wav").as_bytes()).unwrap_err().starts_with("cloud_tts:bad_response:"));
+        assert!(bailian_audio_url(200, body("").as_bytes()).unwrap_err().starts_with("cloud_tts:bad_response:"));
+    }
+
+    #[test]
+    fn bailian_joins_pieces_into_one_wav() {
+        let joined = join_wavs(vec![wav(&[1, 2]), wav(&[3])]).unwrap();
+        assert_eq!(stretch::parse_wav(&joined), Some((24_000, vec![1, 2, 3])));
+        // 只有一段时不解析: 服务换了格式也照样交给播放器
+        assert_eq!(join_wavs(vec![b"ID3".to_vec()]).unwrap(), b"ID3");
+        assert!(join_wavs(vec![wav(&[1]), b"ID3".to_vec()]).unwrap_err().starts_with("cloud_tts:bad_response:"));
+        let other_rate = stretch::write_wav(&[1], 16_000);
+        assert!(join_wavs(vec![wav(&[1]), other_rate]).unwrap_err().starts_with("cloud_tts:bad_response:"));
+    }
+
+    #[tokio::test]
+    async fn bailian_request_on_the_wire() {
+        let audio = wav(&[7, -7, 300, -300]);
+        let (base, seen, audio_seen) = serve_bailian(audio.clone()).await;
+        let mut req = request("bailian");
+        req.voice = "Cherry".into();
+        req.model = Some("qwen3-tts-flash".into());
+        req.rate = 1.0;
+        assert_eq!(synthesize_at(&req, Some(&base)).await.unwrap(), audio);
+
+        let raw = seen.await.unwrap();
+        assert!(raw.starts_with("POST /api/v1/services/aigc/multimodal-generation/generation "));
+        assert!(raw.to_lowercase().contains("authorization: bearer secret-key"));
+        assert!(!raw.to_lowercase().contains("x-dashscope-sse"));
+        let json: Value = serde_json::from_str(raw.split("\r\n\r\n").nth(1).unwrap()).unwrap();
+        assert_eq!(json, json!({
+            "model": "qwen3-tts-flash",
+            "input": { "text": "夜色像一块墨布。", "voice": "Cherry", "language_type": "Chinese" },
+        }));
+
+        let download = audio_seen.await.unwrap();
+        assert!(download.starts_with("GET /1d/ab/x.wav?Expires=1&Signature=sig "));
+        assert!(!download.to_lowercase().contains("authorization"), "下载地址自带签名, 不把 Key 发给对象存储");
+    }
+
+    #[tokio::test]
+    async fn bailian_changes_speed_on_device() {
+        let samples: Vec<i16> = (0..24_000).map(|i| ((i as f32 / 20.0).sin() * 8000.0) as i16).collect();
+        let (base, seen, audio_seen) = serve_bailian(wav(&samples)).await;
+        let mut req = request("bailian");
+        req.rate = 2.0;
+        let fast = synthesize_at(&req, Some(&base)).await.unwrap();
+        seen.await.unwrap();
+        audio_seen.await.unwrap();
+        let (rate, out) = stretch::parse_wav(&fast).unwrap();
+        assert_eq!(rate, 24_000);
+        assert!((out.len() as f32 / samples.len() as f32 - 0.5).abs() < 0.1, "2 倍速后约一半长: {}", out.len());
+    }
+
+    #[tokio::test]
+    async fn bailian_error_body_decides_the_class() {
+        let body = r#"{"request_id":"r","code":"Arrearage","message":"Access denied, please make sure your account is in good standing."}"#;
+        let (base, seen) = serve_once("400 Bad Request", body.into()).await;
+        let error = synthesize_at(&request("bailian"), Some(&base)).await.unwrap_err();
+        seen.await.unwrap();
+        assert!(error.starts_with("cloud_tts:quota:Arrearage "), "{error}");
+        assert!(!error.contains("secret-key"));
+    }
+
+    #[tokio::test]
+    async fn bailian_failed_download_is_retryable_and_hides_the_signed_url() {
+        let (audio_base, audio_seen) = serve_once("403 Forbidden", "expired".into()).await;
+        let reply = format!(r#"{{"code":"","output":{{"audio":{{"url":"{audio_base}/x.wav?Signature=topsecret"}}}}}}"#);
+        let (base, seen) = serve_once("200 OK", reply).await;
+        let error = synthesize_at(&request("bailian"), Some(&base)).await.unwrap_err();
+        seen.await.unwrap();
+        audio_seen.await.unwrap();
+        assert!(error.starts_with("cloud_tts:server:"), "{error}");
+        assert!(!error.contains("topsecret"));
+    }
+
+    /// 真实接口 (要花钱, 默认不跑): 每个填了 Key 的地域合成一句, 写到临时目录, 只打印状态与字节数。
+    /// BAILIAN_API_KEY_CN=… BAILIAN_API_KEY_INTL=… cargo test --lib -- --ignored --nocapture bailian_live
+    #[tokio::test]
+    #[ignore]
+    async fn bailian_live() {
+        let mut ran = 0;
+        for (region, var) in [("cn", "BAILIAN_API_KEY_CN"), ("intl", "BAILIAN_API_KEY_INTL")] {
+            let Ok(key) = std::env::var(var) else {
+                println!("bailian {region}: 跳过 (没有设置 {var})");
+                continue;
+            };
+            ran += 1;
+            let mut req = request("bailian");
+            req.api_key = key;
+            req.voice = std::env::var("BAILIAN_VOICE").unwrap_or_else(|_| "Cherry".into());
+            req.model = None;
+            req.region = Some(region.into());
+            req.rate = 1.0;
+            req.proxy = std::env::var("BAILIAN_PROXY").ok();
+            match synthesize_at(&req, None).await {
+                Ok(audio) => {
+                    let path = std::env::temp_dir().join(format!("lightread-bailian-{region}.wav"));
+                    std::fs::write(&path, &audio).unwrap();
+                    let parsed = stretch::parse_wav(&audio).map(|(rate, s)| format!("{rate} Hz, {:.1} 秒", s.len() as f32 / rate as f32));
+                    println!("bailian {region}: 成功, {} 字节, {}, 已写入 {}", audio.len(), parsed.unwrap_or_else(|| "不是 16 位单声道 WAV".into()), path.display());
+                }
+                Err(error) => panic!("bailian {region}: 失败 {error}"),
+            }
+        }
+        assert!(ran > 0, "至少设置 BAILIAN_API_KEY_CN 或 BAILIAN_API_KEY_INTL 之一");
     }
 
     #[tokio::test]
