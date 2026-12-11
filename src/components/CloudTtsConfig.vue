@@ -4,7 +4,7 @@ import AppSelect from './AppSelect.vue'
 import { useSettings } from '../stores/settings'
 import { t } from '../i18n'
 import { toast } from '../services/toast'
-import { cloudErrorCode, cloudSynthesize, MINIMAX_MODELS, voicesOf, type CloudProvider } from '../services/cloudTts'
+import { applyCloudService, CLOUD_SERVICES, cloudErrorCode, cloudKeyField, cloudServiceOf, cloudSynthesize, cloudVoiceField, MINIMAX_MODELS, voicesOf, type CloudService } from '../services/cloudTts'
 import { playAudio } from '../services/edgeTts'
 import { resetEdgeFailure } from '../services/tts'
 
@@ -12,28 +12,21 @@ defineProps<{ busy?: boolean }>()
 const settings = useSettings()
 const CUSTOM = '__custom__'
 
-type Service = 'minimax-cn' | 'minimax-global' | 'doubao'
-const service = computed<Service>({
-  get: () => settings.cloudTtsProvider === 'doubao' ? 'doubao' : settings.minimaxRegion === 'global' ? 'minimax-global' : 'minimax-cn',
-  set: value => {
-    settings.cloudTtsProvider = (value === 'doubao' ? 'doubao' : 'minimax') as CloudProvider
-    if (value !== 'doubao') settings.minimaxRegion = value === 'minimax-global' ? 'global' : 'cn'
-  },
+const service = computed<CloudService>({
+  get: () => cloudServiceOf(settings),
+  set: value => applyCloudService(settings, value),
 })
-const serviceOptions = computed(() => [
-  { value: 'minimax-cn', label: t('tts.cloudMinimaxCn') },
-  { value: 'minimax-global', label: t('tts.cloudMinimaxGlobal') },
-  { value: 'doubao', label: t('tts.cloudDoubao') },
-])
+const serviceOptions = computed(() => CLOUD_SERVICES.map(s => ({ value: s.value, label: t(s.label) })))
 
 const isDoubao = computed(() => settings.cloudTtsProvider === 'doubao')
+const isMinimax = computed(() => settings.cloudTtsProvider === 'minimax')
 const apiKey = computed({
-  get: () => isDoubao.value ? settings.doubaoApiKey : settings.minimaxApiKey,
-  set: value => { if (isDoubao.value) settings.doubaoApiKey = value; else settings.minimaxApiKey = value },
+  get: () => settings[cloudKeyField(settings.cloudTtsProvider)],
+  set: value => { settings[cloudKeyField(settings.cloudTtsProvider)] = value },
 })
 const voice = computed({
-  get: () => isDoubao.value ? settings.doubaoVoice : settings.minimaxVoice,
-  set: value => { if (isDoubao.value) settings.doubaoVoice = value; else settings.minimaxVoice = value },
+  get: () => settings[cloudVoiceField(settings.cloudTtsProvider)],
+  set: value => { settings[cloudVoiceField(settings.cloudTtsProvider)] = value },
 })
 
 const inCatalog = () => voicesOf(settings.cloudTtsProvider).some(v => v.id === voice.value)
@@ -87,7 +80,7 @@ async function audition() {
       <span>{{ t('tts.cloudAppId') }}</span>
       <input v-model="settings.doubaoAppId" class="input" autocomplete="off" :placeholder="t('tts.cloudAppIdPh')" />
     </label>
-    <label v-else class="cloud-field">
+    <label v-else-if="isMinimax" class="cloud-field">
       <span>{{ t('tts.cloudModel') }}</span>
       <AppSelect v-model="settings.minimaxModel" :options="modelOptions" :aria-label="t('tts.cloudModel')" />
     </label>
@@ -102,7 +95,7 @@ async function audition() {
       <span>{{ t('tts.cloudVoiceId') }}</span>
       <input v-model="voice" class="input" autocomplete="off" spellcheck="false" :placeholder="t('tts.cloudVoiceIdPh')" />
     </label>
-    <p class="cloud-hint">{{ t('tts.cloudHint') }}</p>
+    <p class="cloud-hint">{{ t(settings.cloudTtsProvider === 'bailian' ? 'tts.cloudHintBailian' : 'tts.cloudHint') }}</p>
   </div>
 </template>
 

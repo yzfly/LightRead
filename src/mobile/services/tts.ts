@@ -100,7 +100,8 @@ import { t } from '../../i18n/index.ts'
 import {
   edgeAvailable, edgePause, edgeResume, edgeStop, edgeSynthesize, playAudio,
 } from '../../services/edgeTts.ts'
-import { cloudErrorCode, cloudSignature, cloudSynthesize, isTransientCloudError } from '../../services/cloudTts.ts'
+import { cloudChunkProfile, cloudErrorCode, cloudSignature, cloudSynthesize, isTransientCloudError } from '../../services/cloudTts.ts'
+import type { ChunkProfile } from '../../services/listenPlan.ts'
 import { cancelLocalSpeech, isLocalLlmCrash, localSpeak, localVoiceModelId, localVoiceOffered, localVoiceReady, refreshLocalLlm } from '../../services/localLlm.ts'
 import { withoutKokoro } from '../../services/retiredKokoro.ts'
 import { offlineVoiceOf } from '../../services/offlineVoices.ts'
@@ -173,6 +174,8 @@ export interface NeuralEngine {
   local: boolean
   /** 失败后值得重试一次 (网络抖动、限流) */
   retryable?: (error: unknown) => boolean
+  /** 分块尺寸不用 CHUNK_PROFILES[kind] 时给出 (单次请求字数上限更小的 API 服务商) */
+  profile?: ChunkProfile
 }
 
 /** 当前设置下的神经合成器 (在线 / API / 本机语音); 不可用或本次会话已失败返回 null (用系统语音) */
@@ -189,6 +192,7 @@ export function neuralEngine(): NeuralEngine | null {
       kind: 'cloud',
       local: false,
       retryable: isTransientCloudError,
+      profile: cloudChunkProfile(settings),
       synth: text => cloudSynthesize(settings, text, settings.ttsRate),
     }
   }

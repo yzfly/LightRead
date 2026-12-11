@@ -6,7 +6,7 @@ import { computed } from 'vue'
 import { t } from '../../i18n'
 import { useSettings } from '../../stores/settings'
 import { DEFAULT_EDGE_VOICE, EDGE_VOICES, edgeAvailable } from '../../services/edgeTts'
-import { voicesOf } from '../../services/cloudTts'
+import { cloudVoiceField, voicesOf } from '../../services/cloudTts'
 import { localVoiceReady } from '../../services/localLlm'
 import { offlineVoiceOf } from '../../services/offlineVoices'
 
@@ -18,7 +18,7 @@ export function useVoiceSummary() {
     switch (settings.ttsEngine) {
       case 'system': return `${settings.ttsVoice || t('tts.autoVoice')} · ${t('tts.tabSystem')}`
       case 'cloud': {
-        const id = settings.cloudTtsProvider === 'doubao' ? settings.doubaoVoice : settings.minimaxVoice
+        const id = settings[cloudVoiceField(settings.cloudTtsProvider)]
         return `${voicesOf(settings.cloudTtsProvider).find(v => v.id === id)?.label ?? (id || t('tts.cloudVoiceCustom'))} · ${t('tts.tabCloud')}`
       }
       case 'qwen':

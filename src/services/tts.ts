@@ -96,7 +96,8 @@ import { t } from '../i18n'
 import {
   edgeAvailable, edgePause, edgeResume, edgeStop, edgeSynthesize, playAudio,
 } from './edgeTts'
-import { cloudErrorCode, cloudSignature, cloudSynthesize, isTransientCloudError } from './cloudTts.ts'
+import { cloudChunkProfile, cloudErrorCode, cloudSignature, cloudSynthesize, isTransientCloudError } from './cloudTts.ts'
+import type { ChunkProfile } from './listenPlan.ts'
 import { sapiPlatform, sapiSynthesize } from './sapiTts.ts'
 import { cancelLocalSpeech, isLocalLlmCrash, localModel, localSpeak, localVoiceModelId, localVoiceOffered, refreshLocalLlm } from './localLlm.ts'
 import { withoutKokoro } from './retiredKokoro.ts'
@@ -166,6 +167,8 @@ export interface NeuralEngine {
   local: boolean
   /** 失败后值得重试一次 (网络抖动、限流) */
   retryable?: (error: unknown) => boolean
+  /** 分块尺寸不用 CHUNK_PROFILES[kind] 时给出 (单次请求字数上限更小的 API 服务商) */
+  profile?: ChunkProfile
   /** 这次朗读结束 (停止 / 跳转): 放弃已发出、还没合成完的请求 */
   cancel?: () => void
 }
@@ -184,6 +187,7 @@ export function neuralEngine(): NeuralEngine | null {
       kind: 'cloud',
       local: false,
       retryable: isTransientCloudError,
+      profile: cloudChunkProfile(settings),
       synth: text => cloudSynthesize(settings, text, settings.ttsRate),
     }
   }
