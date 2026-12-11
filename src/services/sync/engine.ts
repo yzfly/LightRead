@@ -13,7 +13,7 @@ import { buildSettingsRegs, planSettingsApply } from './settingsSync.ts'
 import { sha256Blob } from './hash.ts'
 import { BookFileError, isUnreachableError } from './types.ts'
 import {
-  aggregateReadingLog, planReadingLogLanding, type ReadingLogRow, type ReadingLogSyncPort,
+  addClearedCounts, aggregateReadingLog, clearedView, planReadingLogLanding, type ReadingLogRow, type ReadingLogSyncPort,
 } from '../readingLog.ts'
 import type {
   ApplyOp, BookMetaVal, LocalState, ProgressVal, SettingsSyncPort, SyncDoc, SyncRemote, SyncResult,
@@ -332,6 +332,10 @@ export async function runSync(deps: SyncDeps): Promise<SyncResult> {
   progress(tr('sync.phase.scan'))
   const scan = await scanLocal(storage, store, progress, tr)
   const local = scan.state
+  // 阅读记录删除墓碑: 私密书的不发出 (与它的记录一样只留在本机)
+  const localClears = deps.readingLog ? await deps.readingLog.clears() : {}
+  const publicClears = Object.fromEntries(Object.entries(localClears).filter(([h]) => !scan.privateHashes.has(h)))
+  if (Object.keys(publicClears).length) local.readingCleared = publicClears
 
   // 2-3. 远端文档, 生成本机文档, 合并
   progress(tr('sync.phase.fetch'))
@@ -362,8 +366,9 @@ export async function runSync(deps: SyncDeps): Promise<SyncResult> {
   // 私密书在本机新读的时长不发出 (文档里只保留基线已有的值); 落地时仍按完整的本地记录比较, 不会重复补记
   const publicHashById = new Map([...hashById].filter(([id, hash]) =>
     !scan.privateIds.has(id) && !scan.privateHashes.has(hash)))
-  const ownLog = mergeReadingLog(baseline?.doc.readingLog, aggregateReadingLog(
-    logRows.filter(r => !(r.hash && scan.privateHashes.has(r.hash))), publicHashById))
+  // 本地记录是扣掉删除墓碑后的值, 加回墓碑才是只增不减的计数
+  const ownLog = mergeReadingLog(baseline?.doc.readingLog, addClearedCounts(aggregateReadingLog(
+    logRows.filter(r => !(r.hash && scan.privateHashes.has(r.hash))), publicHashById), publicClears))
   if (ownLog) localDoc.readingLog = ownLog
   // 设置: 本机各项 (按修改时间打 stamp) 与基线里已知的设置一起并入本机文档
   const localSettings = deps.settings ? await deps.settings.read() : null
@@ -559,7 +564,17 @@ export async function runSync(deps: SyncDeps): Promise<SyncResult> {
 
   // 阅读记录落地: 合并值比本地 (id 行 + h 行) 多出的差额补进 h 行
   if (deps.readingLog) {
-    const landing = planReadingLogLanding(merged.readingLog, localLog)
+    // 新的删除墓碑 (别的设备删了某本书的记录, 或两端都删过): 这本书的本地记录整体换成扣掉墓碑后的值
+    const rewritten = new Set<string>()
+    for (const [hash, rec] of Object.entries(merged.readingCleared ?? {})) {
+      if (scan.privateHashes.has(hash) || JSON.stringify(rec) === JSON.stringify(localClears[hash])) continue
+      const meta = merged.books[hash]?.meta.value ?? local.books[hash]?.meta
+      await deps.readingLog.applyClear(hash, rec, clearedView(merged.readingLog, hash, rec),
+        meta?.title ?? '', meta?.kind === 'paper' ? 'paper' : 'book')
+      rewritten.add(hash)
+    }
+    const landing = planReadingLogLanding(merged.readingLog, localLog, merged.readingCleared)
+      .filter(e => !rewritten.has(e.hash))
     if (landing.length) {
       const titleOfHash = new Map<string, string>()
       for (const row of logRows) {

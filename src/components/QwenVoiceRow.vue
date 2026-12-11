@@ -8,12 +8,12 @@ import AppSelect from './AppSelect.vue'
 import LocalModelPack from './LocalModelPack.vue'
 import { t } from '../i18n'
 import { useSettings } from '../stores/settings'
-import { localModel, refreshLocalLlm } from '../services/localLlm'
-import { LOCAL_VOICE_MODEL, QWEN_VOICES, voiceModelUsable } from '../services/localVoiceCore'
+import { localModel, localVoiceModelId, refreshLocalLlm } from '../services/localLlm'
+import { QWEN_VOICES, voiceModelUsable } from '../services/localVoiceCore'
 
 defineEmits<{ ready: [] }>()
 const settings = useSettings()
-const usable = computed(() => voiceModelUsable(localModel(LOCAL_VOICE_MODEL)))
+const usable = computed(() => voiceModelUsable(localModel(localVoiceModelId())))
 onMounted(() => void refreshLocalLlm())
 </script>
 

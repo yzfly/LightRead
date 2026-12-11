@@ -35,13 +35,27 @@ check_app() {
   has 'source=Notarized Developer ID' spctl -a -t exec -vv "$app"
   [[ $(lipo -archs "$app/Contents/MacOS/lightread") == "$arch" ]]
   [[ $(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$app/Contents/Info.plist") == "$VERSION" ]]
+  # 本机语音引擎库: 只进 Apple 芯片的包, 与应用同一个团队签名
+  local qtts="$app/Contents/Frameworks/libqtts.dylib"
+  if [[ $arch == arm64 ]]; then
+    [[ $(lipo -archs "$qtts") == arm64 ]]
+    has "TeamIdentifier=$TEAM_ID" codesign -dvv "$qtts"
+  else
+    [[ ! -e $qtts ]]
+  fi
 }
 
 npm ci
 for pair in aarch64-apple-darwin:aarch64:arm64 x86_64-apple-darwin:x64:x86_64; do
   IFS=: read -r target suffix arch <<<"$pair"
   rustup target add "$target" >/dev/null
-  npx tauri build --target "$target"
+  # Apple 芯片的包带本机语音引擎库 (scripts/build-qtts-desktop.mjs 编出, 打包时放进 Contents/Frameworks 并一起签名)
+  config=()
+  if [[ $target == aarch64-apple-darwin ]]; then
+    node scripts/build-qtts-desktop.mjs --target "$target" --tauri-config "$CARGO_TARGET_DIR/qtts/tauri.qtts.json"
+    config=(--config "$CARGO_TARGET_DIR/qtts/tauri.qtts.json")
+  fi
+  npx tauri build --target "$target" ${config[@]+"${config[@]}"}
   bundle="$CARGO_TARGET_DIR/$target/release/bundle"
   dmg="$bundle/dmg/LightRead_${VERSION}_${suffix}.dmg"
   check_app "$bundle/macos/LightRead.app" "$arch"

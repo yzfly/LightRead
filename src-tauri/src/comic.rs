@@ -13,11 +13,9 @@ use crate::backup_zip::{write_zip, Source};
 #[cfg(not(any(target_os = "android", target_os = "ios")))]
 use crate::http_upload::{resolve_library_file, FileRef};
 
-#[cfg(not(any(target_os = "android", target_os = "ios")))]
 const IMAGE_EXTS: [&str; 7] = ["jpg", "jpeg", "png", "gif", "webp", "bmp", "avif"];
 
-#[cfg(not(any(target_os = "android", target_os = "ios")))]
-/// 与 comic.ts 的 IMAGE_RE 一致
+/// 与 comic.ts 的 IMAGE_RE 一致 (书籍信息的漫画页数也用它, 各平台都要)
 pub fn is_image(name: &str) -> bool {
   name.rsplit_once('.').is_some_and(|(_, ext)| IMAGE_EXTS.iter().any(|e| e.eq_ignore_ascii_case(ext)))
 }

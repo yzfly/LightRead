@@ -251,7 +251,8 @@ test('本机翻译: 装好且没停用才用; 实测太慢时有在线通道就�
 
 test('本机翻译: 标准 / 轻量两档里用哪一档', () => {
   const m = (id, more = {}) => ({ id, installed: false, supported: true, running: false, downloaded: 0, ...more })
-  const pick = (std, lite) => pickTranslateModel(std, lite)?.id
+  const pick = (std, lite) => pickTranslateModel(undefined, std, lite)?.id
+  // (以下为原生层还没有 Hy-MT3 时的旧规则, 不变)
   // 电脑上只有标准档 (轻量档带不动), K30 这类手机两档都带得动: 都默认标准档
   assert.equal(pick(m('std'), m('lite', { supported: false })), 'std')
   assert.equal(pick(m('std'), m('lite')), 'std')
@@ -267,4 +268,27 @@ test('本机翻译: 标准 / 轻量两档里用哪一档', () => {
   // 都带不动: 返回标准档, 界面显示原因; 没有引擎时为空
   assert.equal(pick(m('std', { supported: false }), m('lite', { supported: false })), 'std')
   assert.equal(pick(undefined, undefined), undefined)
+})
+
+test('有 Hy-MT3 时: 装好能用就划词翻译也用它, 已装 Hy-MT2 的照旧, 新装只给 Hy-MT3 (4GB 手机仍给轻量档)', () => {
+  const m = (id, over = {}) => ({ id, installed: false, supported: true, running: false, downloaded: 0, crashed: false, ...over })
+  const pick = (mt3, std, lite) => pickTranslateModel(mt3, std, lite)?.id
+  // 一个模型够用: 装了 Hy-MT3 就用它, 哪怕 Hy-MT2 也在
+  assert.equal(pick(m('mt3', { installed: true }), m('std', { installed: true }), m('lite')), 'mt3')
+  // 只有 Hy-MT2 的老用户照旧
+  assert.equal(pick(m('mt3'), m('std', { installed: true }), m('lite')), 'std')
+  assert.equal(pick(m('mt3'), m('std'), m('lite', { installed: true })), 'lite')
+  // Hy-MT3 闪退停用: 有 Hy-MT2 就退回它, 没有则显示 Hy-MT3 的闪退说明
+  assert.equal(pick(m('mt3', { installed: true, crashed: true }), m('std', { installed: true }), m('lite')), 'std')
+  assert.equal(pick(m('mt3', { installed: true, crashed: true }), m('std'), m('lite')), 'mt3')
+  // 新装: 只给 Hy-MT3 (不再给 Hy-MT2 标准档); 带不动 Hy-MT3 的手机给轻量档
+  assert.equal(pick(m('mt3'), m('std'), m('lite', { supported: false })), 'mt3')
+  assert.equal(pick(m('mt3'), m('std'), m('lite')), 'mt3')
+  assert.equal(pick(m('mt3', { supported: false }), m('std', { supported: false }), m('lite')), 'lite')
+  // 下到一半的接着显示
+  assert.equal(pick(m('mt3', { downloaded: 9 }), m('std'), m('lite')), 'mt3')
+  assert.equal(pick(m('mt3'), m('std', { downloaded: 9 }), m('lite')), 'std')
+  assert.equal(pick(m('mt3'), m('std'), m('lite', { running: true })), 'lite')
+  // 都带不动: 返回 Hy-MT3, 界面显示原因
+  assert.equal(pick(m('mt3', { supported: false }), m('std', { supported: false }), m('lite', { supported: false })), 'mt3')
 })

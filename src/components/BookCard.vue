@@ -47,6 +47,8 @@ const emit = defineEmits<{
   togglePrivate: []
   /** compact: 长按封面 */
   longPress: []
+  /** 书籍信息 */
+  info: []
 }>()
 
 const progress = computed(() => {
@@ -123,7 +125,7 @@ function openMenu() {
   // 靠近窗口下沿的书: 菜单会伸出可视区, 把页面滚到整个菜单可见
   void nextTick(() => actionsEl.value?.scrollIntoView({ block: 'nearest', behavior: 'smooth' }))
 }
-type MenuEvent = 'remove' | 'togglePin' | 'addToBooklist' | 'upload' | 'convert' | 'send' | 'moveKind' | 'togglePrivate'
+type MenuEvent = 'info' | 'remove' | 'togglePin' | 'addToBooklist' | 'upload' | 'convert' | 'send' | 'moveKind' | 'togglePrivate'
 function menuAction(event: MenuEvent) {
   closeMenu()
   ;(emit as unknown as (e: MenuEvent) => void)(event)
@@ -226,6 +228,7 @@ function onKeydown(e: KeyboardEvent) {
       @keydown.esc="closeMenu(); moreEl?.focus()"
     >
       <div class="card-menu-head" aria-hidden="true">{{ formatLabelOf(book) }}<template v-if="book.noSync"> · {{ t('library.privateBadge') }}</template></div>
+      <button type="button" role="menuitem" class="action info" @click="menuAction('info')">{{ t('bookInfo.menu') }}</button>
       <button
         v-if="showBooklists"
         type="button"

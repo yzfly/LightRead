@@ -106,6 +106,11 @@ export function translateMessages(req: TranslateRequest): { role: 'system' | 'us
 export const LOCAL_TRANSLATE_MODEL = 'hy-mt2-1.8b-q4'
 /** 轻量档 (实验): 1.25bit 0.44GB, 只给手机, 4GB 内存也能用; 译文可能略逊于标准档 */
 export const LOCAL_TRANSLATE_LITE_MODEL = 'hy-mt2-1.8b-stq1'
+/**
+ * 混元 Hy-MT3 1.8B Q4_K_M 1.35GB: 整本翻译要它 (保得住段内格式)。装了就划词翻译也用它, 一个模型够用;
+ * 提示词 (localTranslatePrompt) 与采样 (原生层翻译模型的那一套) 和 Hy-MT2 相同。
+ */
+export const LOCAL_TRANSLATE_MT3_MODEL = 'hy-mt3-1.8b-q4'
 
 /** 选翻译模型要看的几项 (services/localLlm.ts 的 LocalModel) */
 export interface TranslateModelChoice {
@@ -114,20 +119,28 @@ export interface TranslateModelChoice {
   supported: boolean
   running: boolean
   downloaded: number
+  crashed?: boolean
 }
 
 /**
- * 这台设备上的离线翻译用哪一档 (界面也只显示这一档):
- * 已下载的优先 (两档都有时用标准档); 都没下载时, 正在下 / 下了一半的轻量档优先,
- * 否则带得动标准档就用标准档, 带不动再给轻量档; 都带不动时返回标准档 (界面显示原因)。
+ * 这台设备上的离线翻译用哪个模型 (界面也只显示这一个):
+ * - Hy-MT3 装好且能用就用它; 否则已下载的 Hy-MT2 照旧 (两档都有时用标准档), 再否则显示装了但不能用的 Hy-MT3 (闪退说明);
+ * - 都没下载: 正在下 / 下了一半的接着显示 (Hy-MT3 优先; 轻量档只在标准档没开始下时);
+ * - 新装: 带得动 Hy-MT3 就只给它; 带不动时给轻量档 (4GB 手机); 原生层没有 Hy-MT3 (旧版) 时仍给 Hy-MT2 标准档;
+ * - 都带不动时返回 Hy-MT3 (界面显示原因)。
  */
-export function pickTranslateModel<T extends TranslateModelChoice>(standard: T | undefined, lite: T | undefined): T | undefined {
+export function pickTranslateModel<T extends TranslateModelChoice>(mt3: T | undefined, standard: T | undefined, lite: T | undefined): T | undefined {
+  if (mt3?.installed && mt3.supported && !mt3.crashed) return mt3
   if (standard?.installed) return standard
   if (lite?.installed) return lite
+  if (mt3?.installed) return mt3
+  if (mt3 && (mt3.running || mt3.downloaded > 0)) return mt3
   if (lite && (lite.running || (lite.downloaded > 0 && !standard?.downloaded && !standard?.running))) return lite
-  if (standard?.supported) return standard
+  if (standard && (standard.running || standard.downloaded > 0)) return standard
+  if (mt3?.supported) return mt3
+  if (!mt3 && standard?.supported) return standard
   if (lite?.supported) return lite
-  return standard ?? lite
+  return mt3 ?? standard ?? lite
 }
 /** 低于这个速度 (token/秒) 算慢: 一段话要等十几秒, 有在线通道时改用在线 */
 export const LOCAL_TRANSLATE_SLOW_TPS = 6

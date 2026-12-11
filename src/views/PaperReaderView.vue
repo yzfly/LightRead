@@ -97,7 +97,7 @@ import { KOKORO_VOICES, DEFAULT_KOKORO_SID, kokoroVoiceLabel } from '../services
 import { localPack, localTtsSynthesize, refreshLocalPack } from '../services/localTts'
 import LocalTtsPack from '../components/LocalTtsPack.vue'
 import QwenVoiceRow from '../components/QwenVoiceRow.vue'
-import { localVoiceOffered, localVoiceReady } from '../services/localLlm'
+import { localVoiceExperimental, localVoiceOffered, localVoiceReady } from '../services/localLlm'
 import {
   dispatchPdfReaderShortcut,
   getPdfShortcutHelpRows,
@@ -106,6 +106,7 @@ import {
 } from '../services/keyboardShortcuts'
 import TocList, { type TocItem } from '../components/TocList.vue'
 import PaperAgentSidebar from '../components/PaperAgentSidebar.vue'
+import ChatMarkdown from '../components/ChatMarkdown.vue'
 import { paperAgentRuntimeAvailable } from '../services/paperAgent.ts'
 import { t } from '../i18n'
 import { useStealth } from '../composables/useStealth'
@@ -2511,7 +2512,7 @@ async function translateSelection() {
             role: 'system',
             content: readerSystemPrompt({ title: meta.value?.title, author: meta.value?.author }, '', lang),
           },
-          { role: 'user', content: explainPrompt(s.text, lang) },
+          { role: 'user', content: explainPrompt(s.text, lang, settings.aiExplainPrompt) },
         ]
     for await (const delta of chatStream(messages)) {
       if (session !== selTrSession) return
@@ -5021,7 +5022,9 @@ onBeforeUnmount(() => {
         <button class="icon-btn" :title="t('common.close')" :aria-label="t('common.close')" @click="closeSelTr"><svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true"><path fill="currentColor" d="M6.3 6.3a1 1 0 0 1 1.4 0L12 10.58l4.3-4.3a1 1 0 1 1 1.4 1.42L13.42 12l4.3 4.3a1 1 0 0 1-1.42 1.4L12 13.42l-4.3 4.3a1 1 0 0 1-1.4-1.42L10.58 12l-4.3-4.3a1 1 0 0 1 0-1.4z"/></svg></button>
       </div>
       <p class="sel-tr-src">{{ selTr.src }}</p>
-      <p class="sel-tr-out">{{ selTr.out ? plainAiText(selTr.out) : '…' }}</p>
+      <!-- 藏书 PDF 的划词解读是对话回答, 按 Markdown 显示; 论文划词是译文, 保持纯文本 -->
+      <ChatMarkdown v-if="selTr.out && !isPaper" class="sel-tr-out" :text="selTr.out" :streaming="selTr.busy" />
+      <p v-else class="sel-tr-out">{{ selTr.out ? plainAiText(selTr.out) : '…' }}</p>
     </div>
 
     <!-- 高亮想法编辑浮层 -->
@@ -5087,7 +5090,7 @@ onBeforeUnmount(() => {
         <div class="seg" style="flex: 1">
           <button :class="{ active: settings.ttsEngine === 'edge' }" @click="settings.ttsEngine = 'edge'; resetEdgeFailure()">{{ t('tts.engineEdge') }}</button>
           <button :class="{ active: settings.ttsEngine === 'local' }" :title="t('tts.engineLocalTitle')" @click="settings.ttsEngine = 'local'; resetEdgeFailure(); refreshLocalStatus()">{{ t('tts.engineLocal') }}</button>
-          <button v-if="localVoiceOffered()" :class="{ active: settings.ttsEngine === 'qwen' }" :title="t('tts.engineQwenTitle')" @click="settings.ttsEngine = 'qwen'; resetEdgeFailure()">{{ t('tts.engineQwen') }}</button>
+          <button v-if="localVoiceOffered()" :class="{ active: settings.ttsEngine === 'qwen' }" :title="t(localVoiceExperimental() ? 'tts.engineQwenTitleQtts' : 'tts.engineQwenTitle')" @click="settings.ttsEngine = 'qwen'; resetEdgeFailure()">{{ t('tts.engineQwen') }}</button>
           <button :class="{ active: settings.ttsEngine === 'system' }" @click="settings.ttsEngine = 'system'">{{ t('tts.engineSystem') }}</button>
           <button :class="{ active: settings.ttsEngine === 'cloud' }" :title="t('tts.engineCloudTitle')" @click="settings.ttsEngine = 'cloud'; resetEdgeFailure()">{{ t('tts.engineCloud') }}</button>
           <button v-if="sapiPlatform()" :class="{ active: settings.ttsEngine === 'sapi' }" :title="t('tts.engineSapiTitle')" @click="settings.ttsEngine = 'sapi'; resetEdgeFailure()">{{ t('tts.engineSapi') }}</button>
@@ -5127,7 +5130,7 @@ onBeforeUnmount(() => {
         </AppSelect>
       </div>
       <p v-if="edgeAvailable() && settings.ttsEngine === 'local'" class="tts-local-hint">{{ t('tts.hintLocal') }}</p>
-      <p v-else-if="edgeAvailable() && settings.ttsEngine === 'qwen'" class="tts-local-hint">{{ t(localVoiceReady() ? 'tts.hintQwen' : 'tts.hintQwenFallback') }}</p>
+      <p v-else-if="edgeAvailable() && settings.ttsEngine === 'qwen'" class="tts-local-hint">{{ t(!localVoiceReady() ? 'tts.hintQwenFallback' : localVoiceExperimental() ? 'tts.hintQwenQtts' : 'tts.hintQwen') }}</p>
     </div>
 
     <!-- 自动翻页控制条：运行后自动收起到顶部状态按钮，避免遮挡正文。 -->
@@ -6874,6 +6877,9 @@ onBeforeUnmount(() => {
   color: var(--text);
   overflow: auto;
   white-space: pre-wrap;
+}
+.sel-tr-out.chat-md {
+  white-space: normal;
 }
 
 /* ---- 想法编辑浮层 ---- */

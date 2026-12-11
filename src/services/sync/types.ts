@@ -97,6 +97,12 @@ export interface SyncDoc {
    */
   readingLog?: ReadingLogDoc
   /**
+   * 删除了阅读记录的书 (键: 书的 hash). 计数器只增不减, 删除记成「删除时已知的计数」,
+   * 各端显示 max(0, 计数 − 墓碑); 之后新读的时长照常累加并保留. 合并逐叶取较大值.
+   * 可选: 旧客户端写的文档没有此字段 (旧客户端不认删除, 只是在它自己那里还显示).
+   */
+  readingCleared?: ReadingClearDoc
+  /**
    * 应用设置 (见 settingsSync.ts 与 docs/sync.md「设置同步」). 键为设置路径 ('reader.fontSize'、'webdavUrl'),
    * 每项一个 LWW 寄存器, stamp.t 为该项最后一次被用户修改的时间; value 不会是 null (设置没有删除).
    * 可选: 旧客户端写的文档没有此字段. 密钥项只在发送方开启「同步密码与密钥」时出现, 缺席表示「不变」.
@@ -107,6 +113,18 @@ export interface SyncDoc {
 export type SettingsDoc = Record<string, Reg<unknown>>
 
 export type ReadingLogDoc = Record<string, Record<string, Record<string, number>>>
+
+/** 一本书的阅读记录删除墓碑 (docs/sync.md「删除一本书的阅读记录」) */
+export interface ReadingClearRec {
+  /** 删除时间 (最近一次) */
+  t: number
+  /** 删除时已知的每日记录: 设备 → 日期 → 秒 (对应 readingLog 里这本书的叶子) */
+  log: Record<string, Record<string, number>>
+  /** 删除时已知的累计时长: 设备 → 秒 (对应 books[hash].reading) */
+  total: Record<string, number>
+}
+
+export type ReadingClearDoc = Record<string, ReadingClearRec>
 
 /** 本地库的规范化快照 (engine 从 LibraryStorage 读出, merge 只做纯计算) */
 export interface LocalBook {
@@ -138,6 +156,11 @@ export interface LocalState {
    * 也不因「本地没有」被当成删除.
    */
   builtinSourceKeys?: string[]
+  /**
+   * 本机已知的阅读记录删除墓碑 (键: hash). 本地的 readingSeconds 与每日记录是扣掉墓碑以后的值,
+   * 生成本机文档时加回墓碑得到只增不减的计数. 缺省视为空
+   */
+  readingCleared?: ReadingClearDoc
 }
 
 /** 上次同步后保存的基线 */

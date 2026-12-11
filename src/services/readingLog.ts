@@ -12,7 +12,7 @@
 import type Dexie from 'dexie'
 import type { Table } from 'dexie'
 import { createDexieSyncStore, type SyncStore } from './sync/baseline.ts'
-import type { ReadingLogDoc } from './sync/types'
+import type { ReadingClearDoc, ReadingClearRec, ReadingLogDoc } from './sync/types'
 import { sortBooks, type DailyMap, type DayBook } from './readingStats.ts'
 
 export type { DailyMap, DayBook, DayEntry } from './readingStats.ts'
@@ -53,6 +53,11 @@ export interface ReadingLogStore {
   add(deltas: ReadingLogDelta[], now: number): Promise<void>
   /** 按 key 合并, 取秒数较大的一行 (导入备份); 返回有变化的行数 */
   putMax(rows: ReadingLogRow[]): Promise<number>
+  /** 在一个事务里删掉 keys 对应的行, 再写入 rows (删除一本书的记录 / 按同步来的删除墓碑重写) */
+  replace(keys: string[], rows: ReadingLogRow[]): Promise<void>
+  /** 删除墓碑 (键: 书的 hash), 见 SyncDoc.readingCleared */
+  clears(): Promise<ReadingClearDoc>
+  putClears(doc: ReadingClearDoc): Promise<void>
 }
 
 const DAY_RE = /^\d{4}-\d{2}-\d{2}$/
@@ -118,7 +123,16 @@ export function normalizeRow(value: unknown): ReadingLogRow | null {
 /** 内存实现 (测试用) */
 export function createMemoryReadingLogStore(initial: ReadingLogRow[] = []): ReadingLogStore {
   const rows = new Map(initial.map(r => [r.key, structuredClone(r)]))
+  const cleared = new Map<string, ReadingClearRec>()
   return {
+    async replace(keys, list) {
+      for (const k of keys) rows.delete(k)
+      for (const r of list) rows.set(r.key, structuredClone(r))
+    },
+    async clears() { return structuredClone(Object.fromEntries(cleared)) },
+    async putClears(doc) {
+      for (const [hash, rec] of Object.entries(doc)) cleared.set(hash, structuredClone(rec))
+    },
     async all() { return [...rows.values()].map(r => structuredClone(r)) },
     async add(deltas, now) {
       for (const d of deltas) {
@@ -142,12 +156,13 @@ export function createMemoryReadingLogStore(initial: ReadingLogRow[] = []): Read
 
 /** IndexedDB 实现 (Dexie 按需加载), 库名 `lightread-stats` */
 export function createDexieReadingLogStore(): ReadingLogStore {
-  type Db = Dexie & { log: Table<ReadingLogRow, string> }
+  type Db = Dexie & { log: Table<ReadingLogRow, string>; cleared: Table<ReadingClearRec & { hash: string }, string> }
   let dbPromise: Promise<Db> | null = null
   const db = () => {
     dbPromise ??= import('dexie').then(({ default: DexieCtor }) => {
       const d = new DexieCtor('lightread-stats') as Db
       d.version(1).stores({ log: 'key, day' })
+      d.version(2).stores({ log: 'key, day', cleared: 'hash' })
       return d
     }).catch(err => {
       dbPromise = null
@@ -168,6 +183,21 @@ export function createDexieReadingLogStore(): ReadingLogStore {
           await d.log.put(rowFromDelta(delta, await d.log.get(key), now))
         }
       })
+    },
+    async replace(keys, list) {
+      const d = await db()
+      await d.transaction('rw', d.log, async () => {
+        await d.log.bulkDelete(keys)
+        await d.log.bulkPut(list)
+      })
+    },
+    async clears() {
+      const out: ReadingClearDoc = {}
+      for (const { hash, ...rec } of await (await db()).cleared.toArray()) out[hash] = rec
+      return out
+    },
+    async putClears(doc) {
+      await (await db()).cleared.bulkPut(Object.entries(doc).map(([hash, rec]) => ({ hash, ...rec })))
     },
     async putMax(list) {
       const d = await db()
@@ -212,10 +242,11 @@ export function aggregateReadingLog(
   return out
 }
 
-/** 合并结果比本地已有的多出的部分 (要补进 h 行的差额) */
+/** 合并结果 (扣掉删除墓碑) 比本地已有的多出的部分 (要补进 h 行的差额) */
 export function planReadingLogLanding(
   merged: ReadingLogDoc | undefined,
   local: ReadingLogDoc,
+  cleared?: ReadingClearDoc,
 ): Array<{ device: string; day: string; hash: string; seconds: number }> {
   const out: Array<{ device: string; day: string; hash: string; seconds: number }> = []
   for (const device of Object.keys(merged ?? {}).sort()) {
@@ -223,13 +254,62 @@ export function planReadingLogLanding(
     for (const day of Object.keys(days).sort()) {
       if (!DAY_RE.test(day)) continue
       for (const hash of Object.keys(days[day]).sort()) {
-        const want = days[day][hash]
+        const want = days[day][hash] - (cleared?.[hash]?.log[device]?.[day] ?? 0)
         const have = local[device]?.[day]?.[hash] ?? 0
         if (Number.isFinite(want) && want > have) out.push({ device, day, hash, seconds: want - have })
       }
     }
   }
   return out
+}
+
+/** 本地每日记录 (扣掉墓碑后的值) 加回墓碑, 得到写进同步文档的只增不减的计数 */
+export function addClearedCounts(log: ReadingLogDoc, cleared: ReadingClearDoc | undefined): ReadingLogDoc {
+  const out = structuredClone(log)
+  for (const [hash, rec] of Object.entries(cleared ?? {})) {
+    for (const [device, days] of Object.entries(rec.log)) {
+      for (const [day, n] of Object.entries(days)) {
+        const books = ((out[device] ??= {})[day] ??= {})
+        books[hash] = (books[hash] ?? 0) + n
+      }
+    }
+  }
+  return out
+}
+
+/** 合并结果扣掉墓碑: 某本书在各端应显示的每日记录 (设备 → 日期 → 秒, 只含正数) */
+export function clearedView(merged: ReadingLogDoc | undefined, hash: string, rec: ReadingClearRec | undefined) {
+  const out: Array<{ device: string; day: string; seconds: number }> = []
+  for (const device of Object.keys(merged ?? {}).sort()) {
+    for (const day of Object.keys(merged![device]).sort()) {
+      const n = merged![device][day]?.[hash]
+      if (!n) continue
+      const left = n - (rec?.log[device]?.[day] ?? 0)
+      if (left > 0) out.push({ device, day, seconds: left })
+    }
+  }
+  return out
+}
+
+/**
+ * loadDaily 给出的书键 (`id:<bookId>` / `h:<hash>` / `t:<书名>`) 对应的本地行与 hash.
+ * id 键也认同一 hash 的其他行 (别的设备读的、同内容的另一本), 与 loadDaily 的归并一致.
+ */
+export function rowsForBookKey(rows: readonly ReadingLogRow[], key: string, hashes: ReadonlyMap<string, string>) {
+  let hash: string | undefined
+  let match: (r: ReadingLogRow) => boolean
+  if (key.startsWith('id:')) {
+    const id = key.slice(3)
+    hash = hashes.get(id)
+    match = r => r.bookId === id || (!!hash && hashOfRow(r, hashes) === hash)
+  } else if (key.startsWith('h:')) {
+    hash = key.slice(2)
+    match = r => hashOfRow(r, hashes) === hash
+  } else {
+    const title = key.slice(2)
+    match = r => !hashOfRow(r, hashes) && r.title === title
+  }
+  return { hash, rows: rows.filter(match) }
 }
 
 // ---- 带依赖的实例 ----
@@ -244,7 +324,7 @@ export interface ShelfBook {
 export interface ReadingLogDeps {
   store: ReadingLogStore
   /** 设备 id 与 book id → hash 缓存 (同步层的 SyncStore) */
-  sync: Pick<SyncStore, 'getDeviceId' | 'getHashes'>
+  sync: Pick<SyncStore, 'getDeviceId' | 'getHashes' | 'loadBaseline'>
   /** 当前书架 (loadDaily 用来判断书还在不在、取最新书名); 不提供则视 id 行的书都在 */
   listBooks?: () => Promise<ShelfBook[]>
   now?: () => number
@@ -255,6 +335,20 @@ export interface ReadingLogSyncPort {
   list(): Promise<ReadingLogRow[]>
   /** 把同步差额补进 h 行 (累加) 并通知变化 */
   addSynced(entries: Array<{ device: string; day: string; hash: string; seconds: number; title: string; kind: 'book' | 'paper' }>): Promise<void>
+  /** 本机已知的删除墓碑 */
+  clears(): Promise<ReadingClearDoc>
+  /**
+   * 同步来了新的删除墓碑: 这本书的本地记录换成合并结果扣掉墓碑后的值, 并记下墓碑.
+   * 别的设备删了这本书的记录, 本机的那部分也随之消失; 删除之后新读的保留.
+   */
+  applyClear(hash: string, rec: ReadingClearRec, keep: Array<{ device: string; day: string; seconds: number }>, title: string, kind: 'book' | 'paper'): Promise<void>
+}
+
+export interface ClearResult {
+  /** 删掉的秒数 (本机记录, 含同步来的) */
+  seconds: number
+  /** 这本书的 hash (同步过的书才有; 有则记下墓碑, 下次同步传到其他设备) */
+  hash?: string
 }
 
 export interface ReadingLog extends ReadingLogSyncPort {
@@ -263,6 +357,11 @@ export interface ReadingLog extends ReadingLogSyncPort {
   onChange(cb: () => void): () => void
   /** 导入备份: 按 key 取较大值合并; 返回有变化的行数 */
   importRows(rows: unknown[]): Promise<number>
+  /**
+   * 删除一本书的全部阅读记录 (key 为 loadDaily 的书键). readingSecondsBefore 是书上的累计时长 (删除前),
+   * 用来算同步计数的墓碑; 书上的 readingSeconds 由调用方清零.
+   */
+  clearBook(key: string, readingSecondsBefore?: number): Promise<ClearResult>
 }
 
 export function createReadingLog(deps: ReadingLogDeps): ReadingLog {
@@ -292,6 +391,49 @@ export function createReadingLog(deps: ReadingLogDeps): ReadingLog {
     },
 
     list: () => deps.store.all(),
+
+    clears: () => deps.store.clears(),
+
+    async applyClear(hash, rec, keep, title, kind) {
+      const [rows, hashes] = await Promise.all([deps.store.all(), deps.sync.getHashes()])
+      const ts = now()
+      const old = rowsForBookKey(rows, `h:${hash}`, hashes).rows
+      await deps.store.replace(old.map(r => r.key), keep.map(e => rowFromDelta({
+        device: e.device, day: e.day, ref: `h:${hash}`, title: title || old[0]?.title || '', kind, seconds: e.seconds,
+      }, undefined, ts)))
+      await deps.store.putClears({ [hash]: rec })
+      emit()
+    },
+
+    async clearBook(key, readingSecondsBefore = 0) {
+      const [rows, hashes, device] = await Promise.all([deps.store.all(), deps.sync.getHashes(), deps.sync.getDeviceId()])
+      const { hash, rows: matched } = rowsForBookKey(rows, key, hashes)
+      const seconds = matched.reduce((s, r) => s + r.seconds, 0)
+      if (hash) {
+        // 墓碑 = 删除时本机已知的计数: 本地记录 (扣过旧墓碑) 加回旧墓碑; 累计时长按生成本机文档的同一规则
+        const old = (await deps.store.clears())[hash]
+        const log = addClearedCounts(aggregateReadingLog(matched, hashes), old ? { [hash]: old } : undefined)
+        const rec: ReadingClearRec = { t: now(), log: {}, total: {} }
+        for (const [d, days] of Object.entries(log)) {
+          for (const [day, books] of Object.entries(days)) {
+            if (books[hash] > 0) (rec.log[d] ??= {})[day] = books[hash]
+          }
+        }
+        const baseReading = (await deps.sync.loadBaseline())?.doc.books[hash]?.reading ?? {}
+        const oldTotal = old?.total ?? {}
+        let known = 0
+        for (const d of new Set([...Object.keys(baseReading), ...Object.keys(oldTotal)])) {
+          rec.total[d] = Math.max(baseReading[d] ?? 0, oldTotal[d] ?? 0)
+          known += Math.max(0, (baseReading[d] ?? 0) - (oldTotal[d] ?? 0))
+        }
+        const mine = Math.max(baseReading[device] ?? 0, oldTotal[device] ?? 0) + Math.max(0, readingSecondsBefore - known)
+        if (mine > 0) rec.total[device] = mine
+        await deps.store.putClears({ [hash]: rec })
+      }
+      await deps.store.replace(matched.map(r => r.key), [])
+      emit()
+      return { seconds, hash }
+    },
 
     async addSynced(entries) {
       const deltas: ReadingLogDelta[] = entries
@@ -415,6 +557,11 @@ export function onReadingLogChange(cb: () => void): () => void {
 /** 导入备份里的记录 (按 key 取较大值) */
 export function importReadingLogRows(rows: unknown[]): Promise<number> {
   return defaultLog().importRows(rows)
+}
+
+/** 删除一本书的全部阅读记录 (UI 经 library.clearReadingRecord 调用, 它同时清零书上的累计时长) */
+export function clearBookReadingLog(key: string, readingSecondsBefore?: number): Promise<ClearResult> {
+  return defaultLog().clearBook(key, readingSecondsBefore)
 }
 
 /** 同步引擎的端口 (sync/index.ts 注入 runSync) */

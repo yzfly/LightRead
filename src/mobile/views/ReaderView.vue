@@ -1,6 +1,5 @@
 <script setup lang="ts">
 import { engineDensity } from '../services/dianjingDensity.ts'
-import AppSelect from '../../components/AppSelect.vue'
 import AppModal from '../../components/AppModal.vue'
 import BookCover from '../components/BookCover.vue'
 import { pingUsage } from '../../services/usageStats.ts'
@@ -23,18 +22,17 @@ import { useListenKeepAlive } from '../composables/useListenKeepAlive.ts'
 import { copyText } from '../../services/shareOut.ts'
 import { injectFontIntoDoc, resolveFontFamily } from '../../services/fonts.ts'
 import { isTauri } from '../../storage/types.ts'
-import { listenErrorKey, listVoicesSorted, warmUpSpeech, resetEdgeFailure, systemSpeechAvailable } from '../services/tts.ts'
+import { listenErrorKey, warmUpSpeech, resetEdgeFailure, systemSpeechAvailable } from '../services/tts.ts'
 import { ListenPlayer, type ListenFeed } from '../../services/listenPlayer.ts'
 import { mediaKeyCommand } from '../../services/listenMediaKeys.ts'
 import { setListenMediaKeyHandler } from '../services/listenKeepAlive.ts'
 import { SentenceCursor, loadListenBookmark, saveListenBookmark, agoBucket, type CursorPos, type ListenBookmark } from '../../services/readAloud.ts'
 import { readingArea, followTarget, jumpLine, isOnScreen, followHeld, scrollMotion, prefersReducedMotion, type Area } from '../../services/readingFocus.ts'
-import { EDGE_VOICES, edgeAvailable, playAudio } from '../../services/edgeTts.ts'
-import CloudTtsConfig from '../../components/CloudTtsConfig.vue'
+import { edgeAvailable } from '../../services/edgeTts.ts'
 import { cloudSignature } from '../../services/cloudTts'
-import { KOKORO_VOICES, DEFAULT_KOKORO_SID, kokoroVoiceLabel } from '../../services/kokoroVoices.ts'
-import { localPack, localTtsSynthesize, refreshLocalPack, localTtsAvailable } from '../services/localTts.ts'
-import LocalTtsPack from '../../components/LocalTtsPack.vue'
+import { refreshLocalPack, localTtsAvailable } from '../services/localTts.ts'
+import VoicePickerSheet from '../components/VoicePickerSheet.vue'
+import { useVoiceSummary } from '../composables/useVoiceSummary.ts'
 import TtsRateControl from '../components/TtsRateControl.vue'
 import AmbientEntry from '../components/AmbientEntry.vue'
 import { useReadingTimer } from '../../composables/useReadingTimer.ts'
@@ -48,7 +46,9 @@ import { t } from '../../i18n/index.ts'
 import { siteUrlForRepoPath } from '../../services/siteLinks.ts'
 import { matchesMQ, MQ } from '../../composables/useMediaQuery.ts'
 import { searchBook, type SearchHit } from '../../services/bookSearch.ts'
-import { chatStream, aiConfigured, readerSystemPrompt, explainPrompt, providerById, type AiMessage } from '../../services/ai.ts'
+import { readerSystemPrompt, explainPrompt } from '../../services/ai.ts'
+import AiChatPanel from '../components/AiChatPanel.vue'
+import { useReaderChat } from '../composables/useReaderChat.ts'
 import TocList, { type TocItem } from '../../components/TocList.vue'
 import ReadingModePanel from '../components/ReadingModePanel.vue'
 import TypographyPanel, { type TypographySection } from '../components/TypographyPanel.vue'
@@ -57,8 +57,8 @@ import { useReadingModes } from '../composables/useReadingModes.ts'
 import TranslateSheet from '../../components/TranslateSheet.vue'
 import { isWholeParagraph, paragraphRange } from '../../services/selectParagraph.ts'
 import { zhConvertController } from '../../services/zhConvert.ts'
-import { bilingualController, bilingualModelReady } from '../../services/bilingual.ts'
-import { localLlm, localTranslateModel, refreshLocalLlm } from '../../services/localLlm.ts'
+import { useBookTranslate } from '../../composables/useBookTranslate'
+import { localLlm, localVoiceReady, refreshLocalLlm } from '../../services/localLlm.ts'
 import ListenCapsule from '../../components/ListenCapsule.vue'
 import AmbientPanel from '../../components/AmbientPanel.vue'
 import ReadingModeLayer from '../../components/ReadingModeLayer.vue'
@@ -257,29 +257,18 @@ const listenChapter = computed(() => {
   return ttsState.value !== 'stopped' && pos ? chapterAtFraction(pos.fraction, pos.index) || chapterLabel.value : chapterLabel.value
 })
 const ttsStatus = computed(() => unavailableVoice.value || (ttsFailure.value ? t(ttsFailure.value) : ttsBuffering.value ? t('tts.buffering') : ttsState.value === 'playing' ? t('tts.reading') : ttsState.value === 'paused' ? t('tts.paused') : ttsEnded.value ? t('tts.bookFinished') : t('v2.listenReady')))
-/** 点了当前用不了的语音来源时, 在选择器下方说明原因 (触屏上没有悬停提示) */
-const engineNote = ref('')
-function chooseEngine(engine: 'local' | 'system') {
-  const ok = engine === 'local' ? localTtsAvailable() : systemSpeechAvailable()
-  if (!ok) {
-    engineNote.value = t(engine === 'local' ? 'tts.localUnsupported' : 'tts.systemUnsupported')
-    return
-  }
-  engineNote.value = ''
-  settings.ttsEngine = engine
-  if (engine === 'local') {
+/** 在线语音连不上时「设置离线语音」: 切到离线, 在音色面板里下载语音包或选音色 */
+function openOfflineVoices() {
+  if (localTtsAvailable()) {
+    settings.ttsEngine = 'local'
     resetEdgeFailure()
     refreshLocalStatus()
   }
+  ttsFailure.value = ''
+  ttsOptions.value = 'voice'
 }
 const unavailableVoice = computed(() => settings.ttsEngine === 'local' && !localTtsAvailable() ? t('tts.localUnsupported') : (settings.ttsEngine === 'system' || !edgeAvailable()) && !systemSpeechAvailable() ? t('tts.systemUnsupported') : '')
-const voiceSummary = computed(() => {
-  if (!edgeAvailable() || settings.ttsEngine === 'system') return settings.ttsVoice || t('tts.engineSystem')
-  if (settings.ttsEngine === 'edge') return EDGE_VOICES.find(v => v.id === settings.edgeVoice)?.label.split(' · ')[0] || t('tts.engineEdge')
-  if (settings.ttsEngine === 'cloud') return t('tts.engineCloud')
-  const voice = KOKORO_VOICES.find(v => v.sid === settings.localVoiceId)
-  return voice ? kokoroVoiceLabel(voice, settings.language === 'en' ? 'en' : 'zh').split(' · ')[0] : t('tts.engineLocal')
-})
+const voiceSummary = useVoiceSummary()
 function openListenToc() { closeOverlays(); listenToc.value = true; panel.value = 'toc' }
 function openListenLyrics() { ttsPanel.value = false; void modes.startLyric('tts') }
 
@@ -296,7 +285,6 @@ async function showAmbientSources() {
   openDownload(siteUrlForRepoPath('docs/ambient-sources.md'))
 }
 const ttsState = ref<'stopped' | 'playing' | 'paused'>('stopped')
-const ttsVoices = ref<{ name: string; lang: string }[]>([])
 let sectionLoadResolvers: Array<() => void> = []
 
 // 翻页 / 位置变化 / 朗读推进时 ping: 正文在 iframe 里, 其中的操作不会冒泡到 window
@@ -331,88 +319,21 @@ const searchTruncated = ref(false)
 const searchOpts = reactive({ caseSensitive: false, wholeWord: false, regex: false })
 let searchSession = 0
 
-// ---- AI 阅读助手 ----
-const aiMessages = ref<Array<{ role: 'user' | 'assistant'; content: string }>>([])
-const aiInput = ref('')
-const aiStreaming = ref(false)
-const aiListEl = ref<HTMLElement>()
-let aiSession = 0
+// ---- AI 阅读助手 (对话状态见 composables/useReaderChat.ts, 界面见 components/AiChatPanel.vue) ----
+const aiChat = useReaderChat(() => readerSystemPrompt(
+  { title: meta.value?.title, author: meta.value?.author },
+  chapterLabel.value,
+  settings.language,
+))
 
-const aiReady = () => aiConfigured()
-
-function aiScrollToEnd() {
-  nextTick(() => {
-    if (aiListEl.value) aiListEl.value.scrollTop = aiListEl.value.scrollHeight
-  })
-}
-
-async function sendAi(text?: string) {
-  const content = (text ?? aiInput.value).trim()
-  if (!content || aiStreaming.value) return
-  if (!text) aiInput.value = ''
-  const session = ++aiSession
-  aiMessages.value.push({ role: 'user', content })
-  aiMessages.value.push({ role: 'assistant', content: '' })
-  const reply = aiMessages.value[aiMessages.value.length - 1]
-  aiStreaming.value = true
-  aiScrollToEnd()
-  try {
-    const history: AiMessage[] = [
-      { role: 'system', content: readerSystemPrompt(
-        { title: meta.value?.title, author: meta.value?.author },
-        chapterLabel.value,
-        settings.language,
-      ) },
-      // 只带最近 8 轮, 控制上下文长度
-      ...aiMessages.value.slice(0, -1).slice(-16).map(m => ({ role: m.role, content: m.content })),
-    ]
-    for await (const delta of chatStream(history)) {
-      if (session !== aiSession) return
-      reply.content += delta
-      aiScrollToEnd()
-    }
-    if (!reply.content) reply.content = t('ai.emptyReply')
-  } catch (e: any) {
-    if (session === aiSession) {
-      reply.content = `⚠️ ${t('ai.requestFailed')}: ${e?.message ?? e}`
-    }
-  } finally {
-    if (session === aiSession) aiStreaming.value = false
-  }
-}
-
-/** 划词 → AI 解读 */
+/** 划词 → AI 解读: 选中的正文作为引用显示在提问上方 */
 function aiExplainSelection() {
   if (!selection.value) return
   const text = selection.value.text.slice(0, 1500)
   dismissSelection()
   panel.value = 'ai'
   showBars()
-  sendAi(explainPrompt(text, settings.language))
-}
-
-/** 一键改用内置试用通道 (服务端中转, 免注册免密钥) */
-function useTrialAi() {
-  const trial = providerById('trial')
-  settings.aiProvider = trial.id
-  settings.aiBaseUrl = trial.baseUrl
-  settings.aiModel = trial.defaultModel
-}
-
-async function openRegister() {
-  const { openDownload } = await import('../../services/updater.ts')
-  openDownload('https://cloud.siliconflow.cn/i/TxUlXG3u')
-}
-
-function clearAi() {
-  aiSession++
-  aiStreaming.value = false
-  aiMessages.value = []
-}
-
-function stopAi() {
-  aiSession++
-  aiStreaming.value = false
+  aiChat.ask(explainPrompt(text, settings.language, settings.aiExplainPrompt), { label: t('ai.explainAsk'), quote: text })
 }
 
 // 自动阅读: 翻页模式每隔 N 秒翻一页; 滚动模式 (含竖屏单页滚动) 匀速平滑滚动, 约 N 秒滚过一屏。
@@ -653,9 +574,9 @@ let leaving = false
 
 function onRelocate(e: CustomEvent) {
   if (leaving) return
-  // 页首落在双语译文里时, 保存的位置改到该段原文末尾 (要在读取 cfi 之前)
-  if (view) bi.fixRelocate(e.detail, (i, r) => view.getCFI(i, r))
-  bi.onRelocate(e.detail)
+  // 页首落在译文里时, 保存的位置改到该段原文末尾 (要在读取 cfi 之前)
+  if (view) tr.fixRelocate(e.detail, (i, r) => view.getCFI(i, r))
+  tr.onRelocate(e.detail)
   // 翻页 / 滚动后工具条的位置已经不对: 划线菜单收起, 选区工具条跟着选区重新定位
   hlMenu.value = null
   if (selection.value) placeSelTools(selectionRange)
@@ -1428,18 +1349,8 @@ watch(() => ttsState.value !== 'stopped' || ttsPanel.value, on => {
   }
 })
 
-// ---- 本地离线语音包 ----
-/** 语音包已装好且可用 (未因闪退暂停); 下载 / 恢复由 LocalTtsPack 处理 */
-const localInstalled = computed(() => localPack.installed && !localPack.crashed)
+// ---- 本地离线语音包 (下载 / 选音色在 VoicePickerSheet) ----
 const refreshLocalStatus = () => refreshLocalPack()
-
-async function auditionLocal() {
-  try {
-    await playAudio(await localTtsSynthesize(t('tts.sampleText'), settings.localVoiceId, settings.ttsRate))
-  } catch (e: any) {
-    toast(e?.message ?? t('tts.auditionFailed'), 'error')
-  }
-}
 
 async function openTTSPanel() {
   const next = !ttsPanel.value
@@ -1450,9 +1361,6 @@ async function openTTSPanel() {
     // 离线模型首次加载需 10–20s, 打开面板时就在后台加载
     warmUpSpeech()
     void refreshBookmarkOnPage()
-  }
-  if (ttsPanel.value && !ttsVoices.value.length) {
-    ttsVoices.value = (await listVoicesSorted()).map(v => ({ name: v.name, lang: v.lang }))
   }
 }
 
@@ -1949,6 +1857,8 @@ async function startTTS(from: ListenFrom = 'auto') {
   restartOnResume = false
   reanchorSleep()
   ttsState.value = 'playing'
+  // 「仅译文」时原文只是隐藏着: 听书照旧读原文 (句子游标与进度都按原文), 说一声
+  if (settings.bookTranslate === 'translation') toast(t('reader.listenReadsOriginal'))
   listenPlayer.play(makeFeed(index!, pos))
   setupMediaSession()
 }
@@ -2128,16 +2038,11 @@ const zh = zhConvertController(
 )
 watch(() => settings.zhConvert, mode => { void zh.setMode(mode) }, { immediate: true })
 
-// ---- 双语对照 (services/bilingual, issue #23): 本机翻译模型逐段翻译, 译文挂在段落末尾, 划线与进度不受影响 ----
-const bi = bilingualController({
-  docs: () => (view?.renderer?.getContents?.() ?? []).map((c: { doc?: Document }) => c.doc).filter((d: Document | undefined): d is Document => !!d),
-  bookId: () => bookId,
-  onError: () => toast(t('reader.bilingualFailed'), 'error'),
-})
-if (settings.bilingual && !localLlm.loaded) void refreshLocalLlm()
-// 开关、模型下载好 / 删掉、换了模型档位都重新开始
-watch(() => (settings.bilingual && bilingualModelReady() ? localTranslateModel()?.id ?? '' : ''), id => { void bi.setEnabled(!!id) }, { immediate: true })
-onBeforeUnmount(() => bi.destroy())
+// ---- 正文翻译 (composables/useBookTranslate): 本机翻译模型跟读 / 整本翻译, 译文挂在段落末尾, 划线与进度不受影响 ----
+const tr = useBookTranslate({ view: () => view, bookId: () => bookId })
+if (settings.ttsEngine === 'qwen' && !localLlm.loaded) void refreshLocalLlm()
+// 听书面板里要不要出现「本机」语音取决于原生状态 (这台手机带不带得动)
+watch(ttsPanel, open => { if (open && !localLlm.loaded) void refreshLocalLlm() })
 
 /** 点已有划线时弹出的同一个工具条 (改颜色 / 想法 / 复制 / 卡片 / 删除) */
 const hlMenu = shallowRef<{ anno: AnnotationRec } | null>(null)
@@ -2249,7 +2154,7 @@ useListenKeepAlive(ttsState, () => meta.value?.title ?? '', () => chapterLabel.v
 // 换音色 / 倍速 / 引擎: 从正在读的这一句开头按新设置重读 (拖语速滑条时停手 0.4 秒再重读一次);
 // 暂停中改的, 继续时从这句开头读
 let settingsRestartTimer: ReturnType<typeof setTimeout> | undefined
-watch(() => [settings.ttsEngine, settings.ttsRate, settings.edgeVoice, settings.localVoiceId, settings.ttsVoice, cloudSignature(settings), settings.minimaxApiKey, settings.doubaoApiKey, settings.doubaoAppId], () => {
+watch(() => [settings.ttsEngine, settings.ttsRate, settings.edgeVoice, settings.localVoiceId, settings.qwenVoice, localVoiceReady(), settings.ttsVoice, cloudSignature(settings), settings.minimaxApiKey, settings.doubaoApiKey, settings.doubaoAppId], () => {
   if (ttsState.value === 'stopped') return
   clearTimeout(settingsRestartTimer)
   if (ttsState.value === 'paused') {
@@ -2480,8 +2385,8 @@ function onRendererUnload(e: Event) {
 function onSectionLoad(e: CustomEvent) {
   // 简繁转换最先做: 打字机 / 点睛读到的已是转换后的文字 (等长替换, 偏移不变)
   try { zh.onSectionLoad(e.detail.doc) } catch { /* 忽略 */ }
-  // 双语对照: 同步贴上已缓存的译文 (在定位之前, 不会跳动)
-  try { bi.onSectionLoad(e.detail.doc) } catch { /* 忽略 */ }
+  // 正文翻译: 贴上已缓存的译文
+  try { tr.onSectionLoad(e.detail) } catch { /* 忽略 */ }
   // 打字机: 在新章节首次绘制前隐藏未打出的文字
   modes.onSectionLoad(e.detail)
   dj.onSectionLoad(e.detail)
@@ -3197,7 +3102,7 @@ const dj = useDianjing({
   openAi: prompt => {
     closeOverlays()
     panel.value = 'ai'
-    void sendAi(prompt)
+    aiChat.ask(prompt)
   },
   beforeOverlay: closeOverlays,
   // 点睛阅读基础版 = 按词着色 (绘制在阅读模式里)
@@ -3925,7 +3830,7 @@ onBeforeUnmount(() => {
       </div>
       <p class="listen-state" :class="{ error: ttsFailure }" role="status">{{ ttsStatus }}</p>
       <div v-if="ttsFailure === 'tts.onlineConnectionFailed' && settings.ttsEngine === 'edge' && localTtsAvailable()" class="tts-notice">
-        <button class="btn btn-sm" @click="chooseEngine('local'); ttsOptions = 'voice'; ttsFailure = ''">{{ t('tts.offlineVoiceOptions') }}</button>
+        <button class="btn btn-sm" @click="openOfflineVoices">{{ t('tts.offlineVoiceOptions') }}</button>
       </div>
       <div v-if="unavailableVoice && edgeAvailable()" class="tts-notice">
         <button class="btn btn-sm btn-primary" @click="switchToOnline">{{ t('tts.useOnline') }}</button>
@@ -4000,7 +3905,7 @@ onBeforeUnmount(() => {
       </nav>
       <AmbientEntry @open="toggleAmbientPanel" />
       <blockquote v-if="listenQuote" class="listen-quote">{{ listenQuote }}</blockquote>
-      <AppModal v-if="ttsOptions" :title="t(ttsOptions === 'rate' ? 'tts.rate' : ttsOptions === 'sleep' ? 'tts.sleep' : 'tts.voice')" @close="ttsOptions = null; engineNote = ''">
+      <AppModal v-if="ttsOptions && ttsOptions !== 'voice'" :title="t(ttsOptions === 'rate' ? 'tts.rate' : 'tts.sleep')" @close="ttsOptions = null">
         <div class="listen-setting-body">
       <TtsRateControl v-if="ttsOptions === 'rate'" v-model="settings.ttsRate" />
       <div v-show="ttsOptions === 'sleep'" class="tts-row tts-row-stacked">
@@ -4010,52 +3915,13 @@ onBeforeUnmount(() => {
           <button v-for="c in SLEEP_CHOICES" :key="c.mode" :class="{ active: sleepMode === c.mode }" @click="setSleep(c.mode)">{{ t(c.key) }}</button>
         </div>
       </div>
-      <div v-show="ttsOptions === 'voice'" v-if="edgeAvailable()" class="tts-row">
-        <label>{{ t('tts.engine') }}</label>
-        <div class="seg" style="flex: 1">
-          <button :class="{ active: settings.ttsEngine === 'edge' }" @click="settings.ttsEngine = 'edge'; engineNote = ''; resetEdgeFailure()">{{ t('tts.engineEdge') }}</button>
-          <button :class="{ active: settings.ttsEngine === 'local', unavailable: !localTtsAvailable() }" :aria-disabled="!localTtsAvailable()" :title="localTtsAvailable() ? t('tts.engineLocalTitle') : t('tts.localUnsupported')" @click="chooseEngine('local')">{{ t('tts.engineLocal') }}</button>
-          <button :class="{ active: settings.ttsEngine === 'system', unavailable: !systemSpeechAvailable() }" :aria-disabled="!systemSpeechAvailable()" :title="systemSpeechAvailable() ? t('tts.engineSystem') : t('tts.systemUnsupported')" @click="chooseEngine('system')">{{ t('tts.engineSystem') }}</button>
-          <button :class="{ active: settings.ttsEngine === 'cloud' }" :title="t('tts.engineCloudTitle')" @click="settings.ttsEngine = 'cloud'; engineNote = ''; resetEdgeFailure()">{{ t('tts.engineCloud') }}</button>
-        </div>
-      </div>
-      <p v-show="ttsOptions === 'voice'" v-if="engineNote" class="tts-engine-note" role="status">{{ engineNote }}</p>
-      <div v-show="ttsOptions === 'voice'" v-if="edgeAvailable() && settings.ttsEngine === 'edge'" class="tts-row">
-        <label>{{ t('tts.voice') }}</label>
-        <AppSelect v-model="settings.edgeVoice" class="input" :aria-label="t('tts.voice')">
-          <option v-for="v in EDGE_VOICES" :key="v.id" :value="v.id">{{ v.label }}</option>
-        </AppSelect>
-      </div>
-      <div v-show="ttsOptions === 'voice'" v-else-if="edgeAvailable() && settings.ttsEngine === 'cloud'" class="tts-row">
-        <CloudTtsConfig :busy="ttsState !== 'stopped'" />
-      </div>
-      <div v-show="ttsOptions === 'voice'" v-else-if="edgeAvailable() && settings.ttsEngine === 'local'" class="tts-row">
-        <label>{{ t('tts.voice') }}</label>
-        <template v-if="localInstalled">
-          <AppSelect v-model="settings.localVoiceId" class="input" :aria-label="t('tts.voice')">
-            <option v-for="v in KOKORO_VOICES" :key="v.sid" :value="v.sid">{{ kokoroVoiceLabel(v, settings.language === 'en' ? 'en' : 'zh') }}{{ v.sid === DEFAULT_KOKORO_SID ? t('tts.voiceDefault') : '' }}</option>
-          </AppSelect>
-          <button class="btn btn-sm" :disabled="ttsState !== 'stopped'" @click="auditionLocal">{{ t('tts.audition') }}</button>
-        </template>
-        <LocalTtsPack v-else-if="localTtsAvailable()" />
-        <p v-else class="tts-hint">{{ t('tts.localUnsupported') }}</p>
-      </div>
-      <div v-show="ttsOptions === 'voice'" v-else class="tts-row">
-        <label>{{ t('tts.voice') }}</label>
-        <AppSelect v-model="settings.ttsVoice" class="input" :aria-label="t('tts.voice')">
-          <option value="">{{ t('tts.autoVoice') }}</option>
-          <option v-for="v in ttsVoices" :key="v.name" :value="v.name">{{ v.name }} ({{ v.lang }})</option>
-        </AppSelect>
-      </div>
-      <p v-show="ttsOptions === 'voice' && (settings.ttsEngine !== 'cloud' || !edgeAvailable())" class="tts-hint">
-        {{ !edgeAvailable() ? t('tts.hintSystem') : settings.ttsEngine === 'edge' ? t(localInstalled ? 'tts.hintEdgeOffline' : systemSpeechAvailable() ? 'tts.hintEdge' : 'tts.hintEdgeNoSystem') : settings.ttsEngine === 'local' ? t('tts.hintLocal') : t('tts.hintSystem') }}
-      </p>
         </div>
       </AppModal>
+      <VoicePickerSheet v-if="ttsOptions === 'voice'" :busy="ttsState !== 'stopped'" @close="ttsOptions = null" />
     </div>
 
     <!-- 侧栏面板 -->
-    <aside v-if="panel !== 'none'" ref="panelEl" class="panel card">
+    <aside v-if="panel !== 'none'" ref="panelEl" class="panel card" :class="{ 'panel-ai': panel === 'ai' }">
       <button class="reader-panel-close icon-btn" :aria-label="t('common.close')" @click="panel = 'none'; listenToc = false"><svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><path d="m6 6 12 12M18 6 6 18"/></svg></button>
       <template v-if="panel === 'toc'">
         <h3>{{ t('reader.toc') }}</h3>
@@ -4110,43 +3976,7 @@ onBeforeUnmount(() => {
         </div>
       </template>
 
-      <template v-else-if="panel === 'ai'">
-        <h3 class="ai-title"><svg viewBox="0 0 24 24" width="14" height="14" aria-hidden="true"><path fill="currentColor" d="M10 3a1 1 0 0 1 .95.68l1.3 3.9a3 3 0 0 0 1.9 1.9l3.9 1.3a1 1 0 0 1 0 1.9l-3.9 1.3a3 3 0 0 0-1.9 1.9l-1.3 3.9a1 1 0 0 1-1.9 0l-1.3-3.9a3 3 0 0 0-1.9-1.9l-3.9-1.3a1 1 0 0 1 0-1.9l3.9-1.3a3 3 0 0 0 1.9-1.9l1.3-3.9A1 1 0 0 1 10 3zm8-1a1 1 0 0 1 .95.68l.4 1.2.97.32a1 1 0 0 1 0 1.9l-.97.32-.4 1.2a1 1 0 0 1-1.9 0l-.4-1.2-.97-.32a1 1 0 0 1 0-1.9l.97-.32.4-1.2A1 1 0 0 1 18 2z"/></svg>{{ t('ai.title') }}</h3>
-        <div v-if="!aiReady()" class="ai-setup">
-          <p>{{ t('ai.setupHint') }}</p>
-          <ol class="ai-steps">
-            <li>{{ t('ai.step1') }}</li>
-            <li>{{ t('ai.step2') }}</li>
-            <li>{{ t('ai.step3') }}</li>
-          </ol>
-          <div class="ai-setup-actions">
-            <button class="btn btn-sm btn-primary" @click="useTrialAi">{{ t('ai.useTrial') }}</button>
-            <button class="btn btn-sm" @click="openRegister">{{ t('ai.register') }}</button>
-            <button class="btn btn-sm" @click="router.push('/settings')">{{ t('ai.goSettings') }}</button>
-          </div>
-          <p class="ai-setup-alt">{{ t('ai.setupAlt') }}</p>
-        </div>
-        <template v-else>
-          <div ref="aiListEl" class="panel-body ai-list">
-            <p v-if="!aiMessages.length" class="panel-empty">{{ t('ai.intro') }}</p>
-            <div v-for="(m, i) in aiMessages" :key="i" class="ai-msg" :class="m.role">
-              <div class="ai-bubble">{{ m.content }}<span v-if="m.role === 'assistant' && aiStreaming && i === aiMessages.length - 1" class="ai-cursor">▍</span></div>
-            </div>
-          </div>
-          <div class="ai-input-row">
-            <input
-              v-model="aiInput"
-              class="input"
-              :placeholder="t('ai.placeholder')"
-              :disabled="aiStreaming"
-              @keyup.enter="sendAi()"
-            />
-            <button v-if="aiStreaming" class="btn btn-sm" @click="stopAi">{{ t('common.stop') }}</button>
-            <button v-else class="btn btn-sm btn-primary" :disabled="!aiInput.trim()" @click="sendAi()">{{ t('ai.send') }}</button>
-          </div>
-          <button v-if="aiMessages.length" class="btn btn-sm ai-clear" @click="clearAi">{{ t('ai.clear') }}</button>
-        </template>
-      </template>
+      <AiChatPanel v-else-if="panel === 'ai'" :chat="aiChat" />
 
       <template v-else>
         <h3>{{ t('reader.searchInBook') }}</h3>
@@ -5127,84 +4957,19 @@ onBeforeUnmount(() => {
     line-height: 32px;
   }
 }
-.tts-hint {
-  font-size: 12px;
-  color: var(--text-3);
-  line-height: 1.6;
+/* AI 对话: 比别的面板宽; 手机上抽屉拉到接近全屏 (界面见 components/AiChatPanel.vue) */
+.panel.panel-ai {
+  width: min(420px, calc(100% - 24px));
+  padding-bottom: var(--space-3);
 }
-.ai-setup {
-  font-size: 13px;
-  color: var(--text-2);
-  line-height: 1.8;
-  display: flex;
-  flex-direction: column;
-  gap: 10px;
-  align-items: flex-start;
-}
-.ai-steps {
-  padding-left: 18px;
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
-  font-size: 13px;
-  color: var(--text-2);
-}
-.ai-setup-actions {
-  display: flex;
-  gap: 8px;
-}
-.ai-setup-alt {
-  font-size: 12px;
-  color: var(--text-3);
-}
-.ai-list {
-  display: flex;
-  flex-direction: column;
-  gap: 10px;
-  padding-right: 2px;
-}
-.ai-msg {
-  display: flex;
-}
-.ai-msg.user {
-  justify-content: flex-end;
-}
-.ai-bubble {
-  max-width: 92%;
-  padding: 8px 10px;
-  border-radius: 10px;
-  font-size: 13px;
-  line-height: 1.7;
-  white-space: pre-wrap;
-  word-break: break-word;
-}
-.ai-msg.user .ai-bubble {
-  background: var(--brand-light);
-  color: var(--text);
-}
-.ai-msg.assistant .ai-bubble {
-  background: var(--bg);
-  color: var(--text-2);
-}
-@keyframes tts-pulse {
-  0%, 100% { opacity: 1; transform: scale(1); }
-  50% { opacity: 0.4; transform: scale(0.75); }
-}
-.ai-cursor {
-  color: var(--brand);
-  animation: tts-pulse 1s ease-in-out infinite;
-}
-.ai-input-row {
-  display: flex;
-  gap: 6px;
-  margin-top: 8px;
-}
-.ai-input-row .input {
-  flex: 1;
-  min-width: 0;
-}
-.ai-clear {
-  margin-top: 6px;
+@media (max-width: 720px) {
+  .panel.panel-ai {
+    top: calc(var(--safe-top) + 32px);
+    width: auto;
+    height: auto;
+    max-height: none;
+    padding-bottom: calc(var(--space-3) + var(--safe-bottom));
+  }
 }
 .search-form {
   margin-bottom: 8px;
@@ -5281,16 +5046,6 @@ onBeforeUnmount(() => {
   background: var(--card);
   color: var(--text-2);
   font-size: 13px;
-}
-.seg button.unavailable {
-  color: var(--text-3);
-  opacity: 0.6;
-}
-.tts-engine-note {
-  margin: 0;
-  font-size: var(--fs-caption);
-  line-height: 1.6;
-  color: var(--text-2);
 }
 .seg button.active {
   background: var(--brand-light);

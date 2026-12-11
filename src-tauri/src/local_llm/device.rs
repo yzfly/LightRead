@@ -22,6 +22,33 @@ pub(crate) struct Device {
     pub free_disk: Option<u64>,
     /// 这个构建能把计算放到显卡 (Apple 芯片的 Metal, 或开了 Vulkan 的构建)
     pub gpu: bool,
+    /// 本机语音引擎 libqtts (local_llm/qtts.rs) 在这台设备上的情况
+    pub qtts: QttsSupport,
+    /// 处理器的种类: 决定本机语音引擎用几个线程 (qtts_threads)
+    pub cpu: CpuKind,
+}
+
+/// 与线程数有关的处理器种类 (每个目标平台只会遇到其中一部分)
+#[allow(dead_code)]
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub(crate) enum CpuKind {
+    #[default]
+    Other,
+    /// Apple 芯片的 Mac
+    AppleSilicon,
+    /// Intel 的大小核处理器 (12 代起的笔记本芯片等; CPUID 的 hybrid 标志)
+    X86Hybrid,
+}
+
+/// 本机语音引擎 libqtts 的情况 (Android、Windows x64 与 Apple 芯片 Mac 的包带它)
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub(crate) enum QttsSupport {
+    /// 包里没有这个库, 或加载失败
+    #[default]
+    Missing,
+    /// 处理器缺快速计算程序要的指令 (ARM: 点积与半精度浮点, ARMv8.2; x86: AVX2 + FMA + F16C): 跟不上朗读
+    SlowCpu,
+    Ready,
 }
 
 /// 一个模型对设备的要求
@@ -44,12 +71,16 @@ pub(crate) struct Requirements {
     pub desktop_min_ram: u64,
     pub desktop_min_ram_gb: u32,
     pub desktop_min_cores: usize,
+    /// 由手机语音引擎 libqtts.so 运行 (而不是绑定的 llama.cpp): 需要这个库和它的快速计算程序
+    pub qtts: bool,
+    /// 手机的最低大核数 (0 = 不限); 测不到大核时不拦
+    pub mobile_min_perf_cores: usize,
 }
 
 impl Requirements {
     /// 文本模型: 内存按文件大小与上下文估算, 其余用通用下限
     pub const fn text(download: u64, n_ctx: u32) -> Self {
-        Self { download, memory: memory_need(download, n_ctx), mobile_ok: true, desktop_ok: true, needs_gpu: false, mobile_min_ram: 0, mobile_min_ram_gb: 0, desktop_min_ram: 0, desktop_min_ram_gb: 8, desktop_min_cores: 0 }
+        Self { download, memory: memory_need(download, n_ctx), mobile_ok: true, desktop_ok: true, needs_gpu: false, mobile_min_ram: 0, mobile_min_ram_gb: 0, desktop_min_ram: 0, desktop_min_ram_gb: 8, desktop_min_cores: 0, qtts: false, mobile_min_perf_cores: 0 }
     }
 }
 
@@ -61,6 +92,11 @@ pub(crate) enum Concern {
     NotOnDesktop,
     /// 需要显卡加速, 这个版本在这台设备上没有
     NeedsGpu,
+    /// 手机语音引擎没装进这个版本 (或加载失败)
+    NoVoiceEngine,
+    /// 处理器缺少手机语音引擎要的指令
+    CpuTooOldForVoice,
+    FewBigCores { have: usize, need: usize },
     LowMemory { have: u64, need_gb: u32 },
     WontFit { need: u64, ceiling: u64 },
     FewCores { have: usize, need: usize },
@@ -78,6 +114,12 @@ impl Concern {
             (Concern::NotOnDesktop, true) => "phones only; computers use the standard model".into(),
             (Concern::NeedsGpu, false) => "需要显卡加速，目前只支持 Apple 芯片的 Mac".into(),
             (Concern::NeedsGpu, true) => "needs GPU acceleration, currently Apple-silicon Macs only".into(),
+            (Concern::NoVoiceEngine, false) => "这个版本没有带本机语音引擎".into(),
+            (Concern::NoVoiceEngine, true) => "this version does not include the on-device voice engine".into(),
+            (Concern::CpuTooOldForVoice, false) => "处理器较旧（不支持 ARMv8.2 点积指令），合成跟不上朗读".into(),
+            (Concern::CpuTooOldForVoice, true) => "the CPU is too old (no ARMv8.2 dot product) to keep up with reading".into(),
+            (Concern::FewBigCores { have, need }, false) => format!("处理器只有 {have} 个大核，至少需要 {need} 个"),
+            (Concern::FewBigCores { have, need }, true) => format!("only {have} performance cores, at least {need} needed"),
             (Concern::LowMemory { have, need_gb }, false) => format!("内存 {} GB，至少需要 {need_gb} GB", gb(have)),
             (Concern::LowMemory { have, need_gb }, true) => format!("{} GB of memory, at least {need_gb} GB needed", gb(have)),
             (Concern::WontFit { need, ceiling }, false) => format!("模型约占 {} GB 内存，本机最多可用 {} GB", gb(need), gb(ceiling)),
@@ -116,6 +158,14 @@ pub(crate) fn assess(dev: &Device, req: &Requirements, installed: bool) -> Vec<C
     if req.needs_gpu && !dev.gpu {
         return vec![Concern::NeedsGpu];
     }
+    if req.qtts {
+        match dev.qtts {
+            QttsSupport::Missing => return vec![Concern::NoVoiceEngine],
+            // x86 缺的是 AVX2 一组指令, 沿用通用的说法
+            QttsSupport::SlowCpu => return vec![if dev.avx2.is_some() { Concern::NoAvx2 } else { Concern::CpuTooOldForVoice }],
+            QttsSupport::Ready => {}
+        }
+    }
     let (min_ram, min_ram_gb, min_cores) = if dev.mobile {
         if req.mobile_min_ram > 0 { (req.mobile_min_ram, req.mobile_min_ram_gb, MOBILE_MIN_CORES) } else { (MOBILE_MIN_RAM, 6, MOBILE_MIN_CORES) }
     } else {
@@ -130,6 +180,10 @@ pub(crate) fn assess(dev: &Device, req: &Requirements, installed: bool) -> Vec<C
     }
     if dev.logical_cores > 0 && dev.logical_cores < min_cores {
         out.push(Concern::FewCores { have: dev.logical_cores, need: min_cores });
+    }
+    let min_perf = if dev.mobile { req.mobile_min_perf_cores } else { 0 };
+    if dev.perf_cores > 0 && dev.perf_cores < min_perf {
+        out.push(Concern::FewBigCores { have: dev.perf_cores, need: min_perf });
     }
     if dev.avx2 == Some(false) {
         out.push(Concern::NoAvx2);
@@ -176,13 +230,27 @@ pub(crate) fn inference_threads(dev: &Device) -> i32 {
     n.clamp(1, 8).min(logical.saturating_sub(1).max(1)) as i32
 }
 
+/// 本机语音引擎 (libqtts) 的线程数, 取自各平台实测 (4 组句子同步生成, 整段合成速度 ÷ 播放速度):
+/// - Apple 芯片: 4 (M5 MacBook Air 约 7.3 倍; 声码器另有一个工作线程, 线程再多反而抢核);
+/// - Intel 大小核: 全部逻辑核, 上限 16 (Surface Pro 9 i7-1265U 12 线程 3.3 倍; 只用大核明显更慢);
+/// - 其余 (手机、普通 x86): 同 inference_threads, 手机是大核数 (K30 Pro 4 个, 1.7 倍),
+///   带超线程的 4 核笔记本是 4 (i5-1035G1 1.78 倍)。
+pub(crate) fn qtts_threads(dev: &Device) -> i32 {
+    match dev.cpu {
+        _ if dev.mobile => inference_threads(dev),
+        CpuKind::AppleSilicon => 4.min(dev.logical_cores.max(1)) as i32,
+        CpuKind::X86Hybrid => dev.logical_cores.clamp(1, 16) as i32,
+        CpuKind::Other => inference_threads(dev),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
 
     const HY_MT: Requirements = Requirements::text(1_133_080_448, 4096);
     /// 语音模型: 只在 12GB 以上、8 线程以上的电脑上提供
-    const VOICE: Requirements = Requirements { download: 1_482_388_192, memory: 3_500 << 20, mobile_ok: false, desktop_ok: true, needs_gpu: true, mobile_min_ram: 0, mobile_min_ram_gb: 0, desktop_min_ram: 11_500 << 20, desktop_min_ram_gb: 12, desktop_min_cores: 8 };
+    const VOICE: Requirements = Requirements { download: 1_482_388_192, memory: 3_500 << 20, mobile_ok: false, desktop_ok: true, needs_gpu: true, mobile_min_ram: 0, mobile_min_ram_gb: 0, desktop_min_ram: 11_500 << 20, desktop_min_ram_gb: 12, desktop_min_cores: 8, qtts: false, mobile_min_perf_cores: 0 };
 
     fn dev(ram_gb: f64, cores: usize, mobile: bool) -> Device {
         Device {
@@ -193,6 +261,8 @@ mod tests {
             mobile,
             free_disk: Some(50 << 30),
             gpu: true,
+            qtts: QttsSupport::Missing,
+            cpu: CpuKind::Other,
         }
     }
 
@@ -295,5 +365,68 @@ mod tests {
         assert!(!assess(&dev(3.7, 8, true), &HY_MT, false).is_empty());
         assert_eq!(assess(&dev(16.0, 10, false), &LITE, false), vec![Concern::NotOnDesktop]);
         assert!(matches!(assess(&dev(2.8, 8, true), &LITE, false)[0], Concern::LowMemory { need_gb: 4, .. }));
+    }
+
+    /// 手机语音 (Qwen3-TTS 0.6B 经 libqtts.so): 只给手机; 要库在、处理器有点积与半精度指令、4 个大核、6GB 内存
+    #[test]
+    fn phone_voice_needs_the_engine_big_cores_and_memory() {
+        const PHONE_VOICE: Requirements = Requirements {
+            memory: 2_200 << 20,
+            mobile_min_ram: 5_500 << 20,
+            mobile_min_ram_gb: 6,
+            desktop_ok: false,
+            qtts: true,
+            mobile_min_perf_cores: 4,
+            ..Requirements::text(762_152_800, 2048)
+        };
+        // K30 Pro: 骁龙 865 (1+3+4), 8GB
+        let k30 = Device { perf_cores: 4, qtts: QttsSupport::Ready, ..dev(7.4, 8, true) };
+        assert!(assess(&k30, &PHONE_VOICE, false).is_empty());
+        assert_eq!(inference_threads(&k30), 4);
+        // 6GB 手机 (系统报 5.6GB) 也可以; 4GB 不行
+        assert!(assess(&Device { ram: Some((5.6 * (1u64 << 30) as f64) as u64), ..k30.clone() }, &PHONE_VOICE, false).is_empty());
+        let small = Device { ram: Some((3.7 * (1u64 << 30) as f64) as u64), ..k30.clone() };
+        assert!(matches!(assess(&small, &PHONE_VOICE, false)[0], Concern::LowMemory { need_gb: 6, .. }));
+        // 2 个大核 (2+6 的中端芯片)
+        assert_eq!(assess(&Device { perf_cores: 2, ..k30.clone() }, &PHONE_VOICE, false), vec![Concern::FewBigCores { have: 2, need: 4 }]);
+        // 库没装进包 / 处理器太旧: 只给这一条原因
+        assert_eq!(assess(&Device { qtts: QttsSupport::Missing, ..k30.clone() }, &PHONE_VOICE, false), vec![Concern::NoVoiceEngine]);
+        let old = assess(&Device { qtts: QttsSupport::SlowCpu, ..k30.clone() }, &PHONE_VOICE, false);
+        assert_eq!(old, vec![Concern::CpuTooOldForVoice]);
+        assert!(old[0].describe(false).contains("ARMv8.2"));
+        // 其他模型不看这个库
+        assert!(assess(&Device { qtts: QttsSupport::Missing, ..k30 }, &HY_MT, false).is_empty());
+    }
+
+    /// 电脑上的同一个语音模型 (mod.rs 的 QWEN3_TTS_PHONE): 要库在、处理器够新、8GB 内存、8 个线程
+    #[test]
+    fn desktop_voice_runs_on_capable_cpus_with_measured_threads() {
+        // 登记表里的那一项 (mod.rs)
+        const DESKTOP_VOICE: Requirements = super::super::QWEN3_TTS_PHONE.req;
+        // Surface Pro 9: i7-1265U (2 大核 + 8 小核, 12 线程), 16GB: 全部 12 个逻辑核
+        let surface = Device { avx2: Some(true), gpu: false, qtts: QttsSupport::Ready, cpu: CpuKind::X86Hybrid, ..dev(15.7, 12, false) };
+        assert!(assess(&surface, &DESKTOP_VOICE, false).is_empty());
+        assert_eq!(qtts_threads(&surface), 12);
+        assert_eq!(qtts_threads(&Device { logical_cores: 32, ..surface.clone() }), 16);
+        // Win10 笔记本: i5-1035G1 (4 核 8 线程, 没有大小核), 8GB: 4 线程
+        let ice_lake = Device { avx2: Some(true), gpu: false, qtts: QttsSupport::Ready, ..dev(7.8, 8, false) };
+        assert!(assess(&ice_lake, &DESKTOP_VOICE, false).is_empty());
+        assert_eq!(qtts_threads(&ice_lake), 4);
+        // M5 MacBook Air (4 大核 + 6 小核): 4 线程; M1 (4 + 4) 也是 4
+        let m5 = Device { perf_cores: 4, qtts: QttsSupport::Ready, cpu: CpuKind::AppleSilicon, ..dev(16.0, 10, false) };
+        assert!(assess(&m5, &DESKTOP_VOICE, false).is_empty());
+        assert_eq!(qtts_threads(&m5), 4);
+        assert_eq!(qtts_threads(&Device { perf_cores: 8, logical_cores: 12, ..m5.clone() }), 4);
+        // 手机照旧按大核
+        let k30 = Device { perf_cores: 4, qtts: QttsSupport::Ready, ..dev(7.4, 8, true) };
+        assert_eq!(qtts_threads(&k30), 4);
+        // 4 核 4 线程的旧笔记本、4GB 内存的电脑不提供
+        assert_eq!(assess(&Device { logical_cores: 4, ..ice_lake.clone() }, &DESKTOP_VOICE, false), vec![Concern::FewCores { have: 4, need: 8 }]);
+        assert!(matches!(assess(&Device { ram: Some(4 << 30), ..ice_lake.clone() }, &DESKTOP_VOICE, false)[0], Concern::LowMemory { need_gb: 8, .. }));
+        // x86 处理器缺 AVX2: 说 AVX2, 不说 ARM 的指令
+        let old = assess(&Device { qtts: QttsSupport::SlowCpu, ..ice_lake.clone() }, &DESKTOP_VOICE, false);
+        assert_eq!(old, vec![Concern::NoAvx2]);
+        // 包里没有库 (Linux 桌面、Intel Mac、Windows ARM)
+        assert_eq!(assess(&Device { qtts: QttsSupport::Missing, ..m5 }, &DESKTOP_VOICE, false), vec![Concern::NoVoiceEngine]);
     }
 }

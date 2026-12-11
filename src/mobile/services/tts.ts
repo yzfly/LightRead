@@ -102,6 +102,9 @@ import {
 } from '../../services/edgeTts.ts'
 import { isLocalCrashError, localPack, localTtsAvailable, localTtsSynthesize, localTtsWarmup } from './localTts.ts'
 import { cloudErrorCode, cloudSignature, cloudSynthesize, isTransientCloudError } from '../../services/cloudTts.ts'
+import { cancelLocalSpeech, isLocalLlmCrash, localSpeak, localVoiceModelId, localVoiceReady, refreshLocalLlm } from '../../services/localLlm.ts'
+import { logEvent } from '../../services/diagnostics.ts'
+import { speechLang } from '../../services/localVoiceCore.ts'
 
 /** 仅为本次朗读选择备用引擎；下次开始时重试用户选择的音色 */
 let fallback: 'local' | 'system' | null = null
@@ -160,8 +163,9 @@ export function splitSpeechText(text: string, maxLen = 80): string[] {
 }
 
 export interface NeuralEngine {
-  kind: 'edge' | 'local' | 'cloud'
-  /** 这次朗读结束: 放弃已发出、还没合成完的请求 (本机语音模型用, App 暂无) */
+  /** qwenPhone: 本机语音 (libqtts.so), 分块与预取见 listenPlan 的 CHUNK_PROFILES.qwenPhone */
+  kind: 'edge' | 'local' | 'cloud' | 'qwenPhone'
+  /** 这次朗读结束: 放弃已发出、还没合成完的请求 (本机语音模型用) */
   cancel?: () => void
   synth: (text: string) => Promise<Blob>
   /** 离线引擎: 单线程推理, 合成请求串行排队并按句切块 */
@@ -184,6 +188,24 @@ export function neuralEngine(): NeuralEngine | null {
       local: false,
       retryable: isTransientCloudError,
       synth: text => cloudSynthesize(settings, text, settings.ttsRate),
+    }
+  }
+  if (kind === 'qwen' && edgeAvailable()) {
+    // 本机语音模型: 没下载、带不动、实测跟不上朗读或因闪退停用时, 自动改用在线语音 (设置不变, 条件恢复后自动用回)
+    if (!localVoiceReady()) return { kind: 'edge', local: false, synth: text => edgeSynthesize(text, settings.edgeVoice, settings.ttsRate) }
+    // 只取消这个引擎对象自己发出的请求: 下一次朗读是新的对象, 不会被上一次的收尾误伤
+    let lastRequest = 0
+    return {
+      kind: 'qwenPhone',
+      local: true,
+      synth: text => localSpeak(text, {
+        model: localVoiceModelId(),
+        lang: speechLang(text),
+        voice: settings.qwenVoice,
+        rate: settings.ttsRate,
+        onRequest: id => { lastRequest = id },
+      }),
+      cancel: () => cancelLocalSpeech(lastRequest),
     }
   }
   if (kind === 'local' && localTtsAvailable()) {
@@ -241,6 +263,15 @@ export function reportNeuralFailure(error: unknown) {
     fallback = 'local'
     toast(t('tts.continueOffline'), 'info', 6000)
     return
+  }
+  if (useSettings().ttsEngine === 'qwen') {
+    logEvent('warn', 'local-voice', 'phone voice failed', error)
+    if (isLocalLlmCrash(error)) {
+      // 原生层已停用本机语音模型; 刷新状态后 neuralEngine 改用在线语音
+      void refreshLocalLlm()
+      toast(t('tts.qwenCrashedPaused'), 'error', 8000)
+      return
+    }
   }
   fallback = 'system'
   const cloudCode = cloudErrorCode(error)
@@ -344,7 +375,7 @@ const synthCache = new Map<string, CacheEntry>()
 const MAX_CACHE = 32
 const cacheKey = (engine: NeuralEngine, text: string) => {
   const s = useSettings()
-  return `${engine.kind}|${s.edgeVoice}|${s.localVoiceId}|${s.ttsRate}|${s.ttsEngine === 'cloud' ? cloudSignature(s) : ''}|${text}`
+  return `${engine.kind}|${s.edgeVoice}|${s.localVoiceId}|${s.ttsRate}|${s.ttsEngine === 'cloud' ? cloudSignature(s) : ''}|${engine.kind === 'qwenPhone' ? s.qwenVoice : ''}|${text}`
 }
 
 /** 取 (或发起) 一块文本的合成; priority 越小越先合成 */

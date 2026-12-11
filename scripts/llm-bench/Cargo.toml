@@ -1,0 +1,33 @@
+# 本机模型的速度测量程序: 直接编进应用里的 src-tauri/src/local_llm/engine.rs (同一份代码、同一份 llama.cpp),
+# 不用打 APK 就能在电脑和手机上测读入 / 输出速度、首字耗时、多段同批、内存峰值。用法见 src/main.rs。
+[package]
+name = "llm-bench"
+version = "0.0.0"
+edition = "2021"
+publish = false
+
+[[bin]]
+name = "llm-bench"
+path = "src/main.rs"
+
+[dependencies]
+llama-cpp-2 = { version = "=0.1.161", default-features = false }
+llama-cpp-sys-2 = { version = "=0.1.161", default-features = false }
+libc = "0.2"
+log = "0.4"
+
+[target.'cfg(target_os = "android")'.dependencies]
+llama-cpp-2 = { version = "=0.1.161", default-features = false, features = ["android-static-stdcxx"] }
+
+[features]
+# 新引擎 (会话沿用、同批生成); 不开时可编旧版 engine.rs 测基线
+batch = []
+# 试 llama.cpp 的多版本处理器后端 (GGML_CPU_ALL_VARIANTS): 运行时按处理器挑 armv8.0 / 8.2 / 8.6 那一份
+dynbackends = ["llama-cpp-2/dynamic-backends", "llama-cpp-sys-2/dynamic-backends"]
+
+[patch.crates-io]
+llama-cpp-sys-2 = { path = "../../src-tauri/vendor/llama-cpp-sys-2" }
+
+# 与 Android 包一致 (scripts/build-android.mjs): Rust 走 dev profile、不带调试符号, llama.cpp 按 Release 编译
+[profile.dev]
+debug = 0

@@ -242,14 +242,14 @@ export async function* readChatStream(res: Response): AsyncGenerator<string> {
 
 /** 阅读场景的系统提示 */
 export function readerSystemPrompt(book: { title?: string; author?: string }, chapter: string, lang: 'zh' | 'en'): string {
-  const zh = `你是一位博学的阅读助手。用户正在阅读《${book.title ?? ''}》${book.author ? `(${book.author})` : ''}${chapter ? `, 当前章节:「${chapter}」` : ''}。请围绕这本书回答问题, 补充历史背景、人物关系、典故出处等知识。回答简洁准确, 分点或短段落, 不要空话。界面只显示纯文本: 不要用 Markdown 符号 (**、#、- 列表), 分点写「1.」「2.」或换行。`
-  const en = `You are a knowledgeable reading companion. The user is reading "${book.title ?? ''}"${book.author ? ` by ${book.author}` : ''}${chapter ? `, currently in chapter "${chapter}"` : ''}. Answer questions around this book with background, context and references. Be concise and accurate. The answer is shown as plain text: no Markdown symbols (**, #, - bullets); number points as 1. 2. or use line breaks.`
+  const zh = `你是一位博学的阅读助手。用户正在阅读《${book.title ?? ''}》${book.author ? `(${book.author})` : ''}${chapter ? `, 当前章节:「${chapter}」` : ''}。请围绕这本书回答问题, 补充历史背景、人物关系、典故出处等知识。回答简洁准确, 分点或短段落, 不要空话。界面会渲染 Markdown: 需要时用加粗、列表、表格; 不要写 HTML。`
+  const en = `You are a knowledgeable reading companion. The user is reading "${book.title ?? ''}"${book.author ? ` by ${book.author}` : ''}${chapter ? `, currently in chapter "${chapter}"` : ''}. Answer questions around this book with background, context and references. Be concise and accurate. The answer is rendered as Markdown: use bold, lists or tables when they help; never write HTML.`
   return lang === 'en' ? en : zh
 }
 
 /**
- * AI 回答在阅读页按纯文本显示 (white-space: pre-wrap)。提示词已要求不用 Markdown,
- * 模型仍写出来时去掉加粗 / 标题符号, 列表符号换成「•」, 不渲染 HTML。
+ * 只能按纯文本显示的 AI 输出 (论文划词翻译浮窗) 用: 去掉加粗 / 标题符号, 列表符号换成「•」。
+ * 对话类界面改用 components/ChatMarkdown.vue 渲染。
  */
 export function plainAiText(text: string): string {
   return text
@@ -258,9 +258,4 @@ export function plainAiText(text: string): string {
     .replace(/^([ \t]*)[-*+][ \t]+/gm, '$1• ')
 }
 
-/** 划词解读的提问模板 */
-export function explainPrompt(text: string, lang: 'zh' | 'en'): string {
-  return lang === 'en'
-    ? `Please explain this passage: its meaning, background, and any allusions or context worth knowing.\n\n"${text}"`
-    : `请解读下面这段文字: 含义、历史背景、涉及的人物或典故, 以及值得展开的知识点。\n\n「${text}」`
-}
+export { EXPLAIN_TEXT_SLOT, defaultExplainInstruction, explainPrompt } from './explainPrompt'

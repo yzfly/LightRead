@@ -3,7 +3,8 @@ import type { BooklistRec, BooklistWantedRec, BookMeta } from '../storage'
 import { getStorage, newId } from '../storage'
 import { createCoverResolver } from '../services/coverRepair'
 import { planAutoLink, planListImport, type BooklistEntry } from '../services/booklists'
-import { recordReading } from '../services/readingLog.ts'
+import { clearBookReadingLog, recordReading } from '../services/readingLog.ts'
+import { createDexieSyncStore } from '../services/sync/baseline.ts'
 import { activeAgentTurn, cleanupAgentPaper, paperAgentRuntimeAvailable, stopAgentTurn } from '../services/paperAgent.ts'
 
 const resolveCover = createCoverResolver({
@@ -205,6 +206,27 @@ export const useLibrary = defineStore('library', {
       if (book) Object.assign(book, patch)
       lastSavedProgress.set(id, patch)
       await (await getStorage()).updateBook(id, patch)
+    },
+    /**
+     * 删除一本书的全部阅读记录 (阅读记录页 / 书籍信息): 每日记录、书上的累计时长清零, 下次同步传到其他设备.
+     * 阅读位置、书签、划线、笔记都不动. key 为阅读记录的书键 (`id:<bookId>` 等), 返回删掉的秒数.
+     */
+    async clearReadingRecord(key: string): Promise<number> {
+      const storage = await getStorage()
+      const id = key.startsWith('id:') ? key.slice(3) : undefined
+      const meta = id ? await storage.getBook(id) : undefined
+      const before = meta?.readingSeconds ?? 0
+      const { seconds, hash } = await clearBookReadingLog(key, before)
+      // 同一内容的几本 (重复导入) 共用一份记录, 累计时长一起清零
+      const hashes = hash ? await createDexieSyncStore().getHashes() : new Map<string, string>()
+      const ids = new Set(this.books.filter(b => b.id === id || (hash && hashes.get(b.id) === hash)).map(b => b.id))
+      if (id && meta) ids.add(id)
+      for (const bookId of ids) {
+        const book = this.books.find(b => b.id === bookId)
+        if (book) book.readingSeconds = 0
+        await storage.updateBook(bookId, { readingSeconds: 0 })
+      }
+      return Math.max(seconds, before)
     },
     /** 累加阅读时长 (秒), 同时记入每日阅读记录 (at: 归到哪一天, 缺省为现在) */
     async addReadingTime(id: string, seconds: number, at?: number) {

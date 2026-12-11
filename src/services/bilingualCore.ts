@@ -1,6 +1,6 @@
 /**
- * 双语对照 (issue #23) 的纯函数: 哪些段落要翻、翻成什么、先翻哪几段、缓存键。
- * DOM 与本机模型的编排在 services/bilingual.ts; 这里不依赖 Vue / 浏览器 API, 便于 node --test。
+ * 正文里由轻阅插入的元素 (译文), 以及哪些段落要翻、翻成什么、段落指纹。
+ * 正文翻译 (整本 / 跟读) 的编排在 services/bookTranslate.ts; 这里不依赖 Vue / 浏览器 API, 便于 node --test。
  *
  * 译文作为段落的**最后一个子元素** (<span data-lr-inert>) 插入, 原文的节点序号与字符偏移都不变,
  * 所以划线 / 书签 / 阅读进度的 CFI 在开关前后指向同一处。其他遍历正文的模块 (听书、打字机、点睛、
@@ -10,9 +10,6 @@ import { mostlyChinese, resolveTarget, type TranslateLang, type TranslateTarget 
 
 /** 正文里由轻阅插入、不属于原书的元素 (双语译文等) */
 export const INERT_ATTR = 'data-lr-inert'
-export const BILINGUAL_CLASS = 'lr-bilingual'
-/** 往后预翻几段 (含当前可见的第一段): 本机模型一段几秒, 读完一屏前大致能跟上 */
-export const BILINGUAL_AHEAD = 8
 
 /** 节点本身或祖先是否为轻阅插入的元素 (遍历正文时据此跳过) */
 export function isInertNode(node: { nodeType: number; parentElement?: unknown } | null | undefined): boolean {
@@ -75,47 +72,3 @@ export function paragraphHash(text: string): string {
   }
   return `${a.toString(36)}${b.toString(36)}-${t.length.toString(36)}`
 }
-
-/** 一段译文在缓存里的键 (同一本书、同一个模型下) */
-export function entryKey(text: string, target: TranslateLang): string {
-  return `${target}:${paragraphHash(text)}`
-}
-
-/** 一本书一份缓存: 书 + 模型 (换模型重新翻) */
-export function bookCacheKey(bookId: string, model: string): string {
-  return `${bookId}|${model}`
-}
-
-/**
- * 接下来翻哪几段: 从 start (当前看到的第一段) 起往后 ahead 段里还没译的、需要翻的,
- * 按阅读顺序。start 越界时为空。
- */
-export function planParagraphs(count: number, start: number, needs: (i: number) => boolean, ahead = BILINGUAL_AHEAD): number[] {
-  if (start < 0 || start >= count) return []
-  const out: number[] = []
-  for (let i = start; i < count && i < start + ahead; i++) if (needs(i)) out.push(i)
-  return out
-}
-
-/** 模型输出整理: 去首尾空白与模型偶尔加的引号 / 「译文：」前缀 */
-export function cleanTranslation(raw: string): string {
-  let s = raw.trim()
-  s = s.replace(/^(译文|翻译|Translation)\s*[:：]\s*/i, '')
-  return s.trim()
-}
-
-/** 注入到每个分节文档里的样式: 译文另起一行、稍小、半透明 (深浅主题都适用), 不能选中 (免得划线落在译文里) */
-export const BILINGUAL_CSS = `
-.${BILINGUAL_CLASS} {
-  display: block;
-  margin-top: 0.3em;
-  text-indent: 0;
-  font-size: 0.92em;
-  font-weight: normal;
-  font-style: normal;
-  opacity: 0.72;
-  -webkit-user-select: none;
-  user-select: none;
-}
-.${BILINGUAL_CLASS}[data-pending] { opacity: 0.45; }
-`

@@ -224,7 +224,7 @@ fn to_paragraphs(lines: &[&str], hard_wrapped: bool) -> Vec<String> {
 
 // ---------------- textToEpub.ts ----------------
 
-struct Chapter {
+pub(crate) struct Chapter {
   title: String,
   html: String,
 }
@@ -258,7 +258,7 @@ fn split_lines(text: &str) -> Vec<&str> {
   out
 }
 
-fn split_txt_chapters(text: &str, fallback_title: &str) -> Vec<Chapter> {
+pub(crate) fn split_txt_chapters(text: &str, fallback_title: &str) -> Vec<Chapter> {
   let re = ChapterRe::new();
   let lines = split_lines(text);
   let wrapped = looks_hard_wrapped(&lines);

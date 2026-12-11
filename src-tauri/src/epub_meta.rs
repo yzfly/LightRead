@@ -17,9 +17,9 @@ use serde::Serialize;
 
 use crate::backup_zip::{open_entry, read_central, CdEntry};
 
-const NS_CONTAINER: &str = "urn:oasis:names:tc:opendocument:xmlns:container";
-const NS_OPF: &str = "http://www.idpf.org/2007/opf";
-const NS_DC: &str = "http://purl.org/dc/elements/1.1/";
+pub(crate) const NS_CONTAINER: &str = "urn:oasis:names:tc:opendocument:xmlns:container";
+pub(crate) const NS_OPF: &str = "http://www.idpf.org/2007/opf";
+pub(crate) const NS_DC: &str = "http://purl.org/dc/elements/1.1/";
 const NS_XML: &str = "http://www.w3.org/XML/1998/namespace";
 const MARC_RELATORS: &str = "http://id.loc.gov/vocabulary/relators";
 
@@ -44,7 +44,7 @@ fn normalize_ws(s: &str) -> String {
   s.split(['\t', '\n', '\u{0C}', '\r', ' ']).filter(|p| !p.is_empty()).collect::<Vec<_>>().join(" ")
 }
 
-fn text_content(n: Node) -> String {
+pub(crate) fn text_content(n: Node) -> String {
   normalize_ws(&n.descendants().filter(|d| d.is_text()).filter_map(|d| d.text()).collect::<String>())
 }
 
@@ -95,7 +95,7 @@ fn decode_uri(s: &str) -> Option<String> {
 }
 
 /// foliate resolveURL(url, relativeTo) 的书内相对路径部分
-fn resolve_url(url: &str, relative_to: &str) -> String {
+pub(crate) fn resolve_url(url: &str, relative_to: &str) -> String {
   let url = url.replacen("%2c", ",", 1);
   let (path_part, hash) = match url.find('#') {
     Some(i) => (&url[..i], &url[i..]),
@@ -198,7 +198,7 @@ fn parse_prefix_attr(value: &str, map: &mut HashMap<String, String>) {
   }
 }
 
-fn attr<'a>(n: Node<'a, 'a>, name: &str) -> Option<&'a str> {
+pub(crate) fn attr<'a>(n: Node<'a, 'a>, name: &str) -> Option<&'a str> {
   n.attributes().find(|a| a.name() == name && a.namespace().is_none()).map(|a| a.value())
 }
 
@@ -307,11 +307,11 @@ fn contributor_keys(x: &Parsed, default_key: &str) -> Vec<String> {
 }
 
 /// foliate childGetter 的匹配: useNS 时要求 OPF 命名空间, 否则只看本地名
-fn matches_el(n: &Node, name: &str, use_ns: bool) -> bool {
+pub(crate) fn matches_el(n: &Node, name: &str, use_ns: bool) -> bool {
   n.is_element() && n.tag_name().name() == name && (!use_ns || n.tag_name().namespace() == Some(NS_OPF))
 }
 
-fn child_el<'a, 'i>(n: Node<'a, 'i>, name: &str, use_ns: bool) -> Option<Node<'a, 'i>> {
+pub(crate) fn child_el<'a, 'i>(n: Node<'a, 'i>, name: &str, use_ns: bool) -> Option<Node<'a, 'i>> {
   n.children().find(|c| matches_el(c, name, use_ns))
 }
 
@@ -322,16 +322,32 @@ struct Manifest {
   properties: Vec<String>,
 }
 
-fn read_entry<R: Read + Seek>(f: &mut R, entries: &[CdEntry], name: &str) -> Option<Vec<u8>> {
+pub(crate) fn read_entry<R: Read + Seek>(f: &mut R, entries: &[CdEntry], name: &str) -> Option<Vec<u8>> {
   let e = entries.iter().find(|e| e.name == name)?;
   let mut data = Vec::new();
   open_entry(f, e).ok()?.read_to_end(&mut data).ok()?;
   Some(data)
 }
 
-fn xml_text(bytes: &[u8]) -> String {
+pub(crate) fn xml_text(bytes: &[u8]) -> String {
   let s = String::from_utf8_lossy(bytes);
   s.strip_prefix('\u{FEFF}').unwrap_or(&s).to_string()
+}
+
+/// container.xml 里第一个 OEBPS 包文档的路径
+pub(crate) fn opf_location<R: Read + Seek>(f: &mut R, entries: &[CdEntry]) -> Result<String, String> {
+  let bad = |m: &str| format!("epub: {m}");
+  let opt = roxmltree::ParsingOptions { allow_dtd: true, ..Default::default() };
+  let container_raw = read_entry(f, entries, "META-INF/container.xml").ok_or_else(|| bad("缺少 container.xml"))?;
+  let container_text = xml_text(&container_raw);
+  let container = Document::parse_with_options(&container_text, opt).map_err(|e| bad(&format!("container.xml: {e}")))?;
+  container
+    .descendants()
+    .filter(|n| n.is_element() && n.tag_name().namespace() == Some(NS_CONTAINER) && n.tag_name().name() == "rootfile")
+    .find(|n| attr(*n, "media-type") == Some("application/oebps-package+xml"))
+    .and_then(|n| attr(n, "full-path"))
+    .map(str::to_string)
+    .ok_or_else(|| bad("container 里没有包文档"))
 }
 
 /// 从 EPUB (ZIP) 读出与 extractFoliateMeta 一致的元数据; 封面只给路径
@@ -340,17 +356,7 @@ pub fn epub_meta<R: Read + Seek>(f: &mut R) -> Result<EpubMeta, String> {
   let entries = read_central(f)?;
   let opt = roxmltree::ParsingOptions { allow_dtd: true, ..Default::default() };
 
-  let container_raw = read_entry(f, &entries, "META-INF/container.xml").ok_or_else(|| bad("缺少 container.xml"))?;
-  let container_text = xml_text(&container_raw);
-  let container = Document::parse_with_options(&container_text, opt).map_err(|e| bad(&format!("container.xml: {e}")))?;
-  let opf_path = container
-    .descendants()
-    .filter(|n| n.is_element() && n.tag_name().namespace() == Some(NS_CONTAINER) && n.tag_name().name() == "rootfile")
-    .find(|n| attr(*n, "media-type") == Some("application/oebps-package+xml"))
-    .and_then(|n| attr(n, "full-path"))
-    .ok_or_else(|| bad("container 里没有包文档"))?
-    .to_string();
-
+  let opf_path = opf_location(f, &entries)?;
   let opf_raw = read_entry(f, &entries, &opf_path).ok_or_else(|| bad("缺少包文档"))?;
   let opf_text = xml_text(&opf_raw);
   let opf = Document::parse_with_options(&opf_text, opt).map_err(|e| bad(&format!("OPF: {e}")))?;
@@ -451,7 +457,7 @@ pub fn epub_meta<R: Read + Seek>(f: &mut R) -> Result<EpubMeta, String> {
 }
 
 /// JS 的 `/\s/`
-fn js_space(c: char) -> bool {
+pub(crate) fn js_space(c: char) -> bool {
   matches!(c,
     '\t' | '\n' | '\u{0B}' | '\u{0C}' | '\r' | ' ' | '\u{A0}' | '\u{1680}' | '\u{2000}'..='\u{200A}'
     | '\u{2028}' | '\u{2029}' | '\u{202F}' | '\u{205F}' | '\u{3000}' | '\u{FEFF}')

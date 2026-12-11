@@ -3,8 +3,29 @@
  * 朗读语言判定、内置参考音色、「这台机器用不用它」的规则。不依赖 Vue / 浏览器 API。
  */
 
-/** 本机语音用的模型 (src-tauri/src/local_llm/mod.rs 的登记表) */
-export const LOCAL_VOICE_MODEL = 'qwen3-tts-1.7b-q4'
+/**
+ * 本机语音用的模型 (src-tauri/src/local_llm/mod.rs 的登记表), 按构建平台分:
+ * 电脑是 1.7B (绑定的 llama.cpp, 要显卡加速); 手机是 0.6B (Android 专用的 libqtts.so, 只用处理器)。
+ */
+export function voiceModelFor(platform: string): string {
+  return platform === 'android' || platform === 'ios' ? 'qwen3-tts-0.6b-q4' : 'qwen3-tts-1.7b-q4'
+}
+
+export const LOCAL_VOICE_MODEL = voiceModelFor(typeof __APP_PLATFORM__ !== 'undefined' ? __APP_PLATFORM__ : 'web')
+
+/** 走本机语音引擎库 (qtts) 的小模型: 只用处理器, 一块拆成几组句子同步生成 */
+export const QTTS_VOICE_MODEL = 'qwen3-tts-0.6b-q4'
+
+/**
+ * 这台设备实际用哪个语音模型 (models: 原生层状态里的模型)。电脑上 1.7B 带得动 (要显卡加速) 或已经下载过就用它;
+ * 否则用处理器就能跑的 0.6B (Windows 笔记本等); 都带不动或状态还没读到时按平台的默认。
+ */
+export function pickVoiceModel(platform: string, models: readonly { id: string; supported: boolean; installed: boolean }[]): string {
+  const preferred = voiceModelFor(platform)
+  const usable = (id: string) => models.some(m => m.id === id && (m.supported || m.installed))
+  if (usable(preferred)) return preferred
+  return usable(QTTS_VOICE_MODEL) ? QTTS_VOICE_MODEL : preferred
+}
 
 /** 内置参考音色 (随应用分发的两段录音, 模型按它们的音色朗读) */
 export const QWEN_VOICES = ['female', 'male'] as const

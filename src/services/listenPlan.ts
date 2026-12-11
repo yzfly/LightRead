@@ -50,6 +50,10 @@ export interface ChunkProfile {
   max: number
   /** 段落短于此值时与后文合并 (对话体一句一段, 逐段请求太碎) */
   minParagraph: number
+  /** 起播后逐块放大: 第 n 块 (从 0 数) 不超过 firstMax × ramp^n。不设 = 第二块起直接用 target / max */
+  ramp?: number
+  /** 达到 target 后至少凑够这么多句才断 (仍不超过上限) */
+  minSentences?: number
 }
 
 /**
@@ -68,26 +72,36 @@ export interface ChunkProfile {
  * (2026-10-05 真机实测: 原先 120 字一块, 长段里每一两句就切一次, 每块独立合成都带「句终」语调,
  *  接缝处再裁静音 + 插停顿, 听感就是句与句之间卡一下。)
  */
-export const CHUNK_PROFILES: Record<'edge' | 'local' | 'cloud' | 'sapi' | 'qwen', ChunkProfile> = {
+export type ChunkEngine = 'edge' | 'local' | 'cloud' | 'sapi' | 'qwen' | 'qwenPhone'
+
+export const CHUNK_PROFILES: Record<ChunkEngine, ChunkProfile> = {
   edge: { firstMax: 60, target: 500, max: 600, minParagraph: 16 },
   local: { firstMax: 30, target: 100, max: 160, minParagraph: 12 },
   cloud: { firstMax: 60, target: 300, max: 400, minParagraph: 16 },
   sapi: { firstMax: 40, target: 200, max: 300, minParagraph: 12 },
   // 本机语音模型: 一块十几秒 (合成约为播放速度的两倍), 首块更短好尽快出声; 上限保证装得进模型的上下文
   qwen: { firstMax: 24, target: 70, max: 110, minParagraph: 12 },
+  // 手机的本机语音 (libqtts.so): 一块拆成 4 组句子同步生成才快 (K30 Pro 应用内约 1.3–1.6 倍, 单句只有 0.9 倍),
+  // 所以稳定后一块约 25–40 秒、至少 4 句。首块一两句 (约 7 秒) 好尽快出声, 之后每块放大 1.5 倍,
+  // 让下一块在上一块播完前大致合成完 (直接跳到 30 秒的块, 首块播完后要干等十几秒)
+  qwenPhone: { firstMax: 30, target: 120, max: 180, minParagraph: 112, ramp: 1.5, minSentences: 4 },
 }
 
 /**
- * 从待读句子头部取多少句组成下一块; 返回 0 表示要再读入几句才能决定 (ended 时不会返回 0)。
+ * 从待读句子头部取多少句组成下一块 (index: 这是起播后的第几块, 从 0 数);
+ * 返回 0 表示要再读入几句才能决定 (ended 时不会返回 0)。
  * 规则: 至少一句, 不在句内切; sectionEnd 必断; 段末且已有 minParagraph 字时断 (首块段末必断);
- * 达到 target 后在 max 以内找最近的好断点 —— 段末优先, 其次句末, 都没有就在当前句后断。
+ * 达到 target (且凑够 minSentences 句) 后在 max 以内找最近的好断点 —— 段末优先, 其次句末, 都没有就在当前句后断。
  */
 export function nextChunkSize(
-  pending: readonly ListenSentence[], profile: ChunkProfile, first: boolean, ended: boolean,
+  pending: readonly ListenSentence[], profile: ChunkProfile, index: number, ended: boolean,
 ): number {
   if (!pending.length) return 0
-  const limit = first ? profile.firstMax : profile.max
-  const target = first ? profile.firstMax : profile.target
+  const first = index === 0
+  const grown = profile.ramp ? profile.firstMax * profile.ramp ** index : Infinity
+  const limit = first ? profile.firstMax : Math.min(profile.max, grown)
+  const target = first ? profile.firstMax : Math.min(profile.target, grown)
+  const minSentences = first ? 1 : profile.minSentences ?? 1
   let len = 0
   for (let i = 0; i < pending.length; i++) {
     const s = pending[i]
@@ -96,7 +110,7 @@ export function nextChunkSize(
     len += w
     if (s.sectionEnd) return i + 1
     if (s.paragraphEnd && (first || len >= profile.minParagraph)) return i + 1
-    if (len >= target) return goodBreak(pending, i, len, limit, ended)
+    if (len >= target && i + 1 >= minSentences) return goodBreak(pending, i, len, limit, ended)
   }
   return ended ? pending.length : 0
 }
@@ -164,7 +178,7 @@ export function planChunks(sentences: readonly ListenSentence[], profile: ChunkP
   const rest = sentences.slice()
   const out: ListenChunk[] = []
   while (rest.length) {
-    const n = nextChunkSize(rest, profile, out.length === 0, true)
+    const n = nextChunkSize(rest, profile, out.length, true)
     out.push(makeChunk(rest.splice(0, n)))
   }
   return out

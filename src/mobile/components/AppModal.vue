@@ -4,10 +4,12 @@ import { t } from '../../i18n'
 import { useRouter } from 'vue-router'
 import { isTauri } from '../../storage/types'
 
-const props = defineProps<{ title: string; description?: string; initialFocus?: string; closeDisabled?: boolean }>()
+/** back: 面板里有下一级页面时, 标题前出现返回键; Esc / 系统返回键 / 浏览器后退只退一级 (emit back), 不关面板 */
+const props = defineProps<{ title: string; description?: string; initialFocus?: string; closeDisabled?: boolean; back?: boolean }>()
 const router = useRouter()
-const emit = defineEmits<{ close: [] }>()
+const emit = defineEmits<{ close: []; back: [] }>()
 function dismiss() { if (!props.closeDisabled) emit('close') }
+function goBack() { if (props.back) emit('back'); else dismiss() }
 const panel = ref<HTMLElement>()
 const mask = ref<HTMLElement>()
 const titleId = `app-modal-${Math.random().toString(36).slice(2)}`
@@ -33,7 +35,7 @@ function keydown(event: KeyboardEvent) {
   if (mask.value?.inert) return
   // Do not let reader shortcuts run behind an open choice / confirmation panel.
   event.stopPropagation()
-  if (event.key === 'Escape') { event.preventDefault(); dismiss(); return }
+  if (event.key === 'Escape') { event.preventDefault(); goBack(); return }
   if (event.key !== 'Tab') return
   const items = focusable(), first = items[0], last = items.at(-1)
   if (!first) { event.preventDefault(); panel.value?.focus(); return }
@@ -63,7 +65,7 @@ onMounted(async () => {
   // vue-router restores the previous history position without adding phantom entries.
   removeNavigationGuard = router.beforeEach(() => {
     if (mask.value?.inert) return
-    dismiss()
+    goBack()
     return false
   })
   // Android can have no WebView history (for example after restoring the app).
@@ -72,24 +74,30 @@ onMounted(async () => {
     void import('@tauri-apps/api/app').then(async ({ onBackButtonPress }) => {
       if (disposed) return
       const listener = await onBackButtonPress(() => {
-        if (!disposed && !mask.value?.inert) dismiss()
+        if (!disposed && !mask.value?.inert) goBack()
       })
       if (disposed) await listener.unregister()
       else removeAndroidBack = () => { void listener.unregister() }
     }).catch(error => console.warn('Modal Back listener unavailable', error))
   }
   // Browser close requests (Escape / supported mobile browsers) require no system UI.
-  const Watcher = (window as unknown as { CloseWatcher?: new () => EventTarget & { destroy(): void } }).CloseWatcher
-  if (Watcher) {
-    const watcher = new Watcher()
-    watcher.addEventListener('close', dismiss)
-    closeWatcher = watcher
-  }
+  armCloseWatcher()
   await nextTick()
   const target = (props.initialFocus ? props.initialFocus.split(',').map(selector => panel.value?.querySelector<HTMLElement>(selector.trim())).find(Boolean) : null) ?? focusable()[0] ?? panel.value
   target?.focus({ preventScroll: true })
   target?.scrollIntoView({ block: 'nearest' })
 })
+/** 一个 CloseWatcher 只响应一次; 退一级后面板还在, 再挂一个接下一次返回 */
+function armCloseWatcher() {
+  const Watcher = (window as unknown as { CloseWatcher?: new () => EventTarget & { destroy(): void } }).CloseWatcher
+  if (!Watcher || disposed) return
+  const watcher = new Watcher()
+  watcher.addEventListener('close', () => {
+    goBack()
+    void nextTick(armCloseWatcher)
+  })
+  closeWatcher = watcher
+}
 onBeforeUnmount(() => {
   disposed = true
   window.visualViewport?.removeEventListener('resize', updateKeyboard)
@@ -110,6 +118,9 @@ onBeforeUnmount(() => {
       <section ref="panel" class="app-modal" :style="panelStyle" role="dialog" aria-modal="true" :aria-labelledby="titleId" :aria-describedby="description ? `${titleId}-desc` : undefined" tabindex="-1">
         <div class="app-modal-handle" aria-hidden="true" />
         <header class="app-modal-header">
+          <button v-if="back" type="button" class="app-modal-close app-modal-back" :aria-label="t('common.back')" @click="emit('back')">
+            <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m15 5-7 7 7 7" /></svg>
+          </button>
           <div><h2 :id="titleId">{{ title }}</h2><p v-if="description" :id="`${titleId}-desc`">{{ description }}</p></div>
           <button type="button" class="app-modal-close" :aria-label="t('common.close')" :disabled="closeDisabled" @click="dismiss">
             <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><path d="m6 6 12 12M18 6 6 18" /></svg>
@@ -142,6 +153,7 @@ onBeforeUnmount(() => {
 .app-modal-header > div { min-width: 0; flex: 1; }
 .app-modal-header h2 { font-size: 18px; overflow-wrap: anywhere; }
 .app-modal-close { background: transparent; }
+.app-modal-header:has(.app-modal-back) { padding-left: var(--space-2); gap: var(--space-1); }
 .app-modal-footer { padding: var(--space-4) var(--space-5); }
 .app-modal-footer :deep(.btn) { min-height: 48px; }
 .app-modal-body { scrollbar-gutter: stable; }

@@ -42,7 +42,7 @@ export function verifyApkLayout(data) {
   return { entries: entries.length, unindexedBytes, largestGap }
 }
 
-function elfSectionNames(elf, label) {
+export function elfSectionNames(elf, label) {
   assert.ok(elf.length >= 64 && elf.readUInt32BE(0) === 0x7f454c46, `${label} is not an ELF file`)
   assert.ok(elf[4] === 2 && elf[5] === 1, `${label} must be a little-endian ELF64 library`)
   const shoff = Number(elf.readBigUInt64LE(0x28)), shentsize = elf.readUInt16LE(0x3a), shnum = elf.readUInt16LE(0x3c)
@@ -74,6 +74,30 @@ export function verifyNativeLibraries(data) {
   }
   assert.ok(libraries.length > 0, 'APK contains no native libraries')
   return libraries
+}
+
+/**
+ * Android 上 llama.cpp 是动态库 (本机翻译 / 对话): 主库链接的几个与各指令集的处理器后端, 清单只写在
+ * src-tauri/src/local_llm/android_libs.rs (build.rs 按它放进 jniLibs, engine.rs 按它加载), 这里从那个文件读出来。
+ */
+export function androidLlamaLibs(file = 'src-tauri/src/local_llm/android_libs.rs') {
+  const source = readFileSync(file, 'utf8')
+  const list = name => {
+    const body = source.match(new RegExp(`const ${name}: &\\[&str\\] = &\\[([^\\]]*)\\]`))?.[1]
+    assert.ok(body, `${file} has no ${name}`)
+    const items = [...body.matchAll(/"([^"]+)"/g)].map(m => m[1])
+    assert.ok(items.length > 0, `${file}: ${name} is empty`)
+    return items
+  }
+  return [...list('LINKED_LIBS'), ...list('CPU_VARIANTS').map(v => `libggml-cpu-${v}.so`)]
+}
+
+/** APK 里 (verifyNativeLibraries 的结果) 少了哪个 llama.cpp 库就报错: 主库链接的缺了应用启动即崩溃, 后端缺了本机模型用不了 */
+export function verifyLlamaLibraries(libraries, required = androidLlamaLibs()) {
+  const present = new Set(libraries.map(lib => (typeof lib === 'string' ? lib : lib.name).replace(/^lib\/arm64-v8a\//, '')))
+  const missing = required.filter(name => !present.has(name))
+  assert.deepEqual(missing, [], `APK is missing llama.cpp libraries: ${missing.join(', ')} (src-tauri/build.rs copies them into jniLibs during the Rust build; rebuild with npm run android:build)`)
+  return required
 }
 
 /** 入库图标 (src-tauri/icons/android) 下的全部文件, 键是 APK 里的路径 res/<目录>/<文件> */

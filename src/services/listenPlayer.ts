@@ -19,7 +19,7 @@ import { neuralEngine, pickVoice, reportNeuralFailure, type NeuralEngine } from 
 import { useSettings } from '../stores/settings'
 import {
   CHUNK_PROFILES, analyzeSpeech, chunkGain, chunkWeight, estimateSeconds, gapSeconds, nextStartTime,
-  sentenceOffsets, trimAndFade, type ChunkPause, type ListenChunk, type SpeechStats,
+  sentenceOffsets, trimAndFade, type ChunkEngine, type ChunkPause, type ListenChunk, type SpeechStats,
 } from './listenPlan.ts'
 import {
   ChunkPrefetcher, FeedError, MarkTicker, SentenceSource, sleep, waitForClock, type PrefetchedChunk,
@@ -54,7 +54,7 @@ export interface ListenCallbacks {
 export type ListenState = 'idle' | 'playing' | 'paused' | 'buffering'
 
 /** 各引擎的预取参数: 离线推理占满 CPU, 只能一块一块来, 但尽量多攒; 在线可并发 */
-const PIPELINE: Record<'edge' | 'local' | 'cloud' | 'sapi' | 'qwen', { concurrency: number; lookaheadSeconds: number; maxChunks: number }> = {
+const PIPELINE: Record<ChunkEngine, { concurrency: number; lookaheadSeconds: number; maxChunks: number }> = {
   edge: { concurrency: 2, lookaheadSeconds: 45, maxChunks: 8 },
   local: { concurrency: 1, lookaheadSeconds: 90, maxChunks: 12 },
   // 按字计费: 预取只够消除等待, 跳章时不为没听到的内容多付钱
@@ -62,6 +62,8 @@ const PIPELINE: Record<'edge' | 'local' | 'cloud' | 'sapi' | 'qwen', { concurren
   sapi: { concurrency: 1, lookaheadSeconds: 45, maxChunks: 6 },
   // 本机语音模型占着显卡 / 处理器, 一块一块来; 少攒一些, 换音色或跳章时浪费得少
   qwen: { concurrency: 1, lookaheadSeconds: 60, maxChunks: 6 },
+  // 手机的本机语音: 一块 25–40 秒, 攒两三块
+  qwenPhone: { concurrency: 1, lookaheadSeconds: 90, maxChunks: 4 },
 }
 /** 提前排进 AudioContext 时间线的秒数 (排上的音频不依赖 JS 定时器) */
 const SCHEDULE_AHEAD = 15

@@ -13,14 +13,17 @@
 //    没设 LIBCLANG_PATH 时用 NDK 自带的那份;
 //  - 离线语音 (sherpa-onnx, src-tauri/src/local_tts.rs) 动态链接上游预编译库: 由 fetch-sherpa-android.mjs 取到本机缓存,
 //    经 SHERPA_ONNX_LIB_DIR 交给 Rust 链接, 并放进 jniLibs 随 APK 分发;
+//  - 手机本机语音 (libqtts.so, src-tauri/src/local_llm/qtts.rs) 由 build-qtts-android.mjs 用 NDK 编出 (有缓存),
+//    放进 jniLibs; Rust 不链接它, 运行时 dlopen;
 //  - 启动器图标: 打包前把 src-tauri/icons/android 整套覆盖进 res (init 生成的是 Tauri 默认图标);
 //  - 打完立即跑 verifyApkLayout / verifyNativeLibraries / verifyApkIcons, 不合格直接失败。
 import { execFileSync } from 'node:child_process'
 import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { homedir, tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
-import { androidIconFiles, verifyApkIcons, verifyApkLayout, verifyNativeLibraries } from './apk-layout.mjs'
+import { androidIconFiles, verifyApkIcons, verifyApkLayout, verifyNativeLibraries, verifyLlamaLibraries } from './apk-layout.mjs'
 import { SHERPA_ANDROID, ensureSherpaAndroid } from './fetch-sherpa-android.mjs'
+import { QTTS_ANDROID, ensureQttsAndroid } from './build-qtts-android.mjs'
 
 const env = { ...process.env, CARGO_PROFILE_DEV_DEBUG: '0' }
 const sdk = join(homedir(), 'android-sdk')
@@ -68,6 +71,8 @@ env.SHERPA_ONNX_LIB_DIR = sherpaDir
 const jniLibs = join(project, 'app/src/main/jniLibs/arm64-v8a')
 mkdirSync(jniLibs, { recursive: true })
 for (const lib of Object.keys(SHERPA_ANDROID.libs)) copyFileSync(join(sherpaDir, lib), join(jniLibs, lib))
+// 手机本机语音引擎: 运行时 dlopen, 只需在 APK 里
+copyFileSync(join(await ensureQttsAndroid(), QTTS_ANDROID.lib), join(jniLibs, QTTS_ANDROID.lib))
 // 刚 init 的工程在第一次 tauri android build 之前没有这两个文件, settings.gradle / app 构建脚本却要引用; 先放空壳, build 时会重写
 for (const file of ['tauri.settings.gradle', 'app/tauri.build.gradle.kts']) {
   if (!existsSync(join(project, file))) writeFileSync(join(project, file), '// tauri android build 会重写\n')
@@ -83,4 +88,7 @@ const icons = verifyApkIcons(bytes)
 for (const lib of Object.keys(SHERPA_ANDROID.libs)) {
   if (!libraries.some(l => l.name === `lib/arm64-v8a/${lib}`)) throw new Error(`APK 里缺少 ${lib} (离线语音启动即崩溃)`)
 }
+if (!libraries.some(l => l.name === `lib/arm64-v8a/${QTTS_ANDROID.lib}`)) throw new Error(`APK 里缺少 ${QTTS_ANDROID.lib} (手机上不会出现本机语音)`)
+// llama.cpp 的动态库 (本机翻译 / 对话): 主库链接的缺了应用启动即崩溃, 处理器后端缺了老手机或新手机用不了本机模型
+verifyLlamaLibraries(libraries)
 console.log(`\n${apk}\n${(statSync(apk).size / 1048576).toFixed(1)} MB; ${libraries.map(lib => `${lib.name} ${(lib.bytes / 1048576).toFixed(1)} MB`).join(', ')}; no debug sections; ${icons.length} launcher icons match src-tauri/icons/android`)

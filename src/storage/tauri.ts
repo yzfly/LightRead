@@ -11,6 +11,11 @@ import { needsChunkedIpc, writeBlobInChunks } from './chunkedWrite'
 import { isUsableCoverBytes } from '../services/coverRepair'
 import { storedHighlightStyle } from '../services/highlightStyle'
 import { t } from '../i18n'
+import type { PackId, SegKey, SegTranslation } from '../services/bookTranslateCore'
+import type { BookTextStats } from '../services/bookInfoCore'
+
+/** 原生 book_text_stats 支持的格式 (其余退回 JS) */
+const NATIVE_STATS_FORMATS = new Set(['epub', 'txt', 'md', 'html', 'cbz'])
 
 type SqlDatabase = {
   execute(sql: string, values?: unknown[]): Promise<unknown>
@@ -476,6 +481,23 @@ export class TauriStorage implements LibraryStorage {
     }
   }
 
+  async getBookFileSize(id: string): Promise<number | undefined> {
+    const meta = await this.getBook(id)
+    if (!meta || meta.cloudHash) return undefined
+    return this.libraryFile<number>('library_file_size', { rel: this.bookPath(id, meta.fileName) })
+  }
+
+  async getNativeBookStats(id: string): Promise<BookTextStats | undefined> {
+    const meta = await this.getBook(id)
+    if (!meta || meta.cloudHash || !NATIVE_STATS_FORMATS.has(meta.format)) return undefined
+    try {
+      return await this.libraryFile<BookTextStats>('book_text_stats', { rel: this.bookPath(id, meta.fileName), format: meta.format })
+    } catch (e) {
+      console.info('[book-info] native stats unavailable', e)
+      return undefined
+    }
+  }
+
   async getBookFileRef(id: string): Promise<LocalFileRef | undefined> {
     const meta = await this.getBook(id)
     if (!meta || meta.cloudHash) return undefined
@@ -707,6 +729,36 @@ export class TauriStorage implements LibraryStorage {
 
   async deleteSource(id: string) {
     await this.db.execute('DELETE FROM sources WHERE id = $1', [id])
+  }
+
+  // ---- 整本翻译的译文 (原生层 translations.rs, 应用数据目录下的 translations.db) ----
+
+  async getTranslations(pack: PackId, keys: SegKey[]) {
+    const out = new Map<SegKey, SegTranslation>()
+    if (!keys.length) return out
+    const { invoke } = await import('@tauri-apps/api/core')
+    const rows = await invoke<Array<SegTranslation & { seg: SegKey }>>('translations_get', { pack, segs: keys })
+    for (const { seg, ...entry } of rows) out.set(seg, entry)
+    return out
+  }
+
+  async putTranslations(pack: PackId, entries: Map<SegKey, SegTranslation>) {
+    if (!entries.size) return
+    const { invoke } = await import('@tauri-apps/api/core')
+    await invoke('translations_put', {
+      pack,
+      entries: [...entries].map(([seg, e]) => ({ seg, text: e.text, engine: e.engine, quality: e.quality, at: e.at })),
+    })
+  }
+
+  async translationPackStats(pack: PackId) {
+    const { invoke } = await import('@tauri-apps/api/core')
+    return invoke<{ count: number; bytes: number }>('translations_stats', { pack })
+  }
+
+  async deleteTranslationPack(pack: PackId) {
+    const { invoke } = await import('@tauri-apps/api/core')
+    await invoke('translations_delete', { pack })
   }
 }
 

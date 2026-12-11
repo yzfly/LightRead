@@ -44,6 +44,11 @@ export function convertPreservingLength(text: string, convert: Convert): string 
 
 /** 转换前的原文, 关闭或切换方向时还原 */
 const originals = new WeakMap<Text, string>()
+/** 文本节点转换前的原文 (没转换过就是当前文字): 整本翻译的缓存键按原文取, 开关简繁转换不影响命中 */
+export function originalText(node: Text): string {
+  return originals.get(node) ?? node.data
+}
+
 /** 每个文档当前已应用的方向 */
 const applied = new WeakMap<Document, ZhConvertMode>()
 
