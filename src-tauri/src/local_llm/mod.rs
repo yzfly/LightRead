@@ -7,9 +7,9 @@
 //! - 模型空闲几分钟后自动释放内存。
 //!
 //! 引擎只进 macOS / Windows / Android 的包 (build.rs 的 `llm_engine`):
-//! - Linux 桌面不带: 预编译的 sherpa-onnx 静态库与 llama.cpp 各带一份 `std::regex` 的模板实例, 由不同版本的
-//!   GCC 编出、内存布局不同, 静态链接时被合并成一份, 加载模型时就 `free(): invalid pointer` (2026-11-12 t9 实测)。
-//!   要在 Linux 上用, 得先把其中一方隔离成独立的动态库或进程;
+//! - Linux 桌面还没带: 当初是因为预编译的 sherpa-onnx 静态库与 llama.cpp 的 `std::regex` 模板实例冲突
+//!   (加载模型时 `free(): invalid pointer`, 2026-11-12 实测)。sherpa-onnx 已在 2026-12-11 去掉, 冲突的原因不在了,
+//!   但 Linux 上的构建与真实模型还没有重新验证, 验证前不放开;
 //! - iOS 还没有验证过构建;
 //! - 关掉 `local-llm` 特性的构建同样没有引擎。这些情况下命令返回「不支持」, 界面不出现入口。
 
@@ -321,8 +321,7 @@ const QWEN35_4B: ModelSpec = ModelSpec {
 pub(crate) const MODELS: &[&ModelSpec] = &[&HY_MT2, &HY_MT2_LITE, &HY_MT3, &QWEN3_TTS, &QWEN3_TTS_PHONE, &QWEN35_08B, &QWEN35_2B, &QWEN35_4B];
 
 /// 本机语音的参考音色: Qwen3-TTS Base 按一段参考录音的音色朗读。
-/// 两段录音由离线语音 Kokoro 的两个推荐音色合成 (zf_001 / zm_010, 生成方法见
-/// local_tts 的 makes_reference_voices 测试), 随应用分发, 用到时写进模型目录。
+/// 两段录音是用已去掉的离线语音 Kokoro 的两个音色合成的 (zf_001 / zm_010), 随应用分发, 用到时写进模型目录。
 const VOICES: &[(&str, &[u8])] = &[
     ("female", include_bytes!("../../voices/female.wav")),
     ("male", include_bytes!("../../voices/male.wav")),
@@ -547,12 +546,12 @@ fn this_device(root: &Path) -> Device {
     #[cfg(not(target_arch = "x86_64"))]
     let avx2: Option<bool> = None;
     Device {
-        ram: crate::tts_device::total_memory(),
+        ram: crate::sys_info::total_memory(),
         logical_cores: std::thread::available_parallelism().map(|n| n.get()).unwrap_or(0),
         perf_cores: perf_cores(),
         avx2,
         mobile: MOBILE,
-        free_disk: crate::tts_device::free_disk(root),
+        free_disk: crate::sys_info::free_disk(root),
         // 编译期就能确定, 不必为了回答状态去初始化引擎
         gpu: cfg!(any(all(target_os = "macos", target_arch = "aarch64"), feature = "local-llm-vulkan")),
         qtts: qtts_support(),

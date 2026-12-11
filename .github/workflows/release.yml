@@ -107,9 +107,10 @@ jobs:
       - uses: swatinem/rust-cache@v2
         with:
           workspaces: src-tauri
-          # sherpa-onnx-sys stores downloaded native libraries beside Cargo's
-          # target output, but Rust cache pruning can restore only the build
-          # metadata and leave those libraries missing at the final link step.
+          # Build scripts keep native libraries beside Cargo's target output
+          # (llama.cpp today, sherpa-onnx before it was removed), and Rust cache
+          # pruning can restore only the build metadata and leave them missing
+          # at the final link step.
           cache-targets: false
 
       - run: npm ci
@@ -129,9 +130,6 @@ jobs:
 
       - name: 验证后台进程无控制台启动与输出管道
         run: cargo test --locked --manifest-path src-tauri/Cargo.toml background_process
-
-      - name: 验证离线语音后台调度与错误传播
-        run: cargo test --locked --manifest-path src-tauri/Cargo.toml local_tts::desktop::tests::engine_task
 
       # 本机语音 (Qwen3-TTS 0.6B) 的引擎库 qtts.dll: 补丁不变时用缓存, 否则用 clang-cl 编 (约十分钟)
       - uses: actions/cache@v4

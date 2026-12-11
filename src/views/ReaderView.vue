@@ -25,14 +25,11 @@ import { mediaKeyCommand } from '../services/listenMediaKeys'
 import { nativeMediaControls, onMediaControlsButton, syncMediaControls, type MediaControlsAction } from '../services/systemMediaControls'
 import { SentenceCursor, loadListenBookmark, saveListenBookmark, agoBucket, type CursorPos, type ListenBookmark } from '../services/readAloud'
 import { readingArea, followTarget, jumpLine, isOnScreen, followHeld, scrollMotion, prefersReducedMotion, type Area } from '../services/readingFocus'
-import { EDGE_VOICES, edgeAvailable, playAudio } from '../services/edgeTts'
+import { EDGE_VOICES, edgeAvailable } from '../services/edgeTts'
 import CloudTtsConfig from '../components/CloudTtsConfig.vue'
 import { cloudSignature } from '../services/cloudTts'
 import SapiVoiceSelect from '../components/SapiVoiceSelect.vue'
 import { sapiPlatform } from '../services/sapiTts'
-import { KOKORO_VOICES, DEFAULT_KOKORO_SID, kokoroVoiceLabel } from '../services/kokoroVoices'
-import { localPack, localTtsSynthesize, refreshLocalPack } from '../services/localTts'
-import LocalTtsPack from '../components/LocalTtsPack.vue'
 import QwenVoiceRow from '../components/QwenVoiceRow.vue'
 import { localVoiceExperimental, localVoiceOffered, localVoiceReady } from '../services/localLlm'
 import LevelSlider from '../components/LevelSlider.vue'
@@ -1405,26 +1402,11 @@ watch(() => ttsState.value !== 'stopped' || ttsPanel.value, on => {
   }
 })
 
-// ---- 本地离线语音包 ----
-/** 语音包已装好且可用 (未因闪退暂停); 下载 / 恢复由 LocalTtsPack 处理 */
-const localInstalled = computed(() => localPack.installed && !localPack.crashed)
-const refreshLocalStatus = () => refreshLocalPack()
-
-async function auditionLocal() {
-  try {
-    await playAudio(await localTtsSynthesize(t('tts.sampleText'), settings.localVoiceId, settings.ttsRate))
-  } catch (e: any) {
-    toast(e?.message ?? t('tts.auditionFailed'), 'error')
-  }
-}
-
 async function openTTSPanel() {
   const next = !ttsPanel.value
   closeOverlays()
   ttsPanel.value = next
   if (ttsPanel.value) {
-    refreshLocalStatus()
-    // 离线模型首次加载需 10–20s, 打开面板时就在后台加载
     warmUpSpeech()
     void refreshBookmarkOnPage()
   }
@@ -1443,16 +1425,6 @@ const currentListenKey = ref('')
 const slotCursors = new WeakMap<Document, SentenceCursor>()
 const offscreenDocs = new Map<number, Document>()
 const listenTexts = new Map<string, string>()
-/** 本次会话离线合成跟不上的次数; 达到 2 次在面板上给出「改用在线模型」 */
-let localStutters = 0
-const localTooSlow = ref(false)
-
-function switchToOnline() {
-  localTooSlow.value = false
-  localStutters = 0
-  resetEdgeFailure()
-  settings.ttsEngine = 'edge'
-}
 let listenChain: Promise<void> = Promise.resolve()
 let lastSentenceStart: { key: string; at: number; pausedBefore: number } | null = null
 
@@ -1472,14 +1444,6 @@ const listenPlayer = new ListenPlayer({
   },
   onBuffering: waiting => {
     ttsBuffering.value = waiting
-    // 已经出声后又缓冲 = 合成跟不上播放; 离线模型连续两次即提示改用在线模型
-    if (waiting && currentListenKey.value && settings.ttsEngine === 'local') {
-      localStutters++
-      if (localStutters === 2) {
-        localTooSlow.value = true
-        toast(t('tts.localSlow'), 'info', 5000)
-      }
-    }
   },
 })
 
@@ -1887,8 +1851,6 @@ async function startTTS(from: ListenFrom = 'auto') {
   }
   listenDetached.value = false
   lastSentenceStart = null
-  localStutters = 0
-  localTooSlow.value = false
   restartOnResume = false
   reanchorSleep()
   ttsState.value = 'playing'
@@ -2078,7 +2040,7 @@ watch(ttsState, s => ambient.duck(s === 'playing'), { immediate: true })
 // 换音色 / 倍速 / 引擎: 从正在读的这一句开头按新设置重读 (拖语速滑条时停手 0.4 秒再重读一次);
 // 暂停中改的, 继续时从这句开头读
 let settingsRestartTimer: ReturnType<typeof setTimeout> | undefined
-watch(() => [settings.ttsEngine, settings.ttsRate, settings.edgeVoice, settings.localVoiceId, settings.qwenVoice, localVoiceReady(), settings.ttsVoice, cloudSignature(settings), settings.sapiVoice, settings.minimaxApiKey, settings.doubaoApiKey, settings.doubaoAppId], () => {
+watch(() => [settings.ttsEngine, settings.ttsRate, settings.edgeVoice, settings.qwenVoice, localVoiceReady(), settings.ttsVoice, cloudSignature(settings), settings.sapiVoice, settings.minimaxApiKey, settings.doubaoApiKey, settings.doubaoAppId], () => {
   if (ttsState.value === 'stopped') return
   clearTimeout(settingsRestartTimer)
   if (ttsState.value === 'paused') {
@@ -3691,11 +3653,6 @@ onBeforeUnmount(() => {
         <p v-if="!pace.samples" class="tts-progress-hint">{{ t('tts.etaLearning') }}</p>
       </div>
 
-      <!-- 离线合成跟不上: 推荐在线语音 -->
-      <div v-if="localTooSlow && settings.ttsEngine === 'local'" class="tts-notice">
-        <span class="tts-notice-text">{{ t('tts.localSlow') }}</span>
-        <button class="btn btn-sm btn-primary" @click="switchToOnline">{{ t('tts.switchToOnline') }}</button>
-      </div>
       <!-- 朗读中翻到了别处 -->
       <div v-if="listenDetached && ttsState !== 'stopped'" class="tts-notice">
         <span class="tts-notice-text">{{ t('tts.detached') }}</span>
@@ -3746,8 +3703,7 @@ onBeforeUnmount(() => {
         <label>{{ t('tts.engine') }}</label>
         <div class="seg" style="flex: 1">
           <button :class="{ active: settings.ttsEngine === 'edge' }" @click="settings.ttsEngine = 'edge'; resetEdgeFailure()">{{ t('tts.engineEdge') }}</button>
-          <button :class="{ active: settings.ttsEngine === 'local' }" :title="t('tts.engineLocalTitle')" @click="settings.ttsEngine = 'local'; resetEdgeFailure(); refreshLocalStatus()">{{ t('tts.engineLocal') }}</button>
-          <button v-if="localVoiceOffered()" :class="{ active: settings.ttsEngine === 'qwen' }" :title="t(localVoiceExperimental() ? 'tts.engineQwenTitleQtts' : 'tts.engineQwenTitle')" @click="settings.ttsEngine = 'qwen'; resetEdgeFailure()">{{ t('tts.engineQwen') }}</button>
+          <button v-if="localVoiceOffered()" :class="{ active: settings.ttsEngine === 'qwen' }" :title="t(localVoiceExperimental() ? 'tts.engineQwenTitleQtts' : 'tts.engineQwenTitle')" @click="settings.ttsEngine = 'qwen'; resetEdgeFailure()">{{ t('tts.engineLocal') }}</button>
           <button :class="{ active: settings.ttsEngine === 'system' }" @click="settings.ttsEngine = 'system'">{{ t('tts.engineSystem') }}</button>
           <button :class="{ active: settings.ttsEngine === 'cloud' }" :title="t('tts.engineCloudTitle')" @click="settings.ttsEngine = 'cloud'; resetEdgeFailure()">{{ t('tts.engineCloud') }}</button>
           <button v-if="sapiPlatform()" :class="{ active: settings.ttsEngine === 'sapi' }" :title="t('tts.engineSapiTitle')" @click="settings.ttsEngine = 'sapi'; resetEdgeFailure()">{{ t('tts.engineSapi') }}</button>
@@ -3769,16 +3725,6 @@ onBeforeUnmount(() => {
       <div v-else-if="edgeAvailable() && settings.ttsEngine === 'qwen'" class="tts-row">
         <QwenVoiceRow />
       </div>
-      <div v-else-if="edgeAvailable() && settings.ttsEngine === 'local'" class="tts-row">
-        <label>{{ t('tts.voice') }}</label>
-        <template v-if="localInstalled">
-          <AppSelect v-model="settings.localVoiceId" class="input" :aria-label="t('tts.voice')">
-            <option v-for="v in KOKORO_VOICES" :key="v.sid" :value="v.sid">{{ kokoroVoiceLabel(v, settings.language === 'en' ? 'en' : 'zh') }}{{ v.sid === DEFAULT_KOKORO_SID ? t('tts.voiceDefault') : '' }}</option>
-          </AppSelect>
-          <button class="btn btn-sm" :disabled="ttsState !== 'stopped'" @click="auditionLocal">{{ t('tts.audition') }}</button>
-        </template>
-        <LocalTtsPack v-else />
-      </div>
       <div v-else class="tts-row">
         <label>{{ t('tts.voice') }}</label>
         <AppSelect v-model="settings.ttsVoice" class="input" :aria-label="t('tts.voice')">
@@ -3787,7 +3733,7 @@ onBeforeUnmount(() => {
         </AppSelect>
       </div>
       <p v-if="settings.ttsEngine !== 'cloud' || !edgeAvailable()" class="tts-hint">
-        {{ !edgeAvailable() ? t('tts.hintSystem') : settings.ttsEngine === 'edge' ? t('tts.hintEdge') : settings.ttsEngine === 'local' ? t('tts.hintLocal') : settings.ttsEngine === 'qwen' ? t(!localVoiceReady() ? 'tts.hintQwenFallback' : localVoiceExperimental() ? 'tts.hintQwenQtts' : 'tts.hintQwen') : settings.ttsEngine === 'sapi' ? t('tts.hintSapi') : t('tts.hintSystem') }}
+        {{ !edgeAvailable() ? t('tts.hintSystem') : settings.ttsEngine === 'edge' ? t('tts.hintEdge') : settings.ttsEngine === 'qwen' ? t(!localVoiceReady() ? 'tts.hintQwenFallback' : localVoiceExperimental() ? 'tts.hintQwenQtts' : 'tts.hintQwen') : settings.ttsEngine === 'sapi' ? t('tts.hintSapi') : t('tts.hintSystem') }}
       </p>
     </div>
 

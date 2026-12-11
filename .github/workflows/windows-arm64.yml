@@ -40,7 +40,7 @@ jobs:
         with:
           workspaces: src-tauri
           cache-targets: false
-      - name: Prepare native offline speech libraries
+      - name: Select the Clang toolchain for llama.cpp
         run: ./scripts/prepare-windows-arm64.ps1
       - run: npm ci
       - name: Build native ARM64 app and NSIS installer

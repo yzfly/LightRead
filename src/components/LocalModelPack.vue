@@ -57,12 +57,12 @@ const downloadLabel = computed(() => {
   }
   return m.downloaded > 0
     ? t('localModel.resume', { done: mb(m.downloaded), total: mb(m.size) })
-    : t('localModel.download', { size: sizeText.value })
+    : t(voice.value ? 'localVoice.download' : 'localModel.download', { size: sizeText.value })
 })
 /** 实测速度说成人话 (token/秒对用户没有意义) */
 const speedText = computed(() => {
   const m = model.value
-  if (!m || m.speed === null) return t('localModel.speedUnknown')
+  if (!m || m.speed === null) return t(voice.value ? 'localVoice.speedUnknown' : 'localModel.speedUnknown')
   const how = m.gpu ? t('localModel.onGpu') : t('localModel.onCpu')
   if (voice.value) return t(m.speed < LOCAL_VOICE_MIN_SPEED ? 'localVoice.speedSlow' : 'localVoice.speedOk', { how })
   if (m.speed < LOCAL_TRANSLATE_SLOW_TPS) return t('localModel.speedSlow', { how })
@@ -124,13 +124,13 @@ async function retry() {
         <p class="mp-note danger">{{ t(`${ns}.crashed`) }}</p>
         <div class="mp-actions">
           <button class="btn btn-sm" @click="retry">{{ t('localModel.retry') }}</button>
-          <button class="btn btn-sm" :disabled="removing" @click="remove">{{ t('localModel.remove') }}</button>
+          <button class="btn btn-sm" :disabled="removing" @click="remove">{{ t(voice ? 'localVoice.remove' : 'localModel.remove') }}</button>
         </div>
       </template>
       <template v-else>
-        <p class="mp-note">{{ t(lite ? 'localModel.installedLite' : 'localModel.installed', { size: sizeText }) }} · {{ speedText }}</p>
+        <p class="mp-note">{{ t(voice ? 'localVoice.installed' : lite ? 'localModel.installedLite' : 'localModel.installed', { size: sizeText }) }} · {{ speedText }}</p>
         <div class="mp-actions">
-          <button class="btn btn-sm" :disabled="removing" @click="remove">{{ t('localModel.remove') }}</button>
+          <button class="btn btn-sm" :disabled="removing" @click="remove">{{ t(voice ? 'localVoice.remove' : 'localModel.remove') }}</button>
         </div>
       </template>
     </template>

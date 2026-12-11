@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { pingUsage } from './services/usageStats'
-import { localPack, localTtsAvailable, refreshLocalPack } from './services/localTts'
+import { localVoiceOffered, refreshLocalLlm } from './services/localLlm'
+import { withoutKokoro } from './services/retiredKokoro'
 import { useRoute, useRouter } from 'vue-router'
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import ToastHost from './components/ToastHost.vue'
@@ -145,17 +146,18 @@ onMounted(async () => {
   }, { immediate: true })
   // 匿名使用统计: 每天一次, 后台进行
   void pingUsage()
-  void recoverFromLocalTtsCrash()
 })
 
-/** 上次加载离线语音时闪退: 本次启动自动改用在线朗读 (Rust 侧也会拒绝再加载), 并告诉用户 */
-async function recoverFromLocalTtsCrash() {
-  if (!localTtsAvailable()) return
-  await refreshLocalPack()
-  if (!localPack.crashed) return
-  if (settings.ttsEngine === 'local') settings.ttsEngine = 'edge'
-  toast(t('tts.localCrashedRecovered'), 'error', 12000)
-}
+// 离线朗读只有本机语音 QwenTTS (2026-12-11 去掉 Kokoro): 设置里还存着 Kokoro 时改掉并告诉读者。
+// 升级后的第一次启动会走到这里; 之后恢复旧版本导出的备份也一样。
+// 本机语音提不提供要等原生层报告状态, 报告之前朗读按同一条规则临时取值 (services/tts.ts)。
+watch(() => settings.ttsEngine, async engine => {
+  if (engine !== 'local') return
+  await refreshLocalLlm()
+  if (settings.ttsEngine !== 'local') return
+  settings.ttsEngine = withoutKokoro('local', localVoiceOffered())
+  if (isTauri()) toast(t(settings.ttsEngine === 'qwen' ? 'tts.kokoroRetiredQwen' : 'tts.kokoroRetiredOnline'), 'info', 12000)
+}, { immediate: true })
 onBeforeUnmount(() => {
   stopNativeDrop?.()
   stopExternalOpen?.()

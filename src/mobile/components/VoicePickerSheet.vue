@@ -1,27 +1,24 @@
 <script setup lang="ts">
 /**
  * App 听书的音色选择面板 (阅读页与论文阅读页共用)。
- * 顶部按来源分页 (在线 / 离线 / 系统 / API); 离线页里再分两套: 标准语音包 (Kokoro) 与 QwenTTS (实验性), 下面是音色列表: 点一行就选用这个来源的这个音色。
+ * 顶部按来源分页 (在线 / 离线 / 系统 / API), 离线页是本机语音 QwenTTS; 下面是音色列表: 点一行就选用这个来源的这个音色。
  * 下载、没填 Key、设备用不了、暂用在线语音等状态都在对应分页里说明并给出下一步;
  * API 设置、模型、自定义音色 ID 是面板里的下一级页面, 返回键 (含系统返回) 只退一级。
  * 列表数据见 services/voicePicker.ts; 朗读调度不在这里, 这里只改设置。
  */
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import AppModal from './AppModal.vue'
-import LocalTtsPack from '../../components/LocalTtsPack.vue'
 import LocalModelPack from '../../components/LocalModelPack.vue'
 import { t } from '../../i18n'
 import { useSettings } from '../../stores/settings'
 import { toast } from '../../services/toast'
-import { askConfirm } from '../../services/confirm'
 import { DEFAULT_EDGE_VOICE, EDGE_VOICES, edgeAvailable, edgeStop, edgeSynthesize, playAudio } from '../../services/edgeTts'
-import { DEFAULT_KOKORO_SID, KOKORO_VOICES } from '../../services/kokoroVoices'
 import { cloudErrorCode, cloudSynthesize, DEFAULT_DOUBAO_VOICE, DEFAULT_MINIMAX_VOICE, MINIMAX_MODELS, voicesOf, type CloudProvider } from '../../services/cloudTts'
-import { localModel, localVoiceExperimental, localVoiceModelId, localVoiceOffered, localVoiceReady, refreshLocalLlm } from '../../services/localLlm'
-import { QWEN_VOICES } from '../../services/localVoiceCore'
-import { capSystemRows, cloudVoiceRows, edgeVoiceRows, kokoroVoiceRow, avatarOf, offlineEngineOf, pickerTabs, shortlistRows, SHORTLISTS, tabOfEngine, type PickerEngine, type PickerTab, type VoiceRow } from '../../services/voicePicker'
+import { cancelLocalSpeech, localLlm, localModel, localSpeak, localVoiceExperimental, localVoiceModelId, localVoiceOffered, localVoiceReady, refreshLocalLlm } from '../../services/localLlm'
+import { speechLang } from '../../services/localVoiceCore'
+import { offlineVoiceGroups, offlineVoiceOf, type OfflineVoice } from '../../services/offlineVoices'
+import { capSystemRows, cloudVoiceRows, edgeVoiceRows, avatarOf, pickerTabs, shortlistRows, SHORTLISTS, tabOfEngine, type PickerEngine, type PickerTab, type VoiceRow } from '../../services/voicePicker'
 import { listVoicesSorted, resetEdgeFailure, systemSpeechAvailable } from '../services/tts'
-import { localPack, localTtsAvailable, localTtsRemove, localTtsSynthesize, refreshLocalPack } from '../services/localTts'
 
 /** busy: 正在听书 (试听会和朗读抢同一个播放器, 先暂停) */
 defineProps<{ busy?: boolean }>()
@@ -35,20 +32,13 @@ const native = edgeAvailable()
 const tabs = computed<PickerTab[]>(() => pickerTabs(native))
 const TAB_LABEL: Record<PickerTab, string> = { edge: 'tts.tabEdge', local: 'tts.tabLocal', system: 'tts.tabSystem', cloud: 'tts.tabCloud' }
 const tabOf = (e: string): PickerTab => { const k = tabOfEngine(e as Engine); return (tabs.value as string[]).includes(k) ? k : native ? 'edge' : 'system' }
-const localInstalled = computed(() => localPack.installed && !localPack.crashed)
 const tab = ref<PickerTab>(tabOf(settings.ttsEngine))
-// 离线页里的两套: 标准语音包 / QwenTTS。QwenTTS 带不动的设备不出现 (已下载过的除外)
+// 离线页是本机语音 QwenTTS: 带不动的设备 (已下载过的除外) 只有一句说明
 const qwenOffered = computed(() => native && localVoiceOffered())
-const qwenInstalled = computed(() => !!localModel(localVoiceModelId())?.installed)
-const offlineOf = () => offlineEngineOf(settings.ttsEngine as Engine, { qwenOffered: qwenOffered.value, qwenInstalled: qwenInstalled.value, packInstalled: localInstalled.value })
-const offline = ref<'local' | 'qwen'>(offlineOf())
 // 面板里别处换了来源 (例如「改用在线语音」), 分页跟过去
-watch(() => settings.ttsEngine, e => { tab.value = tabOf(e); if (e === 'local' || e === 'qwen') offline.value = offlineOf() })
-// 本机模型的状态是异步读到的: 读到之前 QwenTTS 的状态未知, 读到后回到正在用 / 已安装的那套 (除非已经手动换过)
+watch(() => settings.ttsEngine, e => { tab.value = tabOf(e) })
 let tabPicked = false
-let offlinePicked = false
 watch(tabs, list => { tab.value = tabPicked && list.includes(tab.value) ? tab.value : tabOf(settings.ttsEngine) })
-watch([qwenOffered, qwenInstalled], () => { if (!offlinePicked) offline.value = offlineOf() })
 const stack = ref<Page[]>(['voices'])
 const page = computed(() => stack.value[stack.value.length - 1])
 const title = computed(() => t(({ voices: 'tts.voice', api: 'tts.cloudSetup', model: 'tts.cloudModel', custom: 'tts.cloudVoiceCustom' } as const)[page.value]))
@@ -63,7 +53,6 @@ function focusPage() {
 function push(p: Page) { stopPreview(); stack.value.push(p); focusPage() }
 function back() { if (stack.value.length > 1) { stack.value.pop(); focusPage() } }
 function selectTab(e: PickerTab) { tabPicked = true; tab.value = e; stopPreview() }
-function selectOffline(e: 'local' | 'qwen') { offlinePicked = true; offline.value = e; stopPreview() }
 
 /** 选用某来源的音色: 来源与音色一起写进设置, 上次失败后的回退状态清掉 */
 function use(engine: Engine, apply: () => void) {
@@ -77,40 +66,13 @@ const edgeAll = Object.values(edgeVoiceRows(EDGE_VOICES, DEFAULT_EDGE_VOICE)).fl
 // 每种性别最多 6 个 (短名单, 见 services/voicePicker.ts); 已保存的音色不在名单里时多显示一行
 const edgeGroups = computed(() => shortlistRows(edgeAll, SHORTLISTS.edge, settings.edgeVoice))
 const GENDER_LABEL = { female: 'tts.cloudGroupFemale', male: 'tts.cloudGroupMale' } as const
-const edgeHint = computed(() => t(localInstalled.value ? 'tts.hintEdgeOffline' : systemSpeechAvailable() ? 'tts.hintEdge' : 'tts.hintEdgeNoSystem'))
-
-// ---- 离线 (Kokoro 语音包) ----
-const kokoroLabels = computed(() => ({ female: t('tts.cloudGroupFemale'), male: t('tts.cloudGroupMale'), zh: t('tts.kokoroZh'), us: t('tts.kokoroUs'), uk: t('tts.kokoroUk') }))
-const kokoroAll = computed(() => KOKORO_VOICES.map(v => kokoroVoiceRow(v, DEFAULT_KOKORO_SID, kokoroLabels.value)))
-const kokoroGroups = computed(() => shortlistRows(kokoroAll.value, SHORTLISTS.kokoro, String(settings.localVoiceId)))
-// 在这一页下完语音包: 直接用上当前音色, 不必再点一次
-watch(() => localPack.installed, (now, before) => { if (now && !before && tab.value === 'local' && offline.value === 'local') use('local', () => {}) })
-const removingPack = ref(false)
-async function removePack() {
-  if (!(await askConfirm(t('tts.localRemoveConfirm'), { confirmLabel: t('common.delete'), danger: true }))) return
-  removingPack.value = true
-  try {
-    await localTtsRemove()
-    localPack.installed = false
-    localPack.downloaded = 0
-    if (settings.ttsEngine === 'local') {
-      settings.ttsEngine = 'edge'
-      // 朗读改回在线, 但人还在离线这一页, 让他看到可以重新下载
-      await nextTick()
-      tab.value = 'local'
-      offline.value = 'local'
-    }
-    await refreshLocalPack()
-  } catch (e: any) {
-    toast(e?.message ?? String(e), 'error')
-  } finally {
-    removingPack.value = false
-  }
-}
+const edgeHint = computed(() => t(systemSpeechAvailable() ? 'tts.hintEdge' : 'tts.hintEdgeNoSystem'))
 
 // ---- 离线 · QwenTTS ----
 const qwenUsable = computed(() => localVoiceReady())
-const qwenRows = computed<VoiceRow[]>(() => QWEN_VOICES.map(v => ({ id: v, name: t(`localVoice.${v}`), traits: [], avatar: avatarOf(t(`localVoice.${v}`)) })))
+// 音色目录 (services/offlineVoices.ts): 女声 / 男声两节, 每节最多 6 个
+const offlineRow = (v: OfflineVoice): VoiceRow => ({ id: v.id, name: t(v.nameKey), traits: v.descKey ? [t(v.descKey)] : [], avatar: avatarOf(t(v.nameKey)), gender: v.gender, ...(v.default ? { tag: 'default' as const } : {}) })
+const qwenGroups = computed(() => { const g = offlineVoiceGroups(); return { female: g.female.map(offlineRow), male: g.male.map(offlineRow) } })
 /** 选了本机但还没下载: 说明朗读暂用在线语音 (闪退、太慢时 LocalModelPack 自己会说明) */
 const qwenFallback = computed(() => settings.ttsEngine === 'qwen' && !localModel(localVoiceModelId())?.installed)
 
@@ -167,12 +129,16 @@ watch([service, apiKey, cloudVoice, () => settings.minimaxModel, () => settings.
 // ---- 试听: 一次只放一个, 再点同一个就停 ----
 const preview = ref<{ key: string; phase: 'loading' | 'playing' } | null>(null)
 let previewSeq = 0
+/** 离线试听要在手机上现读, 等几秒才出声: 再点一次 (或换页) 就放弃这次请求 */
+let offlinePreviewRequest = 0
 function stopPreview() {
   previewSeq++
   if (preview.value) edgeStop()
+  if (offlinePreviewRequest) cancelLocalSpeech(offlinePreviewRequest)
+  offlinePreviewRequest = 0
   preview.value = null
 }
-async function play(engine: 'edge' | 'local' | 'cloud', id: string) {
+async function play(engine: 'edge' | 'cloud' | 'qwen', id: string) {
   const key = `${engine}:${id}`
   if (preview.value?.key === key) { stopPreview(); return }
   stopPreview()
@@ -182,9 +148,9 @@ async function play(engine: 'edge' | 'local' | 'cloud', id: string) {
   try {
     const blob = engine === 'edge'
       ? await edgeSynthesize(text, id, settings.ttsRate)
-      : engine === 'local'
-        ? await localTtsSynthesize(text, Number(id), settings.ttsRate)
-        : await cloudSynthesize({ ...settings.$state, [isDoubao.value ? 'doubaoVoice' : 'minimaxVoice']: id }, text, settings.ttsRate)
+      : engine === 'qwen'
+        ? await localSpeak(text, { model: localVoiceModelId(), lang: speechLang(text), voice: id, rate: settings.ttsRate, onRequest: request => { offlinePreviewRequest = request } })
+      : await cloudSynthesize({ ...settings.$state, [isDoubao.value ? 'doubaoVoice' : 'minimaxVoice']: id }, text, settings.ttsRate)
     if (seq !== previewSeq) return
     preview.value = { key, phase: 'playing' }
     await playAudio(blob)
@@ -193,7 +159,7 @@ async function play(engine: 'edge' | 'local' | 'cloud', id: string) {
     const code = engine === 'cloud' ? cloudErrorCode(e) : null
     toast(code ? t(`tts.cloudError.${code}`) : t('tts.auditionFailed'), 'error', 6000)
   } finally {
-    if (seq === previewSeq) preview.value = null
+    if (seq === previewSeq) { preview.value = null; offlinePreviewRequest = 0 }
   }
 }
 
@@ -202,8 +168,7 @@ function isCurrent(engine: Engine, id: string): boolean {
   if (native && settings.ttsEngine !== engine) return false
   switch (engine) {
     case 'edge': return settings.edgeVoice === id
-    case 'local': return String(settings.localVoiceId) === id
-    case 'qwen': return settings.qwenVoice === id
+    case 'qwen': return offlineVoiceOf(settings.qwenVoice).id === id
     case 'system': return settings.ttsVoice === id
     case 'cloud': return cloudVoice.value === id
   }
@@ -211,7 +176,6 @@ function isCurrent(engine: Engine, id: string): boolean {
 
 onMounted(async () => {
   focusPage()
-  void refreshLocalPack()
   void refreshLocalLlm()
   if (systemSpeechAvailable()) systemVoices.value = (await listVoicesSorted()).map(v => ({ name: v.name, lang: v.lang }))
 })
@@ -238,7 +202,7 @@ onBeforeUnmount(stopPreview)
         </div>
 
         <section class="vp-page" role="tabpanel" :aria-label="t(TAB_LABEL[tab])">
-          <p v-if="busy && tab !== 'system' && !(tab === 'local' && offline === 'qwen')" class="vp-note">{{ t('tts.previewBusy') }}</p>
+          <p v-if="busy && tab !== 'system' && (tab !== 'local' || qwenUsable)" class="vp-note">{{ t('tts.previewBusy') }}</p>
 
           <!-- 在线 -->
           <template v-if="tab === 'edge'">
@@ -263,52 +227,32 @@ onBeforeUnmount(stopPreview)
 
           <!-- 离线 -->
           <template v-else-if="tab === 'local'">
-            <div v-if="qwenOffered" class="vp-seg" role="group" :aria-label="t('tts.offlineEngines')">
-              <button class="vp-seg-btn" :aria-pressed="offline === 'local'" @click="selectOffline('local')">{{ t('tts.offlineStandard') }}<span v-if="native && settings.ttsEngine === 'local'" class="vp-tab-dot" aria-hidden="true" /></button>
-              <button class="vp-seg-btn" :aria-pressed="offline === 'qwen'" @click="selectOffline('qwen')">{{ t('tts.tabQwen') }}<span v-if="native && settings.ttsEngine === 'qwen'" class="vp-tab-dot" aria-hidden="true" /></button>
-            </div>
-            <template v-if="offline === 'local'">
-            <p class="vp-desc">{{ t('tts.hintLocal') }}</p>
-            <div v-if="!localTtsAvailable()" class="vp-state">
+            <template v-if="!localLlm.loaded" />
+            <div v-else-if="!qwenOffered" class="vp-state">
               <p>{{ t('tts.localUnsupported') }}</p>
-              <button class="btn btn-sm btn-primary" @click="use('edge', () => {})">{{ t('tts.useOnline') }}</button>
             </div>
-            <div v-else-if="!localInstalled" class="vp-state"><LocalTtsPack /></div>
-            <template v-else>
-              <template v-for="(rows, group) in kokoroGroups" :key="group">
-                <h3 class="vp-group">{{ t(GENDER_LABEL[group]) }}</h3>
-              <ul class="vp-list">
-                <li v-for="r in rows" :key="r.id" class="vp-row" :class="{ current: isCurrent('local', r.id) }">
-                  <button class="vp-pick" role="radio" :aria-checked="isCurrent('local', r.id)" @click="use('local', () => { settings.localVoiceId = Number(r.id) })">
-                    <span class="vp-avatar" aria-hidden="true">{{ r.avatar }}</span>
-                    <span class="vp-text"><span class="vp-name">{{ r.name }}<em v-if="r.tag" class="vp-tag">{{ t(r.tag === 'default' ? 'tts.tagDefault' : 'tts.tagRecommended') }}</em></span><span class="vp-traits">{{ r.traits.join(' · ') }}</span></span>
-                    <svg v-if="isCurrent('local', r.id)" class="vp-check" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m5 12.5 4.5 4.5L19 7.5" /></svg>
-                  </button>
-                  <button class="vp-play" :class="preview?.key === `local:${r.id}` ? preview.phase : ''" :disabled="busy" :aria-label="preview?.key === `local:${r.id}` ? t('tts.previewStop') : t('tts.previewVoice', { name: r.name })" @click="play('local', r.id)">
-                    <svg v-if="preview?.key === `local:${r.id}`" viewBox="0 0 24 24" width="16" height="16" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="1.5" fill="currentColor" /></svg>
-                    <svg v-else viewBox="0 0 24 24" width="16" height="16" aria-hidden="true"><path fill="currentColor" d="M8.5 5.6a1 1 0 0 1 1.03.04l8.2 5.5a1 1 0 0 1 0 1.66l-8.2 5.5A1 1 0 0 1 8 17.47V6.53a1 1 0 0 1 .5-.93z" /></svg>
-                  </button>
-                </li>
-              </ul>
-              </template>
-              <div class="vp-footer">
-                <span>{{ t('tts.localPackInstalled') }}</span>
-                <button class="btn btn-sm" :disabled="removingPack" @click="removePack">{{ t('tts.localRemove') }}</button>
-              </div>
-            </template>
-            </template>
             <template v-else>
             <p v-if="qwenUsable" class="vp-desc"><em v-if="localVoiceExperimental()" class="vp-tag vp-tag-exp">{{ t('tts.experimental') }}</em>{{ t('tts.tabQwenDesc') }}</p>
             <p v-if="qwenFallback" class="vp-note" role="status">{{ t('tts.hintQwenFallback') }}</p>
-            <ul v-if="qwenUsable" class="vp-list">
-              <li v-for="r in qwenRows" :key="r.id" class="vp-row" :class="{ current: isCurrent('qwen', r.id) }">
-                <button class="vp-pick" role="radio" :aria-checked="isCurrent('qwen', r.id)" @click="use('qwen', () => { settings.qwenVoice = r.id as typeof settings.qwenVoice })">
-                  <span class="vp-avatar" aria-hidden="true">{{ r.avatar }}</span>
-                  <span class="vp-text"><span class="vp-name">{{ r.name }}</span></span>
-                  <svg v-if="isCurrent('qwen', r.id)" class="vp-check" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m5 12.5 4.5 4.5L19 7.5" /></svg>
-                </button>
-              </li>
-            </ul>
+            <template v-if="qwenUsable">
+              <template v-for="(rows, group) in qwenGroups" :key="group">
+                <h3 v-if="rows.length" class="vp-group">{{ t(GENDER_LABEL[group]) }}</h3>
+                <ul v-if="rows.length" class="vp-list">
+                  <li v-for="r in rows" :key="r.id" class="vp-row" :class="{ current: isCurrent('qwen', r.id) }">
+                    <button class="vp-pick" role="radio" :aria-checked="isCurrent('qwen', r.id)" @click="use('qwen', () => { settings.qwenVoice = r.id })">
+                      <span class="vp-avatar" aria-hidden="true">{{ r.avatar }}</span>
+                      <span class="vp-text"><span class="vp-name">{{ r.name }}<em v-if="r.tag" class="vp-tag">{{ t(r.tag === 'default' ? 'tts.tagDefault' : 'tts.tagRecommended') }}</em></span><span v-if="r.traits.length" class="vp-traits">{{ r.traits.join(' · ') }}</span></span>
+                      <svg v-if="isCurrent('qwen', r.id)" class="vp-check" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m5 12.5 4.5 4.5L19 7.5" /></svg>
+                    </button>
+                    <button class="vp-play" :class="preview?.key === `qwen:${r.id}` ? preview.phase : ''" :disabled="busy" :aria-label="preview?.key === `qwen:${r.id}` ? t('tts.previewStop') : t('tts.previewVoice', { name: r.name })" @click="play('qwen', r.id)">
+                      <svg v-if="preview?.key === `qwen:${r.id}`" viewBox="0 0 24 24" width="16" height="16" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="1.5" fill="currentColor" /></svg>
+                      <svg v-else viewBox="0 0 24 24" width="16" height="16" aria-hidden="true"><path fill="currentColor" d="M8.5 5.6a1 1 0 0 1 1.03.04l8.2 5.5a1 1 0 0 1 0 1.66l-8.2 5.5A1 1 0 0 1 8 17.47V6.53a1 1 0 0 1 .5-.93z" /></svg>
+                    </button>
+                  </li>
+                </ul>
+              </template>
+              <p v-if="preview?.key.startsWith('qwen:') && preview.phase === 'loading'" class="vp-note" role="status">{{ t('tts.previewOfflineWaiting') }}</p>
+            </template>
             <div class="vp-state vp-model" :class="{ 'vp-model-installed': qwenUsable }"><LocalModelPack kind="tts" compact @ready="use('qwen', () => {})" /></div>
             </template>
           </template>
@@ -481,14 +425,6 @@ onBeforeUnmount(stopPreview)
 .vp-play.playing { border-color: var(--brand); color: var(--brand); }
 @keyframes vp-wait { 50% { opacity: 0.45; } }
 
-.vp-seg { display: grid; grid-auto-flow: column; grid-auto-columns: 1fr; gap: 2px; margin: 0 0 var(--space-3); padding: 2px; border-radius: var(--radius-pill); background: var(--surface-2); }
-.vp-seg-btn {
-  position: relative; min-height: 44px; padding: 0 var(--space-2); border: 0; border-radius: var(--radius-pill); background: transparent; color: var(--text-2);
-  font: inherit; font-size: var(--fs-small); font-weight: var(--fw-medium); cursor: pointer;
-}
-.vp-seg-btn[aria-pressed='true'] { background: var(--card); color: var(--text); box-shadow: var(--shadow-1); }
-.vp-seg-btn:focus-visible { outline: 2px solid var(--brand); outline-offset: -2px; }
-
 .vp-link { margin: var(--space-1) 0 var(--space-2); padding-inline: var(--space-3); background: var(--surface-2); }
 .vp-link.attention .vp-traits { color: var(--danger); }
 .vp-link > svg { flex: none; color: var(--text-3); }
@@ -496,8 +432,6 @@ onBeforeUnmount(stopPreview)
 .vp-state { display: flex; flex-direction: column; align-items: flex-start; gap: var(--space-3); padding: var(--space-3); border-radius: var(--radius); background: var(--surface-2); }
 .vp-state > p { margin: 0; color: var(--text-2); font-size: var(--fs-small); line-height: 1.55; }
 .vp-state :deep(.btn) { min-height: 44px; }
-.vp-state :deep(.local-pack) { width: 100%; }
-.vp-state :deep(.local-pack-btn) { white-space: normal; text-align: start; }
 .vp-model { margin-top: var(--space-3); }
 .vp-model :deep(.model-pack) { margin: 0; padding: 0; border: 0; width: 100%; }
 .vp-model :deep(.mp-note:not(.danger)) { color: var(--text-2); font-size: var(--fs-small); }
@@ -507,8 +441,6 @@ onBeforeUnmount(stopPreview)
 .vp-model-installed :deep(.mp-note:not(.danger)) { color: var(--text-3); }
 .vp-model:has(.model-pack:empty), .vp-model:empty { display: none; }
 
-.vp-footer { display: flex; align-items: center; justify-content: space-between; gap: var(--space-3); margin-top: var(--space-4); padding-top: var(--space-3); border-top: 1px solid var(--border); color: var(--text-3); font-size: var(--fs-small); }
-.vp-footer .btn { min-height: 44px; }
 
 .vp-form { padding-top: var(--space-4); gap: var(--space-3); }
 .vp-form .vp-group { margin-top: var(--space-2); }

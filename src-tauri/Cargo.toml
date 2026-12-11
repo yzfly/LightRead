@@ -14,7 +14,7 @@ crate-type = ["staticlib", "cdylib", "rlib"]
 
 [features]
 default = ["local-llm"]
-# 本机模型 (llama.cpp, src/local_llm): 离线翻译与本机语音。构建需要 cmake 与 libclang;
+# 本机模型 (llama.cpp, src/local_llm): 离线翻译、本机对话与本机语音。构建需要 cmake 与 libclang;
 # 只对 macOS / Windows / Android 生效 (见下方依赖表); 关掉它 (--no-default-features) 得到不带引擎的包。
 local-llm = ["dep:llama-cpp-2", "dep:llama-cpp-sys-2"]
 # Windows 用显卡 (Vulkan); 构建机要装 Vulkan SDK, 默认不开。macOS (Apple 芯片) 自带 Metal, 不需要它。
@@ -68,20 +68,16 @@ cargo_metadata = { path = "vendor/cargo_metadata" }
 # 由 scripts/vendor-llama-cpp-sys.mjs 生成, 不要手改; 升级 llama-cpp-2 时同步改那里的版本与摘要。
 llama-cpp-sys-2 = { path = "vendor/llama-cpp-sys-2" }
 
-# 本地离线语音: 桌面静态链接 sherpa-onnx (构建时自动下载预编译库); Android 见下方单独的依赖表; iOS 不带
 [target.'cfg(not(any(target_os = "android", target_os = "ios")))'.dependencies]
-sherpa-onnx = "1.13.3"
 # CBR → CBZ 桌面原生解包 (comic.rs); UnRAR 与前端 node-unrar-js 同源, 许可随包分发
 unrar = "0.5"
 ureq = "2"
-bzip2 = "0.5.2"
-tar = "0.4.46"
 tauri-plugin-single-instance = "2"
 # 摸鱼模式老板键 (stealth.rs)
 tauri-plugin-global-shortcut = "2"
 
 # 本机模型引擎 llama.cpp (src/local_llm), 只进 macOS / Windows / Android (与 build.rs 的 llm_engine 一致;
-# Linux 桌面与 sherpa-onnx 的静态库冲突, iOS 未验证, 原因见 src/local_llm/mod.rs)。
+# Linux 桌面与 iOS 未验证, 见 src/local_llm/mod.rs)。
 # 版本固定: 绑定的 C 接口随 llama.cpp 变, 升级要重跑真实模型测试。mtmd 含实验性的语音生成接口 (Qwen3-TTS)。
 # 不用 openmp (少一个运行库依赖, 用 llama.cpp 自己的线程池)。macOS (Apple 芯片) 自动带 Metal。
 [target.'cfg(any(target_os = "macos", target_os = "windows"))'.dependencies]
@@ -90,13 +86,7 @@ llama-cpp-2 = { version = "=0.1.161", default-features = false, features = ["mtm
 llama-cpp-sys-2 = { version = "=0.1.161", default-features = false, features = ["mtmd"], optional = true }
 
 # Android: C++ 运行库静态链接, APK 里不用再带 libc++_shared.so。
-# 离线语音 (local_tts.rs) 动态链接上游预编译的 libsherpa-onnx-c-api.so / libonnxruntime.so:
-# crate 自己不会下载 Android 的库, 由 scripts/fetch-sherpa-android.mjs 取到本机并经 SHERPA_ONNX_LIB_DIR 交给它,
-# npm run android:build 再把两个 .so 放进 APK 的 jniLibs。
 [target.'cfg(target_os = "android")'.dependencies]
-sherpa-onnx = { version = "1.13.3", default-features = false, features = ["shared"] }
-bzip2 = "0.5.2"
-tar = "0.4.46"
 # llama.cpp 在 Android 上编成动态库, 处理器后端按指令集各编一份 (dynamic-backends = GGML_CPU_ALL_VARIANTS):
 # 运行时挑这台手机能用的最新一份 (engine.rs), 老的 ARMv8.0 手机照常能用, ARMv8.2 起有点积指令的快一倍以上。
 # 要带进 APK 的库列在 src/local_llm/android_libs.rs, build.rs 放进 jniLibs, build-android.mjs 查 APK 里齐不齐。

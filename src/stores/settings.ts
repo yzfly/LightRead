@@ -229,7 +229,7 @@ export interface StealthPrefs {
   introSeen: boolean
 }
 
-interface SettingsState {
+export interface SettingsState {
   version?: number
   /** 界面语言 */
   language: 'zh' | 'en'
@@ -247,8 +247,9 @@ interface SettingsState {
   autoReadSeconds: number
   /** PDF 打开方式: auto 文字版用电子书 (重排) 打开、扫描版与论文用原版; original 总是原版. 见 services/pdfReflow/viewMode.ts */
   pdfReflowDefault: 'auto' | 'original'
-  /** 听书引擎: edge 在线神经音色 / local 本地离线神经音色 / system 系统语音 / cloud 自带 Key 的 API 语音 / sapi Windows SAPI 5 语音 */
-  /** qwen: 本机语音模型 (Qwen3-TTS, 桌面; 需下载, 带不动的机器不提供) */
+  /** 听书引擎: edge 在线神经音色 / system 系统语音 / cloud 自带 Key 的 API 语音 / sapi Windows SAPI 5 语音 */
+  /** qwen: 本机语音模型 (Qwen3-TTS, 离线; 需下载, 带不动的设备不提供) */
+  /** local: 已去掉的离线语音 Kokoro, 只会出现在旧设置里, 启动后由 App.vue 按 services/retiredKokoro.ts 改掉 */
   ttsEngine: 'edge' | 'local' | 'system' | 'cloud' | 'sapi' | 'qwen'
   /** 听书语速 (0.5 - 2) */
   ttsRate: number
@@ -256,10 +257,8 @@ interface SettingsState {
   ttsVoice: string
   /** Edge 在线音色 id */
   edgeVoice: string
-  /** 本地音色编号 (Kokoro 0-102) */
-  localVoiceId: number
-  /** 本机语音模型的参考音色 (services/localVoiceCore.ts 的 QWEN_VOICES) */
-  qwenVoice: 'female' | 'male'
+  /** 离线语音的音色 id (services/offlineVoices.ts 的目录; 目录里没有的 id 按默认音色读) */
+  qwenVoice: string
   /** SAPI 5 语音的令牌 id, 空为系统默认 */
   sapiVoice: string
   /** API 语音服务商 */
@@ -383,7 +382,6 @@ const defaults: SettingsState = {
   ttsRate: 1,
   ttsVoice: '',
   edgeVoice: 'zh-TW-HsiaoChenNeural',
-  localVoiceId: 50,
   qwenVoice: 'female',
   sapiVoice: '',
   cloudTtsProvider: 'minimax',

@@ -1,15 +1,21 @@
 import assert from 'node:assert/strict'
 import { registerHooks } from 'node:module'
 import { test } from 'node:test'
+import { readFileSync } from 'node:fs'
+import { withoutKokoro } from '../src/services/retiredKokoro.ts'
 
 // Exercise the real scheduler with controllable native synthesis and playback.
+// 桌面的离线朗读只有本机语音 QwenTTS (2026-12-11 去掉 Kokoro): 调度测试都经它出声。
+const READY_VOICE = { installed: true, supported: true, crashed: false, speed: 1.9 }
 const state = {
-  settings: { ttsEngine: 'local', localVoiceId: 50, ttsRate: 1, ttsVoice: '' },
+  settings: { ttsEngine: 'qwen', qwenVoice: 'female', edgeVoice: 'zh-CN-XiaoxiaoNeural', ttsRate: 1, ttsVoice: '' },
   synthesize: () => Promise.resolve(new Blob(['wav'])),
-  warmup: () => Promise.resolve(),
+  /** 本机语音模型在原生层的状态; undefined = 这台电脑不提供 */
+  voiceModel: READY_VOICE,
+  edgeTexts: [],
+  edge: async text => { state.edgeTexts.push(text); return new Blob([text]) },
   play: () => Promise.resolve('end'),
   played: [],
-  dismissed: 0,
   spoken: [],
   notices: [],
 }
@@ -28,25 +34,21 @@ const modules = {
   '../stores/settings': 'export const useSettings = () => globalThis.__ttsTest.settings',
   './toast': `export const toast = (...args) => {
     globalThis.__ttsTest.notices.push(args)
-    return () => { globalThis.__ttsTest.dismissed++ }
+    return () => {}
   }`,
   '../i18n': 'export const t = key => key',
-  './localTts': `export const localTtsAvailable = () => true;
-    export const localTtsWarmup = () => globalThis.__ttsTest.warmup();
-    export const localTtsSynthesize = (...args) => globalThis.__ttsTest.synthesize(...args);
-    export const localPack = { crashed: false };
-    export const isLocalCrashError = e => String(e?.message ?? e).includes('LOCAL_TTS_CRASHED')`,
-  './localLlm.ts': `export const localModel = () => undefined;
+  './localLlm.ts': `export const localModel = () => globalThis.__ttsTest.voiceModel;
     export const localVoiceModelId = () => 'qwen3-tts-1.7b-q4';
-    export const localSpeak = () => { throw new Error('unexpected on-device voice call') };
+    export const localVoiceOffered = () => !!globalThis.__ttsTest.voiceModel;
+    export const localSpeak = text => globalThis.__ttsTest.synthesize(text);
     export const cancelLocalSpeech = () => {};
     export const refreshLocalLlm = () => Promise.resolve();
     export const isLocalLlmCrash = () => false`,
-  './edgeTts': `export const edgeAvailable = () => false;
+  './edgeTts': `export const edgeAvailable = () => true;
     export const edgePause = () => {};
     export const edgeResume = () => {};
     export const edgeStop = () => {};
-    export const edgeSynthesize = () => { throw new Error('unexpected Edge call') };
+    export const edgeSynthesize = text => globalThis.__ttsTest.edge(text);
     export const playAudio = async blob => { globalThis.__ttsTest.played.push(blob); return globalThis.__ttsTest.play(blob) }`,
 }
 const hook = registerHooks({
@@ -59,7 +61,7 @@ const hook = registerHooks({
 })
 const {
   speakText, stopSpeech, resetEdgeFailure, prefetchSpeech, pauseSpeech, resumeSpeech,
-  splitSpeechText, forgetLocalModel, LOCAL_LOADING_HINT_MS,
+  splitSpeechText, neuralEngine,
 } = await import(ttsUrl)
 hook.deregister()
 
@@ -69,9 +71,10 @@ function reset() {
   state.played.length = 0
   state.spoken.length = 0
   state.notices.length = 0
-  state.dismissed = 0
+  state.edgeTexts.length = 0
+  state.settings.ttsEngine = 'qwen'
+  state.voiceModel = READY_VOICE
   state.play = () => Promise.resolve('end')
-  state.warmup = () => Promise.resolve()
 }
 
 const tick = () => new Promise(resolve => setTimeout(resolve, 0))
@@ -260,20 +263,56 @@ test('pause between chunks holds the next chunk until resume', async () => {
   assert.equal(state.played.length, 2)
 })
 
-test('slow first model load shows a loading hint and dismisses it when ready', async () => {
+// ---- 桌面不再有 Kokoro (2026-12-11 用户决定: 桌面离线只用 QwenTTS) ----
+test('saved Kokoro engine maps to QwenTTS where this machine offers it, otherwise to online', () => {
+  assert.equal(withoutKokoro('local', true), 'qwen')
+  assert.equal(withoutKokoro('local', false), 'edge')
+  for (const engine of ['edge', 'system', 'cloud', 'sapi', 'qwen']) {
+    for (const offered of [true, false]) assert.equal(withoutKokoro(engine, offered), engine)
+  }
+})
+
+test('a setting that still says Kokoro reads with QwenTTS, never with Kokoro', async () => {
   reset()
-  state.synthesize = async text => new Blob([text])
-  const load = Promise.withResolvers()
-  forgetLocalModel()
-  state.warmup = () => load.promise
-  const speech = speakText('加载完成后朗读。')
-  await new Promise(r => setTimeout(r, LOCAL_LOADING_HINT_MS + 50))
-  assert.ok(state.notices.some(n => n[0] === 'tts.localLoading'), 'loading hint shown')
-  load.resolve()
-  assert.equal(await speech, 'end')
-  assert.equal(state.dismissed, 1, 'hint dismissed once the model is loaded')
-  // 已加载: 不再提示
-  state.notices.length = 0
-  assert.equal(await speakText('第二次。'), 'end')
-  assert.equal(state.notices.length, 0)
+  state.settings.ttsEngine = 'local'
+  const texts = []
+  state.synthesize = async text => { texts.push(text); return new Blob([text]) }
+  assert.equal(neuralEngine().kind, 'qwen')
+  assert.equal(await speakText('旧设置。'), 'end')
+  assert.deepEqual(texts, ['旧设置。'])
+  assert.deepEqual(state.edgeTexts, [])
+})
+
+test('Kokoro setting on a machine without QwenTTS, or before its model is ready, reads online', async () => {
+  for (const voiceModel of [undefined, { ...READY_VOICE, installed: false }]) {
+    reset()
+    state.settings.ttsEngine = 'local'
+    state.voiceModel = voiceModel
+    state.synthesize = () => { throw new Error('unexpected on-device voice call') }
+    assert.equal(neuralEngine().kind, 'edge')
+    assert.equal(await speakText('在线朗读。'), 'end')
+    assert.deepEqual(state.edgeTexts, ['在线朗读。'])
+  }
+})
+
+test('online failure falls back to the system voice, not to an offline pack', async () => {
+  reset()
+  state.settings.ttsEngine = 'edge'
+  const online = state.edge
+  state.edge = async () => { throw new Error('network down') }
+  try {
+    assert.equal(await speakText('断网了。'), 'end')
+  } finally {
+    state.edge = online
+  }
+  assert.deepEqual(state.spoken, ['断网了。'])
+  assert.equal(neuralEngine(), null, 'the rest of the session uses the system voice')
+  assert.ok(state.notices.some(n => n[0] === 'tts.neuralUnavailable'))
+})
+
+test('desktop and App listening code has no Kokoro engine, voice list or pack download left', () => {
+  const read = file => readFileSync(new URL(`../src/${file}`, import.meta.url), 'utf8')
+  for (const file of ['services/tts.ts', 'views/ReaderView.vue', 'views/PaperReaderView.vue', 'App.vue', 'mobile/services/tts.ts', 'mobile/views/ReaderView.vue', 'mobile/views/PaperReaderView.vue', 'mobile/App.vue', 'mobile/components/VoicePickerSheet.vue']) {
+    assert.doesNotMatch(read(file), /services\/localTts|LocalTtsPack|kokoroVoices|local_tts_|ttsEngine = 'local'/, file)
+  }
 })
