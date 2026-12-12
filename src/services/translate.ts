@@ -7,7 +7,7 @@
  *  - Android App 另外列出本机能处理文字的应用 (谷歌翻译、有道等), 选中文字直接交给它们, 不需要 Key。
  */
 import { accountState, clearLocalLogin, isLoggedIn } from './account'
-import { aiConfigured, chatStream, readChatStream, TRIAL_BASE_URL, trialDeviceId } from './ai'
+import { aiConfigured, aiServiceId, chatStream, readChatStream, TRIAL_BASE_URL, trialDeviceId } from './ai'
 import { fetchRemote } from './net'
 import { useSettings } from '../stores/settings'
 import { logEvent } from './diagnostics'
@@ -27,8 +27,8 @@ type OnlineRoute = Exclude<TranslateRoute, 'local'>
 
 /** 在线翻译走哪条路: 自己的服务 / 账号额度 / 需要先登录 */
 function onlineRoute(): OnlineRoute {
-  const s = useSettings()
-  if (s.aiProvider !== 'trial' && aiConfigured()) return 'own'
+  // 自己的服务含这台设备选的离线 AI
+  if (aiServiceId() !== 'trial' && aiConfigured()) return 'own'
   return isLoggedIn() ? 'account' : 'login'
 }
 

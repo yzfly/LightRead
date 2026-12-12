@@ -3,7 +3,10 @@
  * 「AI 服务」里的「本机模型」用哪个模型、消息怎么裁进上下文。不依赖 Vue / 浏览器 API。
  */
 
-/** settings.aiProvider 的取值: 阅读助手在本机运行, 不联网 */
+/**
+ * 「离线 AI」在 AI 服务列表里的编号。选它记在按设备的 settings.aiOffline, 不写进随同步的 aiProvider;
+ * 还没升级的设备仍可能把它同步过来 (aiProvider = local), 见 services/ai.ts 的 cloudService
+ */
 export const LOCAL_AI_PROVIDER = 'local'
 /** 占位地址 (不会被请求): 让依赖 aiBaseUrl 非空的旧判断照常工作 */
 export const LOCAL_AI_BASE_URL = 'local://lightread'
@@ -38,6 +41,25 @@ const usable = (m: LocalChatModel) => m.installed && !m.crashed
 export function pickChatModel<T extends LocalChatModel>(models: T[], preferred: string): T | undefined {
   const ready = chatModels(models).filter(usable)
   return ready.find(m => m.id === preferred) ?? ready.find(m => m.recommended) ?? ready[0]
+}
+
+/**
+ * 选了离线 AI 时本机对话模型的状态: ready 能用 / checking 还没问过原生层 (很快就知道) / missing 还没下载 /
+ * crashed 下载了, 但上次用时应用意外退出, 已停用 / unavailable 这个版本不带引擎, 或这台设备一档都带不动
+ */
+export type LocalChatStatus = 'ready' | 'checking' | 'missing' | 'crashed' | 'unavailable'
+
+export function chatModelStatus<T extends LocalChatModel>(
+  env: { loaded: boolean; available: boolean },
+  models: T[],
+  preferred: string,
+): LocalChatStatus {
+  if (!env.loaded) return 'checking'
+  if (!env.available) return 'unavailable'
+  const list = chatModels(models)
+  if (pickChatModel(list, preferred)) return 'ready'
+  if (list.some(m => m.installed && m.crashed)) return 'crashed'
+  return list.some(m => m.supported) ? 'missing' : 'unavailable'
 }
 
 export interface ChatTurn {
