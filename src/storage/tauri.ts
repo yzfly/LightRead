@@ -760,6 +760,16 @@ export class TauriStorage implements LibraryStorage {
     const { invoke } = await import('@tauri-apps/api/core')
     await invoke('translations_delete', { pack })
   }
+
+  async translationTotalStats() {
+    const { invoke } = await import('@tauri-apps/api/core')
+    return invoke<{ count: number; bytes: number }>('translations_total')
+  }
+
+  async deleteAllTranslations() {
+    const { invoke } = await import('@tauri-apps/api/core')
+    await invoke('translations_clear')
+  }
 }
 
 

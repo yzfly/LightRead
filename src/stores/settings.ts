@@ -8,7 +8,7 @@ import { readingViewport } from '../services/readingViewport.ts'
 import { isTauri } from '../storage/types.ts'
 import type { ZhConvertMode } from '../services/zhConvert.ts'
 import type { TranslateTarget } from '../services/translateCore.ts'
-import { TRANSLATE_VIEWS, type TranslateView } from '../services/bookTranslateCore.ts'
+import { BOOK_RECORDS_KEY, TRANSLATE_VIEWS, parseBookRecords, type TranslateView } from '../services/bookTranslateCore.ts'
 import { BASIC_MARK_DEFAULT, migrateLevel, normalizeLevel, savedBasicMark, type BasicMark, type DjLevel } from '../services/dianjing/level.ts'
 import { LOCAL_AI_PROVIDER } from '../services/localChatCore.ts'
 
@@ -317,12 +317,7 @@ export interface SettingsState {
   localTranslate: boolean
   /** 正文简繁转换: 关闭 / 繁→简 / 简→繁 (本地 OpenCC, 见 services/zhConvert.ts) */
   zhConvert: ZhConvertMode
-  /**
-   * 正文翻译的显示 (services/bookTranslate.ts): 关 / 双语对照 (译文接在每段原文下面) / 仅译文。
-   * 用本机翻译模型, 从当前段往后翻; 没下载模型时不生效。旧存档的双语对照开关 (bilingual) 迁成 bilingual。
-   */
-  bookTranslate: TranslateView
-  /** 整本翻译只在充电时进行 (系统给得出电池状态时才有这个开关) */
+  /** 整本翻译只在充电时进行 (系统给得出电池状态时才有这个开关); 正文翻译的显示方式按书记, 见 services/bookTranslate.ts */
   bookTranslateChargingOnly: boolean
   /** 摸鱼模式 (桌面): 无边框 + 半透明 + 老板键, 见 services/stealth.ts */
   stealth: StealthPrefs
@@ -429,7 +424,6 @@ const defaults: SettingsState = {
   translateTarget: 'auto',
   localTranslate: true,
   zhConvert: 'off',
-  bookTranslate: 'off',
   bookTranslateChargingOnly: false,
   stealth: {
     autoEnter: false,
@@ -651,9 +645,16 @@ function load(): SettingsState {
       merged.webdavFileDownload = 'all'
     }
     if (merged.webdavFileDownload !== 'all') merged.webdavFileDownload = 'onOpen'
-    // 双语对照开关并入正文翻译的显示方式 (2026-12 整本翻译); 字段改名, 不改默认值, 不需要升版本
-    if (saved.bookTranslate == null && saved.bilingual === true) merged.bookTranslate = 'bilingual'
-    if (!(TRANSLATE_VIEWS as readonly string[]).includes(merged.bookTranslate)) merged.bookTranslate = 'off'
+    // 正文翻译的显示方式改为按书记 (2026-12-12; 之前是全局的 bookTranslate, 更早是双语对照开关 bilingual):
+    // 旧的全局值只交给当时在整本翻译的书 (见 parseBookRecords), 其余的书从「关」开始; 之后不再存这一项
+    const legacyView: unknown = saved.bookTranslate ?? (saved.bilingual === true ? 'bilingual' : 'off')
+    if (legacyView !== 'off' && (TRANSLATE_VIEWS as readonly unknown[]).includes(legacyView)) {
+      try {
+        const records = parseBookRecords(JSON.parse(localStorage.getItem(BOOK_RECORDS_KEY) ?? 'null'), legacyView as TranslateView)
+        localStorage.setItem(BOOK_RECORDS_KEY, JSON.stringify(records))
+      } catch { /* 记录读不了: 各书从「关」开始 */ }
+    }
+    delete (merged as { bookTranslate?: unknown }).bookTranslate
     delete (merged as { bilingual?: unknown }).bilingual
     merged.readingMode.lyric.lines = normalizeFocusLines(merged.readingMode.lyric.lines)
     merged.readingMode.lyric.anchor = normalizeLyricAnchor(merged.readingMode.lyric.anchor)

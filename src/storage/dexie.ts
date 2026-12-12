@@ -335,4 +335,10 @@ export class DexieStorage implements LibraryStorage {
   deleteTranslationPack(pack: PackId) {
     return this.translations.deleteTranslationPack(pack)
   }
+  translationTotalStats() {
+    return this.translations.translationTotalStats()
+  }
+  deleteAllTranslations() {
+    return this.translations.deleteAllTranslations()
+  }
 }

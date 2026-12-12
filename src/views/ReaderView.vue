@@ -1847,7 +1847,7 @@ async function startTTS(from: ListenFrom = 'auto') {
   reanchorSleep()
   ttsState.value = 'playing'
   // 「仅译文」时原文只是隐藏着: 听书照旧读原文 (句子游标与进度都按原文), 说一声
-  if (settings.bookTranslate === 'translation') toast(t('reader.listenReadsOriginal'))
+  if (tr.state.view === 'translation') toast(t('reader.listenReadsOriginal'))
   listenPlayer.play(makeFeed(index, pos))
   setupMediaSession()
 }
@@ -1986,6 +1986,8 @@ let selectionRange: Range | null = null
 const selectionUpdaters = new WeakMap<Document, () => void>()
 /** 选区不是整段时显示「选中本段」 */
 const canSelectParagraph = ref(false)
+/** 选中的段落有译文 (或没译出来) 时显示「重新翻译这段」 */
+const canRetranslate = ref(false)
 
 /** 「选中本段」: 把选区扩到所在整段 (跨段时到末段结尾), 工具条随之刷新 */
 function selectParagraph() {
@@ -2005,6 +2007,13 @@ function translateSelection() {
   const text = selection.value?.text
   dismissSelection()
   if (text) translating.value = text
+}
+
+/** 「重新翻译这段」: 对正文翻译里这段的译文不满意, 或这段没译出来 */
+function retranslateSelection() {
+  const range = selectionRange
+  dismissSelection()
+  tr.retranslate(range)
 }
 
 // ---- 正文简繁转换 (services/zhConvert): 本地词表, 只改文字不改结构, 划线与进度不受影响 ----
@@ -2342,6 +2351,7 @@ function onSectionLoad(e: CustomEvent) {
       const range = sel.getRangeAt(0).cloneRange()
       selectionRange = range
       canSelectParagraph.value = !fixedLayout.value && !isWholeParagraph(range)
+      canRetranslate.value = tr.canRetranslate(range)
       selection.value = cfi ? { cfi, text } : null
       dj.onSelection(index, selectionRange)
     } catch {
@@ -3572,6 +3582,7 @@ onBeforeUnmount(() => {
       <button class="btn btn-sm" @click="addHighlight('yellow', true)"><svg viewBox="0 0 24 24" width="14" height="14" aria-hidden="true"><path fill="currentColor" d="M5 4h14a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H10l-4.3 3.4A1 1 0 0 1 4 19.6V6a2 2 0 0 1 1-2zm1 2v11.5L9.3 15H19V6H6zm2 2.5h8a1 1 0 1 1 0 2H8a1 1 0 1 1 0-2zm0 3h5a1 1 0 1 1 0 2H8a1 1 0 1 1 0-2z"/></svg>{{ t('reader.writeNote') }}</button>
       <button v-if="canSelectParagraph" class="btn btn-sm" @click="selectParagraph"><svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><path d="M4 6h16M4 10h16M4 14h16M4 18h10"/><path d="M2 4v16M22 4v16" stroke-dasharray="2 2"/></svg>{{ t('reader.selectParagraph') }}</button>
       <button class="btn btn-sm" @click="translateSelection"><svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 5h9M8.5 3v2M6 5c.6 3 2.6 5.6 5.5 7M11 5c-.8 3.3-3.2 6.2-6.5 7.5M13 21l4-9 4 9M14.4 18h5.2"/></svg>{{ t('translate.title') }}</button>
+      <button v-if="canRetranslate" class="btn btn-sm" @click="retranslateSelection"><svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 11a8 8 0 1 0-2.3 5.7M20 4v7h-7"/></svg>{{ t('reader.retranslate') }}</button>
       <button class="btn btn-sm" @click="notes.cardFromSelection(selection.text, chapterLabel); dismissSelection()"><svg viewBox="0 0 24 24" width="14" height="14" aria-hidden="true"><path fill="currentColor" d="M6 3h12a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2zm0 2v14h12V5H6zm2.6 3.2c.5-.6 1.3-1 2.1-1.1l.3 1.3c-.5.1-.9.4-1.1.8.9.2 1.5 1 1.5 1.9a2 2 0 0 1-2.1 2c-1.2 0-2-1-2-2.3 0-1 .4-1.9 1.3-2.6zm5 0c.5-.6 1.3-1 2.1-1.1l.3 1.3c-.5.1-.9.4-1.1.8.9.2 1.5 1 1.5 1.9a2 2 0 0 1-2.1 2c-1.2 0-2-1-2-2.3 0-1 .4-1.9 1.3-2.6zM8 15h8v2H8v-2z"/></svg>{{ t('notes.makeCard') }}</button>
       <button class="btn btn-sm" @click="aiExplainSelection"><svg viewBox="0 0 24 24" width="14" height="14" aria-hidden="true"><path fill="currentColor" d="M10 3a1 1 0 0 1 .95.68l1.3 3.9a3 3 0 0 0 1.9 1.9l3.9 1.3a1 1 0 0 1 0 1.9l-3.9 1.3a3 3 0 0 0-1.9 1.9l-1.3 3.9a1 1 0 0 1-1.9 0l-1.3-3.9a3 3 0 0 0-1.9-1.9l-3.9-1.3a1 1 0 0 1 0-1.9l3.9-1.3a3 3 0 0 0 1.9-1.9l1.3-3.9A1 1 0 0 1 10 3zm8-1a1 1 0 0 1 .95.68l.4 1.2.97.32a1 1 0 0 1 0 1.9l-.97.32-.4 1.2a1 1 0 0 1-1.9 0l-.4-1.2-.97-.32a1 1 0 0 1 0-1.9l.97-.32.4-1.2A1 1 0 0 1 18 2z"/></svg>{{ t('ai.explain') }}</button>
       <button v-if="dj.selectionKey.value" class="btn btn-sm" @click="dj.openKeyCard(); selection = null">{{ t('dianjing.why') }}</button>

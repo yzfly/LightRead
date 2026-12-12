@@ -25,6 +25,8 @@ import AboutLinks from '../../components/settings/AboutLinks.vue'
 import FeedbackDialog from '../../components/FeedbackDialog.vue'
 import { fetchRemote } from '../../services/net.ts'
 import { toast } from '../../services/toast.ts'
+import { useSavedTranslations } from '../../composables/useBookTranslate.ts'
+import { formatBytes } from '../../services/bookInfoCore.ts'
 import { errorText, redactUrls } from '../../services/errorText.ts'
 import {
   CURRENT_VERSION, RELEASES_URL, REPO_URL, ISSUES_URL,
@@ -796,6 +798,9 @@ async function doCopyLink(url: string) {
   toast(ok ? t('update.linkCopied') : t('common.copyFailed'), ok ? 'success' : 'error')
 }
 
+// ---- 正文翻译存的译文 (数据): 统计与一次清除 ----
+const { total: savedTranslations, busy: clearingTranslations, clear: clearSavedTranslations } = useSavedTranslations()
+
 // ---- 存储位置 (桌面端) ----
 const migrating = ref('')
 
@@ -1563,6 +1568,16 @@ const APPEARANCE_OPTIONS = [
         </div>
       </div>
       <div v-if="busy && busyScope === 'local'" class="busy">{{ busy }}</div>
+      <!-- 正文翻译在本机存的译文: 有才显示 -->
+      <div v-if="savedTranslations?.count" class="row">
+        <div class="row-text">
+          <div class="row-title">{{ t('reader.translateSavedAll') }}</div>
+          <div class="row-desc">{{ t('reader.translateSavedAllDesc', { n: savedTranslations.count, size: formatBytes(savedTranslations.bytes) }) }}</div>
+        </div>
+        <div class="row-actions">
+          <button class="btn" :disabled="clearingTranslations" @click="clearSavedTranslations">{{ t('reader.translateClearAll') }}</button>
+        </div>
+      </div>
     </section>
 
     <!-- 网络 -->

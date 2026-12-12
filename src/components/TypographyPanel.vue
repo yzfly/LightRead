@@ -20,9 +20,10 @@ import { isTauri } from '../storage/types'
 import { toast } from '../services/toast'
 import { DIM_MAX } from '../services/readingModes/eyeCare'
 import LocalModelPack from './LocalModelPack.vue'
-import { localLlm, refreshLocalLlm } from '../services/localLlm'
-import { TRANSLATE_VIEWS, type TranslateView } from '../services/bookTranslateCore'
-import { bookModelChoice } from '../services/bookTranslate'
+import { clearLocalLlmCrash, refreshLocalLlm } from '../services/localLlm'
+import { langName } from '../services/translateCore'
+import { BOOK_LANGS, BOOK_TRANSLATE_MODEL, TRANSLATE_VIEWS, type TranslateView } from '../services/bookTranslateCore'
+import { bookTranslateOffer } from '../services/bookTranslate'
 import { bookRunText, useBookTranslateControls } from '../composables/useBookTranslate'
 import type { ReadingModes } from '../composables/useReadingModes'
 
@@ -142,22 +143,37 @@ function onMoreToggle(which: 'text', e: Event) {
 }
 
 onMounted(async () => {
-  // 双语对照只在带本机模型引擎的版本出现; 状态要问一次原生层
+  // 正文翻译只在带本机模型引擎、设备带得动的版本出现; 状态要问一次原生层
   void refreshLocalLlm()
+  trCtl?.inspect()
   void loadSystemFonts()
   if (!props.focus) return
   await nextTick()
   root.value?.querySelector<HTMLElement>(`[data-section="${props.focus}"]`)?.scrollIntoView({ block: 'start' })
 })
 
-// ---- 正文翻译 (阅读页经 useBookTranslate 提供控制器; 别处打开面板时只有显示方式) ----
+// ---- 正文翻译 (阅读页经 useBookTranslate 提供控制器; 显示方式与「译成」按书记) ----
 const trCtl = useBookTranslateControls()
 const TRANSLATE_VIEW_LABEL: Record<TranslateView, string> = { off: 'reader.translateOff', bilingual: 'reader.translateBilingual', translation: 'reader.translateOnly' }
-const bookEngine = computed(() => {
-  const c = bookModelChoice()
-  return c ? (c.formatting ? 'formatting' : 'plain') : null
-})
+const LANG_OPTIONS = BOOK_LANGS.map(value => ({ value, label: langName(value) }))
+/** 这台设备能不能翻、用哪个模型 (一个模型都用不了时整块不显示) */
+const offer = computed(() => bookTranslateOffer())
 const bookRun = computed(() => trCtl?.state.run ?? null)
+/** 下载了但闪退停用的翻译模型: 说明 + 再试一次 */
+const crashedModel = computed(() => {
+  const o = offer.value
+  return o.kind === 'crashed' ? o.model.id : o.kind === 'ready' && o.upgrade === 'crashed' ? BOOK_TRANSLATE_MODEL : null
+})
+async function retryCrashed() {
+  if (!crashedModel.value) return
+  try {
+    await clearLocalLlmCrash(crashedModel.value)
+    // 因出错暂停的整本也接着翻
+    trCtl?.retry()
+  } catch (e: any) {
+    toast(e?.message ?? String(e), 'error')
+  }
+}
 </script>
 
 <script lang="ts">
@@ -358,39 +374,55 @@ let systemFontsLoading = false
         </div>
       </div>
       <p v-if="settings.zhConvert !== 'off'" class="set-note" role="note">{{ t('reader.zhConvertHint') }}</p>
-      <template v-if="localLlm.available">
+      <!-- 正文翻译: 固定版式 (漫画、版式 EPUB) 没有可重排的段落; 设备一个翻译模型都用不了时不出现 -->
+      <template v-if="trCtl && !fixedLayout && offer.kind !== 'hidden'">
         <div class="set-row">
           <span class="tp-label">{{ t('reader.translate') }}</span>
           <div class="seg" role="group" :aria-label="t('reader.translate')">
-            <button v-for="mode in TRANSLATE_VIEWS" :key="mode" type="button" :class="{ active: settings.bookTranslate === mode }" :aria-pressed="settings.bookTranslate === mode" @click="settings.bookTranslate = mode">{{ t(TRANSLATE_VIEW_LABEL[mode]) }}</button>
+            <button v-for="mode in TRANSLATE_VIEWS" :key="mode" type="button" :class="{ active: trCtl.state.view === mode }" :aria-pressed="trCtl.state.view === mode" @click="trCtl.setView(mode)">{{ t(TRANSLATE_VIEW_LABEL[mode]) }}</button>
           </div>
         </div>
-        <template v-if="settings.bookTranslate !== 'off' || bookRun">
-          <template v-if="!bookEngine">
+        <div v-if="trCtl.state.lang" class="set-row">
+          <span class="tp-label">{{ t('translate.target') }}</span>
+          <AppSelect :model-value="trCtl.state.lang" :options="LANG_OPTIONS" class="input" :aria-label="t('translate.target')" @update:model-value="trCtl.setLang($event)" />
+        </div>
+        <p v-if="trCtl.state.sameLang" class="set-note" role="note">{{ t('reader.translateSameLang') }}</p>
+        <template v-else-if="trCtl.state.view !== 'off' || bookRun">
+          <template v-if="offer.kind === 'download'">
             <p class="set-note" role="note">{{ t('reader.translateNeedsModel') }}</p>
             <LocalModelPack compact />
           </template>
-          <template v-else-if="bookEngine === 'plain'">
-            <p class="set-note" role="note">{{ t('reader.translatePlainOnly') }}</p>
-            <LocalModelPack compact kind="book" />
-          </template>
-          <p v-else-if="settings.bookTranslate !== 'off'" class="set-note">{{ t('reader.translateHint') }}</p>
+          <p v-else-if="offer.kind === 'ready' && !offer.formatting" class="set-note" role="note">{{ t('reader.translatePlainOnly') }}</p>
+          <p v-else-if="offer.kind === 'ready' && trCtl.state.view !== 'off'" class="set-note">{{ t('reader.translateHint') }}</p>
+          <!-- 只出纯文字时: 带得动 Hy-MT3 才给下载 -->
+          <LocalModelPack v-if="offer.kind === 'ready' && offer.upgrade === 'download'" compact kind="book" />
+          <div v-if="crashedModel" class="tp-portrait">
+            <span class="tp-danger">{{ t('localModel.crashed') }}</span>
+            <button type="button" class="btn btn-sm" @click="retryCrashed">{{ t('localModel.retry') }}</button>
+          </div>
         </template>
-        <template v-if="trCtl && bookEngine">
+        <div v-if="trCtl.state.halted || trCtl.state.failed" class="tp-portrait" role="status">
+          <span>{{ trCtl.state.halted ? t('reader.translateHalted') : t('reader.translateBookFailedSegs', { n: trCtl.state.failed }) }}</span>
+          <button type="button" class="btn btn-sm" @click="trCtl.retry()">{{ t('reader.translateRetry') }}</button>
+        </div>
+        <!-- 整本: 能翻时; 没有能用的模型时只要有记下的整本也显示 (等模型, 可停止) -->
+        <template v-if="(offer.kind === 'ready' || bookRun) && !trCtl.state.sameLang">
           <div class="tp-portrait">
             <span>{{ t('reader.translateBook') }}<small>{{ bookRunText(bookRun) }}</small></span>
             <span v-if="bookRun?.status !== 'done'" class="tp-run">
               <button v-if="!bookRun" type="button" class="btn btn-sm" @click="trCtl.startRun()">{{ t('reader.translateBookStart') }}</button>
-              <button v-else-if="bookRun.status === 'paused'" type="button" class="btn btn-sm" @click="trCtl.resumeRun()">{{ t('reader.translateBookResume') }}</button>
-              <button v-else type="button" class="btn btn-sm" @click="trCtl.pauseRun()">{{ t('reader.translateBookPause') }}</button>
+              <button v-else-if="bookRun.status === 'paused' && bookRun.reason !== 'model'" type="button" class="btn btn-sm" @click="trCtl.resumeRun()">{{ t('reader.translateBookResume') }}</button>
+              <button v-else-if="bookRun.status !== 'paused'" type="button" class="btn btn-sm" @click="trCtl.pauseRun()">{{ t('reader.translateBookPause') }}</button>
               <button v-if="bookRun" type="button" class="btn btn-sm" @click="trCtl.cancelRun()">{{ t('reader.translateBookStop') }}</button>
             </span>
           </div>
           <span v-if="bookRun?.total" class="tp-progress" role="progressbar" :aria-label="t('reader.translateBook')" :aria-valuenow="bookRun.done" aria-valuemin="0" :aria-valuemax="bookRun.total"><i :style="{ width: `${(bookRun.done / bookRun.total) * 100}%` }" /></span>
-          <div v-if="bookRun && trCtl.state.battery" class="tp-portrait">
+          <!-- 开始前就能设; 系统给不出电量 (如 Mac) 时说明不会因电量暂停, 不让人以为有保护 -->
+          <div v-if="trCtl.state.battery" class="tp-portrait">
             <span>{{ t('reader.translateChargingOnly') }}</span>
             <button type="button" class="tp-switch" role="switch" :aria-checked="settings.bookTranslateChargingOnly" :aria-label="t('reader.translateChargingOnly')" @click="settings.bookTranslateChargingOnly = !settings.bookTranslateChargingOnly"><span aria-hidden="true" /></button>
           </div>
+          <p v-else-if="trCtl.state.battery === false" class="tp-note" role="note">{{ t('reader.translateNoBattery') }}</p>
         </template>
       </template>
     </section>
@@ -416,6 +448,15 @@ let systemFontsLoading = false
   height: 100%;
   background: var(--brand);
   transition: width .3s;
+}
+.tp-danger {
+  color: var(--danger);
+}
+.tp-note {
+  margin: 0;
+  font-size: var(--fs-caption);
+  line-height: 1.6;
+  color: var(--text-3);
 }
 .settings-pop {
   position: absolute;
