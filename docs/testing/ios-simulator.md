@@ -6,11 +6,12 @@
 ## 环境（一次性）
 
 - Xcode（含 iOS 模拟器运行时：`xcodebuild -downloadPlatform iOS`）、`brew install xcodegen cocoapods`、`rustup target add aarch64-apple-ios aarch64-apple-ios-sim`。
+- Xcode 27 起还要 `rustup component add llvm-tools`：真机（release）构建里 Swift 包导出的符号要靠它改回全局，缺了会在链接时报 `Undefined symbols: _register_plugin …`（`build-ios.mjs` 打真机包前会先检查）；`Cargo.lock` 里的 swift-rs 不能低于 1.0.9。
 - `xcode-select -p` 仍指向命令行工具也能构建：`scripts/build-ios.mjs` 会把构建指到 `/Applications/Xcode.app`；`simctl` 命令前自己加 `DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer`。
 - 首次构建要从 GitHub 拉 Swift 依赖，连不上时给构建命令设 `https_proxy`。
 - 模拟器包不需要签名和开发者账号。
 
-当前环境在 MacAir：Xcode 26.6，iOS 26.5 运行时，源码副本 `~/workspace/lightread-ios-build`（从开发机 rsync，不含 `.git`）。
+当前环境在 MacAir：Xcode 27.2，iOS 26.5 运行时，源码副本 `~/workspace/lightread-ios-build`（从开发机 rsync，不含 `.git`）。
 
 ## 构建
 

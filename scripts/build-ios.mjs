@@ -66,6 +66,16 @@ if (Object.keys(exported).length) {
 }
 
 const run = (cmd, argv) => execFileSync(cmd, argv, { env, stdio: 'inherit' })
+// Xcode 27 起, 真机 (release) 构建里 Swift 包的 @_cdecl 导出变成了内部符号, swift-rs 要用 rustup 的 llvm-objcopy 改回来;
+// 没装时它只打一行 cargo 不显示的警告, 十几分钟后才在链接时报「Undefined symbols: _register_plugin …」。先查。
+if (ipa || appStore) {
+  const xcodeMajor = Number(/Xcode (\d+)/.exec(execFileSync('xcodebuild', ['-version'], { env, encoding: 'utf8' }))?.[1])
+  const sysroot = execFileSync('rustc', ['--print', 'sysroot'], { env, encoding: 'utf8' }).trim()
+  const host = /host: (\S+)/.exec(execFileSync('rustc', ['-vV'], { env, encoding: 'utf8' }))?.[1]
+  if (xcodeMajor >= 27 && !existsSync(join(sysroot, 'lib/rustlib', host, 'bin/llvm-objcopy'))) {
+    throw new Error('Xcode 27 的真机构建需要 llvm-objcopy: 先运行 rustup component add llvm-tools')
+  }
+}
 // 读者反馈过的问题先过一遍, 不过不打包; TestFlight 上传不经过发版 workflow, 这里就是关卡
 run('npm', ['run', '--silent', 'test:reader-feedback'])
 run('npm', ['run', '--silent', 'check:i18n-keys'])
