@@ -55,8 +55,9 @@ export type ListenState = 'idle' | 'playing' | 'paused' | 'buffering'
 
 /**
  * 各引擎的预取参数: 离线推理占满 CPU, 只能一块一块来, 但尽量多攒; 在线可并发。
- * rebuffer: 播空了以后先攒够这么多秒再接着放, 每再播空一次翻一倍, 最多 rebufferMax 秒 (像在线视频缓冲:
- * 合成比播放慢时, 一次等待换来一长段不间断, 而不是合成好一块放一块、句子之间一顿一顿; 2026-12-12 用户要求)
+ * rebuffer: 播空了以后先攒够这么多秒再接着放, 每再播空一次乘 3, 最多 rebufferMax 秒 (像在线视频缓冲:
+ * 合成比播放慢时, 一次等待换来一长段不间断, 而不是合成好一块放一块、句子之间一顿一顿; 2026-12-12 用户要求)。
+ * 第一次只攒 10 秒: 起播后头几块句子少、合成慢, 一开始就让人等半分钟不如短停一下 (K30 实测起播 24 秒处停了 26 秒)
  */
 interface Pipeline { concurrency: number; lookaheadSeconds: number; maxChunks: number; rebuffer?: number; rebufferMax?: number }
 const PIPELINE: Record<ChunkEngine, Pipeline> = {
@@ -67,9 +68,9 @@ const PIPELINE: Record<ChunkEngine, Pipeline> = {
   sapi: { concurrency: 1, lookaheadSeconds: 45, maxChunks: 6 },
   // 本机语音模型占着显卡 / 处理器, 一块一块来; 暂停时也接着攒 (边播边生成)。内存里只留播放点之后 150 秒
   // (够播空后攒 2 分钟再放), 更远的按设置提前缓存 (offlineCacheMinutes, 最多 1 小时) 存在硬盘上 (NeuralEngine.warm)
-  qwen: { concurrency: 1, lookaheadSeconds: 150, maxChunks: 12, rebuffer: 30, rebufferMax: 120 },
+  qwen: { concurrency: 1, lookaheadSeconds: 150, maxChunks: 12, rebuffer: 10, rebufferMax: 120 },
   // 手机的本机语音: 一块 25–40 秒; 发热后合成会比播放慢 (K30 Pro 连续 8 段后 0.86 倍), 靠提前缓存与缓冲接上
-  qwenPhone: { concurrency: 1, lookaheadSeconds: 150, maxChunks: 12, rebuffer: 30, rebufferMax: 120 },
+  qwenPhone: { concurrency: 1, lookaheadSeconds: 150, maxChunks: 12, rebuffer: 10, rebufferMax: 120 },
 }
 /** 提前排进 AudioContext 时间线的秒数 (排上的音频不依赖 JS 定时器) */
 const SCHEDULE_AHEAD = 15
@@ -116,6 +117,8 @@ export class ListenPlayer {
   private source: SentenceSource | null = null
   /** 当前引擎循环对 invalidate() 的处理 */
   private invalidateHook: (() => void) | null = null
+  /** 当前的预取 (本机语音会往后提前缓存) */
+  private prefetching: { prefetcher: ChunkPrefetcher<Prepared>; warms: boolean } | null = null
 
   // ---- Web Audio 时间线 ----
   private ctx: AudioContext | null = null
@@ -151,6 +154,11 @@ export class ListenPlayer {
 
   get state(): ListenState {
     return this._state
+  }
+
+  /** 正在往后提前缓存 (本机语音, 暂停时也接着合成): 安卓上要让前台服务保住进程 */
+  get cachingAhead(): boolean {
+    return !!this.prefetching?.warms && this.prefetching.prefetcher.growing
   }
 
   /** 停掉当前播放, 从 feed 的第一句开始; 应在用户手势内调用 (解锁音频) */
@@ -394,6 +402,8 @@ export class ListenPlayer {
       engine.cancel?.()
     }
     this.invalidateHook = hook
+    const current = { prefetcher, warms: !!engine.warm }
+    this.prefetching = current
     prefetcher.start()
     try {
       for (;;) {
@@ -431,6 +441,7 @@ export class ListenPlayer {
       }
     } finally {
       if (this.invalidateHook === hook) this.invalidateHook = null
+      if (this.prefetching === current) this.prefetching = null
       prefetcher.cancel()
       // 本机语音模型: 已经发给原生层、还在合成的那一块也停下
       engine.cancel?.()
@@ -455,7 +466,7 @@ export class ListenPlayer {
     const item = await p
     if (!item) return null
     rebuf.stalls++
-    const goal = Math.min(pipe.rebufferMax ?? pipe.rebuffer, pipe.rebuffer * 2 ** (rebuf.stalls - 1))
+    const goal = Math.min(pipe.rebufferMax ?? pipe.rebuffer, pipe.rebuffer * 3 ** (rebuf.stalls - 1))
     while (alive() && item.result.duration + prefetcher.readySeconds() < goal && prefetcher.growing) await Promise.race([prefetcher.changed(), sleep(500)])
     rebuf.played++
     return item
@@ -770,4 +781,81 @@ function bufferToWav(buffer: AudioBuffer): Blob {
   view.setUint32(40, data.length * 2, true)
   for (let i = 0; i < data.length; i++) view.setInt16(44 + i * 2, Math.max(-1, Math.min(1, data[i])) * 0x7fff, true)
   return new Blob([view.buffer], { type: 'audio/wav' })
+}
+
+/**
+ * 不播放, 只把后面的内容提前合成进本机语音的缓存 (存在硬盘上, 2026-12-12 用户要求「后台运行缓存」)。
+ * 分块与 ListenPlayer 从同一位置起播时完全相同, 之后从这里开始听, 每一块都直接读缓存。
+ * 开始听书前要 stop() (引擎让给播放); 已缓存的保留。
+ */
+export class AheadCache {
+  private prefetcher: ChunkPrefetcher<never> | null = null
+  private cancelEngine: (() => void) | undefined
+  private target = 0
+  private onChange: () => void
+
+  /** onChange: 进度变了 (含结束) */
+  constructor(onChange: () => void) {
+    this.onChange = onChange
+  }
+
+  /** 当前设置下的语音能提前缓存才开始 (本机语音), 返回是否开始了 */
+  start(feed: ListenFeed): boolean {
+    this.stop()
+    const engine = neuralEngine()
+    if (!engine?.warm || !engine.cacheSeconds) return false
+    const warm = engine.warm
+    this.target = engine.cacheSeconds
+    const prefetcher: ChunkPrefetcher<never> = new ChunkPrefetcher<never>({
+      source: new SentenceSource(feed),
+      profile: engine.profile ?? CHUNK_PROFILES[engine.kind],
+      // 播放点附近一块也不留在内存: 全部只进缓存
+      concurrency: 1, lookaheadSeconds: 0, maxChunks: 0,
+      rate: useSettings().ttsRate,
+      synth: () => Promise.reject(new Error('cache only')),
+      seconds: () => 0,
+      warm: chunk => prefetcher.isCancelled ? Promise.reject(new DOMException('aborted', 'AbortError')) : warm(chunk.text),
+      cacheSeconds: this.target,
+    })
+    this.prefetcher = prefetcher
+    this.cancelEngine = engine.cancel
+    prefetcher.start()
+    this.onChange()
+    void this.watch(prefetcher)
+    return true
+  }
+
+  /** 每秒报一次进度, 合成完就结束 (sleep 在安卓后台由原生层推进, 见 pumpListenTimers) */
+  private async watch(prefetcher: ChunkPrefetcher<never>) {
+    while (this.prefetcher === prefetcher) {
+      await sleep(1000)
+      if (this.prefetcher !== prefetcher) return
+      if (!prefetcher.growing) {
+        this.done = prefetcher.cachedSeconds()
+        this.prefetcher = null
+      }
+      this.onChange()
+    }
+  }
+
+  /** 停下 (正在合成的那块也放弃); 已缓存的保留 */
+  stop(): void {
+    const prefetcher = this.prefetcher
+    if (!prefetcher) return
+    this.done = prefetcher.cachedSeconds()
+    this.prefetcher = null
+    prefetcher.cancel()
+    this.cancelEngine?.()
+    this.onChange()
+  }
+
+  /** 最近一次缓存完的秒数 (没缓存过为 0) */
+  done = 0
+
+  get running(): boolean { return !!this.prefetcher }
+
+  /** 已缓存 / 目标 (秒) */
+  get progress(): { cached: number; target: number } {
+    return { cached: this.prefetcher?.cachedSeconds() ?? this.done, target: this.target }
+  }
 }

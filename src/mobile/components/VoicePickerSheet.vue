@@ -16,7 +16,7 @@ import { DEFAULT_EDGE_VOICE, EDGE_VOICES, edgeAvailable, edgeStop, edgeSynthesiz
 import { applyCloudService, CLOUD_SERVICES as SERVICES, cloudErrorCode, cloudKeyField, cloudServiceOf, cloudSynthesize, cloudVoiceField, defaultCloudVoice, MINIMAX_MODELS, voicesOf, type CloudService } from '../../services/cloudTts'
 import { cancelLocalSpeech, localLlm, localModel, localSpeak, localVoiceExperimental, localVoiceModelId, localVoiceOffered, localVoiceReady, refreshLocalLlm } from '../../services/localLlm'
 import { QWEN_VOICE_CATALOG, VOICE_SAMPLES, speechLang } from '../../services/localVoiceCore'
-import { OFFLINE_CACHE_MINUTES, offlineCacheLabel, offlineVoiceGroups, offlineVoiceOf, visibleOfflineVoices, type OfflineVoice } from '../../services/offlineVoices'
+import { OFFLINE_CACHE_MAX, OFFLINE_CACHE_MIN, OFFLINE_CACHE_MINUTES, clampCacheMinutes, offlineCacheLabel, offlineVoiceGroups, offlineVoiceOf, visibleOfflineVoices, type OfflineVoice } from '../../services/offlineVoices'
 import { capSystemRows, cloudVoiceRows, edgeVoiceRows, avatarOf, pickerTabs, shortlistRows, SHORTLISTS, tabOfEngine, type PickerEngine, type PickerTab, type VoiceRow } from '../../services/voicePicker'
 import { listVoicesSorted, resetEdgeFailure, systemSpeechAvailable } from '../services/tts'
 
@@ -75,6 +75,19 @@ const offlineRow = (v: OfflineVoice): VoiceRow => ({ id: v.id, name: t(v.nameKey
 const qwenGroups = computed(() => { const g = offlineVoiceGroups(); return { female: g.female.map(offlineRow), male: g.male.map(offlineRow) } })
 // 每种性别先列 3 个, 「更多」展开其余 (正在用的音色排在后面时也列出来)
 const qwenExpanded = ref<Record<'female' | 'male', boolean>>({ female: false, male: false })
+// 提前缓存: 预设之外可以自己输入分钟数 (就地展开, 不再叠一层弹窗)
+const cacheCustom = computed(() => !(OFFLINE_CACHE_MINUTES as readonly number[]).includes(settings.offlineCacheMinutes))
+const cacheEditing = ref(false)
+const cacheDraft = ref('')
+function editCache() {
+  cacheDraft.value = String(settings.offlineCacheMinutes)
+  cacheEditing.value = true
+}
+function saveCache() {
+  const minutes = clampCacheMinutes(cacheDraft.value)
+  if (minutes !== null) settings.offlineCacheMinutes = minutes
+  cacheEditing.value = false
+}
 const qwenShown = (group: 'female' | 'male', rows: VoiceRow[]) => qwenExpanded.value[group] ? rows : visibleOfflineVoices(rows, settings.qwenVoice)
 /** 选了本机但还没下载: 说明朗读暂用在线语音 (闪退、太慢时 LocalModelPack 自己会说明) */
 const qwenFallback = computed(() => settings.ttsEngine === 'qwen' && !localModel(localVoiceModelId())?.installed)
@@ -260,8 +273,14 @@ onBeforeUnmount(stopPreview)
               <!-- 2026-12-12 用户: 提前缓存的时长自己定, 最多 1 小时; 远处的存在硬盘上 (speech_cache.rs) -->
               <h3 class="vp-group">{{ t('tts.offlineCache') }}</h3>
               <div class="segmented vp-cache" role="group" :aria-label="t('tts.offlineCache')">
-                <button v-for="m in OFFLINE_CACHE_MINUTES" :key="m" type="button" :aria-pressed="settings.offlineCacheMinutes === m" :class="{ active: settings.offlineCacheMinutes === m }" @click="settings.offlineCacheMinutes = m">{{ offlineCacheLabel(m, t) }}</button>
+                <button v-for="m in OFFLINE_CACHE_MINUTES" :key="m" type="button" :aria-pressed="settings.offlineCacheMinutes === m" :class="{ active: settings.offlineCacheMinutes === m }" @click="settings.offlineCacheMinutes = m; cacheEditing = false">{{ offlineCacheLabel(m, t) }}</button>
+                <button type="button" :aria-pressed="cacheCustom" :aria-expanded="cacheEditing" :class="{ active: cacheCustom }" @click="editCache">{{ cacheCustom ? offlineCacheLabel(settings.offlineCacheMinutes, t) : t('tts.offlineCacheCustom') }}</button>
               </div>
+              <form v-if="cacheEditing" class="vp-cache-custom" @submit.prevent="saveCache">
+                <input v-model="cacheDraft" class="input" type="number" inputmode="numeric" :min="OFFLINE_CACHE_MIN" :max="OFFLINE_CACHE_MAX" step="1" :aria-label="t('tts.offlineCacheCustomTitle')">
+                <span>{{ t('tts.offlineCacheCustomLabel') }}</span>
+                <button type="submit" class="btn btn-sm btn-primary">{{ t('common.save') }}</button>
+              </form>
               <p class="vp-desc vp-cache-hint">{{ t('tts.offlineCacheHint') }}</p>
             </template>
             <div class="vp-state vp-model" :class="{ 'vp-model-installed': qwenUsable }"><LocalModelPack kind="tts" compact @ready="use('qwen', () => {})" /></div>
@@ -402,6 +421,10 @@ onBeforeUnmount(stopPreview)
 .vp-cache { display: flex; width: 100%; }
 .vp-cache button { flex: 1; justify-content: center; min-height: 44px; }
 .vp-cache-hint { margin-top: var(--space-2); }
+.vp-cache-custom { display: flex; align-items: center; gap: var(--space-2); margin-top: var(--space-2); }
+.vp-cache-custom .input { width: 88px; min-height: 44px; }
+.vp-cache-custom span { flex: 1; min-width: 0; color: var(--text-2); font-size: var(--fs-small); }
+.vp-cache-custom .btn { min-height: 44px; }
 
 .vp-list { display: flex; flex-direction: column; gap: 2px; margin: 0; padding: 0; list-style: none; }
 .vp-row { display: flex; align-items: center; gap: var(--space-1); border-radius: var(--radius); transition: background var(--dur-fast) var(--ease); }

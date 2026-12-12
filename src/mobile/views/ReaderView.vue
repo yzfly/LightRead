@@ -19,11 +19,12 @@ import HighlightStylePicker from '../../components/HighlightStylePicker.vue'
 import { resolvedTheme } from '../services/appearance.ts'
 import { setPageBarsDark, setSystemBarsHidden, setKeepScreenOn, setVolumeKeyHandler, setNativeSelectionMenu, type VolumeKey } from '../../services/systemBars.ts'
 import { useListenKeepAlive } from '../composables/useListenKeepAlive.ts'
+import type { ListenKeepAliveState } from '../services/listenKeepAlive.ts'
 import { copyText } from '../../services/shareOut.ts'
 import { injectFontIntoDoc, resolveFontFamily } from '../../services/fonts.ts'
 import { isTauri } from '../../storage/types.ts'
 import { listenErrorKey, resetEdgeFailure, systemSpeechAvailable } from '../services/tts.ts'
-import { ListenPlayer, type ListenFeed } from '../../services/listenPlayer.ts'
+import { AheadCache, ListenPlayer, type ListenFeed } from '../../services/listenPlayer.ts'
 import { mediaKeyCommand } from '../../services/listenMediaKeys.ts'
 import { setListenMediaKeyHandler } from '../services/listenKeepAlive.ts'
 import { SentenceCursor, loadListenBookmark, saveListenBookmark, agoBucket, type CursorPos, type ListenBookmark } from '../../services/readAloud.ts'
@@ -1783,6 +1784,41 @@ const bookmarkAgo = computed(() => {
 
 type ListenFrom = 'auto' | 'page' | 'bookmark' | { range: Range }
 
+/** 从哪一句开始读 (朗读与提前缓存共用, 两者从同一句开始, 分块才一致): auto = 断点在本页则接着断点, 否则从本页第一句 */
+async function listenStartPoint(from: ListenFrom): Promise<{ index: number; pos: CursorPos | null } | null> {
+  if (!view) return null
+  let index: number
+  let pos: CursorPos | null = null
+  if (from === 'bookmark' || (from === 'auto' && bookmarkOnPage.value && listenBookmark.value)) {
+    const hit = listenBookmark.value ? await resolveBookmark(listenBookmark.value) : null
+    if (hit) {
+      index = hit.index
+      pos = hit.pos
+      if (displayedContent()?.index !== index) await goToText(listenBookmark.value!.cfi).catch(() => {})
+    } else return listenStartPoint('page')
+  } else {
+    const visible: Range | undefined = typeof from === 'object' ? undefined : view.lastLocation?.range
+    // 跨章连续滚动时屏上有多个分节文档: 以选区 / 可见范围所在的文档为准
+    const ownerDoc = typeof from === 'object' ? from.range.startContainer.ownerDocument : visible?.startContainer.ownerDocument
+    const owner = ownerDoc ? (view.renderer.getContents?.() ?? []).find((x: any) => x.doc === ownerDoc) : null
+    const shown = owner ? { cursor: cursorForDoc(owner.doc), index: owner.index as number } : cursorForDisplayed()
+    if (!shown) return null
+    index = shown.index
+    const c = shown.cursor
+    if (typeof from === 'object') {
+      if (!c.seek(from.range.startContainer, from.range.startOffset)) return null
+    } else {
+      if (!visible || !c.seek(visible.startContainer, visible.startOffset)) c.first()
+      // 本页第一句若始于上一页, 从本页完整的第一句开始, 免得视图被拉回上一页
+      const cur = c.current()
+      if (cur && visible && cur.startContainer.ownerDocument === visible.startContainer.ownerDocument
+        && cur.compareBoundaryPoints(Range.START_TO_START, visible) < 0 && c.pos.sentence > 0) c.next()
+    }
+    pos = c.pos
+  }
+  return { index, pos }
+}
+
 /** 开始朗读: auto = 断点在本页则接着断点, 否则从本页第一句 */
 async function startTTS(from: ListenFrom = 'auto') {
   if (!view) return
@@ -1797,35 +1833,11 @@ async function startTTS(from: ListenFrom = 'auto') {
     return
   }
   resetEdgeFailure()
-  let index: number
-  let pos: CursorPos | null = null
-  if (from === 'bookmark' || (from === 'auto' && bookmarkOnPage.value && listenBookmark.value)) {
-    const hit = listenBookmark.value ? await resolveBookmark(listenBookmark.value) : null
-    if (hit) {
-      index = hit.index
-      pos = hit.pos
-      if (displayedContent()?.index !== index) await goToText(listenBookmark.value!.cfi).catch(() => {})
-    } else return startTTS('page')
-  } else {
-    const visible: Range | undefined = typeof from === 'object' ? undefined : view.lastLocation?.range
-    // 跨章连续滚动时屏上有多个分节文档: 以选区 / 可见范围所在的文档为准
-    const ownerDoc = typeof from === 'object' ? from.range.startContainer.ownerDocument : visible?.startContainer.ownerDocument
-    const owner = ownerDoc ? (view.renderer.getContents?.() ?? []).find((x: any) => x.doc === ownerDoc) : null
-    const shown = owner ? { cursor: cursorForDoc(owner.doc), index: owner.index as number } : cursorForDisplayed()
-    if (!shown) return
-    index = shown.index
-    const c = shown.cursor
-    if (typeof from === 'object') {
-      if (!c.seek(from.range.startContainer, from.range.startOffset)) return
-    } else {
-      if (!visible || !c.seek(visible.startContainer, visible.startOffset)) c.first()
-      // 本页第一句若始于上一页, 从本页完整的第一句开始, 免得视图被拉回上一页
-      const cur = c.current()
-      if (cur && visible && cur.startContainer.ownerDocument === visible.startContainer.ownerDocument
-        && cur.compareBoundaryPoints(Range.START_TO_START, visible) < 0 && c.pos.sentence > 0) c.next()
-    }
-    pos = c.pos
-  }
+  // 提前缓存让出引擎; 已缓存的照用
+  aheadCache.stop()
+  const point = await listenStartPoint(from)
+  if (!point) return
+  const { index, pos } = point
   listenDetached.value = false
   lastSentenceStart = null
   restartOnResume = false
@@ -1833,7 +1845,7 @@ async function startTTS(from: ListenFrom = 'auto') {
   ttsState.value = 'playing'
   // 「仅译文」时原文只是隐藏着: 听书照旧读原文 (句子游标与进度都按原文), 说一声
   if (settings.bookTranslate === 'translation') toast(t('reader.listenReadsOriginal'))
-  listenPlayer.play(makeFeed(index!, pos))
+  listenPlayer.play(makeFeed(index, pos))
   setupMediaSession()
 }
 
@@ -2122,8 +2134,46 @@ function listenFromSelection() {
 
 // 听书出声时压低背景音
 watch(ttsState, s => ambient.duck(s === 'playing'), { immediate: true })
+// ---- 提前缓存 (本机语音, 2026-12-12 用户要求): 不听的时候也能把后面的内容合成好存在手机上, 锁屏 / 切到后台照常 ----
+const aheadTick = ref(0)
+const aheadCache = new AheadCache(() => { aheadTick.value++ })
+/** 离线语音能用时才有 (提前缓存只对本机语音) */
+const aheadOffered = computed(() => settings.ttsEngine === 'qwen' && localVoiceReady())
+const aheadInfo = computed(() => {
+  void aheadTick.value
+  const p = aheadCache.progress
+  return { running: aheadCache.running, cached: Math.floor(p.cached / 60), target: aheadCache.running ? Math.round(p.target / 60) : settings.offlineCacheMinutes }
+})
+async function toggleAheadCache() {
+  if (aheadCache.running) { aheadCache.stop(); return }
+  if (!view || view.isFixedLayout || ttsState.value !== 'stopped') return
+  const point = await listenStartPoint('auto')
+  if (point && !aheadCache.start(makeFeed(point.index, point.pos))) toast(t('tts.aheadUnavailable'), 'error')
+}
+// 暂停时播放器也接着往后缓存: 隔一会儿看一眼, 缓存完就放开保活
+let aheadPoll: ReturnType<typeof setInterval> | null = null
+watch(ttsState, s => {
+  if (aheadPoll) clearInterval(aheadPoll)
+  aheadPoll = s === 'paused' ? setInterval(() => { aheadTick.value++ }, 2000) : null
+})
+onBeforeUnmount(() => {
+  if (aheadPoll) clearInterval(aheadPoll)
+  aheadCache.stop()
+})
+/** 上报给保活服务的状态: 缓存中 (含暂停时播放器还在往后缓存) 要和播放一样保住进程、处理器不休眠 */
+const keepAliveState = computed<ListenKeepAliveState>(() => {
+  void aheadTick.value
+  if (aheadCache.running || (ttsState.value === 'paused' && listenPlayer.cachingAhead)) return 'caching'
+  return ttsState.value
+})
+const keepAliveText = () => {
+  if (keepAliveState.value !== 'caching') return chapterLabel.value
+  const p = aheadCache.running ? aheadInfo.value : null
+  return p ? t('tts.aheadNotice', { done: p.cached, total: p.target }) : t('tts.aheadNoticePaused')
+}
+
 // 安卓后台听书保活。背景音单独播放时本来就在页面隐藏后暂停, 不需要保活
-useListenKeepAlive(ttsState, () => meta.value?.title ?? '', () => chapterLabel.value)
+useListenKeepAlive(keepAliveState, () => meta.value?.title ?? '', keepAliveText)
 
 // 换音色 / 倍速 / 引擎: 从正在读的这一句开头按新设置重读 (拖语速滑条时停手 0.4 秒再重读一次);
 // 暂停中改的, 继续时从这句开头读
@@ -3802,6 +3852,11 @@ onBeforeUnmount(() => {
         <button @click="ttsOptions = 'voice'"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><rect x="9" y="3" width="6" height="12" rx="3"/><path d="M6 11a6 6 0 0 0 12 0M12 17v4m-4 0h8"/></svg><small>{{ t('tts.voice') }}</small><strong :title="voiceSummary">{{ voiceSummary }}</strong></button>
         <button @click="ttsOptions = 'rate'"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><path d="M4 19a9 9 0 1 1 16 0M12 13l5-6"/></svg><small>{{ t('tts.rate') }}</small><strong>{{ rateText(settings.ttsRate) }}</strong></button>
       </div>
+      <!-- 提前缓存: 不听的时候先把后面合成好存在手机上 (锁屏 / 后台继续); 听书时播放器自己往后缓存 -->
+      <div v-if="aheadOffered && (ttsState === 'stopped' || aheadInfo.running)" class="listen-ahead">
+        <p role="status">{{ aheadInfo.running ? t('tts.aheadRunning', { done: aheadInfo.cached, total: aheadInfo.target }) : aheadInfo.cached ? t('tts.aheadDone', { n: aheadInfo.cached }) : t('tts.aheadIdle', { n: aheadInfo.target }) }}</p>
+        <button class="btn btn-sm" @click="toggleAheadCache">{{ aheadInfo.running ? t('tts.aheadStop') : t('tts.aheadStart') }}</button>
+      </div>
       <p class="listen-state" :class="{ error: ttsFailure }" role="status">{{ ttsStatus }}</p>
       <div v-if="ttsFailure === 'tts.onlineConnectionFailed' && settings.ttsEngine === 'edge' && localVoiceOffered()" class="tts-notice">
         <button class="btn btn-sm" @click="openOfflineVoices">{{ t('tts.offlineVoiceOptions') }}</button>
@@ -5234,6 +5289,9 @@ onBeforeUnmount(() => {
 .listen-hero h2 { font-size: 20px; line-height: 1.4; overflow-wrap: anywhere; max-width: 100%; }
 .listen-hero p { font-size: 13px; color: var(--text-3); }
 .listen-options, .listen-links { display: flex; justify-content: space-around; gap: 8px; }
+.listen-ahead { display: flex; align-items: center; gap: var(--space-3); margin-top: var(--space-3); }
+.listen-ahead p { flex: 1; min-width: 0; margin: 0; color: var(--text-2); font-size: var(--fs-small); line-height: 1.5; }
+.listen-ahead .btn { flex-shrink: 0; min-height: 44px; }
 .listen-options button { display: flex; flex-direction: column; align-items: center; gap: 10px; border: 0; background: none; color: var(--text-2); font-size: 12px; min-height: 56px; flex: 1; min-width: 0; padding: 8px 0; }
 .listen-options svg { width: 23px; height: 23px; }
 .listen-options span { white-space: nowrap; }

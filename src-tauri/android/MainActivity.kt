@@ -137,12 +137,13 @@ class MainActivity : TauriActivity() {
 
   private inner class ListenBridge {
     /**
-     * state: playing / paused / stopped。title 是书名, text 是章节 (通知上显示)。
+     * state: playing / paused / caching / stopped。title 是书名, text 是章节或缓存进度 (通知上显示)。
+     * caching: 不出声, 本机语音在往后提前缓存, 和播放一样要保住进程、推进网页端。
      * 个别系统不许此刻启动前台服务: 声音照常, 只是没有后台保护
      */
     @JavascriptInterface
     fun setState(state: String, title: String, text: String) {
-      val playing = state == "playing"
+      val playing = state == "playing" || state == "caching"
       listenPlaying = playing
       runOnUiThread {
         if (playing) {
@@ -656,7 +657,8 @@ class MainActivity : TauriActivity() {
 
 /**
  * 听书的前台服务: 让系统把应用当作正在播放媒体, 熄屏 / 切到后台后不冻结进程。
- * 播放中持有唤醒锁 (处理器不休眠, 合成与排期照常); 暂停时放掉, 暂停超过 15 分钟自己退出。
+ * 播放中与提前缓存中 (caching: 不出声, 本机语音往后合成) 持有唤醒锁 (处理器不休眠, 合成与排期照常);
+ * 暂停时放掉, 暂停超过 15 分钟自己退出。
  * 音频本身仍由 WebView 播放, 这里不碰音频。
  */
 class ListenService : Service() {
@@ -688,7 +690,7 @@ class ListenService : Service() {
       val running = instance
       if (running != null) {
         running.handler.post { running.refresh() }
-      } else if (next == "playing") {
+      } else if (next == "playing" || next == "caching") {
         try {
           ContextCompat.startForegroundService(context, Intent(context, ListenService::class.java))
         } catch (e: Exception) { /* 系统不许此刻启动: 没有后台保护 */ }
@@ -703,7 +705,10 @@ class ListenService : Service() {
 
   private var wakeLock: PowerManager.WakeLock? = null
   private val handler = Handler(Looper.getMainLooper())
-  private val quitWhenIdle = Runnable { if (state != "playing") stopSelf() }
+  private val quitWhenIdle = Runnable { if (!busy()) stopSelf() }
+
+  /** 播放或提前缓存中: 处理器不能休眠 */
+  private fun busy() = state == "playing" || state == "caching"
   private val appLabel by lazy { applicationInfo.loadLabel(packageManager).toString() }
   private var session: MediaSession? = null
 
@@ -769,11 +774,17 @@ class ListenService : Service() {
       this, 0, open, PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
     )
     return NotificationCompat.Builder(this, CHANNEL)
-      .setSmallIcon(if (state == "playing") android.R.drawable.ic_media_play else android.R.drawable.ic_media_pause)
+      .setSmallIcon(
+        when (state) {
+          "playing" -> android.R.drawable.ic_media_play
+          "caching" -> android.R.drawable.stat_sys_download
+          else -> android.R.drawable.ic_media_pause
+        }
+      )
       .setContentTitle(title.ifEmpty { appLabel })
       .setContentText(text)
       .setContentIntent(pending)
-      .setOngoing(state == "playing")
+      .setOngoing(busy())
       .setOnlyAlertOnce(true)
       .setSilent(true)
       .setCategory(NotificationCompat.CATEGORY_TRANSPORT)
@@ -794,7 +805,7 @@ class ListenService : Service() {
     }
     updateSession()
     handler.removeCallbacks(quitWhenIdle)
-    if (state == "playing") {
+    if (busy()) {
       if (wakeLock == null) {
         val power = getSystemService(Context.POWER_SERVICE) as PowerManager
         wakeLock = power.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "lightread:listen").apply { setReferenceCounted(false) }

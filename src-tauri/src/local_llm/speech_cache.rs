@@ -8,8 +8,8 @@
 use sha2::{Digest, Sha256};
 use std::path::{Path, PathBuf};
 
-/// 缓存目录的上限: 1 小时的 24 kHz 单声道 16 位音频约 170 MB, 留出余量给重听与换设置
-pub(crate) const MAX_BYTES: u64 = 512 << 20;
+/// 缓存目录的上限: 1 小时的 24 kHz 单声道 16 位音频约 170 MB, 最长可设 3 小时 (约 510 MB), 留出余量给重听与换设置
+pub(crate) const MAX_BYTES: u64 = 1 << 30;
 
 /// 一块音频在缓存里的路径
 pub(crate) fn entry(dir: &Path, model: &str, voice: &str, lang: &str, rate: f32, text: &str) -> PathBuf {

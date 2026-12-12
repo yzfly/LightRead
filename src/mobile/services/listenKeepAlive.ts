@@ -8,7 +8,8 @@
  */
 import { pumpListenTimers } from '../../services/audioQueue.ts'
 
-export type ListenKeepAliveState = 'playing' | 'paused' | 'stopped'
+/** caching: 不出声, 但本机语音还在往后提前缓存 (前台服务同样保住进程、处理器不休眠, 通知显示进度) */
+export type ListenKeepAliveState = 'playing' | 'paused' | 'caching' | 'stopped'
 
 interface ListenBridge {
   setState(state: string, title: string, text: string): void

@@ -10,7 +10,7 @@ import { t } from '../i18n'
 import { useSettings } from '../stores/settings'
 import { localModel, localVoiceModelId, refreshLocalLlm } from '../services/localLlm'
 import { voiceModelUsable } from '../services/localVoiceCore'
-import { OFFLINE_CACHE_MINUTES, OFFLINE_VOICES, offlineCacheLabel, offlineVoiceOf } from '../services/offlineVoices'
+import { OFFLINE_CACHE_MAX, OFFLINE_CACHE_MIN, OFFLINE_VOICES, clampCacheMinutes, offlineVoiceOf } from '../services/offlineVoices'
 
 defineEmits<{ ready: [] }>()
 const settings = useSettings()
@@ -20,6 +20,13 @@ const voice = computed({
   get: () => offlineVoiceOf(settings.qwenVoice).id,
   set: id => { settings.qwenVoice = id },
 })
+// 提前缓存的分钟数: 直接输入, 离开输入框时取整并限制在 1–180
+function setCacheMinutes(event: Event) {
+  const input = event.target as HTMLInputElement
+  const minutes = clampCacheMinutes(input.value)
+  if (minutes !== null) settings.offlineCacheMinutes = minutes
+  input.value = String(settings.offlineCacheMinutes)
+}
 onMounted(() => void refreshLocalLlm())
 </script>
 
@@ -30,10 +37,8 @@ onMounted(() => void refreshLocalLlm())
       <option v-for="v in OFFLINE_VOICES" :key="v.id" :value="v.id">{{ t(v.nameKey) }}{{ v.descKey ? ` · ${t(v.descKey)}` : '' }}</option>
     </AppSelect>
     <!-- 提前缓存 (2026-12-12 用户要求, 最多 1 小时; 远处的存在硬盘上) -->
-    <label>{{ t('tts.offlineCache') }}</label>
-    <AppSelect v-model="settings.offlineCacheMinutes" class="input" :aria-label="t('tts.offlineCache')" :title="t('tts.offlineCacheHint')">
-      <option v-for="m in OFFLINE_CACHE_MINUTES" :key="m" :value="m">{{ offlineCacheLabel(m, t) }}</option>
-    </AppSelect>
+    <label>{{ t('tts.offlineCache') }} · {{ t('tts.offlineCacheCustomLabel') }}</label>
+    <input class="input" type="number" inputmode="numeric" :min="OFFLINE_CACHE_MIN" :max="OFFLINE_CACHE_MAX" step="1" :value="settings.offlineCacheMinutes" :aria-label="`${t('tts.offlineCache')} · ${t('tts.offlineCacheCustomLabel')}`" :title="t('tts.offlineCacheHint')" @change="setCacheMinutes">
   </template>
   <LocalModelPack v-else kind="tts" compact @ready="$emit('ready')" />
 </template>

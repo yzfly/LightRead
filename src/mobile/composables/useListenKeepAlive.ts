@@ -5,7 +5,7 @@
 import { onBeforeUnmount, watch, type Ref } from 'vue'
 import { reportListenState, type ListenKeepAliveState } from '../services/listenKeepAlive.ts'
 
-export function useListenKeepAlive(state: Ref<ListenKeepAliveState>, title: () => string, text: () => string = () => ''): void {
+export function useListenKeepAlive(state: Readonly<Ref<ListenKeepAliveState>>, title: () => string, text: () => string = () => ''): void {
   watch(() => [state.value, title(), text()] as const, ([s, a, b]) => reportListenState(s, a, b), { immediate: true })
   onBeforeUnmount(() => reportListenState('stopped'))
 }
