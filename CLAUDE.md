@@ -122,6 +122,7 @@ npm run test:native-drop    # 桌面原生拖放事件与批次队列; e2e:nativ
 cargo test --manifest-path src-tauri/Cargo.toml library_import --lib  # Rust 文件/文件夹扫描与复制暂存 (在 t9 执行)
 npm run test:folder-pick / e2e:folder-pick   # 选择文件夹导入 / 上传: 递归找书 + 按格式推荐度去重
 E2E_BASE=http://localhost:<端口> node scripts/e2e-page-turn.mjs   # 翻页动画 (issue #30): 横排 / 从右往左 / 竖排各 50 页往返, 每次都是合成线程的位移滑动、落在整页上、与不带动画的落点一致; 手指中途接住、滑动途中重排。格式语料关卡会带着跑。测流畅度用 scripts/perf-page-turn.mjs (App 界面 + CPU 降速, 数据与取舍见 docs/perf-ledger.md)
+E2E_BASE=http://localhost:<端口> node scripts/e2e-reopen-position.mjs   # 重新打开书停在原处: 翻页 / 滚动 / 跨章连续滚动 × 手机视口与字号行距, 反复打开离开, 保存的位置与屏幕首行都不能变, 改字号转屏后读到的那行仍在屏幕上; BOOK=<书> 换书。格式语料关卡会带着跑
 npm run e2e:continuous-scroll   # 跨章连续滚动: 逐帧触摸 + 惯性跨章, 无回跳 / 预载 / 插入上方不跳 (设计见 docs/continuous-scroll.md)
 npm run test:plain-text      # 通用纯文本: 源码/配置/日志/无扩展名文件识别 · 内容嗅探 · 代码视图 (行号/分块), 按 txt 入库 (src/services/plainText.ts)
 npm run test:pdf-reflow / e2e:pdf-reflow # App PDF 重排契约／双形态浏览器测试（App 预览加 E2E_MOBILE=1）
