@@ -646,6 +646,16 @@ fn perf_cores() -> usize {
     0
 }
 
+/// 这台机器有几个逻辑核。安卓 / Linux 按系统里实际有的核算 (/sys/devices/system/cpu/present), 不按此刻分给本进程的:
+/// 应用在后台被拉起时安卓只给它几个小核 (K30 Pro 熄屏时 3 个, 2026-12-12), 按那个算会把离线语音判成带不动
+fn logical_cores() -> usize {
+    #[cfg(any(target_os = "android", target_os = "linux"))]
+    if let Some(n) = std::fs::read_to_string("/sys/devices/system/cpu/present").ok().and_then(|s| device::count_cpu_list(&s)) {
+        return n;
+    }
+    std::thread::available_parallelism().map(|n| n.get()).unwrap_or(0)
+}
+
 fn this_device(root: &Path) -> Device {
     #[cfg(target_arch = "x86_64")]
     let avx2 = Some(std::arch::is_x86_feature_detected!("avx2"));
@@ -653,7 +663,7 @@ fn this_device(root: &Path) -> Device {
     let avx2: Option<bool> = None;
     Device {
         ram: crate::sys_info::total_memory(),
-        logical_cores: std::thread::available_parallelism().map(|n| n.get()).unwrap_or(0),
+        logical_cores: logical_cores(),
         perf_cores: perf_cores(),
         avx2,
         mobile: MOBILE,
