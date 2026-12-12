@@ -42,6 +42,8 @@ pub(crate) struct TtsStats {
     pub audio_ms: u64,
     pub gpu: bool,
     pub cancelled: bool,
+    /// 同步生成的句子组数 (本机语音引擎库; 其他路径为 0)
+    pub streams: i32,
 }
 
 /// 一次合成最多多少帧: 按字数估 (中文约 4 字/秒, 西文约 15 字符/秒), 留一倍余量;
@@ -235,7 +237,7 @@ pub(crate) fn synthesize(req: &TtsRequest) -> Result<(Vec<u8>, TtsStats), String
     let backend = super::engine::backend()?;
     let _slot = super::engine::SLOT.lock().unwrap_or_else(|e| e.into_inner());
     let mut guard = ENGINE.lock().map_err(|_| "本机语音引擎锁已损坏".to_string())?;
-    let mut stats = TtsStats { frames: 0, load_ms: 0, gen_ms: 0, audio_ms: 0, gpu: false, cancelled: false };
+    let mut stats = TtsStats { frames: 0, load_ms: 0, gen_ms: 0, audio_ms: 0, gpu: false, cancelled: false, streams: 0 };
     if cancelled(req.request_id) {
         stats.cancelled = true;
         return Ok((Vec::new(), stats));

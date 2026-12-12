@@ -21,7 +21,7 @@ const LIBRARY: &str = "libqtts.so";
 /// 库输出的采样率 (qtts.h)
 const SAMPLE_RATE: u32 = 24_000;
 /// 同步生成的句子组数: K30 Pro 实测 4 组时合成速度约为播放速度的 1.5–1.7 倍 (发热后约 1.3 倍), 单句只有 0.9 倍
-const MAX_STREAMS: i32 = 4;
+const MAX_STREAMS: i32 = super::QTTS_STREAMS;
 /// 固定种子: 各段之间音色与语气更一致 (与 tts.rs 相同)
 const SEED: u32 = 7;
 
@@ -204,7 +204,7 @@ pub(crate) fn synthesize(req: &QttsRequest) -> Result<(Vec<u8>, TtsStats), Strin
     let api = api()?;
     let _slot = super::engine::SLOT.lock().unwrap_or_else(|e| e.into_inner());
     let mut guard = ENGINE.lock().map_err(|_| "本机语音引擎锁已损坏".to_string())?;
-    let mut stats = TtsStats { frames: 0, load_ms: 0, gen_ms: 0, audio_ms: 0, gpu: false, cancelled: false };
+    let mut stats = TtsStats { frames: 0, load_ms: 0, gen_ms: 0, audio_ms: 0, gpu: false, cancelled: false, streams: 0 };
     if super::tts::cancelled(req.request_id) {
         stats.cancelled = true;
         return Ok((Vec::new(), stats));
@@ -279,6 +279,7 @@ pub(crate) fn synthesize(req: &QttsRequest) -> Result<(Vec<u8>, TtsStats), Strin
     };
     unsafe { (api.free_pcm)(pcm) };
     stats.frames = raw.frames;
+    stats.streams = raw.streams;
     stats.audio_ms = n_samples as u64 * 1000 / SAMPLE_RATE as u64;
     // 速度记录要的是「音频时长 ÷ 整段合成用时」: 量墙钟时间, 不把库报的三段相加。Mac 上声码器在工作线程里与生成
     // 并行, 三段相加比实际多出约一半 (M5 实测 30.7 秒音频: 相加 5.6 秒, 实际 3.8 秒)
