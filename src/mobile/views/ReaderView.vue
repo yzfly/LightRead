@@ -49,7 +49,8 @@ import { matchesMQ, MQ } from '../../composables/useMediaQuery.ts'
 import { searchBook, type SearchHit } from '../../services/bookSearch.ts'
 import { readerSystemPrompt, explainPrompt } from '../../services/ai.ts'
 import AiChatPanel from '../components/AiChatPanel.vue'
-import { useReaderChat } from '../composables/useReaderChat.ts'
+import { useReaderChat } from '../../composables/useReaderChat.ts'
+import { useKeyboardInset } from '../composables/useKeyboardInset.ts'
 import TocList, { type TocItem } from '../../components/TocList.vue'
 import ReadingModePanel from '../components/ReadingModePanel.vue'
 import TypographyPanel, { type TypographySection } from '../components/TypographyPanel.vue'
@@ -108,6 +109,11 @@ const fraction = ref(0)
 const chapterLabel = ref('')
 const panel = ref<'none' | 'toc' | 'annotations' | 'search' | 'ai'>('none')
 const panelEl = ref<HTMLElement>()
+// 软键盘弹出时面板让到键盘上方: AI 对话的输入框、书内搜索的结果不落在键盘后面 (composables/useKeyboardInset.ts)
+const keyboard = useKeyboardInset()
+const panelKeyboardStyle = computed(() => keyboard.value
+  ? { bottom: `${keyboard.value.inset}px`, maxHeight: `${Math.round(keyboard.value.height) - 12}px`, paddingBottom: 'var(--space-3)' }
+  : undefined)
 const settingsOpen = ref(false)
 
 // ---- 沉浸式阅读: 工具栏悬浮, 自动隐藏, 正文占满全窗 ----
@@ -327,14 +333,14 @@ const searchTruncated = ref(false)
 const searchOpts = reactive({ caseSensitive: false, wholeWord: false, regex: false })
 let searchSession = 0
 
-// ---- AI 阅读助手 (对话状态见 composables/useReaderChat.ts, 界面见 components/AiChatPanel.vue) ----
-const aiChat = useReaderChat(() => readerSystemPrompt(
+// ---- AI 阅读助手 (对话状态见 src/composables/useReaderChat.ts, 按书留着; 界面见 components/AiChatPanel.vue) ----
+const aiChat = useReaderChat(bookId, () => readerSystemPrompt(
   { title: meta.value?.title, author: meta.value?.author },
   chapterLabel.value,
   settings.language,
 ))
 
-/** 划词 → AI 解读: 选中的正文作为引用显示在提问上方 */
+/** 划词 → AI 解读: 选中的正文作为引用显示在提问上方; 正在回答时停下那个回答, 问这一段 */
 function aiExplainSelection() {
   if (!selection.value) return
   const text = selection.value.text.slice(0, 1500)
@@ -3180,10 +3186,10 @@ const dj = useDianjing({
       activeAnnotation.value = saved
     } else toast(t('reader.highlighted'), 'success')
   },
-  openAi: prompt => {
+  openAi: (prompt, shown) => {
     closeOverlays()
     panel.value = 'ai'
-    aiChat.ask(prompt)
+    aiChat.ask(prompt, shown)
   },
   beforeOverlay: closeOverlays,
   // 点睛阅读基础版 = 按词着色 (绘制在阅读模式里)
@@ -4014,7 +4020,7 @@ onBeforeUnmount(() => {
     </div>
 
     <!-- 侧栏面板 -->
-    <aside v-if="panel !== 'none'" ref="panelEl" class="panel card" :class="{ 'panel-ai': panel === 'ai' }">
+    <aside v-if="panel !== 'none'" ref="panelEl" class="panel card" :class="{ 'panel-ai': panel === 'ai' }" :style="panelKeyboardStyle">
       <button class="reader-panel-close icon-btn" :aria-label="t('common.close')" @click="panel = 'none'; listenToc = false"><svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><path d="m6 6 12 12M18 6 6 18"/></svg></button>
       <template v-if="panel === 'toc'">
         <h3>{{ t('reader.toc') }}</h3>

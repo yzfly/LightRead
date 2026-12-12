@@ -3,6 +3,7 @@ import { computed, nextTick, onBeforeUnmount, onMounted, ref } from 'vue'
 import { t } from '../../i18n'
 import { useRouter } from 'vue-router'
 import { isTauri } from '../../storage/types'
+import { useKeyboardInset } from '../composables/useKeyboardInset'
 
 /** back: 面板里有下一级页面时, 标题前出现返回键; Esc / 系统返回键 / 浏览器后退只退一级 (emit back), 不关面板 */
 const props = defineProps<{ title: string; description?: string; initialFocus?: string; closeDisabled?: boolean; back?: boolean }>()
@@ -20,14 +21,9 @@ let removeNavigationGuard: (() => void) | undefined
 let closeWatcher: { destroy(): void } | undefined
 let removeAndroidBack: (() => void) | undefined
 let disposed = false
-// 软键盘: Android WebView 不缩布局视口, 贴底的面板 (例如 AppSelect 的搜索) 会整块落在键盘后面。
-// 按 visualViewport 让出键盘高度, 并把面板高度限制在键盘上方的可见区域内。
-const keyboard = ref<{ inset: number; height: number } | null>(null)
-function updateKeyboard() {
-  const view = window.visualViewport
-  const inset = view ? Math.max(0, window.innerHeight - view.height - view.offsetTop) : 0
-  keyboard.value = inset > 80 && view ? { inset, height: view.height } : null
-}
+// 软键盘: 贴底的面板 (例如 AppSelect 的搜索) 会整块落在键盘后面。
+// 让出键盘高度, 并把面板高度限制在键盘上方的可见区域内 (composables/useKeyboardInset.ts)。
+const keyboard = useKeyboardInset()
 const maskStyle = computed(() => keyboard.value ? { paddingBottom: `${keyboard.value.inset}px` } : undefined)
 const panelStyle = computed(() => keyboard.value ? { maxHeight: `${Math.round(keyboard.value.height * 0.9)}px`, paddingBottom: '0px' } : undefined)
 const focusable = () => [...(panel.value?.querySelectorAll<HTMLElement>('button:not(:disabled), input:not(:disabled), textarea:not(:disabled), [href], [tabindex="0"]') ?? [])].filter(el => el.getClientRects().length)
@@ -50,9 +46,6 @@ function globalKeydown(event: KeyboardEvent) {
 }
 onMounted(async () => {
   previousFocus = document.activeElement as HTMLElement | null
-  updateKeyboard()
-  window.visualViewport?.addEventListener('resize', updateKeyboard)
-  window.visualViewport?.addEventListener('scroll', updateKeyboard)
   document.addEventListener('keydown', globalKeydown, true)
   for (const el of document.querySelectorAll<HTMLElement>('#app, [data-app-modal], [role=dialog], [role=alertdialog]')) {
     if (el === mask.value || mask.value?.contains(el)) continue
@@ -100,8 +93,6 @@ function armCloseWatcher() {
 }
 onBeforeUnmount(() => {
   disposed = true
-  window.visualViewport?.removeEventListener('resize', updateKeyboard)
-  window.visualViewport?.removeEventListener('scroll', updateKeyboard)
   document.removeEventListener('keydown', globalKeydown, true)
   removeAndroidBack?.()
   removeNavigationGuard?.()

@@ -1,7 +1,7 @@
 <script setup lang="ts">
 /**
- * 「AI 服务」选了「本机模型」时的模型列表 (Qwen3.5, 三档): 按设备标出推荐的一档,
- * 下载 (后台进行, 可续传) / 选用 / 删除 / 闪退后的恢复; 带不动的档位给出原因, 不提供下载。
+ * 「AI 服务」选了离线 AI 时的模型列表 (Qwen3.5, 三档): 按设备标出推荐的一档,
+ * 下载 (后台进行, 可续传, 可停止) / 选用 / 删除 / 闪退后的恢复; 带不动的档位给出原因, 不提供下载。
  * 桌面与 App 的设置页共用; 状态全局共享 (services/localLlm.ts)。
  */
 import { computed, onMounted, ref, watch } from 'vue'
@@ -9,18 +9,19 @@ import { t } from '../i18n'
 import { useSettings } from '../stores/settings'
 import { askConfirm } from '../services/confirm'
 import { toast } from '../services/toast'
-import { clearLocalLlmCrash, confirmModelDownload, downloadLocalModel, localLlm, refreshLocalLlm, removeLocalModel, type LocalModel } from '../services/localLlm'
+import { cancelLocalModelDownload, clearLocalLlmCrash, confirmModelDownload, downloadLocalModel, isDownloadCancelled, localLlm, refreshLocalLlm, removeLocalModel, type LocalModel } from '../services/localLlm'
 import { LOCAL_CHAT_SLOW_TPS, chatModels, pickChatModel } from '../services/localChatCore'
 
 const settings = useSettings()
 const models = computed(() => chatModels(localLlm.models))
-const active = computed(() => pickChatModel(localLlm.models, settings.aiModel))
+// 用哪一档只记在这台设备 (aiLocalModel, 不随同步)
+const active = computed(() => pickChatModel(localLlm.models, settings.aiLocalModel))
 const busy = ref('')
 
 onMounted(() => void refreshLocalLlm())
-// 设置里记着的模型没下载 (换了设备, 或刚选「本机模型」): 改记实际会用的那个
+// 设置里记着的那档没下载 (刚选离线 AI, 或删掉了): 改记实际会用的那个
 watch(active, m => {
-  if (m && settings.aiModel !== m.id) settings.aiModel = m.id
+  if (m && settings.aiLocalModel !== m.id) settings.aiLocalModel = m.id
 }, { immediate: true })
 
 const mb = (n: number) => Math.round(n / 1048576)
@@ -52,10 +53,29 @@ async function download(m: LocalModel) {
   try {
     await downloadLocalModel(m.id)
     // 刚下好的就是要用的
-    settings.aiModel = m.id
+    settings.aiLocalModel = m.id
     toast(t('localChat.ready'), 'success')
   } catch (e: any) {
+    // 读者自己点了「停止下载」: 不算失败
+    if (isDownloadCancelled(e)) return
     toast(t('localModel.downloadFailed', { msg: e?.message ?? e }), 'error', 8000)
+  }
+}
+
+/** 停止下载 (正在下) 或删掉上次留下的半截文件: 都会删掉已下载的部分, 先问一声 */
+async function discard(m: LocalModel) {
+  const running = m.running
+  const message = running ? t('localChat.stopConfirm') : t('localChat.discardConfirm')
+  const confirmLabel = running ? t('localChat.stopDownload') : t('localChat.discardPartial')
+  if (!(await askConfirm(message, { confirmLabel, danger: true }))) return
+  busy.value = m.id
+  try {
+    await cancelLocalModelDownload(m.id)
+    if (running) toast(t('localChat.downloadStopped'))
+  } catch (e: any) {
+    toast(e?.message ?? String(e), 'error')
+  } finally {
+    busy.value = ''
   }
 }
 
@@ -98,7 +118,7 @@ async function retry(m: LocalModel) {
           <p v-else class="cm-note">{{ speedText(m) }}</p>
           <div class="cm-actions">
             <button v-if="m.crashed" class="btn btn-sm" @click="retry(m)">{{ t('localModel.retry') }}</button>
-            <button v-else-if="active?.id !== m.id" class="btn btn-sm" @click="settings.aiModel = m.id">{{ t('localChat.use') }}</button>
+            <button v-else-if="active?.id !== m.id" class="btn btn-sm" @click="settings.aiLocalModel = m.id">{{ t('localChat.use') }}</button>
             <button class="btn btn-sm" :disabled="busy === m.id" @click="remove(m)">{{ t('localModel.remove') }}</button>
           </div>
         </template>
@@ -106,6 +126,8 @@ async function retry(m: LocalModel) {
         <template v-else>
           <div class="cm-actions">
             <button class="btn btn-sm" :class="{ 'btn-primary': m.recommended }" :disabled="m.running || anotherRunning(m)" @click="download(m)">{{ downloadLabel(m) }}</button>
+            <button v-if="m.running" class="btn btn-sm" :disabled="busy === m.id" @click="discard(m)">{{ t('localChat.stopDownload') }}</button>
+            <button v-else-if="m.downloaded > 0" class="btn btn-sm" :disabled="busy === m.id" @click="discard(m)">{{ t('localChat.discardPartial') }}</button>
           </div>
           <span v-if="m.running" class="cm-bar" role="progressbar" :aria-valuenow="percent(m)" aria-valuemin="0" aria-valuemax="100"><i :style="{ width: percent(m) + '%' }" /></span>
         </template>

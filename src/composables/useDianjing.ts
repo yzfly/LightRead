@@ -18,7 +18,7 @@
  *     const cfi = view.getCFI(index, range); …storage.addAnnotation({ bookId, kind: 'highlight', cfi, text, color, createdAt })
  *     … view.addAnnotation(...); if (withNote) 打开想法编辑
  *   },
- *   openAi: prompt => { panel.value = 'ai'; void sendAi(prompt) },   // 概念卡「展开」
+ *   openAi: (prompt, shown) => { panel.value = 'ai'; aiChat.ask(prompt, shown) },   // 概念卡「展开」
  *   basic: { isOn, set, supported },                           // 基础版 (按词着色) 的开关, 见下文「两个版本」
  *   beforeOverlay: closeOverlays,                              // 弹卡 / 面板前收起其他浮层
  * })
@@ -59,7 +59,7 @@ import { computed, onScopeDispose, ref, shallowRef, watch } from 'vue'
 import { useSettings } from '../stores/settings'
 import { t } from '../i18n'
 import { toast } from '../services/toast'
-import { aiConfigured, providerById, TRIAL_BASE_URL } from '../services/ai'
+import { aiConfigured, aiServiceId, providerById, TRIAL_BASE_URL } from '../services/ai'
 import { LOCAL_AI_PROVIDER } from '../services/localChatCore'
 import { DianjingEngine, type CardTarget, type DjPosition, type DjStatus } from '../services/dianjing/engine'
 import { streamDianjing, type DjChannel } from '../services/dianjing/client'
@@ -90,7 +90,8 @@ export interface UseDianjingOptions {
   /** 「我也觉得」/「写想法」: 转成用户自己的划线 */
   adoptHighlight?: (a: { index: number; range: Range; text: string; withNote: boolean }) => void | Promise<void>
   /** 概念卡「展开」: 打开 AI 侧栏并发送 prompt */
-  openAi?: (prompt: string) => void
+  /** 交给 AI 对话: prompt 发给模型, shown 是对话里显示的短问题与引用的原文 */
+  openAi?: (prompt: string, shown?: { label?: string; quote?: string }) => void
   /** 弹卡 / 打开面板前收起其他浮层 */
   beforeOverlay?: () => void
   /** 跳到一句 (CFI): 宿主按阅读焦点放置 (滚动模式落在屏幕 38% 处); 不给则用 view.goTo */
@@ -164,7 +165,7 @@ export function useDianjing(opts: UseDianjingOptions) {
 
   const channel = (): DjChannel | null => {
     const mode = prefs.value.channel
-    const provider = providerById(settings.aiProvider)
+    const provider = providerById(aiServiceId())
     const own = provider.id !== 'trial' && provider.id !== LOCAL_AI_PROVIDER && aiConfigured() && !settings.aiBaseUrl.startsWith(TRIAL_BASE_URL)
     const ownChannel: DjChannel = { kind: 'own', baseUrl: settings.aiBaseUrl, apiKey: settings.aiApiKey, model: settings.aiModel }
     if (mode === 'own') return own ? ownChannel : null
@@ -317,7 +318,7 @@ export function useDianjing(opts: UseDianjingOptions) {
   watch(() => [prefs.value.density, opts.densityAmount?.(), prefs.value.kinds.key, prefs.value.kinds.term, prefs.value.kinds.note], () => engine.repaint())
   watch(() => opts.getThemeName(), () => engine.repaint())
   watch(() => prefs.value.fiction[opts.bookId], () => engine.refreshFiction())
-  watch(() => [settings.aiProvider, settings.aiBaseUrl, settings.aiApiKey, settings.aiModel, prefs.value.channel], () => engine.resetErrors())
+  watch(() => [settings.aiOffline, settings.aiProvider, settings.aiBaseUrl, settings.aiApiKey, settings.aiModel, prefs.value.channel], () => engine.resetErrors())
   watch(card, c => { if (!c) selectionKey.value = null })
 
   // ---- ReaderView 事件 ----
@@ -459,7 +460,8 @@ export function useDianjing(opts: UseDianjingOptions) {
       ? `In this book, what does "${c.target.text}" mean? Explain with the context below, without revealing later plot.\n\nContext: "${para.slice(0, 600)}"${item.def ? `\nBrief note so far: ${item.def}` : ''}`
       : `本书中的「${c.target.text}」是什么意思？请结合下面的上下文展开解释（不要透露后文情节）。\n\n上下文：「${para.slice(0, 600)}」${item.def ? `\n已有简释：${item.def}` : ''}`
     card.value = null
-    opts.openAi(prompt)
+    // 对话里只显示一句问话和引用的段落, 不显示整段提示词
+    opts.openAi(prompt, { label: t('ai.expandAsk', { term: c.target.text }), quote: para.slice(0, 600) || undefined })
   }
 
   // ---- 跳转 ----

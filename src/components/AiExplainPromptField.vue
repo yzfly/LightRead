@@ -1,31 +1,56 @@
 <script setup lang="ts">
-// 「AI 服务」里的解读提示词: 读者可以改划词「AI 解读」默认问的那句话 (桌面与 App 的设置页共用)
-import { computed, ref, watch } from 'vue'
+// 「AI 服务」里的解读提示词: 读者可以改划词「AI 解读」默认问的那句话 (桌面与 App 的设置页共用)。
+// 框里的字与存下的设置分开 (services/explainPrompt.ts 的 explainPromptBox): 删空时不会立刻被默认的那句填回。
+// 下面给一段预览: 拿一句示例代替选中的文字, 看发给 AI 的是什么。
+import { computed, nextTick, onMounted, ref, watch } from 'vue'
 import { useSettings } from '../stores/settings'
 import { t } from '../i18n'
-import { defaultExplainInstruction } from '../services/explainPrompt'
+import { toast } from '../services/toast'
+import {
+  defaultExplainInstruction, explainPrompt, explainPromptBox, leaveExplainPrompt, syncExplainPrompt, typeExplainPrompt,
+} from '../services/explainPrompt'
 
 const settings = useSettings()
-const fallback = computed(() => defaultExplainInstruction(settings.language))
+const lang = computed(() => (settings.language === 'en' ? 'en' : 'zh'))
+const fallback = computed(() => defaultExplainInstruction(lang.value))
 const custom = computed(() => settings.aiExplainPrompt.trim() !== '')
-// 没改过时框里就是默认的那句, 直接在它上面改; 改回默认或清空都算没自定义。
-// 框里的字单独存: 输入途中删空不会立刻被默认的那句填回来, 离开输入框时还空着才填回
-const shown = () => (custom.value ? settings.aiExplainPrompt : fallback.value)
-const draft = ref(shown())
-const editing = ref(false)
-watch([() => settings.aiExplainPrompt, fallback], () => { if (!editing.value) draft.value = shown() })
+const box = ref(explainPromptBox(settings.aiExplainPrompt, fallback.value))
+watch([() => settings.aiExplainPrompt, fallback], ([saved]) => {
+  box.value = syncExplainPrompt(box.value, saved, fallback.value)
+})
+/** 发给 AI 的话 (示例): 跟着框里正在写的字变 */
+const preview = computed(() => explainPrompt(t('settings.aiExplainPromptSample'), lang.value, box.value.draft))
+
+// 输入框跟着内容长高 (上限见样式), 不用自己拖
+const inputEl = ref<HTMLTextAreaElement>()
+function autosize() {
+  const el = inputEl.value
+  if (!el) return
+  el.style.height = 'auto'
+  el.style.height = `${el.scrollHeight + 2}px`
+}
+onMounted(autosize)
+watch(() => box.value.draft, () => void nextTick(autosize))
 
 function onInput(event: Event) {
-  const next = (event.target as HTMLTextAreaElement).value
-  settings.aiExplainPrompt = next.trim() === '' || next.trim() === fallback.value ? '' : next
+  box.value = typeExplainPrompt((event.target as HTMLTextAreaElement).value, fallback.value)
+  settings.aiExplainPrompt = box.value.saved
 }
 function onBlur() {
-  editing.value = false
-  draft.value = shown()
+  box.value = leaveExplainPrompt(box.value, fallback.value)
 }
+/** 恢复默认: 写过的提示词一下就没了, 给一次撤销的机会 */
 function reset() {
+  const previous = settings.aiExplainPrompt
   settings.aiExplainPrompt = ''
-  draft.value = fallback.value
+  box.value = explainPromptBox('', fallback.value)
+  toast(t('settings.aiExplainPromptResetDone'), 'info', 8000, {
+    label: t('settings.aiExplainPromptUndo'),
+    run: () => {
+      settings.aiExplainPrompt = previous
+      box.value = explainPromptBox(previous, fallback.value)
+    },
+  })
 }
 </script>
 
@@ -33,10 +58,24 @@ function reset() {
   <div class="explain-prompt">
     <div class="ep-head">
       <label class="field-label" for="ai-explain-prompt">{{ t('settings.aiExplainPrompt') }}</label>
-      <button v-if="custom" type="button" class="link-btn" @click="reset">{{ t('settings.aiExplainPromptReset') }}</button>
+      <button v-if="custom" type="button" class="link-btn ep-reset" @click="reset">{{ t('settings.aiExplainPromptReset') }}</button>
     </div>
-    <textarea id="ai-explain-prompt" v-model="draft" class="input ep-input" rows="3" :placeholder="fallback" @focus="editing = true" @input="onInput" @blur="onBlur" />
+    <textarea
+      id="ai-explain-prompt"
+      ref="inputEl"
+      :value="box.draft"
+      class="input ep-input"
+      rows="3"
+      :placeholder="fallback"
+      @focus="box.editing = true"
+      @input="onInput"
+      @blur="onBlur"
+    />
     <p class="field-hint">{{ t('settings.aiExplainPromptHint') }}</p>
+    <div class="ep-preview">
+      <p class="ep-preview-label">{{ t('settings.aiExplainPromptPreview') }}</p>
+      <p class="ep-preview-text">{{ preview }}</p>
+    </div>
   </div>
 </template>
 
@@ -72,12 +111,44 @@ function reset() {
   font-size: var(--fs-small);
   cursor: pointer;
 }
+/* 点按范围 44px, 负边距让它不把标题行撑高 */
+.ep-reset {
+  min-height: 44px;
+  margin: calc(var(--space-3) * -1) calc(var(--space-2) * -1);
+  padding: 0 var(--space-2);
+}
 .ep-input {
   width: 100%;
   min-height: 84px;
+  max-height: 50vh;
   height: auto;
-  resize: vertical;
+  resize: none;
+  overflow-y: auto;
   line-height: 1.6;
   font-family: inherit;
+}
+.ep-preview {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+  margin-top: var(--space-1);
+  padding: var(--space-2) var(--space-3);
+  border-radius: var(--radius);
+  background: var(--surface-2);
+}
+.ep-preview-label {
+  margin: 0;
+  font-size: var(--fs-caption);
+  color: var(--text-3);
+}
+.ep-preview-text {
+  margin: 0;
+  max-height: 9.6em;
+  overflow-y: auto;
+  font-size: var(--fs-small);
+  line-height: 1.6;
+  color: var(--text-2);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
 }
 </style>

@@ -287,6 +287,7 @@ pub fn run() {
       calibre::calibre_read_file,
       local_llm::local_llm_status,
       local_llm::local_llm_download,
+      local_llm::local_llm_cancel_download,
       local_llm::local_llm_remove,
       local_llm::local_llm_clear_crash,
       local_llm::local_llm_speech_cache,

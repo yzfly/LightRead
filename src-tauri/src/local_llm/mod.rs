@@ -27,7 +27,7 @@ mod tts;
 mod qtts;
 pub(crate) mod speech_cache;
 
-use crate::model_download::{download_file, download_routes, normalize_proxy, Route};
+use crate::model_download::{download_file, download_routes, normalize_proxy, Route, DOWNLOAD_CANCELLED};
 use device::{Device, QttsSupport, Requirements};
 use serde::Serialize;
 use std::path::{Path, PathBuf};
@@ -812,6 +812,8 @@ struct Progress {
 type JobResult = Option<Result<(), String>>;
 /// 同一时间只有一个下载任务 (模型都是 GB 级, 并行只会互相拖慢); 重复点击接到正在进行的任务上
 static DOWNLOAD_JOB: OnceLock<Mutex<Option<(String, tokio::sync::watch::Receiver<JobResult>)>>> = OnceLock::new();
+/// 读者点了「停止下载」(local_llm_cancel_download): 下载循环看到就停; 开始新任务时清掉
+static DOWNLOAD_CANCEL: AtomicBool = AtomicBool::new(false);
 
 fn running_download() -> Option<String> {
     let job = DOWNLOAD_JOB.get_or_init(|| Mutex::new(None)).lock().ok()?;
@@ -841,6 +843,7 @@ pub async fn local_llm_download(app: AppHandle, model: String, proxy: Option<Str
             _ => {
                 let (tx, rx) = tokio::sync::watch::channel(None);
                 *job = Some((spec.id.to_string(), rx.clone()));
+                DOWNLOAD_CANCEL.store(false, Ordering::SeqCst);
                 tauri::async_runtime::spawn(async move {
                     let result = run_download(app, spec, root, proxy, prefer_cn.unwrap_or(true)).await;
                     let _ = tx.send(Some(result));
@@ -885,11 +888,13 @@ async fn run_download(app: AppHandle, spec: &'static ModelSpec, root: PathBuf, p
         'sources: for url in source_urls(file, prefer_cn) {
             let host = url.split('/').nth(2).unwrap_or(url);
             for route in download_routes(proxy.clone()) {
-                match download_file(&part, url, file.size, file.sha256, &route, &emit).await {
+                match download_file(&part, url, file.size, file.sha256, &route, &emit, &DOWNLOAD_CANCEL).await {
                     Ok(()) => {
                         ok = true;
                         break 'sources;
                     }
+                    // 读者点了「停止下载」: 不再换来源、换线路重试
+                    Err(e) if e == DOWNLOAD_CANCELLED => return Err(e),
                     Err(e) => errors.push(match &route {
                         Route::Proxy(_) => format!("{host} 经代理: {e}"),
                         Route::System => format!("{host} 经系统代理: {e}"),
@@ -940,6 +945,38 @@ pub async fn local_llm_speech_cache(app: AppHandle, clear: Option<bool>) -> Resu
     })
     .await
     .map_err(|e| format!("任务失败: {e}"))
+}
+
+/// 停止正在进行的下载, 删掉没下完的部分 (已经装好的模型不动); 没在下载时只清掉留下的半截文件。
+/// 发起下载的那次调用随之以 DOWNLOAD_CANCELLED 结束。
+#[tauri::command]
+pub async fn local_llm_cancel_download(app: AppHandle, model: String) -> Result<(), String> {
+    let spec = spec(&model)?;
+    let running = {
+        let job = DOWNLOAD_JOB.get_or_init(|| Mutex::new(None)).lock().map_err(|_| "下载状态锁已损坏")?;
+        job.as_ref().filter(|(id, rx)| id == spec.id && rx.borrow().is_none()).map(|(_, rx)| rx.clone())
+    };
+    if let Some(mut rx) = running {
+        DOWNLOAD_CANCEL.store(true, Ordering::SeqCst);
+        // 等下载循环放下文件再删 (Windows 上开着的文件删不掉)
+        let _ = rx.wait_for(|r| r.is_some()).await;
+    }
+    let root = models_root(&app)?;
+    tauri::async_runtime::spawn_blocking(move || discard_unfinished(&root, spec))
+        .await
+        .map_err(|e| format!("任务失败: {e}"))?
+}
+
+/// 没下完的模型: 删掉它的目录 (半截文件, 以及几个文件里已经下好的那些); 已经装好的不动
+fn discard_unfinished(root: &Path, spec: &ModelSpec) -> Result<(), String> {
+    if installed(root, spec) {
+        return Ok(());
+    }
+    let dir = model_dir(root, spec.id);
+    if dir.exists() {
+        std::fs::remove_dir_all(&dir).map_err(|e| format!("删除失败: {e}"))?;
+    }
+    Ok(())
 }
 
 #[tauri::command]
@@ -1384,6 +1421,39 @@ mod tests {
         assert!(source_urls(f, true)[0].contains("modelscope.cn"));
         assert!(source_urls(f, false)[0].contains("huggingface.co"));
         assert_eq!(source_urls(f, true).len(), source_urls(f, false).len());
+    }
+
+    #[test]
+    fn stopping_a_download_removes_only_an_unfinished_model() {
+        const TWO: ModelSpec = ModelSpec {
+            id: "two",
+            kind: "chat",
+            n_ctx: 1024,
+            tier: 0,
+            req: Requirements::text(4, 1024),
+            files: &[
+                ModelFile { name: "a.gguf", size: 4, sha256: "", retype: None, urls_cn: &[], urls_global: &[] },
+                ModelFile { name: "b.gguf", size: 4, sha256: "", retype: None, urls_cn: &[], urls_global: &[] },
+            ],
+        };
+        let root = temp_root();
+        // 第一个文件下好了, 第二个下到一半: 一起删掉, 下次从头下
+        std::fs::create_dir_all(root.join("two")).unwrap();
+        std::fs::write(root.join("two/a.gguf"), b"abcd").unwrap();
+        std::fs::write(root.join("two/b.gguf.part"), b"ab").unwrap();
+        assert_eq!(downloaded_bytes(&root, &TWO), 6);
+        discard_unfinished(&root, &TWO).unwrap();
+        assert!(!root.join("two").exists());
+        assert_eq!(downloaded_bytes(&root, &TWO), 0);
+        // 没下载过: 什么都不做
+        discard_unfinished(&root, &TWO).unwrap();
+        // 已经装好的不动
+        std::fs::create_dir_all(root.join("two")).unwrap();
+        std::fs::write(root.join("two/a.gguf"), b"abcd").unwrap();
+        std::fs::write(root.join("two/b.gguf"), b"efgh").unwrap();
+        discard_unfinished(&root, &TWO).unwrap();
+        assert!(installed(&root, &TWO));
+        let _ = std::fs::remove_dir_all(&root);
     }
 
     #[test]

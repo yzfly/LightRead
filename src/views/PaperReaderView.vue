@@ -22,8 +22,10 @@ import {
   type PaperParagraph,
 } from '../services/paperText'
 import { translatePage, cachedTranslation } from '../services/paperTranslate'
-import { aiConfigured, chatStream, explainPrompt, plainAiText, readerSystemPrompt, type AiMessage } from '../services/ai'
-import { aiErrorText, aiFailureText } from '../services/aiErrorCore'
+import { aiConfigured, aiNotReadyText, chatStream, explainPrompt, plainAiText, readerSystemPrompt, type AiMessage } from '../services/ai'
+import { placeSelectionCard, type CardPlacement } from '../services/explainPrompt'
+import { chatPlainText } from '../services/chatMarkdown'
+import { aiErrorText } from '../services/aiErrorCore'
 import {
   PdfiumDoc,
   PdfEngineError,
@@ -2480,22 +2482,47 @@ const SEL_PROMPT =
   '你是专业的学术论文翻译。把用户给出的论文片段翻译成流畅准确的简体中文: ' +
   '术语首次出现保留英文原文于括号内, 公式、变量名、引用编号原样保留。只输出译文, 不要任何解释。'
 
-const selTr = ref<{ src: string; out: string; busy: boolean } | null>(null)
-const selTrPos = ref({ x: 0, y: 0 })
+const selTr = ref<{ src: string; out: string; busy: boolean; error: string } | null>(null)
+const selTrPos = ref<CardPlacement>({ left: 0, maxHeight: 0 })
+const selTrStyle = computed(() => {
+  const p = selTrPos.value
+  return { left: `${p.left}px`, top: p.top === undefined ? undefined : `${p.top}px`, bottom: p.bottom === undefined ? undefined : `${p.bottom}px`, maxHeight: `${p.maxHeight}px` }
+})
 let selTrSession = 0
+let selTrAbort: AbortController | null = null
+
+/** 选区在视口里的上下边: 浮卡放在它上面或下面, 不挡住选中的文字 */
+function selectionBounds(s: SelInfo): { top: number; bottom: number } {
+  const hb = holderOf(s.page)?.getBoundingClientRect()
+  if (!hb || !s.rects.length) return { top: s.anchor.y, bottom: s.anchor.y }
+  const { sy } = displaySizeOf(s.page)
+  return {
+    top: hb.top + Math.min(...s.rects.map(r => r.y)) * sy,
+    bottom: hb.top + Math.max(...s.rects.map(r => r.y + r.h)) * sy,
+  }
+}
 
 async function translateSelection() {
   const s = selection.value
   if (!s) return
   if (!aiReady.value) {
-    toast(t('paper.setupHint'), 'error', 5000)
-    router.push('/settings')
+    // 直接打开 AI 设置那一页 (以前停在设置首页, 还要自己找)
+    toast(isPaper.value ? t('paper.setupHint') : aiNotReadyText(), 'error', 5000)
+    void router.push({ path: '/settings', query: { section: 'ai' } })
     return
   }
-  selTrPos.value = clampPop(s.anchor.x - 180, s.anchor.y + 10)
+  // 卡片按实际宽度与可用高度摆放: 选区在下半屏时放在上面, 不再跑出屏幕
+  selTrPos.value = placeSelectionCard({ x: s.anchor.x, ...selectionBounds(s) }, { width: window.innerWidth, height: window.innerHeight }, Math.min(400, window.innerWidth - 32))
   window.getSelection()?.removeAllRanges()
   selection.value = null
-  selTr.value = { src: s.text, out: '', busy: true }
+  void runSelTr(s.text)
+}
+
+/** 划词翻译 / 解读: 流式写进浮卡; 出错时原因留在卡片里, 可以重试 */
+async function runSelTr(text: string) {
+  selTrAbort?.abort()
+  const abort = (selTrAbort = new AbortController())
+  selTr.value = { src: text, out: '', busy: true, error: '' }
   const session = ++selTrSession
   try {
     // 论文划词 → 学术翻译; 藏书划词 → AI 解读 (中文书场景)
@@ -2503,35 +2530,43 @@ async function translateSelection() {
     const messages: AiMessage[] = isPaper.value
       ? [
           { role: 'system', content: SEL_PROMPT },
-          { role: 'user', content: s.text },
+          { role: 'user', content: text },
         ]
       : [
           {
             role: 'system',
             content: readerSystemPrompt({ title: meta.value?.title, author: meta.value?.author }, '', lang),
           },
-          { role: 'user', content: explainPrompt(s.text, lang, settings.aiExplainPrompt) },
+          { role: 'user', content: explainPrompt(text, lang, settings.aiExplainPrompt) },
         ]
-    for await (const delta of chatStream(messages)) {
+    for await (const delta of chatStream(messages, abort.signal)) {
       if (session !== selTrSession) return
       selTr.value.out += delta
     }
   } catch (e: any) {
-    if (session === selTrSession) toast(isPaper.value ? `${t('paper.translateFailed')}: ${aiErrorText(e, t)}` : aiFailureText(e, t), 'error', 6000)
+    if (session === selTrSession && selTr.value && !abort.signal.aborted) selTr.value.error = aiErrorText(e, t)
   } finally {
     if (session === selTrSession && selTr.value) selTr.value.busy = false
   }
 }
 
+function retrySelTr() {
+  if (selTr.value && !selTr.value.busy) void runSelTr(selTr.value.src)
+}
+
+/** 关掉浮卡: 同时停下还在写的翻译 / 解读 (本机模型不再白白占着) */
 function closeSelTr() {
   selTrSession++
+  selTrAbort?.abort()
+  selTrAbort = null
   selTr.value = null
 }
 
 async function copySelTr() {
   if (!selTr.value?.out) return
   try {
-    await navigator.clipboard.writeText(selTr.value.out)
+    // 解读是 Markdown 回答: 复制成纯文本
+    await navigator.clipboard.writeText(isPaper.value ? selTr.value.out : chatPlainText(selTr.value.out))
     toast(t('paper.copied'), 'success')
   } catch {
     toast(t('common.copyFailed'), 'error')
@@ -3919,7 +3954,7 @@ onBeforeUnmount(() => {
   fullscreenWindowUnlisten?.()
   fullscreenWindowUnlisten = undefined
   translateSession++
-  selTrSession++
+  closeSelTr()
   stopTTS()
   stopAutoRead()
   clearTimeout(mirSettleTimer)
@@ -4888,7 +4923,7 @@ onBeforeUnmount(() => {
           </div>
           <div class="pt-setup">
             <p>{{ t('paper.setupHint') }}</p>
-            <button class="btn btn-sm btn-primary" @click="router.push('/settings')">{{ t('ai.goSettings') }}</button>
+            <button class="btn btn-sm btn-primary" @click="router.push({ path: '/settings', query: { section: 'ai' } })">{{ t('ai.goSettings') }}</button>
           </div>
         </div>
 
@@ -4997,7 +5032,7 @@ onBeforeUnmount(() => {
     </div>
 
     <!-- 划词翻译浮卡 (流式) -->
-    <div v-if="selTr" class="sel-tr card" :style="{ left: `${selTrPos.x}px`, top: `${selTrPos.y}px` }">
+    <div v-if="selTr" class="sel-tr card" :style="selTrStyle">
       <div class="sel-tr-head">
         <strong>{{ isPaper ? t('paper.selTranslate') : t('ai.explain') }}</strong>
         <span v-if="selTr.busy" class="pt-busy">{{ t(isPaper ? 'paper.translating' : 'ai.explaining') }}</span>
@@ -5008,7 +5043,13 @@ onBeforeUnmount(() => {
       <p class="sel-tr-src">{{ selTr.src }}</p>
       <!-- 藏书 PDF 的划词解读是对话回答, 按 Markdown 显示; 论文划词是译文, 保持纯文本 -->
       <ChatMarkdown v-if="selTr.out && !isPaper" class="sel-tr-out" :text="selTr.out" :streaming="selTr.busy" />
-      <p v-else class="sel-tr-out">{{ selTr.out ? plainAiText(selTr.out) : '…' }}</p>
+      <p v-else-if="selTr.out || !selTr.error" class="sel-tr-out">{{ selTr.out ? plainAiText(selTr.out) : '…' }}</p>
+      <!-- 出错: 原因留在卡片里, 可以重试 (以前只弹一下提示, 卡片停在「…」) -->
+      <div v-if="selTr.error" class="sel-tr-error" role="alert">
+        <p>{{ t(isPaper ? 'paper.translateFailed' : 'ai.requestFailed') }}</p>
+        <p class="sel-tr-error-detail">{{ selTr.error }}</p>
+        <button type="button" class="btn btn-sm" :disabled="selTr.busy" @click="retrySelTr">{{ t('ai.retry') }}</button>
+      </div>
     </div>
 
     <!-- 高亮想法编辑浮层 -->
@@ -6852,6 +6893,18 @@ onBeforeUnmount(() => {
 }
 .sel-tr-out.chat-md {
   white-space: normal;
+}
+.sel-tr-error {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: var(--space-1);
+  font-size: var(--fs-small);
+  color: var(--danger);
+}
+.sel-tr-error-detail {
+  color: var(--text-2);
+  overflow-wrap: anywhere;
 }
 
 /* ---- 想法编辑浮层 ---- */

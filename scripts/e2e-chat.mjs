@@ -242,7 +242,11 @@ try {
       await lastAnswer().getByRole('button', { name: '复制', exact: true }).click()
       await p.getByText('已复制', { exact: true }).waitFor()
       const copied = await p.evaluate(() => navigator.clipboard.readText())
-      assert.equal(copied, RICH)
+      // 复制成纯文本 (services/chatMarkdown.ts 的 chatPlainText): 不带 Markdown 记号, 表格按制表符分列
+      assert.equal(copied.split('\n')[0], '正义的三种说法')
+      assert.ok(!/\*\*|^#|\|:--|```/m.test(copied), copied)
+      assert.ok(copied.includes('色拉叙马霍斯认为正义是强者的利益'), copied)
+      assert.ok(copied.includes('人物\t主张\t苏格拉底的回应'), copied)
       await lastAnswer().getByRole('button', { name: '复制代码' }).click()
       await p.waitForFunction(() => navigator.clipboard.readText().then(t => t.startsWith('def is_just')))
     })

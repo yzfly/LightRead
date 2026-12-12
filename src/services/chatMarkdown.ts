@@ -4,7 +4,7 @@
  * 所以模型回显的 <script>、onerror 等原样显示为文字, 不会成为元素。
  * 每来一段增量就重新解析一次; 流式时先收起还没写完的结构, 免得画面来回跳。
  */
-import { marked, type Token } from 'marked'
+import { marked, type Token, type Tokens } from 'marked'
 import { stripThink } from './localChatCore.ts'
 
 const LINK_PROTOCOLS = new Set(['http:', 'https:', 'mailto:'])
@@ -98,4 +98,97 @@ export function decodeEntities(text: string): string {
     const code = body[1] === 'x' || body[1] === 'X' ? parseInt(body.slice(2), 16) : parseInt(body.slice(1), 10)
     return code > 0 && code <= 0x10ffff ? String.fromCodePoint(code) : whole
   })
+}
+
+// ---- 复制用的纯文本 ----
+
+function plainInline(tokens: Token[] | undefined): string {
+  return (tokens ?? []).map((tok): string => {
+    switch (tok.type) {
+      case 'text':
+        return 'tokens' in tok && tok.tokens?.length ? plainInline(tok.tokens) : decodeEntities(tok.text)
+      case 'escape':
+        return tok.text
+      case 'strong':
+      case 'em':
+      case 'del':
+        return plainInline(tok.tokens)
+      case 'codespan':
+        return decodeEntities(tok.text)
+      case 'br':
+        return '\n'
+      case 'link': {
+        const label = plainInline(tok.tokens)
+        // 地址照原样 (不转义中文); 文字就是地址时只留一份
+        const href = safeHref(tok.href) ? tok.href.trim() : ''
+        return href && ![href, `mailto:${label}`].includes(label) ? `${label} (${href})` : label
+      }
+      case 'image':
+        return decodeEntities(tok.text || '')
+      case 'checkbox':
+        return ''
+      default:
+        return 'text' in tok && typeof tok.text === 'string' ? tok.text : tok.raw
+    }
+  }).join('')
+}
+
+function plainList(list: Tokens.List): string {
+  const start = list.ordered && typeof list.start === 'number' ? list.start : 1
+  return list.items.map((item, i) => {
+    const mark = list.ordered ? `${start + i}. ` : '• '
+    const task = item.task ? (item.checked ? '☑ ' : '☐ ') : ''
+    const [first = '', ...rest] = plainBlocks(item.tokens.filter(tok => tok.type !== 'checkbox'), item.loose ? '\n\n' : '\n').split('\n')
+    // 子列表与续行缩进两格, 跟在这一项下面
+    return [mark + task + first, ...rest.map(line => (line ? `  ${line}` : line))].join('\n')
+  }).join('\n')
+}
+
+function plainBlocks(tokens: Token[], gap = '\n\n'): string {
+  const out: string[] = []
+  for (const tok of tokens) {
+    switch (tok.type) {
+      case 'space':
+      case 'def':
+        break
+      case 'paragraph':
+      case 'heading':
+        out.push(plainInline(tok.tokens))
+        break
+      case 'text':
+        out.push(tok.tokens?.length ? plainInline(tok.tokens) : decodeEntities(tok.text))
+        break
+      case 'hr':
+        out.push('———')
+        break
+      case 'blockquote':
+        out.push(plainBlocks(tok.tokens ?? []))
+        break
+      case 'code':
+        out.push(tok.text)
+        break
+      case 'list':
+        out.push(plainList(tok as Tokens.List))
+        break
+      case 'table': {
+        // 表格按制表符分列: 与浏览器里复制网页表格一样, 贴进表格软件还是表格
+        const table = tok as Tokens.Table
+        out.push([table.header, ...table.rows].map(row => row.map(c => plainInline(c.tokens)).join('\t')).join('\n'))
+        break
+      }
+      default:
+        out.push(tok.raw.trim())
+    }
+  }
+  return out.filter(Boolean).join(gap)
+}
+
+/**
+ * 复制回答用的纯文本: 去掉 Markdown 记号 (加粗星号、标题井号、表格竖线、代码围栏…),
+ * 列表换成「•」或序号, 链接留下文字和地址。思考块与渲染时一样去掉。
+ */
+export function chatPlainText(text: string): string {
+  const source = chatMarkdownSource(text)
+  const tokens = chatMarkdownTokens(source)
+  return (tokens ? plainBlocks(tokens) : source).trim()
 }

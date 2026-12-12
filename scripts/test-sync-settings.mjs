@@ -5,7 +5,7 @@ import { runSync } from '../src/services/sync/engine.ts'
 import { createMemorySyncStore } from '../src/services/sync/baseline.ts'
 import { mergeDocs, mergeSettingRegs } from '../src/services/sync/merge.ts'
 import {
-  ALL_SYNC_PATHS, LOCAL_SETTING_PATHS, SECRET_SETTING_PATHS, SETTINGS_SYNC_SPEC,
+  ALL_SYNC_PATHS, LOCAL_SETTING_PATHS, SECRET_SETTING_PATHS, SETTING_CLASSES, SETTINGS_SYNC_SPEC,
   buildSettingsRegs, createSettingsSyncPort, initSettingsMeta, planSettingsApply, readSyncedSettings,
   recordSettingsChanges, writeSyncedSetting,
 } from '../src/services/sync/settingsSync.ts'
@@ -93,6 +93,44 @@ test('书籍文件下载方式 (issue #31): 按设备; 新安装默认打开时�
     ]) {
       globalThis.localStorage = { getItem: () => (saved ? JSON.stringify(saved) : null) }
       assert.equal(useSettings(createPinia()).webdavFileDownload, expected, JSON.stringify(saved))
+    }
+  } finally {
+    if (previous === undefined) delete globalThis.localStorage
+    else globalThis.localStorage = previous
+  }
+})
+
+test('离线 AI 按设备: 选它只记在 aiOffline (不同步), 联网服务的设置照旧随同步; 旧存档里自己选的「本机模型」迁成 aiOffline', () => {
+  assert.equal(SETTINGS_SYNC_SPEC.aiOffline, 'local')
+  assert.equal(SETTINGS_SYNC_SPEC.aiLocalModel, 'local')
+  assert.equal(settingsDefaults().aiOffline, false)
+  assert.equal(settingsDefaults().aiLocalModel, '')
+  for (const p of ['aiProvider', 'aiBaseUrl', 'aiModel']) assert.equal(SETTING_CLASSES[p], 'sync', p)
+  const previous = globalThis.localStorage
+  const localSave = { version: 18, aiProvider: 'local', aiBaseUrl: 'local://lightread', aiModel: 'qwen3.5-2b-q4' }
+  try {
+    for (const [saved, stamps, offline, model] of [
+      [null, null, false, ''], // 全新安装
+      [{ version: 18, aiProvider: 'trial' }, null, false, ''],
+      // 这台设备自己选的: 修改记录里没有来源设备 (从没同步过, 或是本机改的)
+      [localSave, null, true, 'qwen3.5-2b-q4'],
+      [localSave, { aiProvider: { t: 1_800_000_000_000 } }, true, 'qwen3.5-2b-q4'],
+      // 从别的设备同步来的: 不跟着用离线 AI
+      [localSave, { aiProvider: { t: 1_800_000_000_000, d: 'dev-phone' } }, false, ''],
+      // 迁过一次之后照存档
+      [{ ...localSave, aiOffline: false }, null, false, ''],
+      [{ version: 18, aiProvider: 'trial', aiOffline: true, aiLocalModel: 'qwen3.5-0.8b-q4' }, null, true, 'qwen3.5-0.8b-q4'],
+    ]) {
+      globalThis.localStorage = {
+        getItem: key => key === 'lightread-settings' ? (saved ? JSON.stringify(saved) : null)
+          : key === 'lightread-settings-sync' && stamps ? JSON.stringify({ stamps }) : null,
+      }
+      const store = useSettings(createPinia())
+      const label = JSON.stringify({ saved, stamps })
+      assert.equal(store.aiOffline, offline, label)
+      assert.equal(store.aiLocalModel, model, label)
+      // 不改写随同步的 aiProvider: 改了会反过来盖掉还没升级、真在用离线 AI 的设备
+      if (saved?.aiProvider) assert.equal(store.aiProvider, saved.aiProvider, label)
     }
   } finally {
     if (previous === undefined) delete globalThis.localStorage
@@ -361,6 +399,37 @@ test('两台设备经 WebDAV: 主题 / 字号 / WebDAV 地址同步过去, 设�
   await sync(B, dav.remote())
   await sync(A, dav.remote())
   assert.equal(A.settings.httpProxy, '')
+})
+
+test('一台设备选离线 AI, 另一台的 AI 服务不变 (以前会被换成本机模型, 在那台设备上用不了)', async () => {
+  const dav = createFakeDav()
+  const A = await device('A')
+  const B = await device('B')
+  tick()
+  edit(B, s => {
+    s.aiProvider = 'siliconflow'
+    s.aiBaseUrl = 'https://api.siliconflow.cn/v1'
+    s.aiModel = 'Qwen/Qwen3-8B'
+  })
+  await sync(B, dav.remote())
+  await sync(A, dav.remote())
+  assert.equal(A.settings.aiProvider, 'siliconflow', '联网服务的设置照旧随同步')
+  // A 在设置里选离线 AI (services/ai.ts 的 chooseAiService): 只改按设备的两项
+  tick()
+  edit(A, s => {
+    s.aiOffline = true
+    s.aiLocalModel = 'qwen3.5-2b-q4'
+  })
+  await sync(A, dav.remote())
+  const docA = dav.readJson('devices/dev-A.json')
+  assert.equal('aiOffline' in docA.settings, false)
+  assert.equal('aiLocalModel' in docA.settings, false)
+  await sync(B, dav.remote())
+  assert.equal(B.settings.aiOffline, false)
+  assert.equal(B.settings.aiProvider, 'siliconflow')
+  assert.equal(B.settings.aiBaseUrl, 'https://api.siliconflow.cn/v1')
+  assert.equal(B.settings.aiModel, 'Qwen/Qwen3-8B')
+  assert.equal(A.settings.aiOffline, true, '自己的选择也不被同步回来的值盖掉')
 })
 
 test('按修改时间 LWW: 改得晚的赢, 与谁先同步无关; 不同的键互不影响', async () => {

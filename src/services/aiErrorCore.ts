@@ -46,10 +46,3 @@ export function aiErrorText(e: unknown, t: Translate): string {
   const info = explainAiError(e)
   return info.key ? t(info.key, info.params) : info.detail
 }
-
-/** 一句完整的失败提示: 认出来的情况就是那句人话, 认不出来的是「没能获得回答」加服务端的那句 */
-export function aiFailureText(e: unknown, t: Translate): string {
-  const info = explainAiError(e)
-  if (info.key) return t(info.key, info.params)
-  return info.detail ? t('ai.requestFailedDetail', { msg: info.detail }) : t('ai.requestFailed')
-}
