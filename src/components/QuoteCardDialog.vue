@@ -12,7 +12,7 @@ import {
   type CardRatio, type CardSize, type CardTemplate, type QuoteCardData, type QuoteCardStyle,
 } from '../services/quoteCard'
 import { CARD_FONTS, cardFontChoice, loadCardFont } from '../services/cardFonts'
-import type { CardFontChoice } from '../services/cardFontChoice'
+import { cardFontKey, type CardFontChoice } from '../services/cardFontChoice'
 import { canShareFiles, copyImage, copyText, isAndroidApp, saveImage, shareFile } from '../services/shareOut'
 import { useSettings } from '../stores/settings'
 import { toast } from '../services/toast'
@@ -69,7 +69,7 @@ function loadStyle(): QuoteCardStyle & { fontKey: string } {
   return base
 }
 const style = reactive(loadStyle())
-if (!fonts.value.some(f => f.key === style.fontKey)) style.fontKey = 'serif'
+style.fontKey = cardFontKey(style.fontKey, fonts.value)
 const currentFont = computed(() => fonts.value.find(f => f.key === style.fontKey) ?? fonts.value[0])
 const missingFont = computed(() => {
   const f = currentFont.value

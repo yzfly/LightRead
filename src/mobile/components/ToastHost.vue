@@ -52,7 +52,7 @@ const title = (type: Toast['type']) => t(type === 'error' ? 'v2.messageError' : 
         <svg class="toast-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path v-if="item.type === 'success'" d="m7 12 3 3 7-7"/><path v-else d="M12 7v6m0 3v1"/></svg>
         <div class="message-copy"><p :class="{ abbreviated: isLongMessage(item.message) }">{{ item.message }}</p><button v-if="isLongMessage(item.message)" class="message-detail" @click="openDetail(item)">{{ t('v2.messageDetails') }}</button></div>
         <button v-if="item.action" class="toast-action" @click="act(item)">{{ item.action.label }}</button>
-        <button class="message-close" :aria-label="t('v2.dismissMessage')" @click="item.dismiss"><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="m6 6 12 12M18 6 6 18"/></svg></button>
+        <button class="message-close" :aria-label="t('v2.dismissMessage')" @click="item.action?.closed?.(); item.dismiss()"><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="m6 6 12 12M18 6 6 18"/></svg></button>
       </div>
     </div>
   </Teleport>

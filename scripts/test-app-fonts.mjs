@@ -76,3 +76,118 @@ test('App sources bundle no font files', () => {
   const refs = files.filter(path => /\.(ts|vue|css)$/.test(path) && /\.(woff2?|ttf|otf)['"?]/.test(readFileSync(path, 'utf8')))
   assert.deepEqual(refs, [], 'App code must not import font files; use the font catalog')
 })
+
+// ---------------------------------------------------------------- 下载地址与同时安装
+
+const { fontSources, fromFirstSource, createSingleFlight } = await import('../src/mobile/services/fontDownloadCore.ts')
+const MIRROR_HOST = 'https://lightread-assets.jiangshu.ai/'
+
+test('every catalog font has a hash-pinned mirror on our own R2 after the GitCode url', () => {
+  for (const font of catalog) {
+    const sources = fontSources(font)
+    assert.equal(sources[0], font.url, `${font.id}: the first source stays the catalog url`)
+    assert.ok(sources.length >= 2, `${font.id}: needs a second source`)
+    for (const url of sources.slice(1)) {
+      const parsed = new URL(url)
+      assert.equal(parsed.protocol, 'https:')
+      assert.ok(url.startsWith(MIRROR_HOST), `${font.id}: mirror ${url}`)
+      // 不可变地址: fonts/<id>/<摘要前 16 位>/<包文件名>, 内容变了地址就变
+      assert.equal(parsed.pathname, `/fonts/${font.id}/${font.sha256.slice(0, 16)}/${font.archive}`, `${font.id}: mirror key`)
+      assert.equal(parsed.search + parsed.hash, '')
+    }
+  }
+  for (const id of ['source-serif', 'wenkai', 'smiley']) assert.ok(fontSources(byId(id)).length >= 2, `${id} backs a preset or quote card`)
+})
+
+test('a failing first source falls back to the mirror; abort stops trying', async () => {
+  const tried = []
+  const value = await fromFirstSource(['https://a/x', 'https://b/x'], new AbortController().signal, async url => {
+    tried.push(url)
+    if (url.startsWith('https://a')) throw new Error('HTTP 418')
+    return 'ok'
+  })
+  assert.equal(value, 'ok')
+  assert.deepEqual(tried, ['https://a/x', 'https://b/x'])
+
+  await assert.rejects(fromFirstSource(['https://a', 'https://b'], new AbortController().signal, async url => { throw new Error(`bad ${url}`) }), /bad https:\/\/b/)
+
+  const controller = new AbortController()
+  const calls = []
+  await assert.rejects(fromFirstSource(['https://a', 'https://b'], controller.signal, async url => {
+    calls.push(url)
+    controller.abort()
+    throw Object.assign(new Error('aborted'), { name: 'AbortError' })
+  }), { name: 'AbortError' })
+  assert.deepEqual(calls, ['https://a'], 'no second source after the reader cancels')
+})
+
+const deferred = () => { let resolve, reject; const promise = new Promise((a, b) => { resolve = a; reject = b }); return { promise, resolve, reject } }
+
+test('two installs of the same font run once and both get the result', async () => {
+  const join = createSingleFlight()
+  let runs = 0
+  const gate = deferred()
+  const run = async (signal, progress) => { runs++; progress(0.5); await gate.promise; return 'font' }
+  const seen = []
+  const a = join('wenkai', new AbortController().signal, f => seen.push(['a', f]), run)
+  const b = join('wenkai', new AbortController().signal, f => seen.push(['b', f]), run)
+  gate.resolve()
+  assert.deepEqual(await Promise.all([a, b]), ['font', 'font'])
+  assert.equal(runs, 1)
+  assert.deepEqual(seen, [['a', 0.5], ['b', 0.5]], 'both callers see the progress')
+  await join('wenkai', new AbortController().signal, () => {}, run)
+  assert.equal(runs, 2, 'a finished install does not block the next one')
+})
+
+test('cancel by one caller leaves the other install running; all cancelled stops it', async () => {
+  const join = createSingleFlight()
+  const gate = deferred()
+  let stopped = null
+  const run = async signal => { signal.addEventListener('abort', () => { stopped = true }); await gate.promise; return 'font' }
+  const first = new AbortController(), second = new AbortController()
+  const a = join('wenkai', first.signal, () => {}, run)
+  const b = join('wenkai', second.signal, () => {}, run)
+  first.abort()
+  await assert.rejects(a, { name: 'AbortError' })
+  assert.equal(stopped, null, 'the other caller still waits')
+  gate.resolve()
+  assert.equal(await b, 'font')
+
+  const gate2 = deferred()
+  let aborted = false
+  const run2 = signal => new Promise((resolve, reject) => {
+    signal.addEventListener('abort', () => { aborted = true; gate2.promise.then(() => reject(Object.assign(new Error('aborted'), { name: 'AbortError' }))) })
+  })
+  const only = new AbortController()
+  const c = join('smiley', only.signal, () => {}, run2)
+  await new Promise(r => setTimeout(r, 0))
+  only.abort()
+  await assert.rejects(c, { name: 'AbortError' })
+  assert.equal(aborted, true, 'nobody waits any more: the download stops')
+  // 停下之前又来一个: 等旧的那次结束 (它可能还在写文件) 才开始新的
+  let restarted = false
+  const d = join('smiley', new AbortController().signal, () => {}, async () => { restarted = true; return 'again' })
+  await new Promise(r => setTimeout(r, 10))
+  assert.equal(restarted, false, 'the new install waits for the cancelled one to finish')
+  gate2.resolve()
+  assert.equal(await d, 'again')
+})
+
+test('missing preset font notice: once per launch, never again for a font the reader acted on', async () => {
+  const { takeFontNotice, markFontNoticeHandled, resetFontNoticeSession } = await import('../src/mobile/services/fontPresetsCore.ts')
+  const data = new Map()
+  const store = { getItem: key => data.get(key) ?? null, setItem: (key, value) => data.set(key, value) }
+  resetFontNoticeSession()
+  assert.equal(takeFontNotice('source-serif', store), true)
+  assert.equal(takeFontNotice('source-serif', store), false, 'second book in the same launch')
+  assert.equal(takeFontNotice('wenkai', store), false, 'at most one notice per launch')
+  resetFontNoticeSession()
+  assert.equal(takeFontNotice('source-serif', store), true, 'next launch reminds again until handled')
+  markFontNoticeHandled('source-serif', store)
+  resetFontNoticeSession()
+  assert.equal(takeFontNotice('source-serif', store), false, 'handled for this font')
+  assert.equal(takeFontNotice('wenkai', store), true, 'another font still gets one notice')
+  data.set('lightread.fontNoticeHandled', '{broken')
+  resetFontNoticeSession()
+  assert.equal(takeFontNotice('source-serif', store), true, 'a broken flag falls back to notifying')
+})

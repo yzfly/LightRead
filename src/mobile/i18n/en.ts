@@ -1145,6 +1145,8 @@ export default {
   'fontOffer.retry': 'Retry',
   'fontOffer.failed': 'Font download failed: {msg}',
   'fontOffer.downloading': 'Downloading {font}',
+  'fontOffer.notice': '{label} no longer ships with the app and needs {font} ({size}). Text uses a system font until it downloads.',
+  'fontOffer.noticeAction': 'Get font',
   'reader.customFonts': 'Custom fonts',
   'reader.systemFonts': 'System fonts',
   'reader.importFont': "Import font…",

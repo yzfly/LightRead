@@ -10,3 +10,12 @@ export type CardFontChoice =
   | { kind: 'css'; family: string; url?: string }
   | { kind: 'font'; family: string; font: CustomFont }
   | { kind: 'missing'; family: string; font: string; bytes: number; install: (signal: AbortSignal, progress: (fraction: number) => void) => Promise<unknown> }
+
+/**
+ * 记住的卡片字体在这次的列表里是哪一项。下载的思源宋体 / 霞鹜文楷 / 得意黑以宋体 / 楷体 / 得意黑出现, 不单列,
+ * 所以以前存下的 custom:霞鹜文楷 对应楷体; 都找不到时用宋体。
+ */
+export function cardFontKey(saved: string, fonts: readonly { key: string; choice: CardFontChoice }[]): string {
+  if (fonts.some(f => f.key === saved)) return saved
+  return fonts.find(f => f.choice.kind === 'font' && `custom:${f.choice.font.name}` === saved)?.key ?? 'serif'
+}

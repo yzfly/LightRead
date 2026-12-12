@@ -1,7 +1,12 @@
 import { reactive } from 'vue'
 import { redactUrls } from '../../services/errorText.ts'
 
-export interface ToastAction { label: string; run: () => void }
+export interface ToastAction {
+  label: string
+  run: () => void
+  /** 读者点关闭按钮 (不是到时自动消失) 时调用 */
+  closed?: () => void
+}
 export interface Toast {
   id: number
   message: string
