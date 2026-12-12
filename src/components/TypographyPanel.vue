@@ -405,13 +405,14 @@ let systemFontsLoading = false
           <span>{{ trCtl.state.halted ? t('reader.translateHalted') : t('reader.translateBookFailedSegs', { n: trCtl.state.failed }) }}</span>
           <button type="button" class="btn btn-sm" @click="trCtl.retry()">{{ t('reader.translateRetry') }}</button>
         </div>
-        <template v-if="offer.kind === 'ready' && !trCtl.state.sameLang">
+        <!-- 整本: 能翻时; 没有能用的模型时只要有记下的整本也显示 (等模型, 可停止) -->
+        <template v-if="(offer.kind === 'ready' || bookRun) && !trCtl.state.sameLang">
           <div class="tp-portrait">
             <span>{{ t('reader.translateBook') }}<small>{{ bookRunText(bookRun) }}</small></span>
             <span v-if="bookRun?.status !== 'done'" class="tp-run">
               <button v-if="!bookRun" type="button" class="btn btn-sm" @click="trCtl.startRun()">{{ t('reader.translateBookStart') }}</button>
-              <button v-else-if="bookRun.status === 'paused'" type="button" class="btn btn-sm" @click="trCtl.resumeRun()">{{ t('reader.translateBookResume') }}</button>
-              <button v-else type="button" class="btn btn-sm" @click="trCtl.pauseRun()">{{ t('reader.translateBookPause') }}</button>
+              <button v-else-if="bookRun.status === 'paused' && bookRun.reason !== 'model'" type="button" class="btn btn-sm" @click="trCtl.resumeRun()">{{ t('reader.translateBookResume') }}</button>
+              <button v-else-if="bookRun.status !== 'paused'" type="button" class="btn btn-sm" @click="trCtl.pauseRun()">{{ t('reader.translateBookPause') }}</button>
               <button v-if="bookRun" type="button" class="btn btn-sm" @click="trCtl.cancelRun()">{{ t('reader.translateBookStop') }}</button>
             </span>
           </div>

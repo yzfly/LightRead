@@ -58,6 +58,7 @@ import TranslateSheet from '../../components/TranslateSheet.vue'
 import { isWholeParagraph, paragraphRange } from '../../services/selectParagraph.ts'
 import { zhConvertController } from '../../services/zhConvert.ts'
 import { bookRunNotice, useBookTranslate } from '../../composables/useBookTranslate'
+import { runActive } from '../../services/bookTranslateCore'
 import { localLlm, localVoiceOffered, localVoiceReady, refreshLocalLlm } from '../../services/localLlm.ts'
 import ListenCapsule from '../../components/ListenCapsule.vue'
 import AmbientPanel from '../../components/AmbientPanel.vue'
@@ -2182,8 +2183,8 @@ onBeforeUnmount(() => {
   if (aheadPoll) clearInterval(aheadPoll)
   aheadCache.stop()
 })
-/** 整本翻译在翻 (含统计段落): 锁屏、切到后台也要接着翻 */
-const bookTranslating = computed(() => tr.state.run?.status === 'running' || tr.state.run?.status === 'preparing')
+/** 整本翻译在翻 (含开始前统计段落; 暂停、等模型、译完的不算): 锁屏、切到后台也要接着翻 */
+const bookTranslating = computed(() => runActive(tr.state.run?.status))
 /**
  * 上报给保活服务的状态: 缓存中 (含暂停时播放器还在往后缓存) 与整本翻译中 (不出声、本机模型在往后翻)
  * 都要和播放一样保住进程、处理器不休眠

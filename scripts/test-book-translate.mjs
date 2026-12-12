@@ -10,7 +10,7 @@ import { chromium } from 'playwright'
 import {
   BOOK_RECORDS_KEY, CONTEXT_BEFORE_MAX, FOLLOW_AHEAD, GLOSSARY_MAX, LOW_BATTERY, SEG_PROTOCOL,
   acceptOutput, bookTarget, degrade, engineId, engineKeepsFormatting, etaSeconds, localSegPrompt, estimateTokens, fitContext, migrateBilingualEntries, packId, parseBookHash,
-  parseBookRecords, powerPause, runProgress, sameLanguage, segNeedsTranslation, strictPrompt, textLanguage, translateOffer, translateSeg, translationDone, updateBookRecord,
+  parseBookRecords, powerPause, restoreOnOpen, restoredRun, runActive, runProgress, sameLanguage, segNeedsTranslation, strictPrompt, textLanguage, translateOffer, translateSeg, translationDone, updateBookRecord,
   BOOK_CTX_TOKENS, fatalModelError, segFits,
   SEG_MAX_CHARS, joinParts, planQueue, plainText, segKey, slotsIn, splitTagged, validatePlaceholders,
 } from '../src/services/bookTranslateCore.ts'
@@ -408,6 +408,27 @@ test('换上 Hy-MT3 后, Hy-MT2 留下的丢了格式的译文要重翻; 原文�
   const done = k => translationDone(stored.get(k), true)
   assert.deepEqual(runProgress(segs, done, () => false), { total: 3, done: 2, failed: 0, remainingChars: 10 })
   assert.deepEqual(keysOf(planQueue(segs, { section: 0, order: 0 }, 'book', done)), ['a'])
+})
+
+test('接上记下的整本: 在翻的 (模型能用) 打开就接着翻; 暂停 / 译完的显示关着时等面板; 没有模型时等模型, 不算在翻', () => {
+  // 打开书时要不要马上统计 (切分整本、读出全部译文)
+  assert.equal(restoreOnOpen('running', true, false), true, '在翻的: 显示关着也接着翻')
+  assert.equal(restoreOnOpen('running', false, false), false, '模型用不了: 打开书时不统计')
+  assert.equal(restoreOnOpen('paused', true, false), false, '暂停的: 显示关着时打开书不统计')
+  assert.equal(restoreOnOpen('done', true, false), false, '译完的: 同上')
+  assert.equal(restoreOnOpen('done', false, true), true, '显示着译文: 统计')
+  assert.equal(restoreOnOpen(undefined, true, true), false)
+  // 统计完的状态
+  const left = (done, total) => ({ done, total })
+  assert.deepEqual(restoredRun('running', left(3, 10), true, false), { status: 'running', reason: null })
+  assert.deepEqual(restoredRun('running', left(3, 10), false, true), { status: 'paused', reason: 'model' }, '模型删了 / 闪退停用: 等模型, 不能一直算在翻')
+  assert.deepEqual(restoredRun('paused', left(3, 10), true, true), { status: 'paused', reason: 'user' })
+  assert.deepEqual(restoredRun('paused', left(10, 10), true, true), { status: 'done', reason: null }, '暂停期间跟读把剩下的都译完了')
+  assert.deepEqual(restoredRun('done', left(9, 10), true, true), { status: 'running', reason: null }, '换了模型后有要重翻的, 显示着译文: 接着翻')
+  assert.deepEqual(restoredRun('done', left(9, 10), true, false), { status: 'paused', reason: 'user' }, '显示关着: 不在后台自己翻, 等读者点继续')
+  assert.deepEqual(restoredRun('done', left(0, 0), true, true), { status: 'done', reason: null }, '没有要翻的文字')
+  // 在翻 = 安卓保活 + 离开时提示「下次接着翻」; 暂停 (含等模型)、译完都不算
+  assert.deepEqual(['running', 'preparing', 'paused', 'done', undefined].map(runActive), [true, true, false, false, false])
 })
 
 test('整本剩余时间按最近的实测速度估, 少于 3 段不估', () => {
