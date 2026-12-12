@@ -28,7 +28,7 @@ import { AheadCache, ListenPlayer, type ListenFeed } from '../../services/listen
 import { powerPause } from '../../services/bookTranslateCore.ts'
 import { mediaKeyCommand } from '../../services/listenMediaKeys.ts'
 import { setListenMediaKeyHandler } from '../services/listenKeepAlive.ts'
-import { SentenceCursor, loadListenBookmark, saveListenBookmark, agoBucket, type CursorPos, type ListenBookmark } from '../../services/readAloud.ts'
+import { SentenceCursor, loadListenBookmark, saveListenBookmark, agoBucket, bookmarkQuote, bookmarkSnippet, type CursorPos, type ListenBookmark } from '../../services/readAloud.ts'
 import { readingArea, followTarget, jumpLine, isOnScreen, followHeld, scrollMotion, prefersReducedMotion, type Area } from '../../services/readingFocus.ts'
 import { edgeAvailable } from '../../services/edgeTts.ts'
 import { cloudSignature } from '../../services/cloudTts'
@@ -255,7 +255,7 @@ const ttsOptions = ref<'rate' | 'sleep' | 'voice' | null>(null)
 const ttsFailure = ref('')
 const ttsEnded = ref(false)
 const listenToc = ref(false)
-const listenQuote = computed(() => currentListenKey.value ? listenTexts.get(currentListenKey.value) || '' : listenBookmark.value?.snippet || '')
+const listenQuote = computed(() => currentListenKey.value ? listenTexts.get(currentListenKey.value) || '' : listenBookmark.value ? bookmarkQuote(listenBookmark.value) : '')
 /** 听书面板里当前句的上一句 / 下一句 (按朗读次序; 停止时只显示上次听到的那句) */
 const listenNeighbors = computed(() => {
   const key = currentListenKey.value
@@ -1755,7 +1755,7 @@ function saveBookmarkFor(key: string) {
     // 用该句对应的章名保存断点，独立浏览不会改写听书书签的章节。
     const position = listenPositions.get(key)
     const chapter = position ? chapterAtFraction(position.fraction, position.index) : listenChapter.value
-    const mark: ListenBookmark = { cfi, chapter, snippet: c.text(range).slice(0, 28), at: Date.now() }
+    const mark: ListenBookmark = { cfi, chapter, ...bookmarkSnippet(c.text(range)), at: Date.now() }
     listenBookmark.value = mark
     saveListenBookmark(bookId, mark)
   }, 400)
@@ -1802,6 +1802,8 @@ const bookmarkAgo = computed(() => {
   if (b.kind === 'yesterday') return t('tts.agoYesterday')
   return t('tts.agoDays', { n: b.n })
 })
+/** 停止时句子上方的一行: 上次听到 · 第四卷 · 3 小时前 */
+const bookmarkLabel = computed(() => [t('tts.lastListened'), listenBookmark.value?.chapter, bookmarkAgo.value].filter(Boolean).join(' · '))
 
 type ListenFrom = 'auto' | 'page' | 'bookmark' | { range: Range }
 
@@ -3924,8 +3926,8 @@ onBeforeUnmount(() => {
         <button class="icon-btn" :title="t('tts.collapseHint')" :aria-label="t('tts.collapse')" @click="ttsPanel = false"><svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><path fill="currentColor" d="M5.3 8.3a1 1 0 0 1 1.4 0L12 13.6l5.3-5.3a1 1 0 1 1 1.4 1.4l-6 6a1 1 0 0 1-1.4 0l-6-6a1 1 0 0 1 0-1.4z"/></svg></button>
       </div>
       <div class="tts-message-slot" data-message-slot />
-      <!-- 听书中: 封面缩小, 把位置让给正在读的句子 (2026-12-12 用户要求当前句更友好地显示) -->
-      <div class="listen-hero" :class="{ compact: ttsState !== 'stopped' }">
+      <!-- 听书中、或有上次听到的句子: 封面缩小, 把位置让给句子 (2026-12-12 用户要求当前句更友好地显示); 播放键要在首屏 -->
+      <div class="listen-hero" :class="{ compact: ttsState !== 'stopped' || !!listenBookmark }">
         <div class="listen-cover"><BookCover :title="meta?.title || ''" :author="meta?.author" :src="library.coverUrls[bookId]" /></div>
         <div class="listen-hero-text">
           <h2>{{ meta?.title }}</h2>
@@ -3934,7 +3936,11 @@ onBeforeUnmount(() => {
       </div>
       <!-- 正在读的句子: 当前句大字, 前后句淡显作上下文; 停止时是上次听到的那句 -->
       <section v-if="listenQuote" class="listen-now" :class="{ waiting: ttsBuffering, idle: ttsState === 'stopped' }" :aria-label="ttsState === 'stopped' ? t('tts.lastListened') : t('tts.nowReading')">
-        <small v-if="ttsState === 'stopped'" class="listen-now-label">{{ t('tts.lastListened') }}</small>
+        <div v-if="ttsState === 'stopped'" class="listen-now-head">
+          <small class="listen-now-label">{{ bookmarkLabel }}</small>
+          <!-- 断点不在这一页: 播放键从这一页读, 这里接着上次听 -->
+          <button v-if="listenBookmark && !bookmarkOnPage" class="btn btn-sm btn-primary" @click="startTTS('bookmark')">{{ t('tts.resumeListening') }}</button>
+        </div>
         <p v-if="listenNeighbors.prev" class="listen-now-side">{{ listenNeighbors.prev }}</p>
         <Transition name="listen-line" mode="out-in">
           <p :key="currentListenKey || 'bookmark'" class="listen-now-current">{{ listenQuote }}</p>
@@ -3987,14 +3993,6 @@ onBeforeUnmount(() => {
         <span class="tts-notice-text">{{ t('tts.detached') }}</span>
         <button class="btn btn-sm" @click="returnToListening"><svg viewBox="0 0 24 24" width="14" height="14" aria-hidden="true"><path fill="currentColor" d="M12 2a1 1 0 0 1 1 1v1.06A8 8 0 0 1 19.94 11H21a1 1 0 1 1 0 2h-1.06A8 8 0 0 1 13 19.94V21a1 1 0 1 1-2 0v-1.06A8 8 0 0 1 4.06 13H3a1 1 0 1 1 0-2h1.06A8 8 0 0 1 11 4.06V3a1 1 0 0 1 1-1zm0 4a6 6 0 1 0 0 12 6 6 0 0 0 0-12zm0 3a3 3 0 1 1 0 6 3 3 0 0 1 0-6z"/></svg>{{ t('tts.backToListening') }}</button>
         <button class="btn btn-sm btn-primary" @click="listenFromHere">{{ t('tts.listenFromHere') }}</button>
-      </div>
-      <!-- 断点续读 -->
-      <div v-else-if="ttsState === 'stopped' && listenBookmark && !bookmarkOnPage" class="tts-notice">
-        <span class="tts-notice-text">
-          <strong>{{ t('tts.lastListened') }}</strong> {{ listenBookmark.chapter }} · {{ bookmarkAgo }}
-          <span class="tts-snippet">「{{ listenBookmark.snippet }}…」</span>
-        </span>
-        <button class="btn btn-sm btn-primary" @click="startTTS('bookmark')">{{ t('tts.resumeListening') }}</button>
       </div>
 
       <!-- 走带: 上一段 / 上一句 / 播放 / 下一句 / 下一段 -->
@@ -4877,17 +4875,6 @@ onBeforeUnmount(() => {
   flex: 1 1 160px;
   min-width: 0;
 }
-.tts-notice-text strong {
-  color: var(--text);
-}
-.tts-snippet {
-  display: block;
-  margin-top: 2px;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  color: var(--text-3);
-}
 /* 走带: 中间大播放键, 两侧跳句 / 跳段, 下方小字说明 */
 .tts-transport {
   display: flex;
@@ -5404,7 +5391,9 @@ onBeforeUnmount(() => {
 .listen-links button:hover, .listen-options button:hover { color: var(--brand); background: var(--brand-soft); }
 /* 正在读的句子 */
 .listen-now { display: flex; flex-direction: column; gap: var(--space-2); padding: var(--space-3) var(--space-4); border-radius: var(--radius-lg); background: var(--card); }
-.listen-now-label { color: var(--text-3); font-size: var(--fs-caption); }
+.listen-now-head { display: flex; align-items: center; justify-content: space-between; gap: var(--space-3); }
+.listen-now-head .btn { flex-shrink: 0; }
+.listen-now-label { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--text-3); font-size: var(--fs-caption); }
 .listen-now-side { margin: 0; color: var(--text-3); font-size: var(--fs-small); line-height: 1.6; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; }
 .listen-now-current { margin: 0; padding-left: var(--space-3); border-left: 3px solid var(--brand); color: var(--text); font-size: var(--fs-subtitle); font-weight: var(--fw-medium); line-height: 1.75; overflow-wrap: anywhere; transition: opacity var(--dur-fast) var(--ease); }
 .listen-now.idle .listen-now-current { border-left-color: var(--border); color: var(--text-2); font-weight: var(--fw-regular); }
