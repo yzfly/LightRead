@@ -586,6 +586,9 @@ test('删除一本书的记录: 只删这本, 别的书不动; 没同步过的�
   const tomb = (await store.clears()).h1
   assert.deepEqual(tomb.log, { 'dev-A': { [DAY]: 300, [localDay(AT + 86_400_000)]: 60 } })
   assert.deepEqual(tomb.total, { 'dev-A': 360 })
+  // 书籍信息据此不再按「清零后的时长 ÷ 全部进度」估算剩余时间 (2026-12-12 回顾)
+  assert.equal(await log.wasCleared('b1'), true)
+  assert.equal(await log.wasCleared('b2'), false)
   // 没有 hash (从未同步) 的书: 删掉记录, 不记墓碑
   assert.deepEqual(await log.clearBook('id:b2', 100), { seconds: 100, hash: undefined })
   assert.deepEqual(Object.keys(await store.clears()), ['h1'])

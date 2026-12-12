@@ -4,7 +4,7 @@ import AppSelect from './AppSelect.vue'
 import { useSettings } from '../stores/settings'
 import { t } from '../i18n'
 import { toast } from '../services/toast'
-import { applyCloudService, CLOUD_SERVICES, cloudErrorCode, cloudKeyField, cloudServiceOf, cloudSynthesize, cloudVoiceField, MINIMAX_MODELS, voicesOf, type CloudService } from '../services/cloudTts'
+import { applyCloudService, CLOUD_SERVICES, cloudErrorCode, cloudErrorTextKey, cloudKeyField, cloudServiceOf, cloudSynthesize, cloudVoiceField, MINIMAX_MODELS, voicesOf, type CloudService } from '../services/cloudTts'
 import { playAudio } from '../services/edgeTts'
 import { resetEdgeFailure } from '../services/tts'
 
@@ -59,7 +59,7 @@ async function audition() {
     await playAudio(await cloudSynthesize(settings, t('tts.sampleText'), settings.ttsRate))
   } catch (e) {
     const code = cloudErrorCode(e)
-    toast(code ? t(`tts.cloudError.${code}`) : t('tts.auditionFailed'), 'error', 6000)
+    toast(code ? t(cloudErrorTextKey(code, settings.cloudTtsProvider)) : t('tts.auditionFailed'), 'error', 6000)
   } finally {
     auditioning.value = false
   }

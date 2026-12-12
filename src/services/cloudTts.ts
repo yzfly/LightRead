@@ -190,6 +190,15 @@ export function cloudErrorCode(error: unknown): CloudErrorCode | null {
   return m && CODES.includes(m[1]) ? (m[1] as CloudErrorCode) : null
 }
 
+/**
+ * 错误对应的文案 key。分地域的服务商 (阿里云百炼、MiniMax: 北京 / 新加坡等的 Key 不通用) 报 Key 无效时,
+ * 更常见的原因是地域选错了, 一起说出来, 免得读者把能用的 Key 丢掉 (2026-12-12 回顾)
+ */
+export function cloudErrorTextKey(code: CloudErrorCode, provider: string | undefined): string {
+  if (code === 'auth' && (provider === 'bailian' || provider === 'minimax')) return 'tts.cloudError.authRegion'
+  return `tts.cloudError.${code}`
+}
+
 /** 网络抖动、限流、服务端错误值得重试一次; Key、余额、音色的问题重试只会再失败 */
 export function isTransientCloudError(error: unknown): boolean {
   const code = cloudErrorCode(error)

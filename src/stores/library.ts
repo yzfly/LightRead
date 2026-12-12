@@ -1,4 +1,5 @@
 import { defineStore } from 'pinia'
+import { rememberReadingRestart } from '../services/readingRestart'
 import type { BooklistRec, BooklistWantedRec, BookMeta } from '../storage'
 import { getStorage, newId } from '../storage'
 import { createCoverResolver } from '../services/coverRepair'
@@ -221,6 +222,8 @@ export const useLibrary = defineStore('library', {
       const hashes = hash ? await createDexieSyncStore().getHashes() : new Map<string, string>()
       const ids = new Set(this.books.filter(b => b.id === id || (hash && hashes.get(b.id) === hash)).map(b => b.id))
       if (id && meta) ids.add(id)
+      // 记下删除时的进度: 之后「预计还需」按删除之后读的那段算 (services/readingRestart.ts)
+      rememberReadingRestart([...ids].map(bookId => ({ id: bookId, progress: this.books.find(b => b.id === bookId)?.progress ?? (bookId === id ? meta?.progress : undefined) })))
       for (const bookId of ids) {
         const book = this.books.find(b => b.id === bookId)
         if (book) book.readingSeconds = 0

@@ -35,7 +35,8 @@ test('每个默认设置都已归类 (sync / secret / local), 归类表没有多
     }
   }
   walk(settingsDefaults(), SETTINGS_SYNC_SPEC, '')
-  assert.deepEqual([...SECRET_SETTING_PATHS].sort(), ['aiApiKey', 'bailianApiKey', 'doubaoApiKey', 'doubaoAppId', 'minimaxApiKey', 'webdavPass'])
+  // API 语音的服务商与地域跟着 Key 走 (2026-12-12 回顾: 单独同步会把另一台设备换到没有 Key 的服务商)
+  assert.deepEqual([...SECRET_SETTING_PATHS].sort(), ['aiApiKey', 'bailianApiKey', 'bailianRegion', 'cloudTtsProvider', 'doubaoApiKey', 'doubaoAppId', 'minimaxApiKey', 'minimaxRegion', 'webdavPass'])
   for (const p of [
     'libraryRoot', 'calibrePath', 'customFonts', 'httpProxy', 'corsProxy', 'paperAgentEngine',
     'paperAgentExecutables', 'usageStats', 'syncSettings', 'syncSecrets', 'version', 'webdavSyncAuto',

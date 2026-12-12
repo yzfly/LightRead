@@ -79,15 +79,19 @@ export const SETTINGS_SYNC_SPEC: SettingsSpec = {
   offlineCacheMinutes: LOCAL,
   /** SAPI 语音取决于这台 Windows 装了什么 */
   sapiVoice: LOCAL,
-  cloudTtsProvider: SYNC,
-  minimaxRegion: SYNC,
+  /**
+   * 服务商和地域跟着 Key 走: Key 默认不同步, 服务商若单独同步, 在一台设备上换成百炼会让另一台用着 MiniMax 的设备
+   * 换到没有 Key 的百炼, 听书直接失败 (2026-12-12 回顾)
+   */
+  cloudTtsProvider: SECRET,
+  minimaxRegion: SECRET,
   minimaxModel: SYNC,
   minimaxVoice: SYNC,
   minimaxApiKey: SECRET,
   doubaoVoice: SYNC,
   doubaoApiKey: SECRET,
   doubaoAppId: SECRET,
-  bailianRegion: SYNC,
+  bailianRegion: SECRET,
   bailianVoice: SYNC,
   bailianApiKey: SECRET,
   /** 网络环境相关: 代理只对这台设备 / 这个浏览器有意义 */

@@ -335,7 +335,7 @@ for (const width of widths) {
 
     await step('L3 API settings: 阿里云百炼 has its own key and region, its own voices, and previews with them', async () => {
       await sheet.getByRole('button', { name: /API 设置/ }).click()
-      await sheet.getByRole('radio', { name: '阿里云百炼 · 新加坡（国际）' }).click()
+      await sheet.getByRole('radio', { name: '阿里云百炼 · 新加坡（国际，实验）' }).click()
       const key = sheet.getByPlaceholder('粘贴 API Key')
       assert.equal(await key.inputValue(), '', 'each provider keeps its own key')
       assert.equal(await key.getAttribute('type'), 'password')
@@ -346,7 +346,7 @@ for (const width of widths) {
       await key.fill('qa-bailian-key')
       await p.keyboard.press('Escape')
       assert.equal(await title(), '音色')
-      await sheet.getByText('阿里云百炼 · 新加坡（国际） · 已填 Key').waitFor()
+      await sheet.getByText('阿里云百炼 · 新加坡（国际，实验） · 已填 Key').waitFor()
       await capCheck('API 阿里云百炼')
       await sheet.getByRole('button', { name: '试听苏瑶 · 温柔', exact: true }).click()
       await p.waitForFunction(() => window.__native.calls.some(c => c.cmd === 'cloud_tts_synthesize' && c.args.request.provider === 'bailian'))

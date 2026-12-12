@@ -362,6 +362,8 @@ export interface ReadingLog extends ReadingLogSyncPort {
    * 用来算同步计数的墓碑; 书上的 readingSeconds 由调用方清零.
    */
   clearBook(key: string, readingSecondsBefore?: number): Promise<ClearResult>
+  /** 这本书 (book id) 的阅读记录被删过 (本机或别的设备删的, 有删除墓碑) */
+  wasCleared(bookId: string): Promise<boolean>
 }
 
 export function createReadingLog(deps: ReadingLogDeps): ReadingLog {
@@ -403,6 +405,11 @@ export function createReadingLog(deps: ReadingLogDeps): ReadingLog {
       }, undefined, ts)))
       await deps.store.putClears({ [hash]: rec })
       emit()
+    },
+
+    async wasCleared(bookId) {
+      const hash = (await deps.sync.getHashes()).get(bookId)
+      return !!hash && !!(await deps.store.clears())[hash]
     },
 
     async clearBook(key, readingSecondsBefore = 0) {
@@ -547,6 +554,11 @@ export function listReadingLog(): Promise<ReadingLogRow[]> {
 /** UI 用: 按天聚合 (同一天同一本书跨设备合并; hash 记录能映射回本地书时给出 bookId) */
 export function loadDaily(): Promise<DailyMap> {
   return defaultLog().loadDaily()
+}
+
+/** 这本书的阅读记录被删过 (书籍信息据此不按本人速度估算剩余时间, 见 bookInfoCore 的 estimateSecondsLeft) */
+export function readingWasCleared(bookId: string): Promise<boolean> {
+  return defaultLog().wasCleared(bookId).catch(() => false)
 }
 
 /** 订阅变化 (记录、同步落地、导入后触发), 返回取消函数 */
