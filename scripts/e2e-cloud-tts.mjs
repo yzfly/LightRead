@@ -78,7 +78,7 @@ try {
   assert.equal(await key.getAttribute('type'), 'password')
   assert.equal(await audition.isDisabled(), true, '没填百炼的 Key 时不能试听')
   assert.equal(await config.locator('.cloud-field').count(), 3, '只有服务商、Key、音色三栏')
-  await config.getByText('一个汉字算 2 个字符', { exact: false }).waitFor()
+  await config.getByText('汉字算 2 个', { exact: false }).waitFor()
   await key.fill(' bl-test-key ')
   await config.getByRole('button', { name: '音色' }).click()
   await page.getByRole('dialog').getByText('苏瑶 · 温柔').click()

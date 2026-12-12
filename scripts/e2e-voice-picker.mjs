@@ -341,7 +341,7 @@ for (const width of widths) {
       assert.equal(await key.getAttribute('type'), 'password')
       assert.equal(await sheet.getByPlaceholder('仅旧版控制台需要').count(), 0, 'no App ID field')
       assert.equal(await sheet.getByRole('button', { name: /模型/ }).count(), 0, 'one model only, nothing to choose')
-      await sheet.getByText('一个汉字算 2 个字符', { exact: false }).waitFor()
+      await sheet.getByText('汉字算 2 个', { exact: false }).waitFor()
       await audit('L3-cloud-bailian')
       await key.fill('qa-bailian-key')
       await p.keyboard.press('Escape')
