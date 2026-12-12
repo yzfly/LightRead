@@ -5,7 +5,7 @@
  */
 import { isTauri } from '../../storage/types'
 import { t } from '../../i18n'
-import { FONT_ACCEPT, fontNameFromFile, sniffFontFormat, storedFontFileName } from './fontImportCore'
+import { FONT_ACCEPT, fontNameFromFile, fontPathIn, sniffFontFormat, storedFontFileName } from './fontImportCore'
 
 export interface CustomFont {
   /** 展示名与 CSS font-family 名 (取自文件名) */
@@ -74,7 +74,14 @@ export async function deleteFontFile(font: CustomFont) {
   }
   if (!isTauri()) return
   const { exists, remove } = await import('@tauri-apps/plugin-fs')
-  if (await exists(font.file)) await remove(font.file)
+  const file = await nativeFontPath(font.file)
+  if (await exists(file)) await remove(file)
+}
+
+/** CustomFont.file 现在对应的文件 (见 fontPathIn) */
+async function nativeFontPath(saved: string): Promise<string> {
+  const { appDataDir } = await import('@tauri-apps/api/path')
+  return fontPathIn(await appDataDir(), saved)
 }
 
 const bytesCache = new Map<string, Promise<ArrayBuffer>>()
@@ -84,7 +91,7 @@ const FONT_IO_CHUNK = 256 * 1024
 
 async function readNativeFont(file: string): Promise<ArrayBuffer> {
   const { open } = await import('@tauri-apps/plugin-fs')
-  const handle = await open(file, { read: true })
+  const handle = await open(await nativeFontPath(file), { read: true })
   try {
     const { size } = await handle.stat()
     if (!Number.isSafeInteger(size) || size <= 0) throw new Error('Font file unavailable')
@@ -174,7 +181,7 @@ export async function fontAvailable(font: CustomFont): Promise<boolean> {
   if (font.file.startsWith('idb:')) return (await webFont('readonly', font.file)) instanceof Uint8Array
   if (!isTauri()) return false
   const { exists } = await import('@tauri-apps/plugin-fs')
-  return exists(font.file)
+  return exists(await nativeFontPath(font.file))
 }
 export async function saveFontResource(name: string, fileName: string, bytes: Uint8Array, license: Uint8Array): Promise<CustomFont> {
   if (!/^[a-zA-Z0-9._-]+$/.test(fileName)) throw new Error('Invalid font file name')
