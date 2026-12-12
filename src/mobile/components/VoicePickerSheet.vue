@@ -14,7 +14,8 @@ import { useSettings } from '../../stores/settings'
 import { toast } from '../../services/toast'
 import { DEFAULT_EDGE_VOICE, EDGE_VOICES, edgeAvailable, edgeStop, edgeSynthesize, playAudio } from '../../services/edgeTts'
 import { applyCloudService, CLOUD_SERVICES as SERVICES, cloudErrorCode, cloudKeyField, cloudServiceOf, cloudSynthesize, cloudVoiceField, defaultCloudVoice, MINIMAX_MODELS, voicesOf, type CloudService } from '../../services/cloudTts'
-import { cancelLocalSpeech, localLlm, localModel, localSpeak, localVoiceExperimental, localVoiceModelId, localVoiceOffered, localVoiceReady, refreshLocalLlm } from '../../services/localLlm'
+import { cancelLocalSpeech, localLlm, localModel, localSpeak, localVoiceExperimental, localVoiceModelId, localVoiceOffered, localVoiceReady, refreshLocalLlm, speechCacheBytes } from '../../services/localLlm'
+import { formatBytes } from '../../services/bookInfoCore'
 import { QWEN_VOICE_CATALOG, VOICE_SAMPLES, speechLang } from '../../services/localVoiceCore'
 import { OFFLINE_CACHE_MAX, OFFLINE_CACHE_MIN, OFFLINE_CACHE_MINUTES, clampCacheMinutes, offlineCacheLabel, offlineVoiceGroups, offlineVoiceOf, visibleOfflineVoices, type OfflineVoice } from '../../services/offlineVoices'
 import { capSystemRows, cloudVoiceRows, edgeVoiceRows, avatarOf, pickerTabs, shortlistRows, SHORTLISTS, tabOfEngine, type PickerEngine, type PickerTab, type VoiceRow } from '../../services/voicePicker'
@@ -87,6 +88,20 @@ function saveCache() {
   const minutes = clampCacheMinutes(cacheDraft.value)
   if (minutes !== null) settings.offlineCacheMinutes = minutes
   cacheEditing.value = false
+}
+// 缓存占用与清除 (2026-12-12 用户要求「缓存支持清理掉」): 打开离线页时量一次, 清除后再量
+const cacheBytes = ref(0)
+const cacheClearing = ref(false)
+async function measureCache() { cacheBytes.value = await speechCacheBytes() }
+watch(tab, which => { if (which === 'local') void measureCache() }, { immediate: true })
+async function clearCache() {
+  cacheClearing.value = true
+  try {
+    cacheBytes.value = await speechCacheBytes(true)
+    toast(t('tts.cacheCleared'))
+  } finally {
+    cacheClearing.value = false
+  }
 }
 const qwenShown = (group: 'female' | 'male', rows: VoiceRow[]) => qwenExpanded.value[group] ? rows : visibleOfflineVoices(rows, settings.qwenVoice)
 /** 选了本机但还没下载: 说明朗读暂用在线语音 (闪退、太慢时 LocalModelPack 自己会说明) */
@@ -282,6 +297,10 @@ onBeforeUnmount(stopPreview)
                 <button type="submit" class="btn btn-sm btn-primary">{{ t('common.save') }}</button>
               </form>
               <p class="vp-desc vp-cache-hint">{{ t('tts.offlineCacheHint') }}</p>
+              <div class="vp-cache-usage">
+                <span>{{ cacheBytes ? t('tts.cacheUsage', { size: formatBytes(cacheBytes) }) : t('tts.cacheEmpty') }}</span>
+                <button v-if="cacheBytes" type="button" class="btn btn-sm" :disabled="cacheClearing" @click="clearCache">{{ t('tts.cacheClear') }}</button>
+              </div>
             </template>
             <div class="vp-state vp-model" :class="{ 'vp-model-installed': qwenUsable }"><LocalModelPack kind="tts" compact @ready="use('qwen', () => {})" /></div>
             </template>
@@ -421,6 +440,8 @@ onBeforeUnmount(stopPreview)
 .vp-cache { display: flex; width: 100%; }
 .vp-cache button { flex: 1; justify-content: center; min-height: 44px; }
 .vp-cache-hint { margin-top: var(--space-2); }
+.vp-cache-usage { display: flex; align-items: center; justify-content: space-between; gap: var(--space-3); min-height: 44px; color: var(--text-2); font-size: var(--fs-small); }
+.vp-cache-usage .btn { min-height: 44px; }
 .vp-cache-custom { display: flex; align-items: center; gap: var(--space-2); margin-top: var(--space-2); }
 .vp-cache-custom .input { width: 88px; min-height: 44px; }
 .vp-cache-custom span { flex: 1; min-width: 0; color: var(--text-2); font-size: var(--fs-small); }

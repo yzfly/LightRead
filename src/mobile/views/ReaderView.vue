@@ -25,6 +25,7 @@ import { injectFontIntoDoc, resolveFontFamily } from '../../services/fonts.ts'
 import { isTauri } from '../../storage/types.ts'
 import { listenErrorKey, resetEdgeFailure, systemSpeechAvailable } from '../services/tts.ts'
 import { AheadCache, ListenPlayer, type ListenFeed } from '../../services/listenPlayer.ts'
+import { powerPause } from '../../services/bookTranslateCore.ts'
 import { mediaKeyCommand } from '../../services/listenMediaKeys.ts'
 import { setListenMediaKeyHandler } from '../services/listenKeepAlive.ts'
 import { SentenceCursor, loadListenBookmark, saveListenBookmark, agoBucket, type CursorPos, type ListenBookmark } from '../../services/readAloud.ts'
@@ -264,7 +265,7 @@ const listenChapter = computed(() => {
   const pos = listenPosition.value
   return ttsState.value !== 'stopped' && pos ? chapterAtFraction(pos.fraction, pos.index) || chapterLabel.value : chapterLabel.value
 })
-const ttsStatus = computed(() => unavailableVoice.value || (ttsFailure.value ? t(ttsFailure.value) : ttsBuffering.value ? t('tts.buffering') : ttsState.value === 'playing' ? t('tts.reading') : ttsState.value === 'paused' ? t('tts.paused') : ttsEnded.value ? t('tts.bookFinished') : t('v2.listenReady')))
+const ttsStatus = computed(() => unavailableVoice.value || (ttsFailure.value ? t(ttsFailure.value) : ttsBuffering.value ? bufferingText() : ttsState.value === 'playing' ? t('tts.reading') : ttsState.value === 'paused' ? t('tts.paused') : ttsEnded.value ? t('tts.bookFinished') : t('v2.listenReady')))
 /** 在线语音连不上时「设置离线语音」: 切到本机语音, 在音色面板里下载模型或选音色 */
 function openOfflineVoices() {
   if (localVoiceOffered()) {
@@ -2152,26 +2153,69 @@ const aheadTick = ref(0)
 const aheadCache = new AheadCache(() => { aheadTick.value++ })
 /** 离线语音能用时才有 (提前缓存只对本机语音) */
 const aheadOffered = computed(() => settings.ttsEngine === 'qwen' && localVoiceReady())
+/** 没在充电且电量低时暂停的缓存: 记下从哪句开始, 充上电后从同一句接着缓存 (已缓存的直接跳过) */
+const aheadPaused = ref<{ index: number; pos: CursorPos | null } | null>(null)
 const aheadInfo = computed(() => {
   void aheadTick.value
   const p = aheadCache.progress
-  return { running: aheadCache.running, cached: Math.floor(p.cached / 60), target: aheadCache.running ? Math.round(p.target / 60) : settings.offlineCacheMinutes }
+  return { running: aheadCache.running, paused: !!aheadPaused.value, cached: Math.floor(p.cached / 60), target: aheadCache.running ? Math.round(p.target / 60) : settings.offlineCacheMinutes }
 })
+/** 听书时已提前准备好的分钟数 (不到 1 分钟时不显示) */
+const aheadReady = computed(() => {
+  void aheadTick.value
+  return ttsState.value === 'stopped' ? 0 : Math.floor(listenPlayer.aheadSeconds / 60)
+})
+function bufferingText(): string {
+  void aheadTick.value
+  const r = listenPlayer.rebuffering
+  return r ? t('tts.rebuffering', { have: Math.floor(r.have), need: Math.round(r.need) }) : t('tts.buffering')
+}
+function startAhead(point: { index: number; pos: CursorPos | null }): boolean {
+  aheadPaused.value = null
+  aheadStart = point
+  return aheadCache.start(makeFeed(point.index, point.pos, false))
+}
+let aheadStart: { index: number; pos: CursorPos | null } | null = null
 async function toggleAheadCache() {
-  if (aheadCache.running) { aheadCache.stop(); return }
+  if (aheadCache.running || aheadPaused.value) { aheadPaused.value = null; aheadCache.stop(); return }
   if (!view || view.isFixedLayout || ttsState.value !== 'stopped') return
   const point = await listenStartPoint('auto')
-  if (point && !aheadCache.start(makeFeed(point.index, point.pos, false))) toast(t('tts.aheadUnavailable'), 'error')
+  if (point && !startAhead(point)) toast(t('tts.aheadUnavailable'), 'error')
 }
-// 暂停时播放器也接着往后缓存: 隔一会儿看一眼, 缓存完就放开保活
+// 电量: 没在充电且电量低时暂停缓存, 充上电或电量回来后接着缓存 (规则同整本翻译, bookTranslate.ts 的 powerPause)
+let battery: { charging: boolean; level: number; addEventListener(type: string, fn: () => void): void; removeEventListener(type: string, fn: () => void): void } | null = null
+function checkAheadPower() {
+  const low = !!powerPause(battery ? { charging: battery.charging, level: battery.level } : null, false)
+  if (low && aheadCache.running && aheadStart) {
+    const at = aheadStart
+    aheadCache.stop()
+    aheadPaused.value = at
+  } else if (!low && aheadPaused.value && ttsState.value === 'stopped') {
+    startAhead(aheadPaused.value)
+  }
+}
+void (navigator as unknown as { getBattery?: () => Promise<typeof battery> }).getBattery?.().then(b => {
+  battery = b
+  b?.addEventListener('chargingchange', checkAheadPower)
+  b?.addEventListener('levelchange', checkAheadPower)
+}).catch(() => {})
+// 听书或暂停时隔一会儿看一眼: 已提前准备多少、缓冲攒了多少、暂停时缓存完就放开保活; 后台缓存时顺便看电量
 let aheadPoll: ReturnType<typeof setInterval> | null = null
 watch(ttsState, s => {
   if (aheadPoll) clearInterval(aheadPoll)
-  aheadPoll = s === 'paused' ? setInterval(() => { aheadTick.value++ }, 2000) : null
+  aheadPoll = s !== 'stopped' ? setInterval(() => { aheadTick.value++ }, 2000) : null
 })
+watch(() => aheadCache.running && aheadTick.value, () => checkAheadPower())
 onBeforeUnmount(() => {
   if (aheadPoll) clearInterval(aheadPoll)
-  aheadCache.stop()
+  battery?.removeEventListener('chargingchange', checkAheadPower)
+  battery?.removeEventListener('levelchange', checkAheadPower)
+  // 离开这本书缓存就停了: 说一声, 免得以为还在后台缓存
+  if (aheadCache.running) {
+    const done = Math.floor(aheadCache.progress.cached / 60)
+    aheadCache.stop()
+    toast(t('tts.aheadStoppedLeaving', { n: done }))
+  }
 })
 /** 上报给保活服务的状态: 缓存中 (含暂停时播放器还在往后缓存) 要和播放一样保住进程、处理器不休眠 */
 const keepAliveState = computed<ListenKeepAliveState>(() => {
@@ -3879,9 +3923,10 @@ onBeforeUnmount(() => {
       </div>
       <!-- 提前缓存: 不听的时候先把后面合成好存在手机上 (锁屏 / 后台继续); 听书时播放器自己往后缓存 -->
       <div v-if="aheadOffered && (ttsState === 'stopped' || aheadInfo.running)" class="listen-ahead">
-        <p role="status">{{ aheadInfo.running ? t('tts.aheadRunning', { done: aheadInfo.cached, total: aheadInfo.target }) : aheadInfo.cached ? t('tts.aheadDone', { n: aheadInfo.cached }) : t('tts.aheadIdle', { n: aheadInfo.target }) }}</p>
-        <button class="btn btn-sm" @click="toggleAheadCache">{{ aheadInfo.running ? t('tts.aheadStop') : t('tts.aheadStart') }}</button>
+        <p role="status">{{ aheadInfo.paused ? t('tts.aheadBattery', { n: aheadInfo.cached }) : aheadInfo.running ? t('tts.aheadRunning', { done: aheadInfo.cached, total: aheadInfo.target }) : aheadInfo.cached ? t('tts.aheadDone', { n: aheadInfo.cached }) : t('tts.aheadIdle', { n: aheadInfo.target }) }}</p>
+        <button class="btn btn-sm" @click="toggleAheadCache">{{ aheadInfo.running || aheadInfo.paused ? t('tts.aheadStop') : t('tts.aheadStart') }}</button>
       </div>
+      <p v-else-if="aheadOffered && aheadReady > 0" class="listen-ahead-ready" role="status">{{ t('tts.aheadReady', { n: aheadReady }) }}</p>
       <p class="listen-state" :class="{ error: ttsFailure }" role="status">{{ ttsStatus }}</p>
       <div v-if="ttsFailure === 'tts.onlineConnectionFailed' && settings.ttsEngine === 'edge' && localVoiceOffered()" class="tts-notice">
         <button class="btn btn-sm" @click="openOfflineVoices">{{ t('tts.offlineVoiceOptions') }}</button>
@@ -5321,6 +5366,7 @@ onBeforeUnmount(() => {
 .listen-ahead { display: flex; align-items: center; gap: var(--space-3); margin-top: var(--space-3); }
 .listen-ahead p { flex: 1; min-width: 0; margin: 0; color: var(--text-2); font-size: var(--fs-small); line-height: 1.5; }
 .listen-ahead .btn { flex-shrink: 0; min-height: 44px; }
+.listen-ahead-ready { margin: var(--space-2) 0 0; color: var(--text-3); font-size: var(--fs-small); text-align: center; }
 .listen-options button { display: flex; flex-direction: column; align-items: center; gap: 10px; border: 0; background: none; color: var(--text-2); font-size: 12px; min-height: 56px; flex: 1; min-width: 0; padding: 8px 0; }
 .listen-options svg { width: 23px; height: 23px; }
 .listen-options span { white-space: nowrap; }

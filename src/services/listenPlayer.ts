@@ -161,6 +161,16 @@ export class ListenPlayer {
     return !!this.prefetching?.warms && this.prefetching.prefetcher.growing
   }
 
+  /** 播放点之后已经准备好的秒数 (已排上时间线的 + 内存里的 + 缓存里的), 听书面板显示「已提前准备 N 分钟」 */
+  get aheadSeconds(): number {
+    const p = this.prefetching?.prefetcher
+    const scheduled = Math.max(0, this.tail - this.clock())
+    return scheduled + (p ? p.readySeconds() + p.cachedSeconds() : 0)
+  }
+
+  /** 播空后正在攒: 已攒的 / 要攒够的秒数 (听书面板显示「正在缓冲 8 / 30 秒」); 不在攒时为 null */
+  rebuffering: { have: number; need: number } | null = null
+
   /** 停掉当前播放, 从 feed 的第一句开始; 应在用户手势内调用 (解锁音频) */
   play(feed: ListenFeed): void {
     this.halt()
@@ -467,7 +477,14 @@ export class ListenPlayer {
     if (!item) return null
     rebuf.stalls++
     const goal = Math.min(pipe.rebufferMax ?? pipe.rebuffer, pipe.rebuffer * 3 ** (rebuf.stalls - 1))
-    while (alive() && item.result.duration + prefetcher.readySeconds() < goal && prefetcher.growing) await Promise.race([prefetcher.changed(), sleep(500)])
+    try {
+      while (alive() && item.result.duration + prefetcher.readySeconds() < goal && prefetcher.growing) {
+        this.rebuffering = { have: item.result.duration + prefetcher.readySeconds(), need: goal }
+        await Promise.race([prefetcher.changed(), sleep(500)])
+      }
+    } finally {
+      this.rebuffering = null
+    }
     rebuf.played++
     return item
   }

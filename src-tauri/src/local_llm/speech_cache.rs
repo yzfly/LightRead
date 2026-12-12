@@ -35,8 +35,14 @@ pub(crate) fn read(path: &Path) -> Option<Vec<u8>> {
     Some(bytes)
 }
 
-/// 写入 (先写临时文件再改名, 中途退出不留半个文件), 然后按上限淘汰
+/// 存储剩下不到这么多时不再写缓存 (缓存是锦上添花, 不能把手机存满)
+pub(crate) const MIN_FREE: u64 = 512 << 20;
+
+/// 写入 (先写临时文件再改名, 中途退出不留半个文件), 然后按上限淘汰; 存储快满时不写
 pub(crate) fn write(dir: &Path, path: &Path, wav: &[u8]) {
+    if crate::sys_info::free_disk(dir).is_some_and(|free| free < MIN_FREE + wav.len() as u64) {
+        return;
+    }
     if std::fs::create_dir_all(dir).is_err() {
         return;
     }
@@ -68,6 +74,21 @@ pub(crate) fn trim(dir: &Path, max: u64) {
         }
         if std::fs::remove_file(&path).is_ok() {
             total -= len;
+        }
+    }
+}
+
+/// 缓存占了多少字节 (只算缓存文件)
+pub(crate) fn size(dir: &Path) -> u64 {
+    let Ok(read) = std::fs::read_dir(dir) else { return 0 };
+    read.flatten().filter_map(|e| e.metadata().ok()).filter(|m| m.is_file()).map(|m| m.len()).sum()
+}
+
+/// 清空缓存 (用户点「清除缓存」、删掉离线语音时)
+pub(crate) fn clear(dir: &Path) {
+    if let Ok(read) = std::fs::read_dir(dir) {
+        for e in read.flatten() {
+            let _ = std::fs::remove_file(e.path());
         }
     }
 }
@@ -130,6 +151,19 @@ mod tests {
         assert!(read(&dir.join("a.wav")).is_some()); // a 刚用过
         trim(&dir, 2 * (44 + 2000));
         assert!(dir.join("a.wav").exists() && !dir.join("b.wav").exists() && dir.join("c.wav").exists());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn size_and_clear() {
+        let dir = std::env::temp_dir().join(format!("lr-speech-size-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        assert_eq!(size(&dir), 0);
+        write(&dir, &entry(&dir, "m", "v", "zh", 1.0, "一"), &wav(1000));
+        write(&dir, &entry(&dir, "m", "v", "zh", 1.0, "二"), &wav(1000));
+        assert_eq!(size(&dir), 2 * (44 + 2000));
+        clear(&dir);
+        assert_eq!(size(&dir), 0);
         let _ = std::fs::remove_dir_all(&dir);
     }
 
