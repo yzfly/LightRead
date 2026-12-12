@@ -181,6 +181,17 @@ export function aiConfigured(): boolean {
   return kind === 'ready' || kind === 'checking'
 }
 
+/** AI 还用不了时的一句话 (划词解读浮卡等放不下完整说明的地方用), 接着会打开 AI 设置 */
+export function aiNotReadyText(): string {
+  const s = aiState()
+  if (s.kind === 'offline') {
+    if (s.problem === 'missing') return t('ai.offlineMissing')
+    if (s.problem === 'crashed') return t('ai.offlineCrashed')
+    return t('ai.offlineUnavailable')
+  }
+  return t('ai.setupNeeded')
+}
+
 /** 设置里显示的 AI 服务: 这台设备选了离线 AI 时是 local, 否则是联网服务 */
 export function aiServiceId(): string {
   return useSettings().aiOffline ? LOCAL_AI_PROVIDER : cloudService().preset.id

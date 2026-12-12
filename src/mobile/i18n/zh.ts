@@ -2274,6 +2274,7 @@ export default {
   'ai.continueFailed': "没能接着写：{msg}",
   'ai.copySelection': "复制所选",
   'ai.expandAsk': "「{term}」在这本书里是什么意思？",
+  'ai.setupNeeded': "先在 AI 设置里选好 AI 服务",
   'nav.papers': '论文',
   'library.paperCount': '{count} 篇',
   'library.papersEmptyTitle': '还没有论文',

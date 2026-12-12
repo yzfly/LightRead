@@ -2274,6 +2274,7 @@ export default {
   'ai.continueFailed': "Couldn't continue: {msg}",
   'ai.copySelection': "Copy selection",
   'ai.expandAsk': "What does \"{term}\" mean in this book?",
+  'ai.setupNeeded': "Set up an AI service in AI settings first",
   'nav.papers': 'Papers',
   'library.paperCount': '{count} papers',
   'library.papersEmptyTitle': 'No papers yet',
