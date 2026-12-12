@@ -1392,7 +1392,7 @@ export default {
   'tts.cloudGroupMale': "男声",
   'tts.cloudGroupOther': "其他",
   'tts.cloudHint': "朗读的文字会发给所选服务商，费用由服务商按字数收取。语速最高 2×。",
-  'tts.cloudHintBailian': "朗读的文字发给阿里云百炼，按字符收费，一个汉字算 2 个字符，试听也收费。北京和新加坡的 Key 不通用。还在实验，遇到问题请反馈。",
+  'tts.cloudHintBailian': "文字发给阿里云百炼，按字符收费（汉字算 2 个），试听也收费。北京和新加坡的 Key 不通用。",
   'tts.cloudError.missing_key': "还没有填写 API Key",
   'tts.cloudError.auth': "API Key 无效或没有权限，请检查后再试",
   'tts.cloudError.authRegion': 'Key 无效，或与所选地域不符（北京和新加坡的 Key 不通用），请检查后再试',
