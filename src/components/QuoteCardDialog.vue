@@ -5,13 +5,14 @@
  */
 import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
 import AppModal from './AppModal.vue'
+import FontDownloadOffer from './FontDownloadOffer.vue'
 import {
   CARD_BACKGROUNDS, CARD_RATIOS, CARD_TEMPLATES, TEMPLATE_DEFAULT_BG, TEMPLATE_DEFAULT_FONT, cardFileName, canvasToPng, clampQuote,
   ensureCardFonts, parseBackground, renderQuoteCard,
   type CardRatio, type CardSize, type CardTemplate, type QuoteCardData, type QuoteCardStyle,
 } from '../services/quoteCard'
-import { CARD_FONTS } from '../services/cardFonts'
-import { injectFontIntoDoc } from '../services/fonts'
+import { CARD_FONTS, cardFontChoice, loadCardFont } from '../services/cardFonts'
+import type { CardFontChoice } from '../services/cardFontChoice'
 import { canShareFiles, copyImage, copyText, isAndroidApp, saveImage, shareFile } from '../services/shareOut'
 import { useSettings } from '../stores/settings'
 import { toast } from '../services/toast'
@@ -21,24 +22,29 @@ const props = defineProps<{ data: QuoteCardData; coverUrl?: string }>()
 const emit = defineEmits<{ close: [] }>()
 const settings = useSettings()
 
-// ---- 字体: 内置三种 + 用户导入的字体
-interface CardFont { key: string; label: string; family: string; url?: string; custom?: { name: string; file: string } }
-const fonts = computed<CardFont[]>(() => [
-  ...CARD_FONTS.map(f => ({ key: f.key, label: t(f.labelKey), family: f.family, url: f.url })),
-  ...settings.customFonts.map(f => ({ key: `custom:${f.name}`, label: f.name, family: `"${f.name}", serif`, custom: f })),
-])
+// ---- 字体: 内置四种 + 用户导入的字体; App 的内置字体可能还要先下载 (FontDownloadOffer)
+interface CardFont { key: string; label: string; choice: CardFontChoice }
+const fonts = computed<CardFont[]>(() => {
+  const builtin = CARD_FONTS.map(f => ({ key: f.key, label: t(f.labelKey), choice: cardFontChoice(f, settings) }))
+  // 已经作为宋体 / 楷体 / 得意黑出现的下载字体不再单列
+  const used = new Set(builtin.map(f => f.choice.kind === 'font' ? f.choice.font.file : ''))
+  return [
+    ...builtin,
+    ...settings.customFonts.filter(f => !used.has(f.file)).map(f => ({ key: `custom:${f.name}`, label: f.name, choice: { kind: 'font', family: `"${f.name}", serif`, font: f } as const })),
+  ]
+})
 const loadedFaces = new Set<string>()
 async function prepareFont(f: CardFont) {
-  if (loadedFaces.has(f.key)) return
-  if (f.url) {
-    const name = f.family.match(/^"([^"]+)"/)?.[1]
+  const { choice } = f
+  if (loadedFaces.has(f.key) || choice.kind === 'missing') return
+  if (choice.kind === 'font') await loadCardFont(choice.font)
+  else if (choice.url) {
+    const name = choice.family.match(/^"([^"]+)"/)?.[1]
     if (name) {
-      const face = new FontFace(name, `url(${f.url})`)
+      const face = new FontFace(name, `url(${choice.url})`)
       await face.load()
       document.fonts.add(face)
     }
-  } else if (f.custom) {
-    await injectFontIntoDoc(document, f.custom as any)
   }
   loadedFaces.add(f.key)
 }
@@ -65,6 +71,15 @@ function loadStyle(): QuoteCardStyle & { fontKey: string } {
 const style = reactive(loadStyle())
 if (!fonts.value.some(f => f.key === style.fontKey)) style.fontKey = 'serif'
 const currentFont = computed(() => fonts.value.find(f => f.key === style.fontKey) ?? fonts.value[0])
+const missingFont = computed(() => {
+  const f = currentFont.value
+  return f.choice.kind === 'missing' ? { key: f.key, label: f.label, ...f.choice } : null
+})
+/** 字体下载完: 预览和用到它的版式缩略图换上新字体 */
+watch(() => fonts.value.filter(f => f.choice.kind === 'missing').length, () => {
+  void render()
+  void renderThumbs()
+})
 watch(style, () => { try { localStorage.setItem(STORE_KEY, JSON.stringify({ ...style, font: undefined })) } catch { /* 忽略 */ } })
 
 function pickTemplate(tpl: CardTemplate) {
@@ -99,7 +114,7 @@ async function loadCover() {
   }
 }
 
-const cardStyle = (over: Partial<QuoteCardStyle> = {}): QuoteCardStyle => ({ ...style, font: currentFont.value.family, ...over })
+const cardStyle = (over: Partial<QuoteCardStyle> = {}): QuoteCardStyle => ({ ...style, font: currentFont.value.choice.family, ...over })
 
 async function render() {
   const token = ++seq
@@ -112,7 +127,7 @@ async function render() {
       await prepareFont(f).catch(() => {})
       fontLoading.value = false
     }
-    await ensureCardFonts(f.family, `${props.data.text}${props.data.title}${props.data.author ?? ''}${props.data.note ?? ''}`)
+    await ensureCardFonts(f.choice.family, `${props.data.text}${props.data.title}${props.data.author ?? ''}${props.data.note ?? ''}`)
     if (token !== seq) return
     renderQuoteCard({ ...props.data, cover: cover as any }, cardStyle(), canvas)
     const blob = await canvasToPng(canvas)
@@ -139,8 +154,8 @@ async function renderThumbs() {
   for (const tpl of CARD_TEMPLATES) {
     const f = fonts.value.find(x => x.key === TEMPLATE_DEFAULT_FONT[tpl]) ?? currentFont.value
     await prepareFont(f).catch(() => {})
-    await ensureCardFonts(f.family, props.data.text.slice(0, 60) + props.data.title)
-    renderQuoteCard({ ...props.data, cover: cover as any }, cardStyle({ template: tpl, background: TEMPLATE_DEFAULT_BG[tpl], font: f.family, showNote: false, ratio: '3:4' }), scratch)
+    await ensureCardFonts(f.choice.family, props.data.text.slice(0, 60) + props.data.title)
+    renderQuoteCard({ ...props.data, cover: cover as any }, cardStyle({ template: tpl, background: TEMPLATE_DEFAULT_BG[tpl], font: f.choice.family, showNote: false, ratio: '3:4' }), scratch)
     const srcH = Math.min(scratch.height, Math.round(scratch.width * 4 / 3))
     small.width = 240
     small.height = Math.round(240 * srcH / scratch.width)
@@ -282,6 +297,7 @@ const toggles = computed(() => [
           <div class="segmented qc-seg">
             <button v-for="f in fonts" :key="f.key" :class="{ active: style.fontKey === f.key }" :aria-pressed="style.fontKey === f.key" @click="style.fontKey = f.key">{{ f.label }}</button>
           </div>
+          <FontDownloadOffer v-if="missingFont" :key="missingFont.key" :label="missingFont.label" :font="missingFont.font" :bytes="missingFont.bytes" :install="missingFont.install" />
         </section>
         <section class="qc-field">
           <span class="qc-label">{{ t('card.size') }}</span>

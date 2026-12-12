@@ -87,6 +87,7 @@ npm run test:reader-tap-zone # 轻点分区: 横屏左·中·右 / 竖屏上·�
 npm run test:reader-feedback # 读者反馈回归 (发版关卡): MD 书名取文件名 / App 选文件认 azw·azw3 / Android「用轻阅打开」/ 批量标签点选已有标签 / 耳机线控键暂停后能继续 (桌面 + Android) / 阅读字体盖过书自带字体
 npm run corpus:fetch && npm run test:format-corpus   # 格式兼容语料 (发版关卡): 公有领域测试书逐本导入、打开、看正文 / 图片 / 目录; 自己重新构建 dist/ 并起预览, 报告在 ~/.cache/lightread-format-corpus/report
 npm run test:display-title   # 手机书架短书名 / 短作者: 只去末尾长营销括注, 作者取分号前第一段 (src/services/displayTitle.ts)
+npm run test:app-fonts       # App 不打包中文字体: 宋体 / 楷体预设与金句卡片字体对应「更多字体」资源, 没下载时提示下载、先用系统字体 (src/mobile/services/fontPresetsCore.ts); 下载流程 E2E_BASE=<LIGHTREAD_UI=mobile 的 vite dev> npm run e2e:app-fonts
 npm run test:about-links      # 关于页全平台下载 (桌面 v / App app-v 各取最新, 镜像只认已校验版本) + 读者群二维码过期 (src/services/aboutLinks.ts)
 npm run check:i18n-keys       # 文案 key 两套字典 (桌面 src/i18n、App src/mobile/i18n) 都要有; 棘轮, 补齐后 --update
 npm run check:style-tokens    # 样式档位棘轮: 裸 px 字号 / 圆角 / 阴影 / 非 400·500·600 字重只许减少; 替换一批后 node scripts/check-style-tokens.mjs --update

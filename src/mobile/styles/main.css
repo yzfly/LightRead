@@ -822,8 +822,6 @@ input[type='range'] {
   --cover-paper-5: #d5dfd4;
 }
 html, body { overflow-x: clip; }
-@font-face { font-family: "Noto Serif SC"; src: url('../assets/fonts/noto-serif-sc.woff2') format('woff2'); font-weight: 400; font-style: normal; font-display: swap; }
-@font-face { font-family: "Kaiti SC"; src: url('../assets/fonts/lxgw-wenkai.woff2') format('woff2'); font-weight: 400; font-style: normal; font-display: swap; }
 @media (pointer: coarse) {
   :root { --control-h: 44px; --control-h-sm: 44px; --icon-btn: 44px; }
   button, [role=button], summary { touch-action: manipulation; }

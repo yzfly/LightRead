@@ -27,15 +27,10 @@ try {
  await page.getByRole('button',{name:'白色',exact:true}).click()
  await page.getByRole('tab',{name:'页面',exact:true}).click();await shot('05-pages')
  await page.getByRole('tab',{name:'文字',exact:true}).click()
- // Test actual webfont data in book iframe, not only an option label.
+ // 楷体不随 App 打包: 选中后就地提示下载霞鹜文楷 (下载流程见 e2e-mobile-fonts.mjs)
  const fontSelect=page.locator('.tp-group[data-section=text]').locator('.app-select-trigger')
  await fontSelect.click(); await page.getByRole('button',{name:'楷体',exact:true}).click()
- await page.waitForTimeout(500)
- const fontResult=await page.evaluate(async()=>{
-  const doc=document.querySelector('foliate-view').renderer.getContents()[0].doc
-  const faces=await doc.fonts.load('18px "Kaiti SC"','山间来信')
-  return {count:faces.length,status:faces[0]?.status}
- });assert.equal(fontResult.status,'loaded');assert.ok(fontResult.count)
+ await page.locator('[data-font-offer="霞鹜文楷"]').getByRole('button',{name:'下载',exact:true}).waitFor()
  await page.locator('.tp-close').click();await reveal()
  await page.locator('.dock button').nth(3).click();await shot('06-modes')
  await page.locator('.rm-close').click();await page.locator('.listen-entry').click()
@@ -57,6 +52,6 @@ try {
   }
  }
  assert.deepEqual(errors,[])
- await writeFile(`${out}/results.json`,JSON.stringify({passed:true,fontResult,errors,widths:[320,375,414,768]},null,2))
- console.log('V2 UI, bundled font, player settings, responsive routes: passed')
+ await writeFile(`${out}/results.json`,JSON.stringify({passed:true,errors,widths:[320,375,414,768]},null,2))
+ console.log('V2 UI, font download offer, player settings, responsive routes: passed')
 }finally{await browser.close()}

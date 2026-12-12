@@ -141,10 +141,15 @@ export async function injectFontIntoDoc(doc: Document, font: CustomFont, shouldA
   }
 }
 
-/** 阅读设置里存的字体值 → 实际 CSS font-family (custom:Name → "Name") */
-export function resolveFontFamily(value: string): string {
-  const m = value.match(/^custom:(.+)$/)
-  return m ? `"${m[1]}"` : value
+
+/** 金句卡片在主文档里同时要用几种字体 (版式缩略图), 不能像正文那样每个文档只留一个 */
+export async function addFontFace(doc: Document, font: CustomFont) {
+  const state = doc as Document & { __lrFaces?: Set<string> }
+  if (state.__lrFaces?.has(font.file)) return
+  const face = new FontFace(font.name, await loadFontBytes(font.file))
+  await face.load()
+  doc.fonts.add(face)
+  ;(state.__lrFaces ??= new Set()).add(font.file)
 }
 
 // App resource downloads also work in its isolated browser preview.

@@ -51,7 +51,8 @@ import { importFile } from '../../services/importer'
 import { detectFormat } from '../../services/format'
 import { FONT_FAMILIES, HIGHLIGHT_COLORS, READER_THEME_CHOICES, resolveReaderColors } from '../../services/readerTheme'
 import { resolvedTheme } from '../../services/appearance'
-import { injectFontIntoDoc, resolveFontFamily } from '../../services/fonts'
+import { injectFontIntoDoc } from '../../services/fonts'
+import { readerFontChoice } from '../services/fontResources'
 import {
   INSTALL_CMD,
   babeldocStatus,
@@ -2589,7 +2590,7 @@ const reflowStyle = computed<Record<string, string>>(() => {
     '--reflow-link': colors.link,
     '--reflow-font-size': `${settings.readerPrefs.fontSize}px`,
     '--reflow-line-height': String(settings.readerPrefs.lineHeight),
-    '--reflow-font-family': resolveFontFamily(settings.reader.fontFamily) || 'inherit',
+    '--reflow-font-family': readerFontChoice(settings.reader.fontFamily, settings.customFonts).family || 'inherit',
     '--reflow-align': settings.reader.justify ? 'justify' : 'start',
     '--reflow-side-pad': `${Math.max(2, settings.reader.gap)}%`,
   }
@@ -2600,13 +2601,12 @@ function isReflowHeading(p: ReflowParagraph): boolean {
 }
 
 async function ensureReflowFont() {
-  const m = settings.reader.fontFamily.match(/^custom:(.+)$/)
-  const font = m ? settings.customFonts.find(f => f.name === m[1]) : undefined
-  if (font) await injectFontIntoDoc(document, font)
+  const choice = readerFontChoice(settings.reader.fontFamily, settings.customFonts)
+  if (choice.kind === 'font') await injectFontIntoDoc(document, choice.font)
 }
 
 watch(
-  () => [pdfLayout.value, settings.reader.fontFamily] as const,
+  () => [pdfLayout.value, settings.reader.fontFamily, settings.customFonts.length] as const,
   ([layout]) => {
     if (layout === 'reflow') void ensureReflowFont()
   },

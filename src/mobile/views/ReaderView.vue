@@ -21,7 +21,8 @@ import { setPageBarsDark, setSystemBarsHidden, setKeepScreenOn, setVolumeKeyHand
 import { useListenKeepAlive } from '../composables/useListenKeepAlive.ts'
 import type { ListenKeepAliveState } from '../services/listenKeepAlive.ts'
 import { copyText } from '../../services/shareOut.ts'
-import { injectFontIntoDoc, resolveFontFamily } from '../../services/fonts.ts'
+import { injectFontIntoDoc } from '../../services/fonts.ts'
+import { readerFontChoice } from '../services/fontResources.ts'
 import { isTauri } from '../../storage/types.ts'
 import { listenErrorKey, resetEdgeFailure, systemSpeechAvailable } from '../services/tts.ts'
 import { AheadCache, ListenPlayer, type ListenFeed } from '../../services/listenPlayer.ts'
@@ -510,10 +511,11 @@ function syncViewColorScheme() {
 }
 watch(() => resolveReaderTheme(settings.readerPrefs.theme, appDark.value), syncViewColorScheme)
 
-/** 当前选中的自定义字体 (settings.readerPrefs.fontFamily 为 custom:Name 时) */
+/** 当前正文字体: 导入的字体或已下载的宋体 / 楷体要注入章节文档, 没下载的预设先用系统字体 */
+const fontChoice = () => readerFontChoice(settings.readerPrefs.fontFamily, settings.customFonts)
 function selectedCustomFont() {
-  const m = settings.readerPrefs.fontFamily.match(/^custom:(.+)$/)
-  return m ? settings.customFonts.find(f => f.name === m[1]) : undefined
+  const choice = fontChoice()
+  return choice.kind === 'font' ? choice.font : undefined
 }
 
 /**
@@ -569,7 +571,7 @@ function applyPrefs() {
     setRendererAttr(r, 'column-count', String(layout.maxColumnCount))
     setRendererAttr(r, 'margin', geo.margin)
     // 歌词运行时的字号 / 行距只是生效值 (modes.typographyOverride), 不写回设置
-    view.renderer.setStyles?.(getReaderCSS({ ...prefs, ...modes.typographyOverride.value, fontFamily: resolveFontFamily(prefs.fontFamily) }, appDark.value, modes.readerStyle.value))
+    view.renderer.setStyles?.(getReaderCSS({ ...prefs, ...modes.typographyOverride.value, fontFamily: fontChoice().family }, appDark.value, modes.readerStyle.value))
     const custom = selectedCustomFont()
     if (custom) {
       for (const content of view.renderer.getContents?.() ?? []) {
@@ -580,7 +582,8 @@ function applyPrefs() {
 }
 
 let prefsTimer: ReturnType<typeof setTimeout> | undefined
-watch([() => settings.readerPrefs, appDark, readerLayout, portraitView], () => {
+// 字体列表也要看: 预设的字体下载完要换上
+watch([() => settings.readerPrefs, () => settings.customFonts, appDark, readerLayout, portraitView], () => {
   clearTimeout(prefsTimer)
   prefsTimer = setTimeout(applyPrefs, 120)
 }, { deep: true })

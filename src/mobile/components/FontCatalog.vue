@@ -4,7 +4,8 @@ import AppModal from './AppModal.vue'
 import { t } from '../../i18n'
 import { useSettings } from '../../stores/settings'
 import { fontAvailable, injectFontIntoDoc } from '../services/fonts'
-import { FONT_RESOURCES, downloadFontResource, installedResource, type FontResource } from '../services/fontResources'
+import { FONT_RESOURCES, installFontResource, type FontResource } from '../services/fontResources'
+import { installedResource } from '../services/fontPresetsCore'
 import { openExternalLink } from '../../services/transfer'
 import { askConfirm, deleteConfirmOptions } from '../../services/confirm'
 import { isImportedFont } from '../services/fontImportCore'
@@ -36,11 +37,7 @@ async function useFont(font: FontResource) {
   controller = new AbortController()
   const signal = controller.signal
   try {
-    let installed = installedResource(font, settings.customFonts)
-    if (!installed || !(await fontAvailable(installed))) {
-      installed = await downloadFontResource(font, signal, value => { fraction.value = value })
-      if (!settings.customFonts.some(item => item.file === installed!.file)) settings.customFonts.push(installed)
-    }
+    const installed = await installFontResource(settings, font, signal, value => { fraction.value = value })
     if (disposed || signal.aborted) return
     available.value.add(font.id)
     await injectFontIntoDoc(document, installed, () => !disposed && !signal.aborted)

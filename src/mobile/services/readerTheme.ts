@@ -1,6 +1,5 @@
 import { dianjingAppearance } from './dianjingAppearance.ts'
-import songtiUrl from "../assets/fonts/noto-serif-sc.woff2?url"
-import kaitiUrl from "../assets/fonts/lxgw-wenkai.woff2?url"
+import { READER_FONT_PRESETS } from './fontPresetsCore.ts'
 import type { ReaderPrefs } from '../../stores/settings.ts'
 import { WORD_GUIDE_DEFAULT } from './dianjingIntensity'
 import { guideTailAlpha } from '../../services/readingModes/wordGuideIntensity.ts'
@@ -56,12 +55,8 @@ export const READER_THEME_CHOICES: Array<{ name: ReaderPrefs['theme']; bg: strin
   { name: 'auto', bg: 'linear-gradient(135deg, #ffffff 50%, #17181a 50%)', fg: '#8a919c' },
 ]
 
-export const FONT_FAMILIES = [
-  { labelKey: 'reader.fontDefault', value: '' },
-  { labelKey: 'reader.fontSongti', value: '"Songti SC", "Noto Serif SC", SimSun, serif' },
-  { labelKey: 'reader.fontHeiti', value: '"PingFang SC", "Noto Sans SC", "Microsoft YaHei", sans-serif' },
-  { labelKey: 'reader.fontKaiti', value: '"Kaiti SC", KaiTi, "Noto Serif SC", serif' },
-]
+/** 宋体 / 楷体用按需下载的字体资源 (fontPresetsCore.ts) */
+export const FONT_FAMILIES = READER_FONT_PRESETS
 
 /** 与桌面相同 (services/readerTheme.ts): 选了字体时盖过书自带的字体, 代码类元素保留等宽 */
 export function fontOverrideCSS(fontFamily: string): string {
@@ -82,8 +77,6 @@ export function getReaderCSS(prefs: ReaderPrefs, appDark: boolean, style?: Reade
   const colors = resolveReaderColors(prefs.theme, appDark, style)
   return `
     @namespace epub "http://www.idpf.org/2007/ops";
-    ${prefs.fontFamily.includes('Noto Serif SC') ? `@font-face { font-family: "Noto Serif SC"; src: url("${new URL(songtiUrl, globalThis.location?.href ?? 'http://localhost/').href}") format("woff2"); font-weight: 400; font-display: swap; }` : ''}
-    ${prefs.fontFamily.includes('Kaiti SC') ? `@font-face { font-family: "Kaiti SC"; src: url("${new URL(kaitiUrl, globalThis.location?.href ?? 'http://localhost/').href}") format("woff2"); font-weight: 400; font-display: swap; }` : ''}
     html {
       color-scheme: ${theme === 'dark' ? 'dark' : 'light'};
       color: ${colors.fg};

@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import AppSelect from '../../components/AppSelect.vue'
 import FontCatalog from './FontCatalog.vue'
+import FontDownloadOffer from '../../components/FontDownloadOffer.vue'
 /**
  * 「排版」面板 (docs/reader-panels.md §3.1): 书页长什么样 —— 字和颜色的值只在这里调。
  * 桌面为顶栏下的浮层卡片, 手机为底部抽屉 (遮罩由 ReaderView 的 sheet-scrim 提供)。
@@ -18,6 +19,7 @@ import { useSettings, type ReaderPrefs } from '../../stores/settings.ts'
 import { READER_THEME_CHOICES, FONT_FAMILIES } from '../services/readerTheme.ts'
 import { listSystemFonts } from '../../services/fonts.ts'
 import { importLocalFont } from '../services/localFonts.ts'
+import { installFontResource, readerFontChoice } from '../services/fontResources.ts'
 import { isTauri } from '../../storage/types.ts'
 import { DIM_MAX } from '../../services/readingModes/eyeCare.ts'
 import { volumeKeysSupported } from '../../services/systemBars.ts'
@@ -101,6 +103,19 @@ async function loadSystemFonts() {
 }
 
 const importFont = () => importLocalFont(settings)
+
+// 宋体 / 楷体预设的字体按需下载: 选中了还没下载 (包括升级前就选着的) 时就地提示, 下载完正文自动换上
+const fontChoice = computed(() => readerFontChoice(reader.fontFamily, settings.customFonts))
+const missingFont = computed(() => {
+  const choice = fontChoice.value
+  if (choice.kind !== 'missing') return null
+  const preset = FONT_FAMILIES.find(f => f.value === reader.fontFamily)
+  return { resource: choice.resource, label: preset ? t(preset.labelKey) : '', name: settings.language === 'en' ? choice.resource.nameEn : choice.resource.name }
+})
+function installMissingFont(signal: AbortSignal, progress: (fraction: number) => void) {
+  const missing = missingFont.value
+  return missing ? installFontResource(settings, missing.resource, signal, progress) : Promise.resolve()
+}
 
 function onLetterSpacing(e: Event) {
   const n = Number((e.target as HTMLInputElement).value)
@@ -265,6 +280,7 @@ let systemFontsLoading = false
           </optgroup>
         </AppSelect>
       </div>
+      <FontDownloadOffer v-if="missingFont" :key="missingFont.resource.id" :label="missingFont.label" :font="missingFont.name" :bytes="missingFont.resource.bytes" :install="installMissingFont" />
       <!-- 「更多字体」与「更多文字设置」是一组列表行: 左名称, 右当前值 / 提示 + 箭头 -->
       <div class="tp-rows">
       <button type="button" class="font-catalog-entry" @click="fontCatalogOpen = true">
