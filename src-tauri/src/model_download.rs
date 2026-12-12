@@ -4,6 +4,17 @@
 
 use std::io::Write as _;
 use std::path::Path;
+use std::sync::atomic::{AtomicBool, Ordering};
+
+/// 读者点了「停止下载」: download_file 以这个错误结束 (前端据此认出是自己停的, 不当成失败)
+pub(crate) const DOWNLOAD_CANCELLED: &str = "DOWNLOAD_CANCELLED";
+
+/// 等到「停止下载」: 每 200 ms 看一次开关。和网络等待一起 select, 连接卡住时也能马上停
+async fn until_cancelled(cancel: &AtomicBool) {
+    while !cancel.load(Ordering::SeqCst) {
+        tokio::time::sleep(std::time::Duration::from_millis(200)).await;
+    }
+}
 
 /// 代理地址规范化: 去掉空白与末尾斜杠, 没写协议的按 http:// (如 127.0.0.1:7890); 空串视为未设置。
 /// socks5 / socks5h / http / https 原样保留 (reqwest 开了 socks 特性)。
@@ -86,6 +97,7 @@ pub(crate) fn content_range_starts_at(header: Option<&str>, start: u64) -> bool 
 /// 下载到 path, 期间以 `emit(已下载, 总量, "downloading")` 推送进度; 校验大小与 SHA256。
 /// 断点续传: path 已有半截文件时用 Range 请求接着下 (各来源内容相同, 可以互相接);
 /// 服务器不支持 Range 就从头下。失败时保留半截文件, 下次接着下; 只有校验不通过才删掉。
+/// cancel 被置上 (停止下载) 时尽快结束, 返回 DOWNLOAD_CANCELLED; 已下的部分留着, 由调用方决定删不删。
 pub(crate) async fn download_file(
     path: &Path,
     url: &str,
@@ -93,8 +105,12 @@ pub(crate) async fn download_file(
     sha256: &str,
     route: &Route,
     emit: &(dyn Fn(u64, u64, &str) + Send + Sync),
+    cancel: &AtomicBool,
 ) -> Result<(), String> {
     use sha2::Digest;
+    if cancel.load(Ordering::SeqCst) {
+        return Err(DOWNLOAD_CANCELLED.into());
+    }
     let mut builder = reqwest::Client::builder()
         .connect_timeout(std::time::Duration::from_secs(20))
         .read_timeout(std::time::Duration::from_secs(60));
@@ -121,7 +137,10 @@ pub(crate) async fn download_file(
         if downloaded > 0 {
             req = req.header(reqwest::header::RANGE, format!("bytes={downloaded}-"));
         }
-        let mut resp = req.send().await.map_err(|e| describe_error(&e, via_proxy))?;
+        let mut resp = tokio::select! {
+            sent = req.send() => sent.map_err(|e| describe_error(&e, via_proxy))?,
+            _ = until_cancelled(cancel) => return Err(DOWNLOAD_CANCELLED.into()),
+        };
         let status = resp.status();
         let resumed = downloaded > 0
             && status == reqwest::StatusCode::PARTIAL_CONTENT
@@ -148,7 +167,15 @@ pub(crate) async fn download_file(
         .map_err(|e| format!("写入失败: {e}"))?;
         emit(downloaded, size, "downloading");
         let mut last_emit = std::time::Instant::now();
-        while let Some(chunk) = resp.chunk().await.map_err(|e| format!("下载中断（{}）", describe_error(&e, via_proxy)))? {
+        loop {
+            let next = tokio::select! {
+                next = resp.chunk() => next,
+                _ = until_cancelled(cancel) => {
+                    let _ = file.flush();
+                    return Err(DOWNLOAD_CANCELLED.into());
+                }
+            };
+            let Some(chunk) = next.map_err(|e| format!("下载中断（{}）", describe_error(&e, via_proxy)))? else { break };
             if downloaded + chunk.len() as u64 > size {
                 drop(file);
                 let _ = std::fs::remove_file(path);
@@ -205,6 +232,44 @@ mod tests {
     fn routes_fall_back_to_direct() {
         assert_eq!(download_routes(Some("http://p:1".into())), vec![Route::Proxy("http://p:1".into()), Route::Direct]);
         assert_eq!(download_routes(None), vec![Route::System, Route::Direct]);
+    }
+
+    #[tokio::test]
+    async fn stop_ends_a_stalled_download_and_keeps_what_was_written() {
+        use std::io::{Read as _, Write as _};
+        use std::sync::Arc;
+        // 服务器先发 100 字节就停住, 连接不断开: 只有「停止下载」能让它提前结束
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr = listener.local_addr().unwrap();
+        std::thread::spawn(move || {
+            let (mut stream, _) = listener.accept().unwrap();
+            let mut buf = [0u8; 1024];
+            let _ = stream.read(&mut buf);
+            let _ = stream.write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 1000\r\nConnection: close\r\n\r\n");
+            let _ = stream.write_all(&[7u8; 100]);
+            let _ = stream.flush();
+            std::thread::sleep(std::time::Duration::from_secs(5));
+        });
+        let dir = std::env::temp_dir().join(format!("lightread-dl-stop-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("part");
+        let cancel = Arc::new(AtomicBool::new(false));
+        let stopper = cancel.clone();
+        tokio::spawn(async move {
+            tokio::time::sleep(std::time::Duration::from_millis(400)).await;
+            stopper.store(true, Ordering::SeqCst);
+        });
+        let started = std::time::Instant::now();
+        let url = format!("http://{addr}/m.gguf");
+        let result = download_file(&path, &url, 1000, "", &Route::Direct, &|_: u64, _: u64, _: &str| {}, &cancel).await;
+        assert_eq!(result, Err(DOWNLOAD_CANCELLED.to_string()));
+        assert!(started.elapsed() < std::time::Duration::from_secs(3), "不等卡住的连接超时");
+        assert!(std::fs::metadata(&path).map(|m| m.len()).unwrap_or(0) <= 100, "已下的部分留给调用方处理");
+        // 已经停了: 不再连网
+        let stopped = AtomicBool::new(true);
+        let early = download_file(&path, "http://127.0.0.1:9/never", 1000, "", &Route::Direct, &|_: u64, _: u64, _: &str| {}, &stopped).await;
+        assert_eq!(early, Err(DOWNLOAD_CANCELLED.to_string()));
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

@@ -133,6 +133,15 @@ export function downloadLocalModel(id: string): Promise<void> {
   return job
 }
 
+/** 原生层下载被读者停下时的错误 (model_download.rs 的 DOWNLOAD_CANCELLED): 不是失败, 不用报错 */
+export const isDownloadCancelled = (e: unknown) => String((e as any)?.message ?? e).includes('DOWNLOAD_CANCELLED')
+
+/** 停止下载并删掉没下完的部分 (正在下载的那次 downloadLocalModel 以「已停止」结束); 没在下载时只清掉半截文件 */
+export async function cancelLocalModelDownload(id: string): Promise<void> {
+  await invoke('local_llm_cancel_download', { model: id })
+  await refreshLocalLlm()
+}
+
 export async function removeLocalModel(id: string): Promise<void> {
   await invoke('local_llm_remove', { model: id })
   await refreshLocalLlm()
