@@ -80,6 +80,8 @@ function verifyApkMetadata(badging, certificates, expected) {
   assert.equal(targetSdk, ANDROID_TARGET_SDK, 'APK target Android API changed')
   const abis = [...(badging.match(/^native-code:(.+)$/m)?.[1] ?? '').matchAll(/'([^']+)'/g)].map(match => match[1])
   assert.deepEqual(abis, ['arm64-v8a'], 'APK must contain exactly the arm64-v8a ABI')
+  // 发布的都要是正式包 (2026-12-12 用户要求): debug 构建的 APK 大好几倍 (未优化的原生库、未精简的 dex)
+  assert.ok(!/^application-debuggable/m.test(badging), 'APK is a debug build; publish release builds only (npm run android:build)')
   // apksigner ≤ 36: "Signer #1 certificate SHA-256 digest: …"; build-tools 37 按签名方案逐行列出:
   // "V2 Signer: certificate SHA-256 digest: …" (V2 / V3 同一张证书各一行), 去重后只能剩固定证书这一张
   const fingerprints = [...new Set([...certificates.matchAll(/^(?:Signer #\d+|V\d+(?:\.\d+)? Signer(?: #\d+)?:) certificate SHA-256 digest:\s*([\da-f:]+)\s*$/gmi)]
@@ -141,8 +143,9 @@ function selfTest() {
   }
   assert.throws(() => verifyApkMetadata(badging, certificates, { ...expected, cert: 'cd'.repeat(32) }))
   assert.throws(() => verifyApkMetadata(badging, '', expected))
+  assert.throws(() => verifyApkMetadata(`${badging}\napplication-debuggable`, certificates, expected), /debug build/)
   iconSelfTest()
-  console.log('Release checks: 13 assertions passed (versions, tag, Android identity, APIs, ABI, certificate, launcher icons).')
+  console.log('Release checks: 14 assertions passed (versions, tag, Android identity, APIs, ABI, release build, certificate, launcher icons).')
 }
 
 try {

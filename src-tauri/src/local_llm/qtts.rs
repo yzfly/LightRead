@@ -1,7 +1,8 @@
 //! 本机语音引擎库 (Qwen3-TTS 0.6B): Android 的 libqtts.so、Windows x64 的 qtts.dll、Apple 芯片 Mac 的 libqtts.dylib。打了补丁的 llama.cpp 加手写的
 //! 计算程序 (ARM 的 NEON / x86 的 AVX2), 一段文字由库自己拆成几组句子同步生成 (各组共用一次权重读取),
-//! 按原顺序拼好返回 24 kHz 单声道 PCM。库由 scripts/build-qtts-android.mjs / build-qtts-desktop.mjs 编出并随包分发,
-//! 接口见库里的 qtts.h。运行时加载而不是构建时链接: 包里没有这个库或加载失败时, 本机语音只是「不可用」, 应用照常启动。
+//! 按原顺序拼好返回 24 kHz 单声道 PCM。库由 scripts/build-qtts-android.mjs / build-qtts-desktop.mjs 编出;
+//! 电脑随安装包分发, Android 不进 APK (2026-12-12 用户要求安装包要小), 作为语音模型的一个文件随模型下载 (mod.rs 的 QTTS_ANDROID_ENGINE)。
+//! 接口见库里的 qtts.h。运行时加载而不是构建时链接: 没有这个库或加载失败时, 本机语音只是「不可用」, 应用照常启动。
 //! 所有函数都是阻塞的, 由 mod.rs 放到独立线程执行; 取消编号与 tts.rs 共用 (前端编号全局递增)。
 
 use super::device::QttsSupport;
@@ -59,21 +60,41 @@ unsafe fn symbol<T: Copy>(lib: &libloading::Library, name: &CStr) -> Result<T, S
     lib.get::<T>(name.to_bytes_with_nul()).map(|s| *s).map_err(|_| format!("{LIBRARY} 缺少 {}", name.to_string_lossy()))
 }
 
-/// 去哪里找库: Android 由系统在包的原生库目录里找; Windows 安装在程序旁边 (安装包的 resources 映射到安装目录);
+/// Android 上库随语音模型下载到的目录 (mod.rs 知道数据目录后设置)
+static ENGINE_DIR: OnceLock<PathBuf> = OnceLock::new();
+
+pub(crate) fn set_engine_dir(dir: PathBuf) {
+    let _ = ENGINE_DIR.set(dir);
+}
+
+/// 去哪里找库: Android 在语音模型的目录里 (随模型下载); Windows 安装在程序旁边 (安装包的 resources 映射到安装目录);
 /// Mac 在 .app 的 Contents/Frameworks (Contents/MacOS/<程序> 的上一级)。程序旁边也找, 方便开发时直接放一份。
 fn library_paths() -> Vec<PathBuf> {
     if cfg!(target_os = "android") {
-        return vec![PathBuf::from(LIBRARY)];
+        return ENGINE_DIR.get().map(|dir| dir.join(LIBRARY)).into_iter().collect();
     }
     let exe_dir = std::env::current_exe().ok().and_then(|p| p.parent().map(Path::to_path_buf));
     exe_dir.into_iter().flat_map(|d| [d.join(LIBRARY), d.join("../Frameworks").join(LIBRARY)]).collect()
 }
 
-/// 加载库 (每个进程只试一次; 库从不卸载)
+/// 加载库 (成功后不再重试, 库从不卸载; 失败不记住: Android 上库下载完就能用, 不必重启应用)
 fn api() -> Result<&'static Api, String> {
-    static API: OnceLock<Result<Api, String>> = OnceLock::new();
-    API.get_or_init(|| unsafe {
-        let mut detail = String::new();
+    static API: OnceLock<Api> = OnceLock::new();
+    static LOADING: Mutex<()> = Mutex::new(());
+    if let Some(api) = API.get() {
+        return Ok(api);
+    }
+    let _guard = LOADING.lock().unwrap_or_else(|e| e.into_inner());
+    if let Some(api) = API.get() {
+        return Ok(api);
+    }
+    let api = load_api()?;
+    Ok(API.get_or_init(|| api))
+}
+
+fn load_api() -> Result<Api, String> {
+    unsafe {
+        let mut detail = String::from("library path unknown");
         let lib = library_paths().into_iter().find_map(|path| match libloading::Library::new(&path) {
             Ok(lib) => Some(lib),
             Err(e) => {
@@ -82,7 +103,10 @@ fn api() -> Result<&'static Api, String> {
             }
         });
         let Some(lib) = lib else {
-            log::warn!("[local_llm] {LIBRARY} not loaded: {detail}");
+            static WARNED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+            if !WARNED.swap(true, Ordering::Relaxed) {
+                log::warn!("[local_llm] {LIBRARY} not loaded: {detail}");
+            }
             return Err(format!("本机语音引擎没有装好: {detail}"));
         };
         // 库从不卸载: 函数指针要一直有效
@@ -97,14 +121,19 @@ fn api() -> Result<&'static Api, String> {
             free_pcm: symbol(lib, c"qtts_free_pcm")?,
             free: symbol(lib, c"qtts_free")?,
         })
-    })
-    .as_ref()
-    .map_err(Clone::clone)
+    }
 }
 
-/// 这台设备能不能用: 库在不在、处理器有没有快速计算程序要的指令 (ARM: 点积与半精度浮点; x86: AVX2 + FMA + F16C)
+/// 这台设备能不能用: 库在不在、处理器有没有快速计算程序要的指令 (ARM: 点积与半精度浮点; x86: AVX2 + FMA + F16C)。
+/// Android 上库还没下载时按处理器判断 (与库里的 qtts_cpu_supported 同一组 hwcap): 带得动就提供模型, 库随模型下载。
 pub(crate) fn support() -> QttsSupport {
     match api() {
+        #[cfg(target_os = "android")]
+        Err(_) => {
+            const NEED: libc::c_ulong = (1 << 9) | (1 << 10) | (1 << 20); // fphp, asimdhp, asimddp
+            if unsafe { libc::getauxval(libc::AT_HWCAP) } & NEED == NEED { QttsSupport::Ready } else { QttsSupport::SlowCpu }
+        }
+        #[cfg(not(target_os = "android"))]
         Err(_) => QttsSupport::Missing,
         Ok(api) if unsafe { (api.cpu_supported)() } == 1 => QttsSupport::Ready,
         Ok(_) => QttsSupport::SlowCpu,
