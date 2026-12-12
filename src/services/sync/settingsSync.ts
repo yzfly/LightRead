@@ -109,8 +109,7 @@ export const SETTINGS_SYNC_SPEC: SettingsSpec = {
   translateTarget: SYNC,
   /** 模型按设备下载, 用不用也按设备 */
   localTranslate: LOCAL,
-  /** 正文翻译靠本机翻译模型, 同样按设备 */
-  bookTranslate: LOCAL,
+  /** 整本翻译靠本机翻译模型, 按设备 (正文翻译的显示方式按书记在本机, 不是设置项) */
   bookTranslateChargingOnly: LOCAL,
   zhConvert: SYNC,
   /** 摸鱼模式是工作电脑上的需求: 整组只属于本机 (家里的电脑不该一打开书就进摸鱼模式) */
