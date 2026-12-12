@@ -64,6 +64,7 @@ function installNative() {
         case 'edge_tts_synthesize': case 'cloud_tts_synthesize': await wait(80); return silentWav()
         case 'local_llm_speak': await wait(400); return new ArrayBuffer(8)
         case 'local_llm_status': return { available: true, models: [{ ...m }] }
+        case 'local_llm_speech_cache': if (args.clear) native.cacheBytes = 0; return native.cacheBytes ?? 52428800
         case 'local_llm_download': {
           m.running = true
           for (const part of [0, 0.4, 0.8, 1]) {
@@ -243,6 +244,11 @@ for (const width of widths) {
       await sheet.getByRole('button', { name: '保存', exact: true }).click()
       assert.equal((await settings()).offlineCacheMinutes, 180)
       await cache.getByRole('button', { name: '30 分钟', exact: true }).click()
+      // 2026-12-12 用户: 缓存支持清理 —— 显示占用, 一键清除
+      await sheet.getByText('缓存占用 50 MB', { exact: true }).waitFor()
+      await sheet.getByRole('button', { name: '清除缓存', exact: true }).click()
+      await sheet.getByText('还没有缓存', { exact: true }).waitFor()
+      assert.ok((await native()).calls.some(c => c.cmd === 'local_llm_speech_cache' && c.args.clear === true))
       await sheet.getByRole('radio', { name: /Uncle Fu/ }).click()
       assert.equal((await settings()).qwenVoice, 'uncle_fu')
       // 试听要等几秒: 等待时有说明, 再点一次取消

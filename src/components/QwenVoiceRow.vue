@@ -3,12 +3,14 @@
  * 听书面板里「离线」语音的那一行 (阅读页与论文阅读页共用):
  * 语音可用时选音色 (目录见 services/offlineVoices.ts); 否则给出下载 / 设备不合适 / 太慢 / 闪退后的说明 (LocalModelPack)。
  */
-import { computed, onMounted } from 'vue'
+import { computed, onMounted, ref } from 'vue'
 import AppSelect from './AppSelect.vue'
 import LocalModelPack from './LocalModelPack.vue'
 import { t } from '../i18n'
 import { useSettings } from '../stores/settings'
-import { localModel, localVoiceModelId, refreshLocalLlm } from '../services/localLlm'
+import { localModel, localVoiceModelId, refreshLocalLlm, speechCacheBytes } from '../services/localLlm'
+import { formatBytes } from '../services/bookInfoCore'
+import { toast } from '../services/toast'
 import { voiceModelUsable } from '../services/localVoiceCore'
 import { OFFLINE_CACHE_MAX, OFFLINE_CACHE_MIN, OFFLINE_VOICES, clampCacheMinutes, offlineVoiceOf } from '../services/offlineVoices'
 
@@ -27,7 +29,16 @@ function setCacheMinutes(event: Event) {
   if (minutes !== null) settings.offlineCacheMinutes = minutes
   input.value = String(settings.offlineCacheMinutes)
 }
-onMounted(() => void refreshLocalLlm())
+// 缓存占用与清除 (2026-12-12 用户要求「缓存支持清理掉」)
+const cacheBytes = ref(0)
+async function clearCache() {
+  cacheBytes.value = await speechCacheBytes(true)
+  toast(t('tts.cacheCleared'))
+}
+onMounted(async () => {
+  await refreshLocalLlm()
+  cacheBytes.value = await speechCacheBytes()
+})
 </script>
 
 <template>
@@ -39,6 +50,14 @@ onMounted(() => void refreshLocalLlm())
     <!-- 提前缓存 (2026-12-12 用户要求, 最多 1 小时; 远处的存在硬盘上) -->
     <label>{{ t('tts.offlineCache') }} · {{ t('tts.offlineCacheCustomLabel') }}</label>
     <input class="input" type="number" inputmode="numeric" :min="OFFLINE_CACHE_MIN" :max="OFFLINE_CACHE_MAX" step="1" :value="settings.offlineCacheMinutes" :aria-label="`${t('tts.offlineCache')} · ${t('tts.offlineCacheCustomLabel')}`" :title="t('tts.offlineCacheHint')" @change="setCacheMinutes">
+    <div class="qv-cache">
+      <span>{{ cacheBytes ? t('tts.cacheUsage', { size: formatBytes(cacheBytes) }) : t('tts.cacheEmpty') }}</span>
+      <button v-if="cacheBytes" type="button" class="btn btn-sm" @click="clearCache">{{ t('tts.cacheClear') }}</button>
+    </div>
   </template>
   <LocalModelPack v-else kind="tts" compact @ready="$emit('ready')" />
 </template>
+
+<style scoped>
+.qv-cache { display: flex; align-items: center; justify-content: space-between; gap: var(--space-3); color: var(--text-2); font-size: var(--fs-small); }
+</style>

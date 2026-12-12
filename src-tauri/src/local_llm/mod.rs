@@ -918,6 +918,25 @@ async fn run_download(app: AppHandle, spec: &'static ModelSpec, root: PathBuf, p
     Ok(())
 }
 
+/// 离线朗读的缓存目录 (speech_cache.rs)
+fn speech_cache_dir(app: &AppHandle) -> Result<PathBuf, String> {
+    Ok(app.path().app_cache_dir().map_err(|e| format!("无法定位缓存目录: {e}"))?.join("speech"))
+}
+
+/// 离线朗读的缓存占了多少字节; clear = true 时先清空 (听书面板的「清除缓存」)
+#[tauri::command]
+pub async fn local_llm_speech_cache(app: AppHandle, clear: Option<bool>) -> Result<u64, String> {
+    let dir = speech_cache_dir(&app)?;
+    tauri::async_runtime::spawn_blocking(move || {
+        if clear.unwrap_or(false) {
+            speech_cache::clear(&dir);
+        }
+        speech_cache::size(&dir)
+    })
+    .await
+    .map_err(|e| format!("任务失败: {e}"))
+}
+
 #[tauri::command]
 pub async fn local_llm_remove(app: AppHandle, model: String) -> Result<(), String> {
     let spec = spec(&model)?;
@@ -925,6 +944,8 @@ pub async fn local_llm_remove(app: AppHandle, model: String) -> Result<(), Strin
         return Err("正在下载，完成后才能删除".into());
     }
     let root = models_root(&app)?;
+    // 删掉离线语音时它合成的缓存也一并删掉, 不留几百 MB
+    let speech = (spec.kind == "tts").then(|| speech_cache_dir(&app)).transpose()?;
     tauri::async_runtime::spawn_blocking(move || {
         #[cfg(llm_engine)]
         {
@@ -935,6 +956,9 @@ pub async fn local_llm_remove(app: AppHandle, model: String) -> Result<(), Strin
         }
         for path in [marker_path(&root, spec.id), cpu_only_path(&root, spec.id), speed_path(&root, spec.id)] {
             let _ = std::fs::remove_file(path);
+        }
+        if let Some(speech) = &speech {
+            speech_cache::clear(speech);
         }
         let dir = model_dir(&root, spec.id);
         if dir.exists() {
@@ -1122,7 +1146,7 @@ pub async fn local_llm_speak(
     // 提前缓存 (speech_cache.rs): 合成过的直接读文件, 不排队等引擎; keep = false 只合成进缓存, 回传时长 (毫秒, u32 小端)
     let keep = keep.unwrap_or(true);
     let rate = rate.clamp(0.5, 3.0);
-    let cache_dir = app.path().app_cache_dir().map_err(|e| format!("无法定位缓存目录: {e}"))?.join("speech");
+    let cache_dir = speech_cache_dir(&app)?;
     let cached = speech_cache::entry(&cache_dir, &model, &voice, &lang, rate, &text);
     if let Some(wav) = speech_cache::read(&cached) {
         return Ok(tauri::ipc::Response::new(if keep { wav } else { speech_cache::wav_ms(&wav).to_le_bytes().to_vec() }));

@@ -289,6 +289,7 @@ pub fn run() {
       local_llm::local_llm_download,
       local_llm::local_llm_remove,
       local_llm::local_llm_clear_crash,
+      local_llm::local_llm_speech_cache,
       local_llm::local_llm_generate,
       local_llm::local_llm_speak,
       local_llm::local_llm_cancel,

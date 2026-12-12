@@ -773,9 +773,19 @@ test('播放器: 本机语音比播放慢时, 播空后先攒够一段再放 (10
     onEnd: reason => resolveEnd(reason),
     onBuffering: w => { if (w) stalls.push({ from: env.ctx.currentTime }); else if (stalls.length) stalls.at(-1).to = env.ctx.currentTime },
   })
+  // 缓冲时报出已攒 / 要攒的秒数 (听书面板「正在缓冲 8 / 30 秒」), 播放中报出已提前准备的秒数
+  const seen = { rebuffering: null, ahead: 0 }
+  const probe = setInterval(() => {
+    if (player.rebuffering && !seen.rebuffering) seen.rebuffering = { ...player.rebuffering }
+    seen.ahead = Math.max(seen.ahead, player.aheadSeconds)
+  }, 2)
   player.play(makeFeed(sentences))
   assert.equal(await done, 'finished')
+  clearInterval(probe)
   delete env.voiceModelId
+  assert.ok(seen.rebuffering && seen.rebuffering.have < seen.rebuffering.need, JSON.stringify(seen.rebuffering))
+  assert.ok(seen.ahead > 0)
+  assert.equal(player.rebuffering, null, '缓冲结束后清空')
   assert.deepEqual(keys, sentences.map(s => s.key), '不丢句、不乱序')
   // 起播一次, 之后每次播空都攒够再放: 整本只停几次
   const later = stalls.slice(1)
