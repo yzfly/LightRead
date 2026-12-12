@@ -6,7 +6,8 @@
 // 检查: 没下载模型时只给下载入口 → 双语: 从当前段起逐段出译文, 粗体 / 斜体 / 链接 / 注释号原样套回 (Hy-MT3),
 // 每段一次本机请求、不联网 → 划线位置 (CFI) 不变、译文不能选中 → 仅译文: 原文隐藏但节点不动 → 关掉后正文原样还原
 // → 整本: 进度 / 暂停 (不再调模型) / 关掉重开后接着 (状态在本机) / 继续到译完 → 重新载入后全部来自译文库, 不再调模型
-// → 只有 Hy-MT2 时说明只出纯文字, 译文不带格式。
+// → 只有 Hy-MT2 时说明只出纯文字, 译文不带格式; 划词翻译换目标语言不影响这本书, 在「译成」里换才重翻。
+// 显示方式与「译成」按书记, 都在排版面板里改。
 import assert from 'node:assert/strict'
 import { chromium } from 'playwright'
 import { mkdir } from 'node:fs/promises'
@@ -106,6 +107,19 @@ const closePanel = async () => {
   await p.locator('.settings-pop').waitFor({ state: 'detached' })
 }
 const pop = () => p.locator('.settings-pop')
+/** 这本书的显示方式 (按书记, 在排版面板里改) */
+const setView = async label => {
+  await openPanel()
+  await pop().getByRole('group', { name: '翻译', exact: true }).getByRole('button', { name: label, exact: true }).click()
+  await closePanel()
+}
+/** 这本书译成什么 (排版面板的「译成」, 只改这本书) */
+const setLang = async lang => {
+  await openPanel()
+  await pop().getByRole('button', { name: '译成', exact: true }).click()
+  await p.locator(`.app-select-option[data-value="${lang}"]`).click()
+  await closePanel()
+}
 const bookRow = () => pop().locator('.tp-portrait').filter({ hasText: '整本翻译' }).first()
 const bookStatus = () => bookRow().locator('small').innerText()
 const calls = () => p.evaluate(() => window.__llm?.calls ?? [])
@@ -281,7 +295,7 @@ try {
     assert.ok(shown.tr > 8, `translation readable (${shown.tr}px)`)
     await p.screenshot({ path: `${out}/translation-only.png` })
     assert.equal(await cfiAt(3), cfiBefore)
-    await setSetting('bookTranslate', 'off')
+    await setView('关')
     await p.waitForFunction(`!${doc}.querySelector('.lr-bilingual, [data-lr-tr-only]')`)
     assert.deepEqual(await paragraphTexts(), original)
   })
@@ -327,7 +341,7 @@ try {
     await waitReader()
     await installMock([MT3, MT2])
     const n = (await calls()).length
-    await setSetting('bookTranslate', 'bilingual')
+    await setView('双语对照')
     await p.waitForFunction(`${doc}.querySelectorAll('.lr-bilingual:not([data-pending])').length >= 8`)
     await p.evaluate(`${view}.renderer.goTo({ index: ${view}.book.sections.length - 1 })`)
     await p.waitForFunction(`[...${doc}.querySelectorAll('.lr-bilingual')].some(s => s.textContent.startsWith('〔译〕2.'))`)
@@ -342,7 +356,11 @@ try {
     await pop().getByText('只出纯文字', { exact: false }).waitFor()
     await closePanel()
     const n = (await calls()).length
-    await setSetting('translateTarget', 'ja') // 新的译文包, 重新翻
+    // 划词翻译换目标语言不影响这本书; 在「译成」里换才是新的译文包, 重新翻
+    await setSetting('translateTarget', 'ko')
+    await p.waitForTimeout(400)
+    assert.equal((await calls()).length, n, 'changing the selection-translation target does not restart this book')
+    await setLang('ja')
     await p.waitForFunction(n => window.__llm.calls.length > n + 2, n)
     await p.waitForFunction(`[...${doc}.querySelectorAll('.lr-bilingual:not([data-pending])')].some(s => s.textContent.includes('ELIZABETH'))`)
     const fresh = (await calls()).slice(n)
@@ -353,7 +371,7 @@ try {
     const html = (await spans()).find(x => x.text.includes('ELIZABETH')).html
     assert.doesNotMatch(html, /<em>|<strong>|<a href="#darcy">/, 'no inline formatting')
     assert.match(html, /<sup><a href="#n\d+">\d<\/a><\/sup>$/, 'note marks kept at the end')
-    await setSetting('bookTranslate', 'off')
+    await setView('关')
     await setSetting('translateTarget', 'auto')
   })
 

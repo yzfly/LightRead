@@ -3,26 +3,29 @@
  * 取代 issue #23 的双语对照): 只用本机翻译模型, 不联网、不计账号额度。
  * - 跟读: 正文显示译文 (双语 / 仅译文) 时, 从当前段起往后翻附近几十段; 跳到别处时放弃手头那段, 按新位置重排;
  * - 整本: 按离当前位置由近到远翻完整本 (FOLLOW 的那几段也包含在内), 可暂停 / 继续 / 停止, 进度只从译文库推出来,
- *   关掉阅读页再打开接着翻 (状态按书记在本机); 电量低或设了「只在充电时」而没充电时暂停 (系统给得出电池状态时)。
+ *   关掉阅读页再打开接着翻; 电量低或设了「只在充电时」而没充电时暂停 (系统给得出电池状态时)。
+ *   安卓上整本在翻时阅读页上报保活, 锁屏也接着翻 (mobile/views/ReaderView 的 keepAliveState)。
+ * - 显示方式、目标语言与整本状态按书记在本机 (BookRecord, 2026-12-12): 新书为关; 书本来就是目标语言时不翻。
  * 段落切分、占位符协议、校验与退化、排队、进度在 bookTranslateCore.ts; 段落 ↔ 原文、译文渲染与显示在 bookTranslateDom.ts;
  * 译文存在 LibraryStorage (桌面 / 安卓原生 translations.db, 网页单独的 IndexedDB), 按「书籍文件指纹 + 目标语言」分包。
- * Hy-MT3 能用时译文保留段内格式; 只有 Hy-MT2 时只出纯文字 (界面上说明一次)。
+ * Hy-MT3 能用时译文保留段内格式; 只有 Hy-MT2 时只出纯文字 (界面上说明一次), 换上 Hy-MT3 后丢了格式的段落重翻。
  */
 import { reactive } from 'vue'
 import { getStorage } from '../storage'
 import { t } from '../i18n'
 import { useSettings } from '../stores/settings'
 import { logEvent } from './diagnostics'
-import { localGenerate, localLlm, localModel, localTranslateModel, type LocalModel } from './localLlm'
+import { localGenerate, localLlm, localModel, type LocalModel } from './localLlm'
 import { isInertNode, INERT_ATTR } from './bilingualCore'
 import { originalText } from './zhConvert'
-import { translateMaxTokens, type TranslateLang } from './translateCore'
+import { LOCAL_TRANSLATE_LITE_MODEL, LOCAL_TRANSLATE_MODEL, translateMaxTokens, type TranslateLang } from './translateCore'
 import {
-  BOOK_CTX_TOKENS, BOOK_TRANSLATE_MODEL, FOLLOW_AHEAD, LOCAL_PROMPT_VERSION, fatalModelError,
-  bookTarget, engineId, etaSeconds, joinParts, localSegPrompt, migrateBilingualEntries, packId, parseBookHash, parseRuns,
-  pickBookModel, planQueue, plainText, powerPause, runProgress, segNeedsTranslation, strictPrompt, translateSeg,
-  type BookHash, type Cursor, type PackId, type RunRecord, type Seg, type SegKey, type SegTranslation, type SpeedSample,
-  type TranslateEngine, type TranslateView,
+  BOOK_CTX_TOKENS, BOOK_LANGS, BOOK_RECORDS_KEY, BOOK_TRANSLATE_MODEL, FOLLOW_AHEAD, LOCAL_PROMPT_VERSION, fatalModelError,
+  bookTarget, engineId, etaSeconds, joinParts, localSegPrompt, migrateBilingualEntries, packId, parseBookHash, parseBookRecords,
+  planQueue, plainText, powerPause, runProgress, sameLanguage, segNeedsTranslation, strictPrompt, textLanguage, translateOffer,
+  translateSeg, translationDone, updateBookRecord,
+  type BookHash, type BookRecord, type Cursor, type PackId, type RunStatus, type Seg, type SegKey, type SegTranslation,
+  type SpeedSample, type TranslateEngine, type TranslateOffer, type TranslateView,
 } from './bookTranslateCore'
 import {
   clearTranslations, removeTranslation, renderTranslation, segmentSection, serializeBlock, showTranslations, translationOf,
@@ -52,36 +55,93 @@ export interface BookTranslateHost {
   onUnavailable: () => void
 }
 
-/** 整本翻译的状态 (书 id → 记录), 只在本机 */
-const RUNS_KEY = 'lightread-book-translate-runs'
-function readRuns(): Record<string, RunRecord> {
+// ---- 按书的记录 (显示方式 / 目标语言 / 整本状态), 只在本机 ----
+
+const EMPTY_RECORD: BookRecord = { view: 'off', at: 0 }
+
+function readRecords(): Record<string, BookRecord> {
   try {
-    return parseRuns(JSON.parse(localStorage.getItem(RUNS_KEY) ?? 'null'))
+    return parseBookRecords(JSON.parse(localStorage.getItem(BOOK_RECORDS_KEY) ?? 'null'))
   } catch {
     return {}
   }
 }
-function writeRun(bookId: string, rec: RunRecord | null) {
+
+function writeRecords(all: Record<string, BookRecord>) {
   try {
-    const all = readRuns()
-    if (rec) all[bookId] = rec
-    else delete all[bookId]
-    localStorage.setItem(RUNS_KEY, JSON.stringify(all))
-  } catch { /* 存不下: 这次打开里照样翻, 只是重开后要重新开始 */ }
+    localStorage.setItem(BOOK_RECORDS_KEY, JSON.stringify(all))
+  } catch { /* 存不下: 这次打开里照样, 只是重开后从头 */ }
+}
+
+/** 改一本书的记录, 返回改后的 (回到默认时删掉这一条) */
+function writeRecord(bookId: string, patch: Partial<Omit<BookRecord, 'at'>>): BookRecord {
+  const all = readRecords()
+  const next = updateBookRecord(all[bookId], patch, Date.now())
+  if (next) all[bookId] = next
+  else delete all[bookId]
+  writeRecords(all)
+  return next ?? EMPTY_RECORD
+}
+
+/** 开着的阅读页: 在书籍信息 / 设置里删了译文时让它从头来 */
+const live = new Set<{ bookId: () => string | undefined; cleared: () => void }>()
+
+/** 只查已经算过的书籍文件指纹 (不读文件): 翻过的书都有 */
+async function knownBookHash(bookId: string): Promise<BookHash | null> {
+  const [{ createDexieSyncStore }, storage] = await Promise.all([import('./sync/baseline'), getStorage()])
+  const hash = (await createDexieSyncStore().getHashes()).get(bookId) ?? (await storage.getBook(bookId))?.cloudHash
+  return hash ? parseBookHash(hash) : null
 }
 
 /** 书籍文件的 SHA-256: 先查同步层记下的 (书 id 与内容一一对应, 不会过期), 没有再算 (桌面 / 安卓在原生层读盘算) */
 async function bookHash(bookId: string): Promise<BookHash | null> {
+  const known = await knownBookHash(bookId)
+  if (known) return known
   const [{ createDexieSyncStore }, storage] = await Promise.all([import('./sync/baseline'), getStorage()])
-  const store = createDexieSyncStore()
-  let hash = (await store.getHashes()).get(bookId) ?? (await storage.getBook(bookId))?.cloudHash
-  if (!hash) {
-    // 「打开时下载」还在云端的书: getBookFile 抛错, 由调用方说明暂时不能翻
-    if (storage.hashBookFile) hash = await storage.hashBookFile(bookId)
-    else hash = await (await import('./sync/hash')).sha256Blob(await storage.getBookFile(bookId))
-    await store.setHash(bookId, hash)
-  }
+  // 「打开时下载」还在云端的书: getBookFile 抛错, 由调用方说明暂时不能翻
+  const hash = storage.hashBookFile ? await storage.hashBookFile(bookId) : await (await import('./sync/hash')).sha256Blob(await storage.getBookFile(bookId))
+  await createDexieSyncStore().setHash(bookId, hash)
   return parseBookHash(hash)
+}
+
+/** 这本书在本机存了多少译文 (各种语言合计; 书籍信息里显示) */
+export async function bookTranslationStats(bookId: string): Promise<{ count: number; bytes: number }> {
+  const hash = await knownBookHash(bookId)
+  if (!hash) return { count: 0, bytes: 0 }
+  const storage = await getStorage()
+  const packs = await Promise.all(BOOK_LANGS.map(l => storage.translationPackStats(packId(hash, l))))
+  return packs.reduce((sum, s) => ({ count: sum.count + s.count, bytes: sum.bytes + s.bytes }), { count: 0, bytes: 0 })
+}
+
+/** 删掉一本书的译文 (各种语言) 和整本翻译的进度; 显示方式与「译成」照旧。开着这本书的阅读页从头来 */
+export async function clearBookTranslations(bookId: string): Promise<void> {
+  const hash = await knownBookHash(bookId)
+  if (hash) {
+    const storage = await getStorage()
+    await Promise.all(BOOK_LANGS.map(l => storage.deleteTranslationPack(packId(hash, l))))
+  }
+  writeRecord(bookId, { run: undefined })
+  for (const c of live) if (c.bookId() === bookId) c.cleared()
+  logEvent('info', 'book-translate', 'cleared one book')
+}
+
+/** 本机存的全部译文 (设置 → 数据) */
+export async function savedTranslationStats(): Promise<{ count: number; bytes: number }> {
+  return (await getStorage()).translationTotalStats()
+}
+
+/** 删掉全部译文和各书的整本进度 (各书的显示方式与「译成」照旧) */
+export async function clearAllTranslations(): Promise<void> {
+  await (await getStorage()).deleteAllTranslations()
+  const all = readRecords()
+  for (const [id, rec] of Object.entries(all)) {
+    const next = updateBookRecord(rec, { run: undefined }, rec.at)
+    if (next) all[id] = next
+    else delete all[id]
+  }
+  writeRecords(all)
+  for (const c of live) c.cleared()
+  logEvent('info', 'book-translate', 'cleared all')
 }
 
 // ---- 旧双语对照缓存 (IndexedDB lightread-bilingual, 一本书一条 `书|模型` → { `语言:段落指纹`: 译文 }) ----
@@ -158,10 +218,16 @@ function localEngine(model: LocalModel, formatting: boolean): TranslateEngine {
   }
 }
 
-/** 这台设备上整本翻译用哪个模型 (没有引擎时为 null) */
+/** 排版面板里翻译那一块的状态, 及这台设备用哪个模型翻 (规则见 bookTranslateCore 的 translateOffer); 没有引擎时为 hidden */
+export function bookTranslateOffer(): TranslateOffer<LocalModel> {
+  if (!localLlm.available) return { kind: 'hidden' }
+  return translateOffer(localModel(BOOK_TRANSLATE_MODEL), localModel(LOCAL_TRANSLATE_MODEL), localModel(LOCAL_TRANSLATE_LITE_MODEL))
+}
+
+/** 这台设备上正文翻译用哪个模型 (用不了时为 null) */
 export function bookModelChoice() {
-  if (!localLlm.available) return null
-  return pickBookModel(localModel(BOOK_TRANSLATE_MODEL), localTranslateModel())
+  const offer = bookTranslateOffer()
+  return offer.kind === 'ready' ? { model: offer.model, formatting: offer.formatting } : null
 }
 
 // ---- 控制器 ----
@@ -183,22 +249,50 @@ const FAIL_STREAK_MAX = 3
 export function bookTranslateController(host: BookTranslateHost) {
   const settings = useSettings()
   const uiLang = (): 'zh' | 'en' => (settings.language === 'en' ? 'en' : 'zh')
+  const readRecord = (): BookRecord => {
+    const id = host.bookId()
+    return (id && readRecords()[id]) || EMPTY_RECORD
+  }
+  /** 这本书的记录 (内存里一份, 改的时候连同 localStorage 一起改) */
+  let record = readRecord()
   const state = reactive({
-    /** 这台设备给得出电池状态 (才显示「只在充电时」) */
-    battery: false,
+    /** 这台设备给不给得出电池状态 (给得出才有「只在充电时」); null 为还在问 */
+    battery: null as boolean | null,
     run: null as RunState | null,
+    /** 这本书怎么显示译文 (按书记; 新书为关) */
+    view: record.view,
+    /** 这本书译成什么: 记下的, 或还没翻过时按划词翻译的目标与正文推出来的; 正文还没加载时为 null */
+    lang: (record.lang ?? null) as TranslateLang | null,
+    /** 这本书本来就是目标语言: 不翻 */
+    sameLang: false,
+    /** 本机模型出错停下了 (跟读与整本都停), 等读者点重试、换显示方式或换模型 */
+    halted: false,
+    /** 这次打开里没译出来的段数 */
+    failed: 0,
   })
+  function saveRecord(patch: Partial<Omit<BookRecord, 'at'>>) {
+    const id = host.bookId()
+    if (!id) return
+    record = writeRecord(id, patch)
+    state.view = record.view
+  }
 
+  /** 正文里实际显示的方式: 固定版式的书 (漫画、版式 EPUB) 没有可重排的段落, 不翻 */
   let view: TranslateView = 'off'
+  const fixedLayout = () => !!host.view()?.isFixedLayout
   let engine: TranslateEngine | null = null
   let lang: TranslateLang | null = null
   let pack: PackId | null = null
   let packing: Promise<void> | null = null
+  /** 每次从头来 (换语言、删了译文) 加一: 之前发出的异步结果对不上就丢掉 */
+  let epoch = 0
   let unavailable = false
   let legacyChecked = false
   const cache = new Map<SegKey, SegTranslation>()
-  /** 这次打开里两次都没译出来的段落 (下次打开重试) */
+  /** 这次打开里两次都没译出来的段落 (面板上点重试、或下次打开再翻) */
   const failed = new Set<SegKey>()
+  /** 读者要求重新翻译的段落: 旧译文照常显示 (标成在翻), 新的出来再换掉 */
+  const redo = new Set<SegKey>()
   /** 已经向译文库查过的段落键 */
   const asked = new Set<SegKey>()
   const loaded = new Map<Document, Loaded>()
@@ -209,8 +303,6 @@ export function bookTranslateController(host: BookTranslateHost) {
   let cursor: Cursor = { section: 0, order: 0 }
   let inflight: { key: SegKey; abort: AbortController } | null = null
   let pumping = false
-  /** 本机模型出错后停下, 直到换了模型 / 用户点继续 */
-  let halted = false
   /** 接连没译出来的段数: 到 FAIL_STREAK_MAX 说明模型坏了, 停下 */
   let failStreak = 0
   let destroyed = false
@@ -218,14 +310,17 @@ export function bookTranslateController(host: BookTranslateHost) {
 
   const docs = (): { doc: Document; index: number }[] =>
     (host.view()?.renderer?.getContents?.() ?? []).filter((c: { doc?: Document }) => !!c.doc)
-  const isDone = (k: SegKey) => cache.has(k)
+  /** 译好了: 有译文, 且不是换上 Hy-MT3 后要重翻的纯文字退化译文, 也不是读者要求重翻的 */
+  const isDone = (k: SegKey) => !redo.has(k) && translationDone(cache.get(k), !!engine?.formatting)
   const isFailed = (k: SegKey) => failed.has(k)
 
   // ---- 落盘 (最多 1.5 秒一次; 切到后台 / 关页前立即) ----
   const unsaved = new Map<SegKey, SegTranslation>()
   let saveTimer: ReturnType<typeof setTimeout> | undefined
   function scheduleSave() {
-    if (saveTimer === undefined) saveTimer = setTimeout(flushSave, 1500)
+    // 在后台 (安卓锁屏后整本接着翻) 定时器会被压得很慢: 直接写
+    if (document.visibilityState === 'hidden') flushSave()
+    else if (saveTimer === undefined) saveTimer = setTimeout(flushSave, 1500)
   }
   function flushSave() {
     clearTimeout(saveTimer)
@@ -244,15 +339,25 @@ export function bookTranslateController(host: BookTranslateHost) {
   // ---- 电池 ----
   let battery: { charging: boolean; level: number; addEventListener(t: string, f: () => void): void } | null = null
   try {
-    void (navigator as any).getBattery?.().then((b: typeof battery) => {
-      if (!b || destroyed) return
-      battery = b
-      state.battery = true
-      b.addEventListener('chargingchange', onPower)
-      b.addEventListener('levelchange', onPower)
-      onPower()
-    }).catch(() => {})
-  } catch { /* 没有电池接口 */ }
+    const getBattery = (navigator as any).getBattery
+    if (typeof getBattery !== 'function') state.battery = false
+    else {
+      void getBattery.call(navigator).then((b: typeof battery) => {
+        if (destroyed) return
+        if (!b) {
+          state.battery = false
+          return
+        }
+        battery = b
+        state.battery = true
+        b.addEventListener('chargingchange', onPower)
+        b.addEventListener('levelchange', onPower)
+        onPower()
+      }).catch(() => { state.battery = false })
+    }
+  } catch {
+    state.battery = false
+  }
   const powerReason = () => powerPause(battery ? { charging: battery.charging, level: battery.level } : null, settings.bookTranslateChargingOnly)
   function onPower() {
     const run = state.run
@@ -262,7 +367,7 @@ export function bookTranslateController(host: BookTranslateHost) {
     else if (run.status === 'paused' && (run.reason === 'battery' || run.reason === 'charging') && !why) resume()
   }
 
-  // ---- 译文包 ----
+  // ---- 目标语言与译文包 ----
 
   function sampleText(): string {
     for (const { doc, index } of docs()) {
@@ -272,36 +377,57 @@ export function bookTranslateController(host: BookTranslateHost) {
     return ''
   }
 
+  /** 这本书译成什么 (记下的; 还没翻过时按划词翻译的目标与正文推), 并看书是不是本来就是这种语言 */
+  function judge(sample: string): TranslateLang {
+    const target = record.lang ?? bookTarget(settings.translateTarget, uiLang(), sample)
+    state.lang = target
+    state.sameLang = sameLanguage(textLanguage(sample), target)
+    return target
+  }
+
+  /** 排版面板打开时: 还没在翻的书也先算出「译成」什么、是不是本来就是这种语言 */
+  function inspect() {
+    if (pack || fixedLayout()) return
+    const sample = sampleText()
+    if (sample) judge(sample)
+    else state.lang = record.lang ?? null
+  }
+
   async function ensurePack(): Promise<boolean> {
     if (pack) return true
     const id = host.bookId()
-    if (!id || unavailable) return false
-    const rec = readRuns()[id]
+    if (!id || unavailable || fixedLayout()) return false
+    // 要看正文才知道书本来是什么语言 (本来就是目标语言的不翻); 还没加载出正文时等分节加载再来
     const sample = sampleText()
-    // 目标语言自动时要看正文; 还没有加载出正文又没有整本记录时等分节加载再来
-    if (!sample && !(rec && settings.translateTarget === 'auto')) return false
-    packing ??= (async () => {
-      try {
-        const hash = await bookHash(id)
-        if (!hash) throw new Error('bad hash')
-        // 自动目标: 已有整本记录时沿用它的语言 (取样随打开的章节变, 免得同一本书分成两份)
-        lang = rec && settings.translateTarget === 'auto' ? rec.lang : bookTarget(settings.translateTarget, uiLang(), sample)
-        if (rec && rec.lang !== lang) writeRun(id, null) // 改了目标语言: 旧的整本记录作废 (译文仍在旧包里)
-        pack = packId(hash, lang)
-      } catch (e) {
-        unavailable = true
-        logEvent('warn', 'book-translate', 'book file unavailable', e)
-        host.onUnavailable()
-      } finally {
-        packing = null
-      }
-    })()
+    if (!sample) return false
+    const target = judge(sample)
+    if (state.sameLang) return false
+    if (!packing) {
+      const at = epoch
+      const job: Promise<void> = (async () => {
+        try {
+          const hash = await bookHash(id)
+          if (!hash) throw new Error('bad hash')
+          if (at !== epoch) return
+          // 第一次翻这本书时记下语言: 之后在划词翻译里换目标语言不影响这本
+          if (record.lang !== target) saveRecord({ lang: target })
+          lang = target
+          pack = packId(hash, target)
+        } catch (e) {
+          unavailable = true
+          logEvent('warn', 'book-translate', 'book file unavailable', e)
+          host.onUnavailable()
+        }
+      })().finally(() => { if (packing === job) packing = null })
+      packing = job
+    }
     await packing
     return !!pack
   }
 
-  /** 换了目标语言 / 界面语言: 从头来 (已显示的译文撤下) */
+  /** 换了目标语言、删了译文: 从头来 (已显示的译文撤下) */
   function reset() {
+    epoch++
     abortInflight()
     flushSave()
     for (const { doc } of docs()) {
@@ -309,14 +435,33 @@ export function bookTranslateController(host: BookTranslateHost) {
     }
     pack = null
     lang = null
+    packing = null
+    preparing = null
     cache.clear()
     failed.clear()
+    redo.clear()
     asked.clear()
     loaded.clear()
     bookSegs = null
+    failStreak = 0
+    state.failed = 0
+    state.halted = false
+    state.sameLang = false
     state.run = null
     void refresh()
   }
+
+  /** 在书籍信息 / 设置里删了译文: 没落盘的也不要了, 从头来 */
+  function cleared() {
+    unsaved.clear()
+    clearTimeout(saveTimer)
+    saveTimer = undefined
+    record = readRecord()
+    state.view = record.view
+    reset()
+  }
+  const self = { bookId: host.bookId, cleared }
+  live.add(self)
 
   async function fetchKeys(keys: SegKey[]) {
     const target = pack
@@ -349,14 +494,14 @@ export function bookTranslateController(host: BookTranslateHost) {
 
   /** 当前加载着的分节 (卸载了的丢掉) */
   function liveLoaded(): Loaded[] {
-    const live = new Set<Document>()
+    const present = new Set<Document>()
     const out: Loaded[] = []
     for (const { doc, index } of docs()) {
-      live.add(doc)
+      present.add(doc)
       const l = loadedFor(doc, index)
       if (l) out.push(l)
     }
-    for (const doc of [...loaded.keys()]) if (!live.has(doc)) loaded.delete(doc)
+    for (const doc of [...loaded.keys()]) if (!present.has(doc)) loaded.delete(doc)
     return out
   }
 
@@ -376,8 +521,8 @@ export function bookTranslateController(host: BookTranslateHost) {
       }
       const text = joinParts(got.filter((g): g is SegTranslation => !!g).map(g => g.text), lang)
       const slots = parts.length > 1 ? serializeBlock(el, originalText).slots : parts[0].seg.slots
-      // 拆开翻的段落译好一块显示一块; 还有没译好 (且没失败) 的块时标成「在翻」
-      items.push({ el, content: renderTranslation({ slots }, text, el, originalText), lang, pending: parts.some((p, i) => !got[i] && !failed.has(p.seg.key)) })
+      // 拆开翻的段落译好一块显示一块; 还有没译好 (且没失败) 或在重翻的块时标成「在翻」
+      items.push({ el, content: renderTranslation({ slots }, text, el, originalText), lang, pending: parts.some((p, i) => (!got[i] || redo.has(p.seg.key)) && !failed.has(p.seg.key)) })
     }
     try {
       showTranslations(items, view === 'translation')
@@ -434,7 +579,7 @@ export function bookTranslateController(host: BookTranslateHost) {
     if (pumping || destroyed) return
     pumping = true
     try {
-      while (!halted && !destroyed && engine && pack && lang) {
+      while (!state.halted && !destroyed && engine && pack && lang) {
         if (state.run?.status === 'running') {
           const why = powerReason()
           if (why) pause(why)
@@ -449,6 +594,13 @@ export function bookTranslateController(host: BookTranslateHost) {
     progress()
   }
 
+  /** 这段这次没译出来: 重翻的段落留着旧译文; 其余记为没译出来 (这次打开里不再自动试, 面板上可重试) */
+  function giveUp(k: SegKey) {
+    if (redo.delete(k) && cache.has(k)) return
+    failed.add(k)
+    state.failed = failed.size
+  }
+
   async function translateOne(seg: Seg, eng: TranslateEngine, target: TranslateLang) {
     const abort = new AbortController()
     inflight = { key: seg.key, abort }
@@ -459,22 +611,23 @@ export function bookTranslateController(host: BookTranslateHost) {
       if (abort.signal.aborted) return
       if (res) {
         failStreak = 0
+        redo.delete(seg.key)
         cache.set(seg.key, res)
         unsaved.set(seg.key, res)
         scheduleSave()
         samples.push({ chars: seg.chars, ms: performance.now() - t0 })
         if (res.quality === 'degraded' && eng.formatting) logEvent('info', 'book-translate', `degraded slots=${seg.slots.length}`)
       } else {
-        failed.add(seg.key)
+        giveUp(seg.key)
         logEvent('info', 'book-translate', `no usable output chars=${seg.chars}`)
       }
     } catch (e: any) {
       if (e?.name === 'AbortError' || abort.signal.aborted) return
       logEvent('warn', 'book-translate', `local translate failed model=${eng.id} chars=${seg.chars}`, e)
       // 这一段的问题 (太长、生成出错): 记为没译出来, 接着翻下一段; 模型本身用不了或接连出错才停下并告诉读者
-      failed.add(seg.key)
+      giveUp(seg.key)
       if (fatalModelError(e) || ++failStreak >= FAIL_STREAK_MAX) {
-        halted = true
+        state.halted = true
         if (state.run && state.run.status !== 'done') pause('error')
         host.onError(e)
       }
@@ -501,22 +654,25 @@ export function bookTranslateController(host: BookTranslateHost) {
         continue
       }
       for (const { seg } of segmentSection(doc, index)) if (segNeedsTranslation(seg, target, uiLang())) out.push(seg)
-      // 让出主线程, 大书切分不挡翻页
-      if (index % 4 === 3) await new Promise(r => setTimeout(r, 0))
+      // 让出主线程, 大书切分不挡翻页; 在后台 (锁屏) 时没有要让的, 定时器也慢, 不让
+      if (index % 4 === 3 && document.visibilityState !== 'hidden') await new Promise(r => setTimeout(r, 0))
     }
     return out
   }
 
   function prepareBook(): Promise<void> {
-    preparing ??= (async () => {
-      const target = lang
-      const p = pack
-      if (!target || !p) return
-      const segs = bookSegs ?? (await segmentBook(target))
-      if (pack !== p) return
-      bookSegs = segs
-      await fetchKeys(segs.map(s => s.key))
-    })().finally(() => { preparing = null })
+    if (!preparing) {
+      const job: Promise<void> = (async () => {
+        const target = lang
+        const p = pack
+        if (!target || !p) return
+        const segs = bookSegs ?? (await segmentBook(target))
+        if (pack !== p) return
+        bookSegs = segs
+        await fetchKeys(segs.map(s => s.key))
+      })().finally(() => { if (preparing === job) preparing = null })
+      preparing = job
+    }
     return preparing
   }
 
@@ -533,14 +689,24 @@ export function bookTranslateController(host: BookTranslateHost) {
       run.eta = null
       saveRun('done')
       flushSave()
-      host.onDone()
+      // 没有要翻的文字 (都已是目标语言、只有插图) 不报「完成」, 面板上另有说明
+      if (p.total) host.onDone()
     }
   }
 
-  function saveRun(status: RunRecord['status'] | null) {
-    const id = host.bookId()
-    if (!id) return
-    writeRun(id, status && lang ? { lang, status, at: Date.now() } : null)
+  function saveRun(status: RunStatus | null) {
+    saveRecord({ run: status ?? undefined })
+  }
+
+  /** 译完的整本又有要翻的段落 (换上了保得住格式的模型、点了重试): 接着翻 */
+  function reviveRun() {
+    const run = state.run
+    if (!run || run.status !== 'done' || !bookSegs) return
+    const p = runProgress(bookSegs, isDone, isFailed)
+    if (p.done + p.failed >= p.total) return
+    run.status = 'running'
+    run.reason = null
+    saveRun('running')
   }
 
   /** 手头那段不在跟读范围内 (只为整本在翻) 时放弃它 */
@@ -562,7 +728,7 @@ export function bookTranslateController(host: BookTranslateHost) {
   function resume() {
     const run = state.run
     if (!run) return
-    halted = false
+    state.halted = false
     run.reason = null
     run.status = 'running'
     saveRun('running')
@@ -571,17 +737,46 @@ export function bookTranslateController(host: BookTranslateHost) {
   }
 
   /** 打开书时接上整本记录: 先统计进度, 记录是「进行中」(或上次有段落没译出来) 时接着翻 */
-  async function restoreRun(rec: RunRecord) {
+  async function restoreRun(saved: RunStatus) {
     state.run = { status: 'preparing', reason: null, done: 0, total: 0, failed: 0, eta: null }
     await prepareBook()
     const run = state.run
     if (!run || run.status !== 'preparing' || !bookSegs) return
     const left = runProgress(bookSegs, isDone, isFailed)
-    run.status = rec.status === 'paused' ? 'paused' : left.done < left.total ? 'running' : 'done'
-    run.reason = rec.status === 'paused' ? 'user' : null
-    if (run.status !== rec.status) saveRun(run.status === 'paused' ? 'paused' : run.status)
+    const status: RunStatus = saved === 'paused' ? 'paused' : left.done < left.total ? 'running' : 'done'
+    run.status = status
+    run.reason = status === 'paused' ? 'user' : null
+    if (status !== saved) saveRun(status)
     progress()
     void pump()
+  }
+
+  /** 重试: 出错停下的接着翻, 这次没译出来的段落再翻一次 */
+  function retry() {
+    failed.clear()
+    state.failed = 0
+    failStreak = 0
+    state.halted = false
+    const run = state.run
+    if (run?.status === 'paused' && run.reason === 'error') {
+      run.status = 'running'
+      run.reason = null
+      saveRun('running')
+    }
+    reviveRun()
+    for (const l of liveLoaded()) render(l)
+    progress()
+    void pump()
+  }
+
+  /** 选区所在段落在翻译里的几块 (正文没显示译文时为空) */
+  function itemsAt(range: Range | null | undefined): Item[] {
+    const node = range?.startContainer
+    const at = sectionOf(range)
+    if (!node || !at || view === 'off') return []
+    const l = loadedFor(at.doc, at.index)
+    const hit = l?.items.find(i => i.el.contains(node))
+    return (hit && l?.byEl.get(hit.el)) || []
   }
 
   // ---- 旧双语缓存: 每本书迁一次, 迁完删掉 ----
@@ -601,7 +796,7 @@ export function bookTranslateController(host: BookTranslateHost) {
       for (const { model, entries } of old) {
         const langs = new Set([...entries.keys()].map(k => k.slice(0, k.indexOf(':'))))
         for (const l of langs) {
-          if (!['zh-Hans', 'zh-Hant', 'en', 'ja', 'ko', 'fr', 'de', 'es', 'ru'].includes(l)) continue
+          if (!(BOOK_LANGS as readonly string[]).includes(l)) continue
           const migrated = migrateBilingualEntries(segs, l as TranslateLang, entries, engineId('local', model, 0), Date.now())
           if (!migrated.size) continue
           await storage.putTranslations(packId(hash, l as TranslateLang), migrated)
@@ -619,29 +814,29 @@ export function bookTranslateController(host: BookTranslateHost) {
 
   // ---- 对外 ----
 
-  /** 设置、模型状态变了: 重新决定用什么模型、显示方式, 接着翻 */
+  /** 显示方式、模型状态变了: 重新决定用什么模型、怎么显示, 接着翻 */
   async function refresh() {
     if (destroyed) return
     const choice = bookModelChoice()
     const next = choice ? localEngine(choice.model, choice.formatting) : null
-    if (next?.id !== engine?.id) halted = false
+    const engineChanged = next?.id !== engine?.id
+    if (engineChanged) state.halted = false
     engine = next
-    const prevView = view
-    view = settings.bookTranslate
-    if (prevView !== view) {
-      halted = false // 出错后换一下显示方式即重试
+    const want: TranslateView = fixedLayout() ? 'off' : state.view
+    if (want !== view) {
+      state.halted = false // 出错后换一下显示方式即重试
       for (const { doc } of docs()) {
         try { clearTranslations(doc) } catch { /* 已卸载 */ }
       }
+      view = want
     }
-    const id = host.bookId()
-    const rec = id ? readRuns()[id] : undefined
-    if (view === 'off' && !rec && !state.run) {
+    if (view === 'off' && !record.run && !state.run) {
       abortInflight()
       return
     }
     if (view === 'off') abortIfOutsideFollow()
     if (!(await ensurePack()) || destroyed) return
+    if (engineChanged) reviveRun()
     for (const l of liveLoaded()) {
       await fetchKeys(l.items.map(i => i.seg.key))
       render(l)
@@ -655,18 +850,58 @@ export function bookTranslateController(host: BookTranslateHost) {
     const id = host.bookId()
     if (!id || !pack || !host.view()?.book?.sections) return
     void migrateLegacy()
-    const rec = readRuns()[id]
-    if (rec && !state.run) void restoreRun(rec)
+    if (record.run && !state.run) void restoreRun(record.run)
   }
 
   return {
     state,
     refresh,
-    reset,
+    inspect,
     onPower,
+    retry,
+    /** 这本书要用本机模型 (显示着译文, 或有没翻完的整本): 阅读页打开时先问一次模型状态 */
+    wantsModel: () => record.view !== 'off' || !!record.run,
+    setView(next: TranslateView) {
+      if (next === state.view) return
+      saveRecord({ view: next })
+      void refresh()
+    },
+    /** 排版面板的「译成」: 只改这本书 */
+    setLang(next: TranslateLang) {
+      if (next === record.lang) return
+      // 换语言: 旧语言的整本记录作废 (译文仍在旧的译文包里, 换回来还能用)
+      saveRecord({ lang: next, run: undefined })
+      reset()
+      inspect()
+    },
+    /** 选区所在的段落有译文 (或没译出来), 可以重新翻译; 阅读页每次选字都问, 出错也不能影响划线工具条 */
+    canRetranslate(range: Range | null | undefined): boolean {
+      try {
+        return !!engine && !!pack && itemsAt(range).some(i => cache.has(i.seg.key) || failed.has(i.seg.key))
+      } catch {
+        return false
+      }
+    },
+    /** 重新翻译选区所在的段落: 旧译文先留着, 新的出来再换 */
+    retranslate(range: Range | null | undefined): boolean {
+      const items = itemsAt(range)
+      if (!items.length || !engine || !pack) return false
+      for (const { seg } of items) {
+        failed.delete(seg.key)
+        if (cache.has(seg.key)) redo.add(seg.key)
+      }
+      state.failed = failed.size
+      failStreak = 0
+      state.halted = false
+      renderKey(items[0].seg.key)
+      void pump()
+      return true
+    },
     /** 分节加载: 有缓存的段落马上贴上译文, 其余查译文库后贴上, 再接着翻 */
     onSectionLoad(detail: { doc: Document; index: number }) {
-      if (destroyed || (settings.bookTranslate === 'off' && !state.run)) return
+      if (destroyed || fixedLayout()) return
+      // 显示关着也要接上没翻完的整本 (关掉阅读页前在翻的, 打开就接着翻)
+      if (view === 'off' && !state.run && !record.run) return
       if (!pack) {
         void refresh()
         return
@@ -710,7 +945,7 @@ export function bookTranslateController(host: BookTranslateHost) {
       } catch { /* 保留原值 */ }
     },
     async startRun() {
-      if (!engine || state.run) return
+      if (!engine || state.run || fixedLayout()) return
       if (!(await ensurePack())) return
       state.run = { status: 'preparing', reason: null, done: 0, total: 0, failed: 0, eta: null }
       saveRun('running')
@@ -721,7 +956,7 @@ export function bookTranslateController(host: BookTranslateHost) {
         return
       }
       run.status = 'running'
-      halted = false
+      state.halted = false
       progress()
       void pump()
     },
@@ -736,6 +971,7 @@ export function bookTranslateController(host: BookTranslateHost) {
     },
     destroy() {
       destroyed = true
+      live.delete(self)
       abortInflight()
       document.removeEventListener('visibilitychange', onHide)
       flushSave()

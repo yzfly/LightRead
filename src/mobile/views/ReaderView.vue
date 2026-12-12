@@ -57,7 +57,7 @@ import { useReadingModes } from '../composables/useReadingModes.ts'
 import TranslateSheet from '../../components/TranslateSheet.vue'
 import { isWholeParagraph, paragraphRange } from '../../services/selectParagraph.ts'
 import { zhConvertController } from '../../services/zhConvert.ts'
-import { useBookTranslate } from '../../composables/useBookTranslate'
+import { bookRunNotice, useBookTranslate } from '../../composables/useBookTranslate'
 import { localLlm, localVoiceOffered, localVoiceReady, refreshLocalLlm } from '../../services/localLlm.ts'
 import ListenCapsule from '../../components/ListenCapsule.vue'
 import AmbientPanel from '../../components/AmbientPanel.vue'
@@ -1857,7 +1857,7 @@ async function startTTS(from: ListenFrom = 'auto') {
   reanchorSleep()
   ttsState.value = 'playing'
   // 「仅译文」时原文只是隐藏着: 听书照旧读原文 (句子游标与进度都按原文), 说一声
-  if (settings.bookTranslate === 'translation') toast(t('reader.listenReadsOriginal'))
+  if (tr.state.view === 'translation') toast(t('reader.listenReadsOriginal'))
   listenPlayer.play(makeFeed(index, pos))
   setupMediaSession()
 }
@@ -2009,6 +2009,8 @@ let selectionRange: Range | null = null
 const selectionUpdaters = new WeakMap<Document, () => void>()
 /** 选区不是整段时显示「选中本段」 */
 const canSelectParagraph = ref(false)
+/** 选中的段落有译文 (或没译出来) 时显示「重新翻译这段」 */
+const canRetranslate = ref(false)
 
 /** 「选中本段」: 把选区扩到所在整段 (跨段时到末段结尾), 工具条随之刷新 */
 function selectParagraph() {
@@ -2028,6 +2030,13 @@ function translateSelection() {
   const text = selection.value?.text
   dismissSelection()
   if (text) translating.value = text
+}
+
+/** 「重新翻译这段」: 对正文翻译里这段的译文不满意, 或这段没译出来 */
+function retranslateSelection() {
+  const range = selectionRange
+  dismissSelection()
+  tr.retranslate(range)
 }
 
 // ---- 正文简繁转换 (services/zhConvert): 本地词表, 只改文字不改结构, 划线与进度不受影响 ----
@@ -2173,16 +2182,23 @@ onBeforeUnmount(() => {
   if (aheadPoll) clearInterval(aheadPoll)
   aheadCache.stop()
 })
-/** 上报给保活服务的状态: 缓存中 (含暂停时播放器还在往后缓存) 要和播放一样保住进程、处理器不休眠 */
+/** 整本翻译在翻 (含统计段落): 锁屏、切到后台也要接着翻 */
+const bookTranslating = computed(() => tr.state.run?.status === 'running' || tr.state.run?.status === 'preparing')
+/**
+ * 上报给保活服务的状态: 缓存中 (含暂停时播放器还在往后缓存) 与整本翻译中 (不出声、本机模型在往后翻)
+ * 都要和播放一样保住进程、处理器不休眠
+ */
 const keepAliveState = computed<ListenKeepAliveState>(() => {
   void aheadTick.value
-  if (aheadCache.running || (ttsState.value === 'paused' && listenPlayer.cachingAhead)) return 'caching'
+  if (ttsState.value === 'playing') return 'playing'
+  if (aheadCache.running || (ttsState.value === 'paused' && listenPlayer.cachingAhead) || bookTranslating.value) return 'caching'
   return ttsState.value
 })
 const keepAliveText = () => {
   if (keepAliveState.value !== 'caching') return chapterLabel.value
-  const p = aheadCache.running ? aheadInfo.value : null
-  return p ? t('tts.aheadNotice', { done: p.cached, total: p.target }) : t('tts.aheadNoticePaused')
+  if (aheadCache.running) return t('tts.aheadNotice', { done: aheadInfo.value.cached, total: aheadInfo.value.target })
+  if (ttsState.value === 'paused' && listenPlayer.cachingAhead) return t('tts.aheadNoticePaused')
+  return bookRunNotice(tr.state.run)
 }
 
 // 安卓后台听书保活。背景音单独播放时本来就在页面隐藏后暂停, 不需要保活
@@ -2448,6 +2464,7 @@ function onSectionLoad(e: CustomEvent) {
       const range = sel.getRangeAt(0).cloneRange()
       selectionRange = range
       canSelectParagraph.value = !fixedLayout.value && !isWholeParagraph(range)
+      canRetranslate.value = tr.canRetranslate(range)
       hlMenu.value = null
       placeSelTools(selectionRange)
       selection.value = cfi ? { cfi, text } : null
@@ -3766,6 +3783,7 @@ onBeforeUnmount(() => {
           <button class="sel-act" @click="copySelectionText"><svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true"><path fill="currentColor" d="M8 3h9a2 2 0 0 1 2 2v11h-2V5H8V3zM5 7h9a2 2 0 0 1 2 2v11a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V9a2 2 0 0 1 2-2zm0 2v11h9V9H5z"/></svg><span>{{ t('notes.copyOne') }}</span></button>
           <button v-if="canSelectParagraph" class="sel-act" @click="selectParagraph"><svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><path d="M4 6h16M4 10h16M4 14h16M4 18h10"/><path d="M2 4v16M22 4v16" stroke-dasharray="2 2"/></svg><span>{{ t('reader.selectParagraph') }}</span></button>
           <button class="sel-act" @click="translateSelection"><svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 5h9M8.5 3v2M6 5c.6 3 2.6 5.6 5.5 7M11 5c-.8 3.3-3.2 6.2-6.5 7.5M13 21l4-9 4 9M14.4 18h5.2"/></svg><span>{{ t('translate.title') }}</span></button>
+          <button v-if="canRetranslate" class="sel-act" @click="retranslateSelection"><svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 11a8 8 0 1 0-2.3 5.7M20 4v7h-7"/></svg><span>{{ t('reader.retranslate') }}</span></button>
           <button class="sel-act" @click="notes.cardFromSelection(selection.text, chapterLabel); dismissSelection()"><svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true"><path fill="currentColor" d="M6 3h12a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2zm0 2v14h12V5H6zm2.6 3.2c.5-.6 1.3-1 2.1-1.1l.3 1.3c-.5.1-.9.4-1.1.8.9.2 1.5 1 1.5 1.9a2 2 0 0 1-2.1 2c-1.2 0-2-1-2-2.3 0-1 .4-1.9 1.3-2.6zm5 0c.5-.6 1.3-1 2.1-1.1l.3 1.3c-.5.1-.9.4-1.1.8.9.2 1.5 1 1.5 1.9a2 2 0 0 1-2.1 2c-1.2 0-2-1-2-2.3 0-1 .4-1.9 1.3-2.6zM8 15h8v2H8v-2z"/></svg><span>{{ t('notes.makeCard') }}</span></button>
           <button class="sel-act" @click="aiExplainSelection"><svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true"><path fill="currentColor" d="M10 3a1 1 0 0 1 .95.68l1.3 3.9a3 3 0 0 0 1.9 1.9l3.9 1.3a1 1 0 0 1 0 1.9l-3.9 1.3a3 3 0 0 0-1.9 1.9l-1.3 3.9a1 1 0 0 1-1.9 0l-1.3-3.9a3 3 0 0 0-1.9-1.9l-3.9-1.3a1 1 0 0 1 0-1.9l3.9-1.3a3 3 0 0 0 1.9-1.9l1.3-3.9A1 1 0 0 1 10 3zm8-1a1 1 0 0 1 .95.68l.4 1.2.97.32a1 1 0 0 1 0 1.9l-.97.32-.4 1.2a1 1 0 0 1-1.9 0l-.4-1.2-.97-.32a1 1 0 0 1 0-1.9l.97-.32.4-1.2A1 1 0 0 1 18 2z"/></svg><span>{{ t('ai.explain') }}</span></button>
           <button v-if="dj.selectionKey.value" class="sel-act" @click="dj.openKeyCard(); dismissSelection()"><span class="sel-act-text">{{ t('dianjing.why') }}</span></button>
