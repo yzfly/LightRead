@@ -173,6 +173,24 @@ test('cancel by one caller leaves the other install running; all cancelled stops
   assert.equal(await d, 'again')
 })
 
+test('cancelling after the response is read does not reach the network layer (2026-12-12: 「resource id is invalid」 in the log when the offer closes)', async () => {
+  const { abortWhileReading } = await import('../src/mobile/services/fontDownloadCore.ts')
+  const reading = new AbortController()
+  const during = abortWhileReading(reading.signal)
+  reading.abort()
+  assert.equal(during.signal.aborted, true, 'cancel while reading stops the request')
+
+  const finished = new AbortController()
+  const after = abortWhileReading(finished.signal)
+  after.release()
+  finished.abort()
+  assert.equal(after.signal.aborted, false, 'the response is already closed: nothing left to cancel')
+
+  const already = new AbortController()
+  already.abort()
+  assert.equal(abortWhileReading(already.signal).signal.aborted, true)
+})
+
 test('missing preset font notice: once per launch, never again for a font the reader acted on', async () => {
   const { takeFontNotice, markFontNoticeHandled, resetFontNoticeSession } = await import('../src/mobile/services/fontPresetsCore.ts')
   const data = new Map()

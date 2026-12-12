@@ -6,6 +6,18 @@
 /** 字体包的下载地址, 按顺序尝试: 先 url, 再 mirrors (内容相同, 都按登记的大小与 SHA-256 校验) */
 export const fontSources = (font: { url: string; mirrors?: readonly string[] }) => [font.url, ...(font.mirrors ?? [])]
 
+/**
+ * 只在读响应期间跟着 signal 取消的信号。读完后 release: 之后外面再取消 (下载完成时提示面板收起就会取消它的等待),
+ * 不再传到网络层。原生 HTTP 在读完时已经关掉响应, 这时再取消会报「resource id is invalid」。
+ */
+export function abortWhileReading(signal: AbortSignal) {
+  const controller = new AbortController()
+  const forward = () => controller.abort()
+  if (signal.aborted) forward()
+  else signal.addEventListener('abort', forward)
+  return { signal: controller.signal, release: () => signal.removeEventListener('abort', forward) }
+}
+
 const abortError = () => Object.assign(new Error('aborted'), { name: 'AbortError' })
 
 /**

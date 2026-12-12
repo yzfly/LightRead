@@ -7,7 +7,7 @@ import type { useSettings } from '../../stores/settings'
 import { fontAvailable, saveFontResource, type CustomFont } from './fonts'
 import { toast } from '../../services/toast'
 import { fontResourceFile, installedResource, markFontNoticeHandled, READER_FONT_PRESETS, resolveReaderFont, takeFontNotice, type FontChoice } from './fontPresetsCore'
-import { createSingleFlight, fontSources, fromFirstSource } from './fontDownloadCore'
+import { abortWhileReading, createSingleFlight, fontSources, fromFirstSource } from './fontDownloadCore'
 
 export const FONT_RESOURCES = catalog
 export type FontResource = typeof catalog[number]
@@ -17,21 +17,24 @@ async function digest(bytes: Uint8Array) {
 }
 /** 从一个地址下载字体包, 核对大小与 SHA-256 */
 async function fetchArchive(font: FontResource, url: string, signal: AbortSignal, progress: (fraction: number) => void): Promise<Uint8Array> {
-  const response = await fetchRemote(url, undefined, { signal })
+  const network = abortWhileReading(signal)
   const chunks: Uint8Array[] = []
   let size = 0
-  const reader = response.body?.getReader()
-  if (!reader) throw new Error(t('fontCatalog.invalidPackage'))
   try {
-    while (true) {
-      signal.throwIfAborted()
-      const { done, value } = await reader.read()
-      if (done) break
-      size += value.byteLength
-      if (size > font.bytes) throw new Error(t('fontCatalog.invalidPackage'))
-      chunks.push(value); progress(size / font.bytes * 0.9)
-    }
-  } finally { await reader.cancel().catch(() => {}); reader.releaseLock() }
+    const response = await fetchRemote(url, undefined, { signal: network.signal })
+    const reader = response.body?.getReader()
+    if (!reader) throw new Error(t('fontCatalog.invalidPackage'))
+    try {
+      while (true) {
+        signal.throwIfAborted()
+        const { done, value } = await reader.read()
+        if (done) break
+        size += value.byteLength
+        if (size > font.bytes) throw new Error(t('fontCatalog.invalidPackage'))
+        chunks.push(value); progress(size / font.bytes * 0.9)
+      }
+    } finally { await reader.cancel().catch(() => {}); reader.releaseLock() }
+  } finally { network.release() }
   if (size !== font.bytes) throw new Error(t('fontCatalog.invalidPackage'))
   const archive = new Uint8Array(size)
   let offset = 0
