@@ -109,13 +109,26 @@ export function verifyQttsEnginePin(registry = join(repo, 'src-tauri/src/local_l
 async function publish() {
   const file = join(await ensureQttsAndroid(), QTTS_ANDROID.lib)
   const bytes = readFileSync(file), digest = sha256(file)
+  // 地址按 immutable 缓存一年: 已有的不能换成另一份 (换 NDK 重编出的字节不同), 要换就得改补丁, 地址随之变
+  const existing = await fetch(qttsEngineUrl())
+  if (existing.ok) {
+    const live = createHash('sha256').update(Buffer.from(await existing.arrayBuffer())).digest('hex')
+    if (live !== digest) throw new Error(`${qttsEngineUrl()} 已有另一份库 (${live}), 不能覆盖; 登记表应填线上这份`)
+    console.log(`线上已有同一份库, 不重传.`)
+    return printPin(bytes.length, digest)
+  }
   execFileSync('npx', ['wrangler', 'r2', 'object', 'put', `${R2_BUCKET}/${r2Key()}`, '--file', file,
     '--content-type', 'application/octet-stream', '--cache-control', 'public, max-age=31536000, immutable', '--remote'],
   // 在 sync-server/ 下运行: 根目录构建会留下 .wrangler/deploy/config.json 干扰 wrangler
   { stdio: 'inherit', cwd: join(repo, 'sync-server') })
   const live = Buffer.from(await (await fetch(qttsEngineUrl())).arrayBuffer())
   if (createHash('sha256').update(live).digest('hex') !== digest) throw new Error(`${qttsEngineUrl()} 回读校验失败`)
-  console.log(`已发布并回读校验. QTTS_ANDROID_ENGINE:\n    size: ${bytes.length.toLocaleString('en').replaceAll(',', '_')},\n    sha256: "${digest}",\n    urls_cn: &["${qttsEngineUrl()}"],`)
+  console.log('已发布并回读校验.')
+  printPin(bytes.length, digest)
+}
+
+function printPin(size, digest) {
+  console.log(`QTTS_ANDROID_ENGINE:\n    size: ${size.toLocaleString('en').replaceAll(',', '_')},\n    sha256: "${digest}",\n    urls_cn: &["${qttsEngineUrl()}"],`)
 }
 
 /** 确保 libqtts.so 在本机缓存里 (没有就取源码、打补丁、编译), 返回所在目录 */
