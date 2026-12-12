@@ -69,6 +69,8 @@ onMounted(async () => {
 onBeforeUnmount(() => stopLog?.())
 
 const totalSeconds = computed(() => Math.max(book.value?.readingSeconds ?? 0, reading.value.seconds))
+/** 摘要格里的时长: 数字和单位连在一起, 手机上放不下时在「小时」和「分钟」之间换行 */
+const totalTimeText = computed(() => (totalSeconds.value ? formatReadingTime(totalSeconds.value).replace(/(\d) /g, '$1 ') : t('bookInfo.none')))
 const progressPct = computed(() => Math.round((book.value?.progress ?? 0) * 100))
 const progressText = computed(() => {
   const p = book.value?.progress
@@ -183,7 +185,7 @@ async function clearRecords() {
         </div>
         <div class="cell">
           <span class="cell-label">{{ t('bookInfo.totalTime') }}</span>
-          <span class="cell-value">{{ totalSeconds ? formatReadingTime(totalSeconds) : t('bookInfo.none') }}</span>
+          <span class="cell-value duration">{{ totalTimeText }}</span>
         </div>
         <div class="cell" data-testid="book-info-length">
           <span class="cell-label">{{ lengthCell?.[0] ?? (pagedFormat ? t('bookInfo.pages') : t('bookInfo.chars')) }}</span>
@@ -258,6 +260,9 @@ async function clearRecords() {
   color: var(--text);
   font-variant-numeric: tabular-nums;
   overflow-wrap: anywhere;
+}
+.cell-value.duration {
+  word-break: keep-all;
 }
 .cell-value.pending {
   font-size: var(--fs-small);

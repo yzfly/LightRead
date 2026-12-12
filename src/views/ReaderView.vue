@@ -23,7 +23,7 @@ import { listVoicesSorted, warmUpSpeech, resetEdgeFailure } from '../services/tt
 import { AheadCache, ListenPlayer, type ListenFeed } from '../services/listenPlayer'
 import { mediaKeyCommand } from '../services/listenMediaKeys'
 import { nativeMediaControls, onMediaControlsButton, syncMediaControls, type MediaControlsAction } from '../services/systemMediaControls'
-import { SentenceCursor, loadListenBookmark, saveListenBookmark, agoBucket, type CursorPos, type ListenBookmark } from '../services/readAloud'
+import { SentenceCursor, loadListenBookmark, saveListenBookmark, agoBucket, bookmarkQuote, bookmarkSnippet, type CursorPos, type ListenBookmark } from '../services/readAloud'
 import { readingArea, followTarget, jumpLine, isOnScreen, followHeld, scrollMotion, prefersReducedMotion, type Area } from '../services/readingFocus'
 import { EDGE_VOICES, edgeAvailable } from '../services/edgeTts'
 import CloudTtsConfig from '../components/CloudTtsConfig.vue'
@@ -1740,7 +1740,7 @@ function saveBookmarkFor(key: string) {
     try { cfi = view.getCFI(index, range) } catch { return }
     // 翻到别处时页面上的章名不是朗读处的, 沿用上一次的
     const chapter = listenDetached.value ? (listenBookmark.value?.chapter ?? chapterLabel.value) : chapterLabel.value
-    const mark: ListenBookmark = { cfi, chapter, snippet: c.text(range).slice(0, 28), at: Date.now() }
+    const mark: ListenBookmark = { cfi, chapter, ...bookmarkSnippet(c.text(range)), at: Date.now() }
     listenBookmark.value = mark
     saveListenBookmark(bookId, mark)
   }, 400)
@@ -3707,7 +3707,7 @@ onBeforeUnmount(() => {
       <div v-else-if="ttsState === 'stopped' && listenBookmark && !bookmarkOnPage" class="tts-notice">
         <span class="tts-notice-text">
           <strong>{{ t('tts.lastListened') }}</strong> {{ listenBookmark.chapter }} · {{ bookmarkAgo }}
-          <span class="tts-snippet">「{{ listenBookmark.snippet }}…」</span>
+          <span class="tts-snippet">「{{ bookmarkQuote(listenBookmark) }}」</span>
         </span>
         <button class="btn btn-sm btn-primary" @click="startTTS('bookmark')">{{ t('tts.resumeListening') }}</button>
       </div>

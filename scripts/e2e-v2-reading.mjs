@@ -165,14 +165,14 @@ try {
     await p.locator('.tts-play[aria-label="暂停"]').click()
     for (const label of ['下一句', '上一句', '下一段', '上一段']) {
       const count = await p.evaluate(() => speechSynthesis.spoken.length)
-      const quote = await p.locator('.listen-quote').innerText()
+      const quote = await p.locator('.listen-now-current').innerText()
       await p.getByRole('button', { name: label, exact: true }).click()
       await p.waitForTimeout(700)
       assert.equal(await p.locator('.tts-play').getAttribute('aria-label'), '继续')
       assert.equal(await p.evaluate(() => speechSynthesis.spoken.length), count, 'paused seek must not synthesize or play')
-      assert.notEqual(await p.locator('.listen-quote').innerText(), quote)
+      assert.notEqual(await p.locator('.listen-now-current').innerText(), quote)
     }
-    const target = await p.locator('.listen-quote').innerText()
+    const target = await p.locator('.listen-now-current').innerText()
     await nextSpoken(() => p.locator('.tts-play').click())
     assert.equal((await spoken()).text.trim(), target.trim())
   })

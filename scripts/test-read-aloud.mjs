@@ -1,7 +1,7 @@
 // 听书句子游标的纯函数契约: 断句 / 偏移换算 / 断点时间分档
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { splitSentences, locateOffset, agoBucket } from '../src/services/readAloud.ts'
+import { splitSentences, locateOffset, agoBucket, bookmarkSnippet, bookmarkQuote } from '../src/services/readAloud.ts'
 import { LISTEN_MARKS, READER_THEMES, EINK_THEMES, listenMarkStyle } from '../src/services/readerTheme.ts'
 
 const pieces = (text, lang) => splitSentences(text, lang).map(s => text.slice(s.start, s.end))
@@ -94,6 +94,21 @@ test('断点时间分档', () => {
   assert.deepEqual(agoBucket(now - 3 * 3600_000, now), { kind: 'hours', n: 3 })
   assert.deepEqual(agoBucket(now - 30 * 3600_000, now), { kind: 'yesterday', n: 1 })
   assert.deepEqual(agoBucket(now - 5 * 86400_000, now), { kind: 'days', n: 5 })
+})
+
+// 2026-12-12 手机上: 听书面板停止时「上次听到」只显示句子开头 28 字, 停在「我是如何看待这」, 没有省略号
+test('上次听到: 存整句, 太长才截断并加省略号; 旧版只存开头 28 字的也补省略号', () => {
+  const short = '正义是强者的利益。'
+  assert.deepEqual(bookmarkSnippet(short), { snippet: short })
+  assert.equal(bookmarkQuote(bookmarkSnippet(short)), short)
+  const long = '在本章和第一部分的其他章节中，我将详细说明我是如何看待这些周期的，以及它们怎样决定了各个国家的兴衰起落，'.repeat(2)
+  const mark = bookmarkSnippet(long)
+  assert.equal(mark.cut, true)
+  assert.equal(mark.snippet, long.slice(0, 80))
+  assert.equal(bookmarkQuote(mark), `${long.slice(0, 80)}…`)
+  assert.deepEqual(bookmarkSnippet('  第一卷\n  苏格拉底  '), { snippet: '第一卷 苏格拉底' }, '换行与多余空白合并')
+  assert.equal(bookmarkQuote({ snippet: '在本章和第一部分的其他章节中，我将详细说明我是如何看待这' }), '在本章和第一部分的其他章节中，我将详细说明我是如何看待这…')
+  assert.equal(bookmarkQuote({ snippet: '昨天我到比雷埃夫斯港去了。' }), '昨天我到比雷埃夫斯港去了。')
 })
 
 // ---- 朗读句标记随正文主题取色 (readerTheme.LISTEN_MARKS) ----

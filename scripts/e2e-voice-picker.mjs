@@ -188,6 +188,22 @@ for (const width of widths) {
       await shot('L1-playing')
       await p.locator('.tts-panel').getByRole('button', { name: '停止' }).click()
       await p.locator('.listen-now-label').waitFor()
+      // 2026-12-12 手机上: 停止后大封面、上次听到的句子、提前缓存把播放键挤出首屏 (要往下滑才看得到), 底部还重复一块「上次听到」
+      await p.setViewportSize({ width, height: 667 })
+      // 导入书时的「已添加 1 本书」会显示在面板里, 关掉再量
+      while (await p.locator('.toast .message-close').count()) await p.locator('.toast .message-close').first().click()
+      await p.waitForFunction(() => !document.querySelector('.toast'))
+      const stopped = await p.evaluate(() => {
+        const panel = document.querySelector('.tts-panel')
+        panel.scrollTop = 0
+        const leaves = [...panel.querySelectorAll('*')].filter(n => !n.children.length && n.textContent.includes('上次听到'))
+        return { playBottom: panel.querySelector('.tts-play').getBoundingClientRect().bottom, vh: innerHeight, lastListened: leaves.length, compact: !!panel.querySelector('.listen-hero.compact') }
+      })
+      await shot('L1-stopped-667')
+      await p.setViewportSize({ width, height: 800 })
+      assert.ok(stopped.playBottom <= stopped.vh, `play button ends at ${stopped.playBottom}px, screen is ${stopped.vh}px`)
+      assert.equal(stopped.lastListened, 1, '「上次听到」只出现一次')
+      assert.ok(stopped.compact, 'the cover stays small while there is a last-listened sentence')
     })
 
     await step('L2 sheet: four sources, online voices grouped, pick and preview', async () => {

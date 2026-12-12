@@ -374,8 +374,10 @@ export async function localWarm(
   return view.byteLength >= 4 ? view.getUint32(0, true) / 1000 : 0
 }
 
-/** 离线朗读的缓存占了多少字节; clear = true 时先清空。没有原生层 (网页版) 时为 0 */
+/** 离线朗读的缓存占了多少字节; clear = true 时先清空。没有原生层 (网页版) 时为 0。
+ *  页面一打开就会来问, 模型状态还没读回来时先等它, 不能当成没有本机语音 */
 export async function speechCacheBytes(clear = false): Promise<number> {
+  if (!localLlm.loaded) await refreshLocalLlm()
   if (!localLlm.available) return 0
   return invoke<number>('local_llm_speech_cache', { clear }).catch(() => 0)
 }

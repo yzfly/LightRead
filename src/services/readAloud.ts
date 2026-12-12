@@ -398,9 +398,24 @@ export interface ListenBookmark {
   cfi: string
   /** 章节名, 供「上次听到 · 第三章」 */
   chapter: string
-  /** 句子开头几个字 */
+  /** 听到的那句话, 最多 SNIPPET_MAX 字 */
   snippet: string
+  /** 句子比 SNIPPET_MAX 长、只存了开头 */
+  cut?: boolean
   at: number
+}
+
+const SNIPPET_MAX = 80
+
+/** 断点记下听到的那句话 (听书面板停止时整句显示在「上次听到」下) */
+export function bookmarkSnippet(sentence: string): Pick<ListenBookmark, 'snippet' | 'cut'> {
+  const text = sentence.replace(/\s+/g, ' ').trim()
+  return text.length > SNIPPET_MAX ? { snippet: text.slice(0, SNIPPET_MAX), cut: true } : { snippet: text }
+}
+
+/** 显示用: 只存了开头的句子后面加省略号。2.15.1 以前的断点只存开头 28 字、没有 cut */
+export function bookmarkQuote(mark: Pick<ListenBookmark, 'snippet' | 'cut'>): string {
+  return (mark.cut ?? mark.snippet.length >= 28) ? `${mark.snippet}…` : mark.snippet
 }
 
 const bookmarkKey = (bookId: string) => `lightread-tts-pos:${bookId}`
