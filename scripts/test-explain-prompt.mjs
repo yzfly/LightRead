@@ -1,7 +1,10 @@
 // 划词「AI 解读」的提示词: 默认 / 自定义 / {text} 占位 (src/services/explainPrompt.ts)
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { defaultExplainInstruction, explainPrompt, placeSelectionCard } from '../src/services/explainPrompt.ts'
+import {
+  defaultExplainInstruction, explainPrompt, explainPromptBox, explainPromptToSave, hasExplainSlot, leaveExplainPrompt,
+  placeSelectionCard, syncExplainPrompt, typeExplainPrompt,
+} from '../src/services/explainPrompt.ts'
 
 test('no custom prompt: the default instruction, then the quoted selection', () => {
   assert.equal(explainPrompt('正义', 'zh'), `${defaultExplainInstruction('zh')}\n\n「正义」`)
@@ -18,6 +21,45 @@ test('custom prompt with {text}: every slot is filled, nothing appended', () => 
 
 test('a selection that itself contains {text} or $ signs is inserted literally', () => {
   assert.equal(explainPrompt('a {text} $& $1 b', 'zh', '解释: {text}'), '解释: a {text} $& $1 b')
+})
+
+test('the slot is also recognised as ｛text｝ (full-width), { text } and {TEXT}', () => {
+  assert.equal(explainPrompt('正义', 'zh', '用一句话解释｛text｝'), '用一句话解释正义')
+  assert.equal(explainPrompt('正义', 'zh', '先说 { text } 的意思，再说｛ TEXT ｝的出处'), '先说 正义 的意思，再说正义的出处')
+  assert.equal(explainPrompt('justice', 'en', 'Explain {Text} simply'), 'Explain justice simply')
+  // 只有半个括号的不算, 选中的文字照旧接在最后
+  assert.equal(explainPrompt('正义', 'zh', '解释 {text'), '解释 {text\n\n「正义」')
+  assert.ok(hasExplainSlot('｛text｝') && hasExplainSlot('{ text }') && !hasExplainSlot('{texts}') && !hasExplainSlot('text'))
+  // 连用两次也不会因为正则的 lastIndex 漏判
+  assert.ok(hasExplainSlot('{text}') && hasExplainSlot('{text}'))
+})
+
+test('saving: blank or the default sentence means "use the default"', () => {
+  const fallback = defaultExplainInstruction('zh')
+  assert.equal(explainPromptToSave('', fallback), '')
+  assert.equal(explainPromptToSave('   \n', fallback), '')
+  assert.equal(explainPromptToSave(` ${fallback} `, fallback), '')
+  assert.equal(explainPromptToSave('用三句话讲给小学生听', fallback), '用三句话讲给小学生听')
+})
+
+test('prompt box: deleting the last character leaves the box empty while typing; the default comes back only on leaving it (2026-12-11 回归)', () => {
+  const fallback = defaultExplainInstruction('zh')
+  let box = explainPromptBox('', fallback)
+  assert.equal(box.draft, fallback, '没改过时框里就是默认的那句')
+  box = typeExplainPrompt('讲', fallback)
+  assert.deepEqual(box, { draft: '讲', saved: '讲', editing: true })
+  // 删掉最后一个字: 设置存成空 (用默认), 存下的值回到输入框的监听里, 框里仍是空的
+  box = typeExplainPrompt('', fallback)
+  assert.equal(box.saved, '')
+  box = syncExplainPrompt(box, box.saved, fallback)
+  assert.equal(box.draft, '', '不会被默认的那句立刻填回来')
+  box = typeExplainPrompt('用一句话解释 {text}', fallback)
+  assert.equal(box.draft, '用一句话解释 {text}')
+  // 离开输入框时还空着才显示默认的那句
+  box = leaveExplainPrompt(typeExplainPrompt('', fallback), fallback)
+  assert.deepEqual(box, { draft: fallback, saved: '', editing: false })
+  // 没在输入时, 同步来的新提示词直接显示
+  assert.equal(syncExplainPrompt(box, '同步来的提示词', fallback).draft, '同步来的提示词')
 })
 
 // ---- 划词翻译 / 解读浮卡的位置 ----

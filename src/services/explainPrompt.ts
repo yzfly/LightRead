@@ -1,7 +1,15 @@
-// 划词「AI 解读」的提问: 默认要求 + 读者自定义的提示词 (设置里的 aiExplainPrompt)
+// 划词「AI 解读」: 默认要求 + 读者自定义的提示词 (设置里的 aiExplainPrompt)、设置页输入框的状态、浮卡放在哪
 
 /** 自定义解读提示词里代表选中文字的占位符 */
 export const EXPLAIN_TEXT_SLOT = '{text}'
+/** 占位符的各种写法: 也认全角括号 ｛text｝、括号里带空格 { text }、大小写 */
+const SLOT = /[{｛]\s*text\s*[}｝]/i
+const SLOTS = new RegExp(SLOT.source, 'gi')
+
+/** 提示词里写了占位符 (没写时选中的文字接在最后) */
+export function hasExplainSlot(prompt: string): boolean {
+  return SLOT.test(prompt)
+}
 
 /** 划词解读默认的要求 (不含选中的文字) */
 export function defaultExplainInstruction(lang: 'zh' | 'en'): string {
@@ -12,13 +20,51 @@ export function defaultExplainInstruction(lang: 'zh' | 'en'): string {
 
 /**
  * 划词解读的提问。custom 是读者在「AI 服务」里写的提示词 (空白即用默认):
- * 写了 {text} 就把选中的文字放在那里 (每一处都换), 没写就接在最后。
+ * 写了 {text} 就把选中的文字放在那里 (每一处都换, 选中的文字原样放进去), 没写就接在最后。
  */
 export function explainPrompt(text: string, lang: 'zh' | 'en', custom = ''): string {
   const quoted = lang === 'en' ? `"${text}"` : `「${text}」`
   const instruction = custom.trim()
-  if (instruction.includes(EXPLAIN_TEXT_SLOT)) return instruction.split(EXPLAIN_TEXT_SLOT).join(text)
+  if (hasExplainSlot(instruction)) return instruction.replace(SLOTS, () => text)
   return `${instruction || defaultExplainInstruction(lang)}\n\n${quoted}`
+}
+
+// ---- 设置页的提示词输入框 (components/AiExplainPromptField.vue) ----
+
+/** 要存进设置的提示词: 清空或和默认的那句一样都存成空, 表示用默认 */
+export function explainPromptToSave(typed: string, fallback: string): string {
+  const value = typed.trim()
+  return value === '' || value === fallback.trim() ? '' : typed
+}
+
+/**
+ * 输入框的状态: 框里的字 (draft) 与存下的设置 (saved) 分开。
+ * 没改过时框里就是默认的那句; 输入途中删到一个字都不剩, 框里保持空的, 不会被默认的那句立刻填回来,
+ * 离开输入框时还空着才显示默认的那句。
+ */
+export interface ExplainPromptBox {
+  draft: string
+  saved: string
+  editing: boolean
+}
+
+export function explainPromptBox(saved: string, fallback: string): ExplainPromptBox {
+  return { draft: saved.trim() ? saved : fallback, saved, editing: false }
+}
+
+/** 读者在框里打字 (或删字) */
+export function typeExplainPrompt(typed: string, fallback: string): ExplainPromptBox {
+  return { draft: typed, saved: explainPromptToSave(typed, fallback), editing: true }
+}
+
+/** 离开输入框 */
+export function leaveExplainPrompt(box: ExplainPromptBox, fallback: string): ExplainPromptBox {
+  return explainPromptBox(box.saved, fallback)
+}
+
+/** 设置从别处变了 (自己刚存的、同步来的、切换了语言): 正在输入时不动框里的字 */
+export function syncExplainPrompt(box: ExplainPromptBox, saved: string, fallback: string): ExplainPromptBox {
+  return box.editing ? { ...box, saved } : explainPromptBox(saved, fallback)
 }
 
 /** 划词翻译 / 解读浮卡的位置 (视口像素, 给 position: fixed 用) */
