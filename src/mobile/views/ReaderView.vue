@@ -22,7 +22,7 @@ import { useListenKeepAlive } from '../composables/useListenKeepAlive.ts'
 import type { ListenKeepAliveState } from '../services/listenKeepAlive.ts'
 import { copyText } from '../../services/shareOut.ts'
 import { injectFontIntoDoc } from '../../services/fonts.ts'
-import { readerFontChoice } from '../services/fontResources.ts'
+import { noticeMissingReaderFont, readerFontChoice } from '../services/fontResources.ts'
 import { isTauri } from '../../storage/types.ts'
 import { listenErrorKey, resetEdgeFailure, systemSpeechAvailable } from '../services/tts.ts'
 import { AheadCache, ListenPlayer, type ListenFeed } from '../../services/listenPlayer.ts'
@@ -3500,6 +3500,7 @@ onMounted(async () => {
       try { localStorage.setItem(layoutKey, TEXT_EPUB_LAYOUT) } catch { /* 忽略 */ }
     }
     loading.value = false
+    noticeMissingReaderFont(settings, () => openTypography('text'))
     if (flattenToc(toc.value).length <= 1) void applySmartToc()
   } catch (e: any) {
     console.error(e)

@@ -11,7 +11,8 @@ p.setDefaultTimeout(20000)
 const errors = [], checks = [], requests = []
 p.on('pageerror', e => errors.push(e.message))
 let responseMode = 'normal', releaseHeld
-await p.route('https://gitcode.com/**/reader-fonts-20261018/*', async r => {
+// GitCode 与 R2 上的第二个地址 (font-catalog.json 的 mirrors) 回同样的内容: 两处都坏才算下载失败
+const serveFont = async r => {
   const name = new URL(r.request().url()).pathname.split('/').at(-1)
   requests.push(name)
   if (responseMode === 'error') return r.fulfill({ status: 503, body: 'controlled unavailable response' })
@@ -19,7 +20,9 @@ await p.route('https://gitcode.com/**/reader-fonts-20261018/*', async r => {
   const bytes = Buffer.from(readFileSync(resources + '/' + name))
   if (responseMode === 'tamper') bytes[bytes.length - 1] ^= 1
   await r.fulfill({ status: 200, contentType: 'application/zip', body: bytes })
-})
+}
+await p.route('https://gitcode.com/**/reader-fonts-20261018/*', serveFont)
+await p.route('https://lightread-assets.jiangshu.ai/fonts/**', serveFont)
 const state = () => p.evaluate(() => JSON.parse(JSON.stringify(document.querySelector('#app').__vue_app__.config.globalProperties.$pinia._s.get('settings').$state)))
 const row = id => p.locator(`[data-font-id="${id}"]`)
 async function openCatalog() {

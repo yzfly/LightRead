@@ -4,6 +4,8 @@ import { redactUrls } from './errorText.ts'
 export interface ToastAction {
   label: string
   run: () => void
+  /** 读者点关闭按钮时调用 (App 的提示有关闭按钮, 见 mobile/components/ToastHost.vue) */
+  closed?: () => void
 }
 
 export interface Toast {

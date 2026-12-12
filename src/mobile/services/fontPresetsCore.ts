@@ -57,3 +57,32 @@ export function resolveReaderFont<F extends InstalledFont, C extends CatalogFont
   const resource = preset && 'resource' in preset ? catalog.find(font => font.id === preset.resource) : undefined
   return resource ? resourceChoice(resource, value, installed) : { kind: 'css', family: value }
 }
+
+/**
+ * 升级后宋体 / 楷体没下载时, 打开书提示一次 (mobile/views/ReaderView.vue): 每次启动最多一次;
+ * 读者点过提示里的「去下载」或关掉了提示, 这款字体以后不再提示 (排版面板里的下载提示一直在)。
+ */
+const FONT_NOTICE_KEY = 'lightread.fontNoticeHandled'
+interface NoticeStore { getItem(key: string): string | null; setItem(key: string, value: string): void }
+let noticeShown = false
+
+function handledFonts(store: NoticeStore): string[] {
+  try {
+    const list = JSON.parse(store.getItem(FONT_NOTICE_KEY) ?? '[]')
+    return Array.isArray(list) ? list.filter(item => typeof item === 'string') : []
+  } catch { return [] }
+}
+
+/** 缺着字体资源 id 时这次该不该提示 (该提示时同时记下本次启动已提示过) */
+export function takeFontNotice(id: string, store: NoticeStore): boolean {
+  if (noticeShown || handledFonts(store).includes(id)) return false
+  noticeShown = true
+  return true
+}
+
+export function markFontNoticeHandled(id: string, store: NoticeStore) {
+  try { store.setItem(FONT_NOTICE_KEY, JSON.stringify([...new Set([...handledFonts(store), id])])) } catch { /* 存不下就下次再提示 */ }
+}
+
+/** 测试用: 当作重新启动 */
+export function resetFontNoticeSession() { noticeShown = false }

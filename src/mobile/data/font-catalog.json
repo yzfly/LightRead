@@ -16,7 +16,10 @@
     "bytes": 12927657,
     "sha256": "06390cbd800879e646058c03c53f9db9097b3076c7accb678c7631245e39b690",
     "fontBytes": 25928940,
-    "url": "https://gitcode.com/langgpt/LightRead/releases/download/reader-fonts-20261018/wenkai-v1.530.zip"
+    "url": "https://gitcode.com/langgpt/LightRead/releases/download/reader-fonts-20261018/wenkai-v1.530.zip",
+    "mirrors": [
+      "https://lightread-assets.jiangshu.ai/fonts/wenkai/06390cbd800879e6/wenkai-v1.530.zip"
+    ]
   },
   {
     "id": "wenkai-screen",
@@ -35,7 +38,10 @@
     "bytes": 14154869,
     "sha256": "cd102eda7c5c12151c2689b32446c9d35543056cf374b960a23ffeff0420e1e4",
     "fontBytes": 25673994,
-    "url": "https://gitcode.com/langgpt/LightRead/releases/download/reader-fonts-20261018/wenkai-screen-v1.522.zip"
+    "url": "https://gitcode.com/langgpt/LightRead/releases/download/reader-fonts-20261018/wenkai-screen-v1.522.zip",
+    "mirrors": [
+      "https://lightread-assets.jiangshu.ai/fonts/wenkai-screen/cd102eda7c5c1215/wenkai-screen-v1.522.zip"
+    ]
   },
   {
     "id": "zhenkai",
@@ -54,7 +60,10 @@
     "bytes": 11693405,
     "sha256": "e1e164a2d582033ff7efa7d8baf13d046409f916c6b90554e78b47da2c9d4d31",
     "fontBytes": 17545474,
-    "url": "https://gitcode.com/langgpt/LightRead/releases/download/reader-fonts-20261018/zhenkai-v0.825.zip"
+    "url": "https://gitcode.com/langgpt/LightRead/releases/download/reader-fonts-20261018/zhenkai-v0.825.zip",
+    "mirrors": [
+      "https://lightread-assets.jiangshu.ai/fonts/zhenkai/e1e164a2d582033f/zhenkai-v0.825.zip"
+    ]
   },
   {
     "id": "iansui",
@@ -73,7 +82,10 @@
     "bytes": 4961483,
     "sha256": "434aa98bf69e2fece1569e9b72c512e84d19d9d5d7e3fa76ba10ed032df87340",
     "fontBytes": 9447424,
-    "url": "https://gitcode.com/langgpt/LightRead/releases/download/reader-fonts-20261018/iansui-main.zip"
+    "url": "https://gitcode.com/langgpt/LightRead/releases/download/reader-fonts-20261018/iansui-main.zip",
+    "mirrors": [
+      "https://lightread-assets.jiangshu.ai/fonts/iansui/434aa98bf69e2fec/iansui-main.zip"
+    ]
   },
   {
     "id": "zhuque",
@@ -92,7 +104,10 @@
     "bytes": 5986382,
     "sha256": "9197165bdcc674f3c2101a82daeb5666c90b178ab5f59581994cc3dfae4df44c",
     "fontBytes": 8824084,
-    "url": "https://gitcode.com/langgpt/LightRead/releases/download/reader-fonts-20261018/zhuque-v0.212.zip"
+    "url": "https://gitcode.com/langgpt/LightRead/releases/download/reader-fonts-20261018/zhuque-v0.212.zip",
+    "mirrors": [
+      "https://lightread-assets.jiangshu.ai/fonts/zhuque/9197165bdcc674f3/zhuque-v0.212.zip"
+    ]
   },
   {
     "id": "source-serif",
@@ -111,7 +126,10 @@
     "bytes": 20025454,
     "sha256": "8bb174cf3db06c117164f08ace5d046df5779cc9ef5aeb515538942178dbbb14",
     "fontBytes": 24543332,
-    "url": "https://gitcode.com/langgpt/LightRead/releases/download/reader-fonts-20261018/source-serif-2.003R.zip"
+    "url": "https://gitcode.com/langgpt/LightRead/releases/download/reader-fonts-20261018/source-serif-2.003R.zip",
+    "mirrors": [
+      "https://lightread-assets.jiangshu.ai/fonts/source-serif/8bb174cf3db06c11/source-serif-2.003R.zip"
+    ]
   },
   {
     "id": "source-sans",
@@ -130,7 +148,10 @@
     "bytes": 13741955,
     "sha256": "36c3646300f447b964d7f29e841b76690bb5383fd5d7f9ebada97bef91baae87",
     "fontBytes": 16529832,
-    "url": "https://gitcode.com/langgpt/LightRead/releases/download/reader-fonts-20261018/source-sans-2.005R.zip"
+    "url": "https://gitcode.com/langgpt/LightRead/releases/download/reader-fonts-20261018/source-sans-2.005R.zip",
+    "mirrors": [
+      "https://lightread-assets.jiangshu.ai/fonts/source-sans/36c3646300f447b9/source-sans-2.005R.zip"
+    ]
   },
   {
     "id": "yozai",
@@ -149,7 +170,10 @@
     "bytes": 9895623,
     "sha256": "0b5d3a135346035ca4b61e999fbad451810330b376bb9053b8c477b0213d7db8",
     "fontBytes": 15605374,
-    "url": "https://gitcode.com/langgpt/LightRead/releases/download/reader-fonts-20261018/yozai-v0.868.zip"
+    "url": "https://gitcode.com/langgpt/LightRead/releases/download/reader-fonts-20261018/yozai-v0.868.zip",
+    "mirrors": [
+      "https://lightread-assets.jiangshu.ai/fonts/yozai/0b5d3a135346035c/yozai-v0.868.zip"
+    ]
   },
   {
     "id": "mashanzheng",
@@ -168,7 +192,10 @@
     "bytes": 3825356,
     "sha256": "4a1885ce2cfa4299ebb5cf1ac0babfece05033459aea3176b79d786a9c797344",
     "fontBytes": 5857936,
-    "url": "https://gitcode.com/langgpt/LightRead/releases/download/reader-fonts-20261018/mashanzheng-master.zip"
+    "url": "https://gitcode.com/langgpt/LightRead/releases/download/reader-fonts-20261018/mashanzheng-master.zip",
+    "mirrors": [
+      "https://lightread-assets.jiangshu.ai/fonts/mashanzheng/4a1885ce2cfa4299/mashanzheng-master.zip"
+    ]
   },
   {
     "id": "smiley",
@@ -187,6 +214,9 @@
     "bytes": 1633173,
     "sha256": "fc784bf73b748d70e7c047a37b16a3f41d4377076085af5090dabb79d030fda4",
     "fontBytes": 2629764,
-    "url": "https://gitcode.com/langgpt/LightRead/releases/download/reader-fonts-20261018/smiley-v2.0.1.zip"
+    "url": "https://gitcode.com/langgpt/LightRead/releases/download/reader-fonts-20261018/smiley-v2.0.1.zip",
+    "mirrors": [
+      "https://lightread-assets.jiangshu.ai/fonts/smiley/fc784bf73b748d70/smiley-v2.0.1.zip"
+    ]
   }
 ]

@@ -150,3 +150,18 @@ test('card titles drop trailing bracket notes, authors keep the first name', () 
 test('layout order: the six user-picked layouts come first', () => {
   assert.deepEqual(CARD_TEMPLATES.slice(0, 6), ['aurora', 'glass', 'poster', 'manuscript', 'notebook', 'paper'])
 })
+
+test('a saved custom:霞鹜文楷 card font maps to 楷体 once the download shows as the 楷体 preset', async () => {
+  const { cardFontKey } = await import('../src/services/cardFontChoice.ts')
+  const wenkai = { name: '霞鹜文楷', file: '/fonts/catalog-wenkai-v1.530.ttf' }
+  const mine = { name: '我的字体', file: 'idb:font-1.ttf' }
+  const fonts = [
+    { key: 'serif', choice: { kind: 'css', family: 'serif' } },
+    { key: 'kai', choice: { kind: 'font', family: '"霞鹜文楷", serif', font: wenkai } },
+    { key: 'custom:我的字体', choice: { kind: 'font', family: '"我的字体", serif', font: mine } },
+  ]
+  assert.equal(cardFontKey('custom:霞鹜文楷', fonts), 'kai')
+  assert.equal(cardFontKey('custom:我的字体', fonts), 'custom:我的字体')
+  assert.equal(cardFontKey('kai', fonts), 'kai')
+  assert.equal(cardFontKey('custom:已删除', fonts), 'serif')
+})

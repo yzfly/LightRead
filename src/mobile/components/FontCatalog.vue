@@ -4,7 +4,7 @@ import AppModal from './AppModal.vue'
 import { t } from '../../i18n'
 import { useSettings } from '../../stores/settings'
 import { fontAvailable, injectFontIntoDoc } from '../services/fonts'
-import { FONT_RESOURCES, installFontResource, type FontResource } from '../services/fontResources'
+import { FONT_RESOURCES, fontInstallProgress, installFontResource, type FontResource } from '../services/fontResources'
 import { installedResource } from '../services/fontPresetsCore'
 import { openExternalLink } from '../../services/transfer'
 import { askConfirm, deleteConfirmOptions } from '../../services/confirm'
@@ -20,6 +20,8 @@ let disposed = false
 const name = (font: FontResource) => settings.language === 'en' ? font.nameEn : font.name
 const selected = (font: FontResource) => available.value.has(font.id) && settings.readerPrefs.fontFamily === `custom:${font.name}`
 const preparing = (font: FontResource) => available.value.has(font.id) || fraction.value >= 0.9
+/** 在别处 (排版面板的下载提示、金句卡片) 开始、还没完成的下载: 点「下载」会接着等它, 不会再下一份 */
+const elsewhere = (font: FontResource) => busy.value !== font.id ? fontInstallProgress[font.id] : undefined
 onMounted(async () => {
   for (const font of FONT_RESOURCES) {
     const installed = installedResource(font, settings.customFonts)
@@ -95,7 +97,8 @@ async function open(url: string) {
           <button v-if="busy === font.id" class="btn" @click="cancel">{{ t('common.cancel') }}<template v-if="!preparing(font)"> {{ Math.round(fraction * 100) }}%</template></button>
           <button v-else class="btn" :class="{ 'btn-primary': !selected(font) }" :disabled="!!busy || selected(font)" @click="useFont(font)">{{ selected(font) ? t('fontCatalog.current') : available.has(font.id) ? t('fontCatalog.use') : t('fontCatalog.download') }}</button>
         </div>
-        <progress v-if="busy === font.id" :value="preparing(font) ? undefined : fraction" max="1" :aria-label="preparing(font) ? t('fontCatalog.preparing') : t('fontCatalog.downloading', { name: name(font) })" />
+        <progress v-if="elsewhere(font) !== undefined" :value="elsewhere(font)" max="1" :aria-label="t('fontCatalog.downloading', { name: name(font) })" />
+        <progress v-else-if="busy === font.id" :value="preparing(font) ? undefined : fraction" max="1" :aria-label="preparing(font) ? t('fontCatalog.preparing') : t('fontCatalog.downloading', { name: name(font) })" />
       </article>
       <div class="font-official"><div><strong>MiSans</strong><p>{{ t('fontCatalog.misansHint') }}</p></div><button class="btn" @click="open('https://hyperos.mi.com/font/download/')">{{ t('fontCatalog.official') }}</button></div>
       <div class="font-official"><div><strong>{{ t('fontCatalog.huiwen') }}</strong><p>{{ t('fontCatalog.huiwenHint') }}</p></div><button class="btn" @click="open('https://huozi.cool/')">{{ t('fontCatalog.official') }}</button></div>

@@ -40,7 +40,7 @@ export function nativeLicenses(root = fileURLToPath(new URL('.', import.meta.url
       for (const name of ['edge-tts-LICENSE.txt', 'edge-tts-COPYING.txt']) {
         this.emitFile({ type: 'asset', fileName: `licenses/${name}`, source: readFileSync(resolve(root, 'src-tauri/src/mobile', name)) })
       }
-      // 桌面界面的展示字体子集 (src/assets/fonts); App 构建由 mobileUi 分发同一份许可
+      // 桌面界面的展示字体子集 (src/assets/fonts) 的许可; App 不带字体文件, 许可随下载的字体包一起 (src/mobile/data/font-catalog.json)
       if (desktopFonts) {
         // 桌面原生 CBR 解包链接了 RARLAB UnRAR (src-tauri/src/comic.rs)
         this.emitFile({ type: 'asset', fileName: 'licenses/unrar-LICENSE.txt', source: readFileSync(resolve(root, 'src-tauri/src/unrar-LICENSE.txt')) })

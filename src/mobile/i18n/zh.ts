@@ -1145,6 +1145,8 @@ export default {
   'fontOffer.retry': '重试',
   'fontOffer.failed': '字体下载未完成：{msg}',
   'fontOffer.downloading': '正在下载 {font}',
+  'fontOffer.notice': '{label}不再随应用安装，需下载「{font}」（{size}）。下载前正文用系统字体显示。',
+  'fontOffer.noticeAction': '去下载',
   'reader.customFonts': '自定义字体',
   'reader.systemFonts': '系统字体',
   'reader.importFont': '导入字体…',
