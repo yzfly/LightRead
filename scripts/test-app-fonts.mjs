@@ -191,6 +191,21 @@ test('cancelling after the response is read does not reach the network layer (20
   assert.equal(abortWhileReading(already.signal).signal.aborted, true)
 })
 
+test('a font saved under an old data directory is found in the current one (2026-12-12: iOS moves the data directory on every app update; downloaded fonts failed with "forbidden path")', async () => {
+  const { fontPathIn } = await import('../src/mobile/services/fontImportCore.ts')
+  const now = '/var/mobile/Containers/Data/Application/02216A4B/Library/Application Support/com.yzfly.lightread'
+  const saved = '/var/mobile/Containers/Data/Application/C0FFEE00/Library/Application Support/com.yzfly.lightread/fonts/catalog-wenkai-v1.521.ttf'
+  assert.equal(fontPathIn(now, saved), `${now}/fonts/catalog-wenkai-v1.521.ttf`)
+  assert.equal(fontPathIn(`${now}/`, saved), `${now}/fonts/catalog-wenkai-v1.521.ttf`)
+  // 没换目录的 (Android) 原样, 旧版本存下的任意文件名也不动
+  const android = '/data/user/0/com.yzfly.lightread.debug'
+  for (const file of [`${android}/fonts/user-0123456789abcdef.otf`, `${android}/fonts/霞鹜文楷 Regular.ttf`]) assert.equal(fontPathIn(android, file), file)
+  // 换了目录的只取文件名, 带不出 fonts/
+  assert.equal(fontPathIn(now, '/old/fonts/../../etc/霞鹜 文楷.ttf'), `${now}/fonts/霞鹜 文楷.ttf`)
+  assert.throws(() => fontPathIn(now, '/old/fonts/..'))
+  assert.throws(() => fontPathIn(now, ''))
+})
+
 test('missing preset font notice: once per launch, never again for a font the reader acted on', async () => {
   const { takeFontNotice, markFontNoticeHandled, resetFontNoticeSession } = await import('../src/mobile/services/fontPresetsCore.ts')
   const data = new Map()

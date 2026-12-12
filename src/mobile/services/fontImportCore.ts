@@ -49,6 +49,18 @@ export function storedFontFileName(sha256Hex: string, format: FontFormat): strin
   return `user-${sha256Hex.slice(0, 16)}.${format}`
 }
 
+/**
+ * 保存过的字体文件现在在哪: 存下的是当时的绝对路径, 而 iOS 每次更新应用都换数据目录, 旧路径读不到。
+ * 还在现在的数据目录里的原样用; 不在的只认文件名, 接到现在数据目录的 fonts/ 下 (字体一律存在那里)。
+ */
+export function fontPathIn(dataDir: string, savedFile: string): string {
+  const root = dataDir.replace(/[\\/]+$/, '')
+  if (savedFile.startsWith(`${root}/`) || savedFile.startsWith(`${root}\\`)) return savedFile
+  const name = savedFile.split(/[\\/]/).pop() ?? ''
+  if (!name || /^\.+$/.test(name)) throw new Error('Invalid font file name')
+  return `${root}/fonts/${name}`
+}
+
 /** 导入的字体与已有同名字体合并成一项 (同名再导入是换了一个版本, 不出现两个同名选项) */
 export function withImportedFont<T extends { name: string; file: string }>(list: readonly T[], font: T): { list: T[]; replaced?: T } {
   const replaced = list.find(item => item.name === font.name)
