@@ -26,15 +26,7 @@ export function mobileUi(root = fileURLToPath(new URL('.', import.meta.url))): P
       }
       return null
     },
-    generateBundle() {
-      // Fonts are emitted through their CSS/JS imports; distribute their licenses alongside them.
-      // (edge-tts licenses are emitted for every target by nativeLicenses.)
-      for (const name of ['Noto-LICENSE.txt', 'WenKai-LICENSE.txt']) {
-        this.emitFile({ type: 'asset', fileName: `fonts/${name}`, source: readFileSync(resolve(src, 'mobile/assets/fonts', name)) })
-      }
-      // 金句卡片用的得意黑 (src/assets/fonts/smiley-sans.woff2, SIL OFL 1.1)
-      this.emitFile({ type: 'asset', fileName: 'fonts/SmileySans-LICENSE.txt', source: readFileSync(resolve(src, 'assets/fonts/SmileySans-LICENSE.txt')) })
-    },
+    // The App bundles no font files: 宋体 / 楷体 / 得意黑 download on demand with their licenses (src/mobile/data/font-catalog.json).
   }
 }
 

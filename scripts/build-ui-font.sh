@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # 重新生成桌面界面展示字体子集 src/assets/fonts/lxgw-wenkai-ui.woff2:
-# 霞鹜文楷 (OFL, 全量字体在 App 的 src/mobile/assets/fonts/) 只保留界面词典 (zh/en) 用到的字 + 常用标点.
+# 霞鹜文楷 (OFL) 只保留界面词典 (zh/en) 用到的字 + 常用标点. 全量字体按 App 字体资源 (src/mobile/data/font-catalog.json 的 wenkai)
+# 从上游下载到 ~/.cache 并校验 SHA-256.
 # 改了标题类文案后重跑. 需要 uv (自动下载 fonttools).
 set -euo pipefail
 cd "$(dirname "$0")/.."
@@ -13,7 +14,14 @@ for path in ('src/i18n/zh.ts', 'src/i18n/en.ts'):
     chars |= set(open(path, encoding='utf8').read())
 open(sys.argv[1], 'w', encoding='utf8').write(''.join(sorted(c for c in chars if c.isprintable())))
 PY
-uv tool run --from fonttools --with brotli pyftsubset src/mobile/assets/fonts/lxgw-wenkai.woff2 \
+read -r url sha file < <(node -e "const f = require('./src/mobile/data/font-catalog.json').find(f => f.id === 'wenkai'); console.log(f.upstreamUrl, f.fontSha256, f.fontFile)")
+source="${XDG_CACHE_HOME:-$HOME/.cache}/lightread-ui-font/$file"
+if [ ! -f "$source" ] || ! echo "$sha  $source" | sha256sum -c --status; then
+  mkdir -p "$(dirname "$source")"
+  curl -fL --retry 3 -o "$source" "$url"
+  echo "$sha  $source" | sha256sum -c --quiet
+fi
+uv tool run --from fonttools --with brotli pyftsubset "$source" \
   --text-file="$chars" --flavor=woff2 --layout-features='*' --output-file=src/assets/fonts/lxgw-wenkai-ui.woff2
 ls -l src/assets/fonts/lxgw-wenkai-ui.woff2
 

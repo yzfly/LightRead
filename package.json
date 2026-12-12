@@ -80,6 +80,8 @@
     "corpus:fetch": "node scripts/format-corpus/fetch.mjs",
     "test:format-corpus": "node scripts/format-corpus/run.mjs",
     "test:display-title": "node --experimental-strip-types --test scripts/test-display-title.mjs",
+    "test:app-fonts": "node --experimental-strip-types --test scripts/test-app-fonts.mjs",
+    "e2e:app-fonts": "node scripts/e2e-app-fonts.mjs",
     "test:cover-repair": "node --experimental-strip-types --test scripts/test-cover-repair.mjs",
     "test:local-chat": "node --experimental-strip-types --test scripts/test-local-chat.mjs scripts/test-reader-chat.mjs",
     "test:ai-error": "node --experimental-strip-types --test scripts/test-ai-error.mjs",

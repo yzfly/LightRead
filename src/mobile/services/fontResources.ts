@@ -2,19 +2,17 @@ import { unzip } from 'fflate'
 import { t } from '../../i18n'
 import catalog from '../data/font-catalog.json'
 import { fetchRemote } from '../../services/net'
-import { saveFontResource, type CustomFont } from './fonts'
+import type { useSettings } from '../../stores/settings'
+import { fontAvailable, saveFontResource, type CustomFont } from './fonts'
+import { fontResourceFile, installedResource, resolveReaderFont, type FontChoice } from './fontPresetsCore'
 
 export const FONT_RESOURCES = catalog
 export type FontResource = typeof catalog[number]
-export const fontResourceFile = (font: FontResource) => `catalog-${font.id}-${font.version.replace(/[^a-zA-Z0-9.-]/g, '-')}.${font.fontFile.split('.').at(-1)}`
-export function installedResource(font: FontResource, installed: CustomFont[]) {
-  return installed.find(item => item.name === font.name && item.file.endsWith(fontResourceFile(font)))
-}
 async function digest(bytes: Uint8Array) {
   const hash = await crypto.subtle.digest('SHA-256', bytes.slice().buffer)
   return Array.from(new Uint8Array(hash), n => n.toString(16).padStart(2, '0')).join('')
 }
-export async function downloadFontResource(font: FontResource, signal: AbortSignal, progress: (fraction: number) => void): Promise<CustomFont> {
+async function downloadFontResource(font: FontResource, signal: AbortSignal, progress: (fraction: number) => void): Promise<CustomFont> {
   const response = await fetchRemote(font.url, undefined, { signal })
   const chunks: Uint8Array[] = []
   let size = 0
@@ -48,3 +46,15 @@ export async function downloadFontResource(font: FontResource, signal: AbortSign
   progress(1)
   return installed
 }
+
+/** 下载 (已下载且文件还在就直接用) 并加进字体列表; 「更多字体」、排版预设和金句卡片都走这里 */
+export async function installFontResource(settings: ReturnType<typeof useSettings>, font: FontResource, signal: AbortSignal, progress: (fraction: number) => void): Promise<CustomFont> {
+  const existing = installedResource(font, settings.customFonts)
+  if (existing && await fontAvailable(existing).catch(() => false)) return existing
+  const installed = await downloadFontResource(font, signal, progress)
+  if (!settings.customFonts.some(item => item.file === installed.file)) settings.customFonts.push(installed)
+  return installed
+}
+
+/** 阅读设置里的字体值现在怎么显示 (custom:名字 / 宋体楷体预设 / 系统字体栈) */
+export const readerFontChoice = (value: string, installed: CustomFont[]): FontChoice<CustomFont, FontResource> => resolveReaderFont(value, FONT_RESOURCES, installed)
