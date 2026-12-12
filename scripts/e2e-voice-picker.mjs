@@ -16,6 +16,9 @@ const widths = (process.env.WIDTHS || '360,393,430').split(',').map(Number)
 const themes = (process.env.THEMES || 'light,dark').split(',')
 await mkdir(out, { recursive: true })
 
+// 听书测试书第 1 段的第一句比句子块的四行还长 (2026-12-12 用户: 长句后半句被截掉看不到)
+const longSentence = '苏格拉底在比雷埃夫斯港参加完祭神的节日，正要回城的时候被玻勒马霍斯拦住，于是在克法洛斯家里和格劳孔、阿德曼托斯以及色拉叙马霍斯一起讨论什么是正义，正义的人是否比不正义的人生活得更好。'
+
 const PDF = (() => {
   const body = 'BT /F1 18 Tf 72 700 Td (Listening test page with enough words to read aloud.) Tj ET'
   return `%PDF-1.4
@@ -152,7 +155,7 @@ for (const width of widths) {
 
     await step('L1 listening panel shows the current voice', async () => {
       await p.goto(base + '/#/library')
-      const para = Array.from({ length: 10 }, (_, i) => `第${i + 1}段，苏格拉底与格劳孔讨论正义与城邦。这是用来听书的长句子。`).join('\n\n')
+      const para = Array.from({ length: 10 }, (_, i) => `第${i + 1}段，${i === 0 ? longSentence : '苏格拉底与格劳孔讨论正义与城邦。'}这是用来听书的长句子。`).join('\n\n')
       await p.setInputFiles('input[type=file][multiple]', { name: '音色验收.txt', mimeType: 'text/plain', buffer: Buffer.from('第一章 正义\n\n' + para) })
       await p.locator('.book-card').filter({ hasText: '音色验收' }).click()
       await p.waitForFunction(() => document.querySelector('foliate-view')?.renderer?.getContents?.().length)
@@ -168,6 +171,8 @@ for (const width of widths) {
 
     // 2026-12-12 用户: 听书面板里正在读的句子要更友好地显示 —— 紧接书名、大字, 前后句淡显, 封面让位
     await step('L1 listening panel: the sentence being read stands out, with its neighbours dimmed', async () => {
+      // 导入时的提示还在面板里时, 它消失会让下面整体上移; 等它走了再量播放键位置
+      await p.getByText('已添加 1 本书').waitFor({ state: 'detached', timeout: 15000 })
       await p.locator('.tts-panel').getByRole('button', { name: '开始听书' }).click()
       const current = p.locator('.listen-now-current')
       await p.waitForFunction(() => /第\d+段/.test(document.querySelector('.listen-now-current')?.textContent ?? '') && document.querySelectorAll('.listen-now-side').length > 0, null, { timeout: 15000 })
@@ -192,9 +197,12 @@ for (const width of widths) {
           const text = document.querySelector('.listen-now-current')?.textContent ?? ''
           if (text && !seen.has(text)) {
             // 句子块固定高度后不能被面板压扁: 前后句、当前句都要整行落在块里 (手机上曾被压到 113px, 前后句拦腰截断)
+            // 放不下时收起的前后句不算; 当前句要整句落在句子块里, 不能截掉后半句
             const box = document.querySelector('.listen-now').getBoundingClientRect()
-            const cut = [...document.querySelectorAll('.listen-now-side, .listen-now-current')].map(n => n.getBoundingClientRect()).some(r => r.top < box.top - 1 || r.bottom > box.bottom + 1)
-            seen.set(text, [Math.round(document.querySelector('.tts-play').getBoundingClientRect().top), cut])
+            const cut = [...document.querySelectorAll('.listen-now-side, .listen-now-current')].filter(n => n.getClientRects().length).map(n => n.getBoundingClientRect()).some(r => r.top < box.top - 1 || r.bottom > box.bottom + 1)
+            const cur = document.querySelector('.listen-now-current')
+            const whole = cur.scrollHeight <= cur.clientHeight + 1 && cur.getBoundingClientRect().bottom <= box.bottom + 1
+            seen.set(text, [Math.round(document.querySelector('.tts-play').getBoundingClientRect().top), cut, whole])
           }
           await new Promise(r => setTimeout(r, 50))
         }
@@ -204,6 +212,8 @@ for (const width of widths) {
       const ys = tops.map(([, [top]]) => top)
       assert.ok(Math.max(...ys) - Math.min(...ys) <= 1, `the play button stays put: ${JSON.stringify(tops)}`)
       assert.ok(tops.every(([, [, cut]]) => !cut), `no line of the sentence block is cut off: ${JSON.stringify(tops)}`)
+      assert.ok(tops.some(([text]) => text.includes(longSentence)), `the long sentence was read: ${JSON.stringify(tops)}`)
+      assert.ok(tops.every(([, [, , whole]]) => whole), `every sentence is shown whole: ${JSON.stringify(tops)}`)
       await shot('L1-playing')
       await p.locator('.tts-panel').getByRole('button', { name: '停止' }).click()
       await p.locator('.listen-now-label').waitFor()

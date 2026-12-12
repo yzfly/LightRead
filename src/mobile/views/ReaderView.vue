@@ -264,6 +264,23 @@ const listenNeighbors = computed(() => {
   const i = keys.indexOf(key)
   return { prev: i > 0 ? listenTexts.get(keys[i - 1]) ?? '' : '', next: i >= 0 && i < keys.length - 1 ? listenTexts.get(keys[i + 1]) ?? '' : '' }
 })
+const listenLines = ref<HTMLElement | null>(null)
+/** 当前句放进固定高度的句子块。放不下时先收起前后句, 再把字号降一两档; 还放不下就从句首开始, 其余在块里滚动。
+ *  换句 (过渡进场)、打开面板和前后句变化后都要重新放: 前后句比当前句晚到时会改变块里的内容高度 */
+function revealListenSentence() {
+  const box = listenLines.value
+  const el = box?.querySelector<HTMLElement>('.listen-now-current')
+  if (!box || !el) return
+  box.classList.remove('crowded')
+  el.style.fontSize = ''
+  box.scrollTop = 0
+  if (box.scrollHeight <= box.clientHeight) return
+  box.classList.add('crowded')
+  for (const size of ['var(--fs-body)', 'var(--fs-small)']) {
+    if (box.scrollHeight <= box.clientHeight) break
+    el.style.fontSize = size
+  }
+}
 const listenPosition = shallowRef<{ index: number; fraction: number } | null>(null)
 const listenFraction = computed(() => ttsState.value !== 'stopped' && listenPosition.value ? listenPosition.value.fraction : fraction.value)
 const listenPercent = computed(() => `${(listenFraction.value * 100).toFixed(1)}%`)
@@ -1381,6 +1398,7 @@ const currentListenKey = ref('')
 const slotCursors = new WeakMap<Document, SentenceCursor>()
 const offscreenDocs = new Map<number, Document>()
 const listenTexts = reactive(new Map<string, string>())
+watch([listenNeighbors, ttsPanel], revealListenSentence, { flush: 'post' })
 const listenPositions = new Map<string, { index: number; fraction: number }>()
 // Text-node offsets are indexed once per document. Progress must follow the
 // spoken sentence even while the reader browses a different page or chapter.
@@ -3941,11 +3959,13 @@ onBeforeUnmount(() => {
           <!-- 断点不在这一页: 播放键从这一页读, 这里接着上次听 -->
           <button v-if="listenBookmark && !bookmarkOnPage" class="btn btn-sm btn-primary" @click="startTTS('bookmark')">{{ t('tts.resumeListening') }}</button>
         </div>
-        <p v-if="listenNeighbors.prev" class="listen-now-side">{{ listenNeighbors.prev }}</p>
-        <Transition name="listen-line" mode="out-in">
-          <p :key="currentListenKey || 'bookmark'" class="listen-now-current">{{ listenQuote }}</p>
-        </Transition>
-        <p v-if="listenNeighbors.next" class="listen-now-side">{{ listenNeighbors.next }}</p>
+        <div ref="listenLines" class="listen-now-lines">
+          <p v-if="listenNeighbors.prev" class="listen-now-side">{{ listenNeighbors.prev }}</p>
+          <Transition name="listen-line" mode="out-in" @enter="revealListenSentence()">
+            <p :key="currentListenKey || 'bookmark'" class="listen-now-current">{{ listenQuote }}</p>
+          </Transition>
+          <p v-if="listenNeighbors.next" class="listen-now-side">{{ listenNeighbors.next }}</p>
+        </div>
       </section>
       <div class="listen-options">
         <button @click="ttsOptions = 'sleep'"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 6v6l4 2"/></svg><small>{{ t('tts.sleep') }}</small><strong>{{ sleepShort || t('v2.notEnabled') }}</strong></button>
@@ -5398,11 +5418,18 @@ onBeforeUnmount(() => {
 .listen-now-current { margin: 0; padding-left: var(--space-3); border-left: 3px solid var(--brand); color: var(--text); font-size: var(--fs-subtitle); font-weight: var(--fw-medium); line-height: 1.75; overflow-wrap: anywhere; transition: opacity var(--dur-fast) var(--ease); }
 .listen-now.idle .listen-now-current { border-left-color: var(--border); color: var(--text-2); font-weight: var(--fw-regular); }
 .listen-now.waiting .listen-now-current { opacity: 0.55; }
-/* 听书中整块高度固定 (前后句各一行、当前句最多四行): 句子有长有短, 下面的播放键不跟着上下跳。
-   不许收缩: 面板内容比屏幕高时, 弹性布局会把这块 (overflow: hidden) 压扁, 前后句被拦腰截断 */
-.listen-now:not(.idle) { flex-shrink: 0; height: calc(var(--space-3) * 2 + var(--space-2) * 2 + var(--fs-small) * 1.6 * 2 + var(--fs-subtitle) * 1.75 * 4); justify-content: center; overflow: hidden; }
+.listen-now-lines { display: flex; flex-direction: column; gap: var(--space-2); }
+/* 听书中整块高度固定 (前后句各一行、当前句四行): 句子有长有短, 下面的播放键不跟着上下跳。
+   不许收缩: 面板内容比屏幕高时, 弹性布局会把这块压扁, 前后句被拦腰截断。
+   当前句不截断 (2026-12-12 用户: 长句后半句看不到): 放不下时收起前后句、降字号 (revealListenSentence), 仍放不下就在块里滚动, 边缘淡出; 自动对中用安全的 auto 边距, 不用 justify-content: center (溢出时顶部滚不到) */
+.listen-now:not(.idle) { flex-shrink: 0; height: calc(var(--space-3) * 2 + var(--space-2) * 2 + var(--fs-small) * 1.6 * 2 + var(--fs-subtitle) * 1.75 * 4); }
+.listen-now:not(.idle) .listen-now-lines { flex: 1; min-height: 0; margin-block: calc(var(--space-3) * -1); padding-block: var(--space-3); overflow-y: auto; overscroll-behavior: contain; scrollbar-width: none; -webkit-mask-image: linear-gradient(transparent, #000 var(--space-3), #000 calc(100% - var(--space-3)), transparent); mask-image: linear-gradient(transparent, #000 var(--space-3), #000 calc(100% - var(--space-3)), transparent); }
+.listen-now:not(.idle) .listen-now-lines::-webkit-scrollbar { display: none; }
+.listen-now:not(.idle) .listen-now-lines > :first-child { margin-top: auto; }
+.listen-now:not(.idle) .listen-now-lines > :last-child { margin-bottom: auto; }
+.listen-now-lines.crowded .listen-now-side { display: none; }
+.listen-now-lines.crowded .listen-now-current { margin-block: auto; }
 .listen-now:not(.idle) .listen-now-side { -webkit-line-clamp: 1; }
-.listen-now:not(.idle) .listen-now-current { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 4; overflow: hidden; }
 .listen-line-enter-active, .listen-line-leave-active { transition: opacity var(--dur-fast) var(--ease), transform var(--dur-fast) var(--ease); }
 .listen-line-enter-from { opacity: 0; transform: translateY(6px); }
 .listen-line-leave-to { opacity: 0; transform: translateY(-6px); }
