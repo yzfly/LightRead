@@ -58,7 +58,32 @@ export const REOPEN_CASES = [
   { layout: 'paginated', viewport: { width: 360, height: 800 }, scale: 3, fontSize: 22, lineHeight: 1.9 },
   { layout: 'continuous', viewport: { width: 393, height: 873 }, scale: 2.75, fontSize: 17, lineHeight: 1.7 },
   { layout: 'paginated', viewport: { width: 393, height: 873 }, scale: 2.75, fontSize: 19, lineHeight: 1.6 },
+  // iOS (2026-12-12 模拟器实测): 连续滚动下每打开一次往回挪一行。WebKit 的矩形在 Chromium 里模拟, 见 webkitLineEndRect
+  { layout: 'continuous', viewport: { width: 402, height: 874 }, scale: 3, webkitRects: true },
+  { layout: 'scrolled', viewport: { width: 402, height: 874 }, scale: 3, webkitRects: true },
 ]
+
+/**
+ * 页面里 (每个 frame 都注入): 模拟 WebKit 的选区矩形。范围从折行处开始时, WebKit 在上一行末尾多报一个零宽矩形,
+ * 排在这一行的矩形前面; Chromium 不报。按第一个矩形定位的代码在 iOS 上就落到了上一行。
+ */
+const webkitLineEndRect = () => {
+  const original = Range.prototype.getClientRects
+  Range.prototype.getClientRects = function () {
+    const rects = Array.from(original.call(this))
+    try {
+      const { startContainer: node, startOffset: offset } = this
+      if (node.nodeType === 3 && offset > 0 && rects.length) {
+        const before = node.ownerDocument.createRange()
+        before.setStart(node, offset - 1)
+        before.setEnd(node, offset)
+        const last = original.call(before)[0]
+        if (last && last.bottom <= rects[0].top + 1) rects.unshift(new DOMRect(last.right, last.top, 0, last.height))
+      }
+    } catch { /* 取不到就不加 */ }
+    return rects
+  }
+}
 
 /** 页面里: 屏幕上第一个完整可见的字起的一段文字 (只看屏幕坐标, 不用 foliate 的可见范围) */
 const firstOnScreen = () => {
@@ -130,6 +155,7 @@ async function runCase(browser, base, book, c) {
     viewport: c.viewport, deviceScaleFactor: c.scale, isMobile: true, hasTouch: true,
     serviceWorkers: 'block', locale: 'zh-CN',
   })
+  if (c.webkitRects) await context.addInitScript(webkitLineEndRect)
   const page = await context.newPage()
   const errors = []
   page.on('pageerror', e => errors.push(e.message))
@@ -195,7 +221,7 @@ async function runCase(browser, base, book, c) {
 }
 
 const label = c => `${c.layout} ${c.viewport.width}×${c.viewport.height}@${c.scale}` +
-  (c.fontSize ? ` 字号${c.fontSize}` : '') + (c.lineHeight ? ` 行距${c.lineHeight}` : '')
+  (c.fontSize ? ` 字号${c.fontSize}` : '') + (c.lineHeight ? ` 行距${c.lineHeight}` : '') + (c.webkitRects ? ' WebKit 矩形' : '')
 
 /**
  * 位置范围的开头。同一个位置有两种写法: 段落元素的开头 (…/48) 与它第一个文字节点的第 0 个字 (…/48/1:0);

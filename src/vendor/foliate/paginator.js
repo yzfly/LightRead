@@ -35,6 +35,8 @@
  *    font size applies to every book (services/bookFontSize.ts, issue #22).
  *  - Scrolled modes count a line that sits less than a pixel above the top of the visible
  *    range as visible (SCROLL_SLACK), so reopening a book does not save the next line.
+ *  - Continuous scroll ignores WebKit's zero-width rect at the end of the previous line when it
+ *    scrolls to a range (firstRect, rangeBox), so reopening does not save the previous line.
  * Vite resolves `foliate-js/view.js`'s `./paginator.js` to this file (vite.config.ts).
  */
 import * as CFI from 'foliate-js/epubcfi.js'
@@ -70,9 +72,18 @@ const CONT_PENDING_STYLE = {
 }
 
 // first rect of a range (or element) that has a height
+// LightRead: WebKit reports an extra zero-width rect at the end of the previous line when a range
+// starts right after a soft line break. Scrolling to it showed the previous line, so every reopen
+// saved a position one line back (iOS, continuous scroll). Prefer a rect that has a width too.
 const firstRect = target => {
     try {
-        for (const rect of target.getClientRects()) if (rect.height > 0) return rect
+        let thin = null
+        for (const rect of target.getClientRects()) {
+            if (!(rect.height > 0)) continue
+            if (rect.width > 0) return rect
+            thin ??= rect
+        }
+        if (thin) return thin
         const rect = target.getBoundingClientRect()
         if (rect.height > 0) return rect
     } catch { /* detached */ }
@@ -1358,7 +1369,10 @@ export class Paginator extends HTMLElement {
         try {
             const target = anchor.startContainer && anchor.collapsed
                 ? uncollapse(anchor.cloneRange()) : anchor
-            for (const r of target.getClientRects()) if (r.height > 0) {
+            const rects = Array.from(target.getClientRects()).filter(r => r.height > 0)
+            // skip WebKit's zero-width rect on the previous line (see firstRect)
+            const wide = rects.filter(r => r.width > 0)
+            for (const r of wide.length ? wide : rects) {
                 top = Math.min(top, r.top)
                 bottom = Math.max(bottom, r.bottom)
             }
