@@ -276,7 +276,7 @@ onBeforeUnmount(stopPreview)
                 <button v-for="m in OFFLINE_CACHE_MINUTES" :key="m" type="button" :aria-pressed="settings.offlineCacheMinutes === m" :class="{ active: settings.offlineCacheMinutes === m }" @click="settings.offlineCacheMinutes = m; cacheEditing = false">{{ offlineCacheLabel(m, t) }}</button>
                 <button type="button" :aria-pressed="cacheCustom" :aria-expanded="cacheEditing" :class="{ active: cacheCustom }" @click="editCache">{{ cacheCustom ? offlineCacheLabel(settings.offlineCacheMinutes, t) : t('tts.offlineCacheCustom') }}</button>
               </div>
-              <form v-if="cacheEditing" class="vp-cache-custom" @submit.prevent="saveCache">
+              <form v-if="cacheEditing" class="vp-cache-custom" novalidate @submit.prevent="saveCache">
                 <input v-model="cacheDraft" class="input" type="number" inputmode="numeric" :min="OFFLINE_CACHE_MIN" :max="OFFLINE_CACHE_MAX" step="1" :aria-label="t('tts.offlineCacheCustomTitle')">
                 <span>{{ t('tts.offlineCacheCustomLabel') }}</span>
                 <button type="submit" class="btn btn-sm btn-primary">{{ t('common.save') }}</button>

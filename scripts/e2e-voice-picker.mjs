@@ -123,7 +123,11 @@ for (const width of widths) {
       await shot(name)
     }
     const step = async (name, fn) => {
-      try { await fn(); console.log(`PASS [${tag}] ${name}`) } catch (e) { failures.push(`[${tag}] ${name}: ${e.message.split('\n')[0]}`); console.log(`FAIL [${tag}] ${name}`); await shot(`fail-${name.replace(/\W+/g, '-')}`).catch(() => {}) }
+      try { await fn(); console.log(`PASS [${tag}] ${name}`) } catch (e) {
+        // 断言失败时带上实际值 / 期望值和出错的行, 不然只看得到「Expected values to be strictly equal」
+        const detail = 'actual' in e ? ` (actual ${JSON.stringify(e.actual)}, expected ${JSON.stringify(e.expected)})` : ''
+        const where = /e2e-voice-picker\.mjs:(\d+)/.exec(e.stack ?? '')?.[1]
+        failures.push(`[${tag}] ${name}: ${e.message.split('\n')[0]}${detail}${where ? ` at line ${where}` : ''}`); console.log(`FAIL [${tag}] ${name}`); await shot(`fail-${name.replace(/\W+/g, '-')}`).catch(() => {}) }
     }
     /** 每种性别最多 6 个 (已保存的音色不在短名单里时可多一行, 此时标出) */
     const capCheck = async (what, extra = 0) => {
