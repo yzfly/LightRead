@@ -23,7 +23,8 @@ const removable = [
   [Array.prototype, 'at'], [String.prototype, 'at'], [typedProto, 'at'],
   [Array.prototype, 'findLast'], [Array.prototype, 'findLastIndex'],
   [typedProto, 'findLast'], [typedProto, 'findLastIndex'],
-  [globalThis, 'structuredClone'], [AbortSignal, 'timeout'], [CryptoProto, 'randomUUID'],
+  [globalThis, 'structuredClone'], [AbortSignal, 'timeout'], [AbortSignal.prototype, 'throwIfAborted'],
+  [CryptoProto, 'randomUUID'],
 ]
 
 async function withoutNatives(run) {
@@ -146,6 +147,20 @@ test('AbortSignal.timeout and crypto.randomUUID polyfills', async () => {
   })
 })
 
+test('AbortSignal.prototype.throwIfAborted polyfill (Chrome < 100)', async () => {
+  await withoutNatives(async () => {
+    const controller = new AbortController()
+    assert.equal(controller.signal.throwIfAborted(), undefined)
+    controller.abort()
+    assert.throws(() => controller.signal.throwIfAborted(), err => err.name === 'AbortError')
+    const withReason = new AbortController()
+    const reason = new Error('stop')
+    withReason.abort(reason)
+    assert.throws(() => withReason.signal.throwIfAborted(), err => err === reason)
+    assert.equal(Object.getOwnPropertyDescriptor(AbortSignal.prototype, 'throwIfAborted').enumerable, false)
+  })
+})
+
 test('native implementations are never replaced', async () => {
   const before = removable.map(([obj, key]) => obj[key])
   const clone = globalThis.structuredClone
@@ -209,6 +224,16 @@ const UNPOLYFILLED = [
   [/\bnew\s+OffscreenCanvas\b/, 'OffscreenCanvas (Safari 16.4) — feature-detect first'],
 ]
 
+// 目标内核缺失、由 polyfills.ts 补齐的 API: 源码用到时 polyfills.ts 里必须有对应实现 (删掉补丁就失败)。
+const POLYFILLED = [
+  [/\.throwIfAborted\(/, /define\(AbortSignal\.prototype, 'throwIfAborted'/, 'AbortSignal.prototype.throwIfAborted (Chrome 100)'],
+  [/\bAbortSignal\.timeout\(/, /define\(AbortSignal, 'timeout'/, 'AbortSignal.timeout (Chrome 103)'],
+  [/\bstructuredClone\(/, /define\(globalThis, 'structuredClone'/, 'structuredClone (Chrome 98)'],
+  [/\.randomUUID\(/, /define\(c, 'randomUUID'/, 'crypto.randomUUID (Chrome 92)'],
+  [/\.findLast(Index)?\(/, /define\(proto, 'findLast'/, 'findLast (Chrome 97)'],
+  [/\b(Object|Map)\.groupBy\(/, /Object\.defineProperty\(Map, 'groupBy'/, 'Object/Map.groupBy (Chrome 117)'],
+]
+
 function* sourceFiles(dir) {
   for (const name of readdirSync(dir)) {
     const path = join(dir, name)
@@ -228,6 +253,22 @@ test('app sources avoid runtime APIs that the build target lacks and polyfills.t
     })
   }
   assert.deepEqual(hits, [], `add a polyfill in src/polyfills.ts or avoid:\n${hits.join('\n')}`)
+})
+
+test('every polyfill-dependent API used in src/ is provided by polyfills.ts', () => {
+  const polyfills = readFileSync(join(root, 'src/polyfills.ts'), 'utf8')
+  const missing = []
+  for (const file of sourceFiles(join(root, 'src'))) {
+    if (file.endsWith('polyfills.ts')) continue
+    const lines = readFileSync(file, 'utf8').split('\n')
+    lines.forEach((line, i) => {
+      if (/^\s*(\/\/|\*)/.test(line)) return
+      for (const [use, provided, what] of POLYFILLED) {
+        if (use.test(line) && !provided.test(polyfills)) missing.push(`${file.slice(root.length + 1)}:${i + 1} ${what}`)
+      }
+    })
+  }
+  assert.deepEqual(missing, [], `src/polyfills.ts must provide:\n${missing.join('\n')}`)
 })
 
 // ---------------------------------------------------------------- build output
@@ -315,7 +356,7 @@ test('polyfill chunk is the first module evaluated by the entry', { skip: !hasDi
   assert.match(firstImport[1], /^polyfills-[\w-]+\.js$/, `entry must import the polyfill chunk first, got ${firstImport[1]}`)
   const polyfills = readFileSync(join(dist, 'assets', firstImport[1]), 'utf8')
   assert.doesNotMatch(polyfills, /^import\b/m, 'polyfill chunk must not depend on other chunks')
-  for (const api of ['findLastIndex', 'structuredClone', 'randomUUID', 'adoptedStyleSheets', 'groupBy']) {
+  for (const api of ['findLastIndex', 'structuredClone', 'randomUUID', 'throwIfAborted', 'adoptedStyleSheets', 'groupBy']) {
     assert.ok(polyfills.includes(api), `polyfill chunk includes ${api}`)
   }
 })
