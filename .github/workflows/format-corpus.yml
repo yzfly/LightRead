@@ -25,9 +25,20 @@ jobs:
     runs-on: ubuntu-22.04
     timeout-minutes: 45
     steps:
+      # 翻页与重新打开位置这两项检查的脚本取自本次 workflow 的提交 (与 check-release.mjs 同一做法):
+      # 脚本自己的毛病在主干修好后, 已有的 tag 不用移动就能重跑。检查哪些项仍由 tag 里的 run.mjs 决定。
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.workflow_sha }}
+      - run: mkdir "$RUNNER_TEMP/gate" && cp scripts/e2e-page-turn.mjs scripts/e2e-reopen-position.mjs "$RUNNER_TEMP/gate/"
       - uses: actions/checkout@v4
         with:
           ref: ${{ inputs.ref }}
+      - name: 用 workflow 提交里的检查脚本 (tag 里有同名脚本时)
+        run: |
+          for f in e2e-page-turn.mjs e2e-reopen-position.mjs; do
+            if [ -f "scripts/$f" ]; then cp "$RUNNER_TEMP/gate/$f" "scripts/$f"; fi
+          done
       - uses: actions/setup-node@v4
         with:
           node-version: 22
