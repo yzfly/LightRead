@@ -5,11 +5,13 @@
  *  - 桌面端经 Rust HTTP (支持代理, 无 CORS 限制), Web 端直接 fetch
  *  - SSE 流式输出
  */
+import { reactive } from 'vue'
 import { fetchRemote } from './net'
 import { useSettings } from '../stores/settings'
 import { t } from '../i18n'
 import { LOCAL_AI_BASE_URL, LOCAL_AI_PROVIDER } from './localChatCore'
-import { LOCAL_CHAT_NOT_READY, localChat, localChatModel, localLlm, refreshLocalLlm } from './localLlm'
+import { resolveAiState, type AiState } from './aiChatCore'
+import { LOCAL_CHAT_NOT_READY, localChat, localChatStatus } from './localLlm'
 
 export interface AiProviderPreset {
   id: string
@@ -84,7 +86,8 @@ export const AI_PROVIDERS: AiProviderPreset[] = [
     docsUrl: 'https://console.volcengine.com/ark',
   },
   {
-    // 本机模型 (Qwen3.5, llama.cpp 链接在应用里): 不联网; 模型在设置页按设备下载。只在带引擎的版本里列出
+    // 离线 AI (Qwen3.5, llama.cpp 链接在应用里): 不联网; 模型在设置页按设备下载。只在带引擎的版本里列出。
+    // 选它只记在这台设备 (settings.aiOffline), 不写进 aiProvider, 见 chooseAiService
     id: LOCAL_AI_PROVIDER,
     label: '本机模型 (Qwen3.5)',
     baseUrl: LOCAL_AI_BASE_URL,
@@ -134,22 +137,89 @@ function deviceId(): string {
   return id
 }
 
-/** AI 是否已完成必要配置 */
-export function aiConfigured(): boolean {
+/** 这次运行里临时改用内置 AI (离线 AI 没准备好时读者在对话里选的): 不改设置, 重启应用就不再用; 离线 AI 能用时也不再用 */
+export const aiSession = reactive({ trialFallback: false })
+
+interface CloudService {
+  preset: AiProviderPreset
+  baseUrl: string
+  model: string
+  apiKey: string
+}
+
+function trialService(): CloudService {
+  const preset = providerById('trial')
+  return { preset, baseUrl: preset.baseUrl, model: preset.defaultModel, apiKey: '' }
+}
+
+/**
+ * 联网服务的设置。还没升级的设备会把它的「本机模型」同步过来 (aiProvider = local、地址 local://):
+ * 这台设备没有选离线 AI, 就当作内置 AI 用, 不写回设置 (写回会同步出去, 反过来盖掉那台设备的选择)
+ */
+function cloudService(): CloudService {
   const s = useSettings()
   const preset = providerById(s.aiProvider)
-  if (preset.id === LOCAL_AI_PROVIDER) {
-    // 状态还没问过原生层时先当作可用 (问一下), 真没有模型时 chatStream 会给出明确的提示
-    if (!localLlm.loaded) {
-      void refreshLocalLlm()
-      return true
-    }
-    return !!localChatModel()
-  }
-  if (!s.aiBaseUrl.trim() || !s.aiModel.trim()) return false
-  if (preset.needsKey && !s.aiApiKey.trim()) return false
-  return true
+  if (preset.id === LOCAL_AI_PROVIDER || s.aiBaseUrl.startsWith(LOCAL_AI_BASE_URL)) return trialService()
+  return { preset, baseUrl: s.aiBaseUrl.trim(), model: s.aiModel.trim(), apiKey: s.aiApiKey.trim() }
 }
+
+/** 这台设备的 AI 助手现在由谁回答、能不能回答 (在 computed / watch 里调用会跟着设置与模型状态更新) */
+export function aiState(): AiState {
+  const s = useSettings()
+  const cloud = cloudService()
+  return resolveAiState({
+    offline: s.aiOffline,
+    local: s.aiOffline ? localChatStatus() : 'unavailable',
+    trialFallback: aiSession.trialFallback,
+    cloud: { id: cloud.preset.id, baseUrl: cloud.baseUrl, model: cloud.model, apiKey: cloud.apiKey, needsKey: cloud.preset.needsKey },
+  })
+}
+
+/** AI 能用了 (或正在确认离线 AI 的状态, 马上就知道; 真用不了时 chatStream 会给出明确的提示) */
+export function aiConfigured(): boolean {
+  const kind = aiState().kind
+  return kind === 'ready' || kind === 'checking'
+}
+
+/** AI 还用不了时的一句话 (划词解读浮卡等放不下完整说明的地方用), 接着会打开 AI 设置 */
+export function aiNotReadyText(): string {
+  const s = aiState()
+  if (s.kind === 'offline') {
+    if (s.problem === 'missing') return t('ai.offlineMissing')
+    if (s.problem === 'crashed') return t('ai.offlineCrashed')
+    return t('ai.offlineUnavailable')
+  }
+  return t('ai.setupNeeded')
+}
+
+/** 设置里显示的 AI 服务: 这台设备选了离线 AI 时是 local, 否则是联网服务 */
+export function aiServiceId(): string {
+  return useSettings().aiOffline ? LOCAL_AI_PROVIDER : cloudService().preset.id
+}
+
+/**
+ * 设置页 (或对话里的「用内置 AI」) 选 AI 服务。离线 AI 只记在这台设备 (aiOffline), 联网服务的设置原样留着,
+ * 随同步的设备不会被换掉; 换回联网服务时, 还是原来那一家就不动填好的地址和 AI 名称。
+ */
+export function chooseAiService(id: string): void {
+  const s = useSettings()
+  aiSession.trialFallback = false
+  if (id === LOCAL_AI_PROVIDER) {
+    s.aiOffline = true
+    return
+  }
+  s.aiOffline = false
+  const preset = providerById(id)
+  if (s.aiProvider === preset.id && !s.aiBaseUrl.startsWith(LOCAL_AI_BASE_URL)) return
+  s.aiProvider = preset.id
+  if (preset.id !== 'custom') {
+    s.aiBaseUrl = preset.baseUrl
+    s.aiModel = preset.defaultModel
+  }
+}
+
+/** 一次回答正常写完: truncated 表示写到了长度上限 (本机模型的 token 上限, 或服务端返回 finish_reason = length) */
+export type ChatDone = (info: { truncated: boolean }) => void
 
 /**
  * 流式对话。逐段 yield 增量文本; 非 2xx 时抛出带服务端信息的错误。
@@ -158,10 +228,11 @@ export function aiConfigured(): boolean {
 export async function* chatStream(
   messages: AiMessage[],
   signal?: AbortSignal,
-  opts: { temperature?: number; maxTokens?: number } = {},
+  opts: { temperature?: number; maxTokens?: number; onDone?: ChatDone } = {},
 ): AsyncGenerator<string> {
-  const s = useSettings()
-  if (s.aiProvider === LOCAL_AI_PROVIDER) {
+  const state = aiState()
+  const fallback = state.kind === 'ready' && state.fallback
+  if (useSettings().aiOffline && !fallback) {
     try {
       yield* localChat(messages, signal, opts)
     } catch (e: any) {
@@ -170,18 +241,19 @@ export async function* chatStream(
     }
     return
   }
-  const url = s.aiBaseUrl.trim().replace(/\/+$/, '') + '/chat/completions'
+  const cloud = fallback ? trialService() : cloudService()
+  const url = cloud.baseUrl.replace(/\/+$/, '') + '/chat/completions'
   const res = await fetchRemote(url, undefined, {
     method: 'POST',
     headers: {
       'content-type': 'application/json',
       accept: 'text/event-stream, application/json',
-      ...(s.aiApiKey.trim() ? { authorization: `Bearer ${s.aiApiKey.trim()}` } : {}),
+      ...(cloud.apiKey ? { authorization: `Bearer ${cloud.apiKey}` } : {}),
       // 试用通道: 携带匿名设备标识用于每日配额
-      ...(s.aiBaseUrl.startsWith(TRIAL_BASE_URL) ? { 'x-device-id': deviceId() } : {}),
+      ...(cloud.baseUrl.startsWith(TRIAL_BASE_URL) ? { 'x-device-id': deviceId() } : {}),
     },
     body: JSON.stringify({
-      model: s.aiModel.trim(),
+      model: cloud.model,
       messages,
       stream: true,
       temperature: opts.temperature ?? 0.6,
@@ -190,37 +262,33 @@ export async function* chatStream(
     signal,
     raw: true,
   })
-  yield* readChatStream(res)
+  yield* readChatStream(res, opts.onDone)
 }
 
 /**
  * 读 OpenAI 兼容 chat/completions 的响应: SSE 逐段 yield 增量文本, 整段 JSON 时一次返回;
  * 非 2xx 时抛出带服务端信息的错误 (message 以状态码开头, 如 "429 {...}")。
+ * 读完时经 onDone 报告是不是写到了长度上限 (finish_reason = length)。
  */
-export async function* readChatStream(res: Response): AsyncGenerator<string> {
+export async function* readChatStream(res: Response, onDone?: ChatDone): AsyncGenerator<string> {
   if (!res.ok) {
     const text = (await res.text().catch(() => '')).slice(0, 300)
     throw new Error(`${res.status} ${text || res.statusText}`)
   }
 
   const contentType = res.headers.get('content-type') ?? ''
+  const reader = contentType.includes('application/json') ? undefined : res.body?.getReader?.()
   // 服务端不支持流式 (返回整段 JSON)
-  if (contentType.includes('application/json')) {
-    const data = await res.json()
-    const content = data?.choices?.[0]?.message?.content
-    if (content) yield String(content)
-    return
-  }
-
-  const reader = res.body?.getReader?.()
   if (!reader) {
-    const data = JSON.parse(await res.text())
-    const content = data?.choices?.[0]?.message?.content
-    if (content) yield String(content)
+    const data = contentType.includes('application/json') ? await res.json() : JSON.parse(await res.text())
+    const choice = data?.choices?.[0]
+    if (choice?.message?.content) yield String(choice.message.content)
+    onDone?.({ truncated: choice?.finish_reason === 'length' })
     return
   }
   const decoder = new TextDecoder()
   let buffer = ''
+  let truncated = false
   for (;;) {
     const { done, value } = await reader.read()
     if (done) break
@@ -231,13 +299,19 @@ export async function* readChatStream(res: Response): AsyncGenerator<string> {
       const trimmed = line.trim()
       if (!trimmed.startsWith('data:')) continue
       const payload = trimmed.slice(5).trim()
-      if (payload === '[DONE]') return
+      if (payload === '[DONE]') {
+        onDone?.({ truncated })
+        return
+      }
       try {
-        const delta = JSON.parse(payload)?.choices?.[0]?.delta?.content
+        const choice = JSON.parse(payload)?.choices?.[0]
+        if (choice?.finish_reason === 'length') truncated = true
+        const delta = choice?.delta?.content
         if (delta) yield String(delta)
       } catch { /* 跳过无法解析的行 (注释/心跳) */ }
     }
   }
+  onDone?.({ truncated })
 }
 
 /** 阅读场景的系统提示 */

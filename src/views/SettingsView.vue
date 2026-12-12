@@ -38,13 +38,14 @@ import StealthColorPick from '../components/StealthColorPick.vue'
 import { FONT_FAMILIES, resolveReaderColors } from '../services/readerTheme'
 import { listSystemFonts } from '../services/fonts'
 import { resolvedTheme } from '../services/appearance'
-import { aiConfigured, providerById, chatStream } from '../services/ai'
+import { aiServiceId, chooseAiService, providerById, chatStream } from '../services/ai'
 import { explainAiError } from '../services/aiErrorCore'
 import AiProviderPicker from '../components/settings/AiProviderPicker.vue'
 import AiExplainPromptField from '../components/AiExplainPromptField.vue'
 import LocalModelPack from '../components/LocalModelPack.vue'
 import LocalChatModels from '../components/LocalChatModels.vue'
 import { LOCAL_AI_PROVIDER } from '../services/localChatCore'
+import { localChatStatus } from '../services/localLlm'
 import {
   paperAgentRuntimeAvailable,
   paperAgentEngineStatus,
@@ -627,13 +628,9 @@ const aiTesting = ref(false)
 const aiTestResult = ref('')
 const aiTestFailed = ref(false)
 
-function onAiProviderChange() {
-  const preset = providerById(settings.aiProvider)
-  if (preset.id !== 'custom') {
-    settings.aiBaseUrl = preset.baseUrl
-    // 本机模型: 用哪一档由模型列表 (LocalChatModels) 按已下载的情况填
-    settings.aiModel = preset.defaultModel
-  }
+/** 离线 AI 只记在这台设备, 不改随同步的联网服务设置 (services/ai.ts 的 chooseAiService) */
+function pickAiProvider(id: string) {
+  chooseAiService(id)
   aiTestResult.value = ''
 }
 
@@ -644,11 +641,11 @@ const aiShowBaseUrl = computed(() => {
   return aiBaseUrlOpen.value || preset.id === 'custom' || !settings.aiBaseUrl || settings.aiBaseUrl !== preset.baseUrl
 })
 
-const aiPreset = computed(() => providerById(settings.aiProvider))
-/** 「本机模型」: 没有地址 / Key / 模型名可填, 换成按设备分档的模型列表 */
-const aiLocal = computed(() => settings.aiProvider === LOCAL_AI_PROVIDER)
+const aiPreset = computed(() => providerById(aiServiceId()))
+/** 离线 AI: 没有地址 / Key / 模型名可填, 换成按设备分档的模型列表 */
+const aiLocal = computed(() => aiPreset.value.id === LOCAL_AI_PROVIDER)
 const aiNeedsKey = computed(() => aiPreset.value.needsKey || aiPreset.value.id === 'custom')
-const aiDocsUrl = computed(() => providerById(settings.aiProvider).docsUrl ?? '')
+const aiDocsUrl = computed(() => aiPreset.value.docsUrl ?? '')
 
 const paperAgentEngines: Array<{ id: PaperAgentEngine; label: string }> = [
   { id: 'pi', label: 'Pi Agent' },
@@ -1574,7 +1571,7 @@ const APPEARANCE_OPTIONS = [
       <div class="field-grid ai-fields">
         <div class="field field-wide">
           <label class="field-label" for="ai-provider">{{ t('settings.aiProvider') }}</label>
-          <AiProviderPicker v-model="settings.aiProvider" @change="onAiProviderChange" />
+          <AiProviderPicker :model-value="aiPreset.id" @update:model-value="pickAiProvider" />
           <p class="ai-provider-hint">{{ t(`aiProvider.${aiPreset.id}Desc`) }}</p>
         </div>
         <div v-if="aiLocal" class="field field-wide">
@@ -1594,7 +1591,7 @@ const APPEARANCE_OPTIONS = [
         </div>
       </div>
       <div class="ai-actions">
-        <button class="btn btn-primary" :disabled="aiTesting || (aiLocal ? !aiConfigured() : !settings.aiBaseUrl.trim() || !settings.aiModel.trim() || (aiPreset.needsKey && !settings.aiApiKey.trim()))" @click="testAi">
+        <button class="btn btn-primary" :disabled="aiTesting || (aiLocal ? localChatStatus() !== 'ready' : !settings.aiBaseUrl.trim() || !settings.aiModel.trim() || (aiPreset.needsKey && !settings.aiApiKey.trim()))" @click="testAi">
           {{ aiTesting ? t('settings.testing') : t('settings.aiTest') }}
         </button>
         <button v-if="!aiShowBaseUrl && !aiLocal" type="button" class="link-btn" @click="aiBaseUrlOpen = true">{{ t('settings.aiEditBaseUrl') }}</button>

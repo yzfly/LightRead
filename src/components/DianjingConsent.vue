@@ -6,7 +6,7 @@
 import { computed, onMounted, ref } from 'vue'
 import { t } from '../i18n'
 import { useSettings } from '../stores/settings'
-import { aiConfigured, providerById } from '../services/ai'
+import { aiConfigured, aiServiceId, providerById } from '../services/ai'
 import type { Dianjing } from '../composables/useDianjing'
 
 const props = defineProps<{ dj: Dianjing }>()
@@ -15,16 +15,16 @@ const first = ref<HTMLButtonElement | null>(null)
 
 const own = computed(() => {
   const mode = settings.dianjing.channel
-  const p = providerById(settings.aiProvider)
+  const p = providerById(aiServiceId())
   const configured = p.id !== 'trial' && aiConfigured()
   return mode === 'own' || (mode === 'auto' && configured)
 })
 const service = computed(() => {
   if (!own.value) return t('dianjing.consentServiceBuiltin')
-  const p = providerById(settings.aiProvider)
+  const p = providerById(aiServiceId())
   return t('dianjing.consentServiceOwn', { name: p.label })
 })
-const ollama = computed(() => own.value && settings.aiProvider === 'ollama')
+const ollama = computed(() => own.value && aiServiceId() === 'ollama')
 
 onMounted(() => first.value?.focus())
 </script>

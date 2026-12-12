@@ -10,7 +10,8 @@ import { logEvent } from './diagnostics'
 import { askConfirm } from './confirm'
 import { t } from '../i18n'
 import { QTTS_VOICE_MODEL, pickVoiceModel, voiceModelUsable } from './localVoiceCore'
-import { LOCAL_CHAT_MAX_TOKENS, chatCharBudget, fitChatMessages, pickChatModel, type ChatTurn } from './localChatCore'
+import { LOCAL_CHAT_MAX_TOKENS, chatCharBudget, chatModelStatus, chatModels, fitChatMessages, pickChatModel, type ChatTurn, type LocalChatStatus } from './localChatCore'
+import { localAnswerTruncated } from './aiChatCore'
 import { LOCAL_TRANSLATE_LITE_MODEL, LOCAL_TRANSLATE_MODEL, LOCAL_TRANSLATE_MT3_MODEL, pickTranslateModel } from './translateCore'
 
 export interface LocalModel {
@@ -76,7 +77,8 @@ export function refreshLocalLlm(): Promise<void> {
       localLlm.models = status.models
       if (status.chatCtx) localLlm.chatCtx = status.chatCtx
       const running = status.models.find(m => m.running)
-      if (running && !downloads.has(running.id)) void downloadLocalModel(running.id)
+      // 接上后台的下载只为跟进度; 它的成败由发起下载的界面报告
+      if (running && !downloads.has(running.id)) void downloadLocalModel(running.id).catch(() => {})
     } catch (e) {
       // 旧版原生层没有这些命令: 当作不支持
       localLlm.available = false
@@ -146,6 +148,15 @@ export function downloadLocalModel(id: string): Promise<void> {
   })()
   downloads.set(id, job)
   return job
+}
+
+/** 原生层下载被读者停下时的错误 (model_download.rs 的 DOWNLOAD_CANCELLED): 不是失败, 不用报错 */
+export const isDownloadCancelled = (e: unknown) => String((e as any)?.message ?? e).includes('DOWNLOAD_CANCELLED')
+
+/** 停止下载并删掉没下完的部分 (正在下载的那次 downloadLocalModel 以「已停止」结束); 没在下载时只清掉半截文件 */
+export async function cancelLocalModelDownload(id: string): Promise<void> {
+  await invoke('local_llm_cancel_download', { model: id })
+  await refreshLocalLlm()
 }
 
 export async function removeLocalModel(id: string): Promise<void> {
@@ -232,35 +243,73 @@ export async function* localGenerate(
   }
 }
 
-/** 「AI 服务」选了本机模型时, 这次对话能用的模型 (一个都没下载为 undefined) */
 /** 离线翻译用的模型 (Hy-MT3 / Hy-MT2 标准 / 轻量, 规则见 translateCore 的 pickTranslateModel); 没有引擎时为空 */
 export function localTranslateModel(): LocalModel | undefined {
   return pickTranslateModel(localModel(LOCAL_TRANSLATE_MT3_MODEL), localModel(LOCAL_TRANSLATE_MODEL), localModel(LOCAL_TRANSLATE_LITE_MODEL))
 }
 
+/** 选了离线 AI 时, 这次对话能用的模型 (一个都没下载为 undefined); 用哪一档记在按设备的 aiLocalModel */
 export function localChatModel(): LocalModel | undefined {
-  return localLlm.available ? pickChatModel(localLlm.models, useSettings().aiModel) : undefined
+  return localLlm.available ? pickChatModel(localLlm.models, useSettings().aiLocalModel) : undefined
+}
+
+/** 离线 AI 现在能不能用 (还没问过原生层时顺便去问, 先报 checking) */
+export function localChatStatus(): LocalChatStatus {
+  // 也在 computed 里调用: 改状态的事挪到之后做
+  if (!localLlm.loaded) queueMicrotask(() => void refreshLocalLlm())
+  return chatModelStatus(localLlm, localLlm.models, useSettings().aiLocalModel)
+}
+
+/** 离线 AI 因闪退停用后, 读者点「再试一次」: 清掉对话模型的闪退标记 */
+export async function retryLocalChat(): Promise<void> {
+  for (const m of chatModels(localLlm.models).filter(x => x.installed && x.crashed)) {
+    await invoke('local_llm_clear_crash', { model: m.id })
+  }
+  await refreshLocalLlm()
 }
 
 /** 本机对话还没准备好 (没下载模型, 或这个版本不带引擎) */
 export const LOCAL_CHAT_NOT_READY = 'LOCAL_CHAT_NOT_READY'
 
 /**
+ * 对话模型大概还在内存里的截止时间: 原生层空闲 2 分钟 (手机) / 5 分钟 (电脑) 后释放它, 退到后台时立刻释放。
+ * 过了这个时间再问, 回答开头要先等模型加载 (几秒到十几秒), 界面据此说「正在加载本机模型」。
+ */
+let chatWarmUntil = 0
+const CHAT_WARM_MS = 100_000
+
+/** 对话模型这会儿多半不在内存里, 下一次回答要先加载 */
+export function localChatCold(): boolean {
+  return Date.now() >= chatWarmUntil
+}
+
+/**
  * 用本机对话模型 (Qwen3.5) 回答, 逐段 yield; 与 services/ai.ts 的 chatStream 同形。
  * 消息先裁进这台设备的上下文 (留系统提示与当前问题, 历史从近往远留)。
+ * onDone: 正常写完时报告是不是写到上限被截断了。
  */
 export async function* localChat(
   messages: ChatTurn[],
   signal?: AbortSignal,
-  opts: { temperature?: number; maxTokens?: number } = {},
+  opts: { temperature?: number; maxTokens?: number; onDone?: (info: { truncated: boolean }) => void } = {},
 ): AsyncGenerator<string> {
   if (!localLlm.loaded) await refreshLocalLlm()
   const model = localChatModel()
   if (!model) throw new Error(LOCAL_CHAT_NOT_READY)
   const maxTokens = Math.min(opts.maxTokens ?? LOCAL_CHAT_MAX_TOKENS, Math.floor(localLlm.chatCtx / 2))
   const fitted = fitChatMessages(messages, chatCharBudget(localLlm.chatCtx, maxTokens))
+  const nCtx = localLlm.chatCtx
+  let truncated = false
+  const onStats = (st: LocalGenStats) => {
+    chatWarmUntil = Date.now() + CHAT_WARM_MS
+    truncated = localAnswerTruncated(st, maxTokens, nCtx)
+  }
   try {
-    yield* localGenerate(model.id, '', maxTokens, { signal, messages: fitted, temperature: opts.temperature })
+    for await (const piece of localGenerate(model.id, '', maxTokens, { signal, messages: fitted, temperature: opts.temperature, onStats })) {
+      chatWarmUntil = Date.now() + CHAT_WARM_MS
+      yield piece
+    }
+    opts.onDone?.({ truncated })
   } catch (e) {
     if ((e as any)?.name !== 'AbortError') logEvent('warn', 'local-llm', `chat failed model=${model.id}`, e)
     throw e
@@ -338,5 +387,6 @@ export function cancelLocalSpeech(requestId: number): void {
 
 /** 应用退到后台等时机: 立刻释放内存里的模型 */
 export function unloadLocalLlm(): void {
+  chatWarmUntil = 0
   if (localLlm.available) void invoke('local_llm_unload').catch(() => {})
 }

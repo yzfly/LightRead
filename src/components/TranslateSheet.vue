@@ -14,7 +14,7 @@ import { t } from '../i18n'
 import { useSettings } from '../stores/settings'
 import { toast } from '../services/toast'
 import { copyText } from '../services/shareOut'
-import { providerById } from '../services/ai'
+import { aiServiceId } from '../services/ai'
 import { refreshLocalLlm } from '../services/localLlm'
 import { listTextApps, openInTextApp, translateRoute, translateText, TranslateError, type TextApp, type TranslateErrorCode } from '../services/translate'
 import { ACCOUNT_TRANSLATE_DAILY, resolveTarget, TRANSLATE_MAX_CHARS, TRANSLATE_TARGETS, langName, type TranslateTarget } from '../services/translateCore'
@@ -48,7 +48,7 @@ const target = computed({
 /** 面板底部的来源说明 */
 const routeNote = computed(() => {
   if (route.value === 'local') return t('translate.viaLocal')
-  if (route.value === 'own') return t('translate.viaOwn', { name: t(`aiProvider.${providerById(settings.aiProvider).id}`) })
+  if (route.value === 'own') return t('translate.viaOwn', { name: t(`aiProvider.${aiServiceId()}`) })
   if (route.value === 'account') {
     return remaining.value === null ? t('translate.viaAccount') : t('translate.viaAccountLeft', { n: remaining.value })
   }

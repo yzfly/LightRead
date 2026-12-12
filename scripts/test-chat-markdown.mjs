@@ -7,7 +7,7 @@ import { createSSRApp, h } from 'vue'
 import { renderToString } from 'vue/server-renderer'
 import { marked } from 'marked'
 import ChatMarkdownBody from '../src/components/ChatMarkdownBody.ts'
-import { chatMarkdownSource, safeHref, safeImageHref } from '../src/services/chatMarkdown.ts'
+import { chatMarkdownSource, chatPlainText, safeHref, safeImageHref } from '../src/services/chatMarkdown.ts'
 
 const render = async (text, streaming = false) =>
   (await renderToString(createSSRApp({ render: () => h(ChatMarkdownBody, { text, streaming }) }))).replace(/<!--[\s\S]*?-->/g, '')
@@ -173,4 +173,37 @@ test('fuzz: random fragments of Markdown and HTML never throw or leak elements',
       assert.deepEqual(executable(html), [], JSON.stringify(s))
     }
   }
+})
+
+test('copying an answer gives plain text: no Markdown marks, lists and tables stay readable', () => {
+  const answer = [
+    '## 正义的三种说法', '',
+    '**色拉叙马霍斯**认为正义是*强者的利益*，~~并非~~如此。', '',
+    '1. 克法洛斯：说真话',
+    '2. 玻勒马霍斯：助友损敌',
+    '   - 苏格拉底的反驳',
+    '', '| 人物 | 主张 |', '|:--|:--|', '| 克法洛斯 | 还债 |', '',
+    '> 正义是灵魂的德性。', '',
+    '```python', 'def is_just(x):', '    return x', '```', '',
+    '- [x] 读完第一卷', '- [ ] 读第二卷', '',
+    '参考：[理想国](https://zh.wikipedia.org/wiki/理想国)、<https://example.com>、[坏链接](javascript:alert(1))', '',
+    'a &amp; b',
+  ].join('\n')
+  assert.equal(chatPlainText(answer), [
+    '正义的三种说法', '',
+    '色拉叙马霍斯认为正义是强者的利益，并非如此。', '',
+    '1. 克法洛斯：说真话',
+    '2. 玻勒马霍斯：助友损敌',
+    '  • 苏格拉底的反驳', '',
+    '人物\t主张', '克法洛斯\t还债', '',
+    '正义是灵魂的德性。', '',
+    'def is_just(x):', '    return x', '',
+    '• ☑ 读完第一卷', '• ☐ 读第二卷', '',
+    '参考：理想国 (https://zh.wikipedia.org/wiki/理想国)、https://example.com、坏链接', '',
+    'a & b',
+  ].join('\n'))
+  // 思考块与渲染时一样去掉; 纯文字原样
+  assert.equal(chatPlainText('<think>想一想</think>\n\n答案是**四十二**'), '答案是四十二')
+  assert.equal(chatPlainText('没有任何记号'), '没有任何记号')
+  assert.equal(chatPlainText(''), '')
 })

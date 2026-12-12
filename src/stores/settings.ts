@@ -10,6 +10,7 @@ import type { ZhConvertMode } from '../services/zhConvert.ts'
 import type { TranslateTarget } from '../services/translateCore.ts'
 import { TRANSLATE_VIEWS, type TranslateView } from '../services/bookTranslateCore.ts'
 import { BASIC_MARK_DEFAULT, migrateLevel, normalizeLevel, savedBasicMark, type BasicMark, type DjLevel } from '../services/dianjing/level.ts'
+import { LOCAL_AI_PROVIDER } from '../services/localChatCore.ts'
 
 export interface ReaderPrefs {
   fontSize: number
@@ -303,6 +304,13 @@ export interface SettingsState {
   aiModel: string
   /** 划词「AI 解读」的自定义提示词; 空白用默认 (services/ai.ts 的 explainPrompt) */
   aiExplainPrompt: string
+  /**
+   * 这台设备的 AI 助手用离线 AI (本机模型, 不联网)。只属于这台设备、不随同步:
+   * 选它不改 aiProvider 等联网服务的设置, 别的设备照旧用自己的 AI 服务 (services/ai.ts 的 chooseAiService)
+   */
+  aiOffline: boolean
+  /** 离线 AI 用哪一档 (本机模型编号, 见 components/LocalChatModels.vue); 空的时候按设备推荐的那档 */
+  aiLocalModel: string
   /** 划词翻译的目标语言; auto 为中文译英文、其他语言译成界面语言 (services/translateCore.ts) */
   translateTarget: TranslateTarget
   /** 已下载本机翻译模型时优先用它 (不联网、不计次数); 关掉则只用在线翻译 */
@@ -416,6 +424,8 @@ const defaults: SettingsState = {
   aiApiKey: '',
   aiModel: 'deepseek-ai/DeepSeek-V4-Flash',
   aiExplainPrompt: '',
+  aiOffline: false,
+  aiLocalModel: '',
   translateTarget: 'auto',
   localTranslate: true,
   zhConvert: 'off',
@@ -649,6 +659,13 @@ function load(): SettingsState {
     merged.readingMode.lyric.anchor = normalizeLyricAnchor(merged.readingMode.lyric.anchor)
     let stamps = {}
     try { stamps = JSON.parse(localStorage.getItem('lightread-settings-sync') || 'null')?.stamps ?? {} } catch { /* 无历史记录 */ }
+    // 离线 AI 改成按设备的开关 (aiOffline): 以前记在随同步的 aiProvider 里, 一台设备选了, 别的设备也被换掉。
+    // 存档里的「本机模型」是这台设备自己选的 (修改记录里没有来源设备) 才接着用离线 AI, 从别的设备同步来的不算。
+    // aiProvider 本身不改写: 改了会同步出去, 反过来盖掉还没升级、真在用离线 AI 的那台设备 (这里读到时按内置 AI 用)
+    if (saved.aiOffline == null && saved.aiProvider === LOCAL_AI_PROVIDER) {
+      merged.aiOffline = !(stamps as Record<string, { d?: string } | undefined>).aiProvider?.d
+      if (merged.aiOffline && typeof saved.aiModel === 'string') merged.aiLocalModel = saved.aiModel
+    }
     merged.layoutOverrides = restoreLayoutOverrides(saved.layoutOverrides, readSyncedSettings(merged), readSyncedSettings(defaults), stamps)
     merged.version = SETTINGS_VERSION
     return merged
