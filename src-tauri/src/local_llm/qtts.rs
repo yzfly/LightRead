@@ -222,8 +222,11 @@ pub(crate) fn synthesize(req: &QttsRequest) -> Result<(Vec<u8>, TtsStats), Strin
         let started = Instant::now();
         let model = c_path(&req.model_path)?;
         let mmproj = c_path(&req.mmproj_path)?;
+        // 线程数不超过此刻允许本进程用的核数: 安卓在后台拉起应用时只给几个小核, 线程比核多时互相空等,
+        // 速度掉到百分之一 (K30 Pro 只有 3 个小核可用时 4.9 秒音频合成了 410 秒, 2026-12-12)
+        let threads = req.threads.min(std::thread::available_parallelism().map_or(req.threads, |n| n.get() as i32)).max(1);
         let load = |max_streams| {
-            let params = Params { n_threads: req.threads, max_streams };
+            let params = Params { n_threads: threads, max_streams };
             unsafe { (api.load)(model.as_ptr(), mmproj.as_ptr(), &params) }
         };
         // 只在新建上下文时选并行度，降档后也复用同一个上下文，避免每段重新加载。
@@ -238,7 +241,7 @@ pub(crate) fn synthesize(req: &QttsRequest) -> Result<(Vec<u8>, TtsStats), Strin
             let why = c_message(unsafe { (api.last_load_error)() }, "未知原因");
             return Err(format!("语音模型加载失败: {why}"));
         }
-        log::info!("[local_llm] qtts: loaded with {} threads, max {streams} streams", req.threads);
+        log::info!("[local_llm] qtts: loaded with {threads} threads, max {streams} streams");
         stats.load_ms = started.elapsed().as_millis() as u64;
         *guard = Some(Loaded { id: req.model_id.clone(), ctx, voice: None });
     }
