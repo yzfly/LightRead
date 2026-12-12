@@ -355,6 +355,15 @@ async function storageContract(store, eq) {
   eq((await store.translationPackStats(PACK)).count, 0, '删包')
   eq((await store.getTranslations(OTHER, ['v1:a'])).get('v1:a')?.text, 'こんにちは', '删一个包不影响别的包')
   await store.deleteTranslationPack(OTHER)
+  // 合计与全部删除 (设置 → 数据)
+  await store.putTranslations(PACK, new Map([['v1:a', tr('甲')]]))
+  await store.putTranslations(OTHER, new Map([['v1:a', tr('乙')], ['v1:b', tr('丙', 'degraded')]]))
+  const all = await store.translationTotalStats()
+  eq(all.count, 3, '合计所有包')
+  eq(all.bytes, (await store.translationPackStats(PACK)).bytes + (await store.translationPackStats(OTHER)).bytes, '合计体积与各包之和一致')
+  await store.deleteAllTranslations()
+  eq((await store.translationTotalStats()).count, 0, '全部删除')
+  eq((await store.getTranslations(OTHER, ['v1:a'])).size, 0, '全部删除后哪个包都没有')
   return 'ok'
 }
 
@@ -367,6 +376,8 @@ class FakeStore {
     return { count: rows.length, bytes: rows.reduce((n, [, e]) => n + Buffer.byteLength(e.text) + 16, 0) }
   }
   async deleteTranslationPack(pack) { for (const k of [...this.rows.keys()]) if (k.startsWith(`${pack}\0`)) this.rows.delete(k) }
+  async translationTotalStats() { return { count: this.rows.size, bytes: [...this.rows.values()].reduce((n, e) => n + Buffer.byteLength(e.text) + 16, 0) } }
+  async deleteAllTranslations() { this.rows.clear() }
 }
 
 test('译文库契约: 假实现', async () => {

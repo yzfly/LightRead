@@ -206,6 +206,10 @@ export interface LibraryStorage {
   putTranslations(pack: PackId, entries: Map<SegKey, SegTranslation>): Promise<void>
   translationPackStats(pack: PackId): Promise<{ count: number; bytes: number }>
   deleteTranslationPack(pack: PackId): Promise<void>
+  /** 全部译文包合计 (设置 → 数据) */
+  translationTotalStats(): Promise<{ count: number; bytes: number }>
+  /** 删掉全部译文 (设置 → 数据 → 清除全部译文) */
+  deleteAllTranslations(): Promise<void>
 }
 
 export const isTauri = () =>
