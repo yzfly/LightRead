@@ -1322,6 +1322,7 @@ export default {
   'tts.backToListening': '回到听书处',
   'tts.listenFromHere': '改听这一页',
   'tts.lastListened': '上次听到',
+  'tts.nowReading': '正在读',
   'tts.resumeListening': '继续听',
   'tts.startFromPage': '从本页开始听',
   'tts.startFromBookmark': '从上次听到的那句继续',

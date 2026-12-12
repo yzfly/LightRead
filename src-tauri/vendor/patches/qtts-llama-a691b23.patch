@@ -6100,10 +6100,10 @@ index 0000000..fe6a5c8
 +}
 diff --git a/tools/qtts/qtts.cpp b/tools/qtts/qtts.cpp
 new file mode 100644
-index 0000000..a819f10
+index 0000000..d8b4276
 --- /dev/null
 +++ b/tools/qtts/qtts.cpp
-@@ -0,0 +1,1306 @@
+@@ -0,0 +1,1307 @@
 +// libqtts: Qwen3-TTS behind a small C API (qtts.h).
 +//
 +// The text is cut into pieces (sentences, long ones at clause marks) and up to max_streams pieces are generated
@@ -6247,7 +6247,8 @@ index 0000000..a819f10
 +    mark end   = mark::none;
 +
 +    float secs() const { return cjk / 4.0f + other / 15.0f; }
-+    bool  big_enough() const { return cjk * 25 + other * 8 >= 200; } // >= 8 CJK or 25 ASCII characters
++    // >= 20 CJK or 60 other characters: a shorter piece ("是的。") alone comes out stiff, so it joins a neighbour
++    bool  big_enough() const { return cjk * 3 + other >= 60; }
 +    int   max_frames() const { return (int) std::ceil((2.0f * secs() + 3.0f) * kFramesPerSec); }
 +    void  append(const piece & p) {
 +        text += p.text;
@@ -6329,7 +6330,7 @@ index 0000000..a819f10
 +
 +// pieces near target seconds: sentences, short neighbours merged; only sentences over kWholeSentence are cut at
 +// clause marks.
-+// None is shorter than ~8 CJK / 25 ASCII characters unless the whole text is
++// None is shorter than ~20 CJK / 60 ASCII characters unless the whole text is
 +std::vector<piece> make_pieces(const std::string & text, int n_streams) {
 +    const std::vector<piece> atoms = atoms_of(text);
 +    float total = 0;
