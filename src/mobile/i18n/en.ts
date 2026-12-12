@@ -1322,6 +1322,7 @@ export default {
   'tts.backToListening': "Back to listening position",
   'tts.listenFromHere': 'Listen to this page instead',
   'tts.lastListened': 'Last listened',
+  'tts.nowReading': 'Now reading',
   'tts.resumeListening': 'Resume',
   'tts.startFromPage': "Listen from this page",
   'tts.startFromBookmark': 'Continues from where you left off',

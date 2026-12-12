@@ -74,6 +74,12 @@ export interface ChunkProfile {
  */
 export type ChunkEngine = 'edge' | 'local' | 'cloud' | 'sapi' | 'qwen' | 'qwenPhone'
 
+/**
+ * 每块至少这么多 (约 20 字, 2026-12-12 用户要求): 更短的块 (「是的。」、单独一行的章名) 单独合成语调生硬,
+ * 段末、章末也不断, 带上后面的句子; 只有全书最后一块可以更短。离线语音每块不超过 200 字 (各档 max 都在 200 以内)
+ */
+export const MIN_CHUNK = 20
+
 export const CHUNK_PROFILES: Record<ChunkEngine, ChunkProfile> = {
   edge: { firstMax: 60, target: 500, max: 600, minParagraph: 16 },
   local: { firstMax: 30, target: 100, max: 160, minParagraph: 12 },
@@ -91,7 +97,8 @@ export const CHUNK_PROFILES: Record<ChunkEngine, ChunkProfile> = {
 /**
  * 从待读句子头部取多少句组成下一块 (index: 这是起播后的第几块, 从 0 数);
  * 返回 0 表示要再读入几句才能决定 (ended 时不会返回 0)。
- * 规则: 至少一句, 不在句内切; sectionEnd 必断; 段末且已有 minParagraph 字时断 (首块段末必断);
+ * 规则: 至少一句, 不在句内切; 不到 MIN_CHUNK 不断 (段末、章末也带上后文); 够了以后 sectionEnd 必断;
+ * 段末且已有 minParagraph 字时断 (首块段末必断);
  * 达到 target (且凑够 minSentences 句) 后在 max 以内找最近的好断点 —— 段末优先, 其次句末, 都没有就在当前句后断。
  */
 export function nextChunkSize(
@@ -107,8 +114,10 @@ export function nextChunkSize(
   for (let i = 0; i < pending.length; i++) {
     const s = pending[i]
     const w = speechWeight(s.text)
-    if (i > 0 && len + w > limit) return i
+    // 到上限就断, 但还不够 MIN_CHUNK 时先凑够 (只要不超过硬上限)
+    if (i > 0 && len + w > limit && (len >= MIN_CHUNK || len + w > profile.max)) return i
     len += w
+    if (len < MIN_CHUNK) continue
     if (s.sectionEnd) return i + 1
     if (s.paragraphEnd && (first || len >= profile.minParagraph)) return i + 1
     if (len >= target && i + 1 >= minSentences) return goodBreak(pending, i, len, limit, ended)

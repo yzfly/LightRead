@@ -6,7 +6,7 @@ import { test } from 'node:test'
 import {
   speechWeight, nextChunkSize, planChunks, chunkText, makeChunk, sentenceOffsets, analyzeSpeech, trimAndFade,
   chunkGain, gapSeconds, nextStartTime, endsSentence, CHUNK_PROFILES, PAUSE_SECONDS, TARGET_RMS,
-  chunkWeight, estimateSeconds,
+  chunkWeight, estimateSeconds, MIN_CHUNK,
 } from '../src/services/listenPlan.ts'
 import { ChunkPrefetcher, SentenceSource, MarkTicker, FeedError } from '../src/services/audioQueue.ts'
 
@@ -42,15 +42,23 @@ test('首块约一句, 尽快出声', () => {
   assert.equal(nextChunkSize([S('a', zh(150)), S('b', zh(5))], p, 0, true), 1)
 })
 
-test('章节末必断, 段末且够长时断, 短段与后文合并', () => {
+test('章节末必断, 段末且够长时断, 短段与后文合并; 每块至少 20 字 (段末、章末也不例外)', () => {
   const p = CHUNK_PROFILES.edge
-  assert.equal(nextChunkSize([S('a', zh(10), { sectionEnd: true }), S('b', zh(10))], p, 1, true), 1)
+  assert.equal(nextChunkSize([S('a', zh(24), { sectionEnd: true }), S('b', zh(10))], p, 1, true), 1)
   assert.equal(nextChunkSize([S('a', zh(40), { paragraphEnd: true }), S('b', zh(10))], p, 1, true), 1)
   // 一句一段的短对话: 合并到 minParagraph 以上再断
   const dialog = [S('a', '“嗯。”', { paragraphEnd: true }), S('b', '“走吧。”', { paragraphEnd: true }), S('c', zh(20), { paragraphEnd: true })]
   assert.equal(nextChunkSize(dialog, p, 1, true), 3)
-  // 首块遇段末必断
-  assert.equal(nextChunkSize(dialog, p, 0, true), 1)
+  // 首块遇段末就断, 但先凑够 20 字
+  assert.equal(nextChunkSize(dialog, p, 0, true), 3)
+  assert.equal(nextChunkSize([S('a', zh(22), { paragraphEnd: true }), S('b', zh(10))], p, 0, true), 1)
+  // 2026-12-12 用户: 不到 20 字的章名 / 短句不单独成块, 带上后面的句子 (跨章也一样)
+  for (const profile of [CHUNK_PROFILES.edge, CHUNK_PROFILES.qwenPhone, CHUNK_PROFILES.qwen]) {
+    assert.equal(nextChunkSize([S('t', '第二卷', { sectionEnd: true, paragraphEnd: true }), S('a', zh(30)), S('b', zh(30))], profile, 3, true) >= 2, true)
+    assert.equal(nextChunkSize([S('a', '是的。', { paragraphEnd: true }), S('b', zh(25), { paragraphEnd: true })], profile, 0, true), 2)
+  }
+  // 全书最后一块可以短
+  assert.equal(nextChunkSize([S('a', '完。')], p, 5, true), 1)
 })
 
 test('在线引擎以整段为块: 段末断; 超长段在句末断, 逗号软切的半句后面不断', () => {
@@ -96,7 +104,7 @@ test('手机本机语音: 首块一两句, 之后逐块放大, 稳定后一块 2
   assert.equal(nextChunkSize([S('a', zh(20), { sectionEnd: true }), S('b', zh(20))], p, 9, true), 1)
 })
 
-test('planChunks 不丢句不重复, 每块不超上限 (单句除外), 章节末一定是块尾', () => {
+test('planChunks 不丢句不重复, 每块 20 字到上限之间 (单句超长、最后一块除外), 章节末只在块尾 (不够 20 字时带上下一章开头)', () => {
   const sentences = []
   for (let i = 0; i < 200; i++) {
     sentences.push(S(`k${i}`, zh(5 + (i * 37) % 80), { paragraphEnd: i % 4 === 3, sectionEnd: i % 50 === 49 }))
@@ -106,11 +114,16 @@ test('planChunks 不丢句不重复, 每块不超上限 (单句除外), 章节�
     assert.deepEqual(chunks.flatMap(c => c.keys), sentences.map(s => s.key))
     chunks.forEach((c, i) => {
       const w = c.weights.reduce((a, b) => a + b, 0)
-      if (c.keys.length > 1) assert.ok(w <= (i === 0 ? profile.firstMax : profile.max), `chunk ${i} too long: ${w}`)
-      c.sentences.slice(0, -1).forEach(s => assert.ok(!s.sectionEnd, 'sectionEnd 只能在块尾'))
+      const cap = i === 0 ? profile.firstMax : profile.max
+      // 超过上限只有一种情况: 最后一句之前还不够 20 字
+      if (c.keys.length > 1 && w > cap) assert.ok(w - c.weights.at(-1) < MIN_CHUNK, `chunk ${i} too long: ${w}`)
+      if (i < chunks.length - 1) assert.ok(w >= MIN_CHUNK, `chunk ${i} too short: ${w}`)
+      // 章末之后还在同一块的, 只能是因为章末前不够 20 字
+      c.sentences.slice(0, -1).forEach((s, k) => assert.ok(!s.sectionEnd || c.weights.slice(0, k + 1).reduce((a, b) => a + b, 0) < MIN_CHUNK, 'sectionEnd 只能在块尾'))
     })
-    assert.ok(chunks[0].weights.reduce((a, b) => a + b, 0) <= profile.firstMax)
   }
+  // 离线语音每块不超过 200 字
+  for (const name of ['qwen', 'qwenPhone', 'local']) assert.ok(CHUNK_PROFILES[name].max <= 200, name)
 })
 
 test('合成文本: 中文不加空格, 西文加空格, 无标点标题补句号', () => {
@@ -670,7 +683,8 @@ test('播放器: 设置里还是 Kokoro 时用本机语音串行合成; 这台�
   assert.deepEqual(log.keys, sentences.map(s => s.key))
   assert.equal(env.maxInFlight, 1)
   assert.equal(env.voiceCalls.length, env.synthCalls.length)
-  assert.ok(env.synthCalls[0].length <= CHUNK_PROFILES.qwen.firstMax)
+  // 首块按分块规则 (一两句, 不足 20 字再带一句)
+  assert.equal(env.synthCalls[0], chunkText(planChunks(sentences, CHUNK_PROFILES.qwen)[0].sentences))
 
   resetEnv('local')
   ;({ player, log } = makePlayer())
@@ -693,7 +707,8 @@ test('播放器: 本机语音模型逐块串行合成, 带上语言 / 音色 / �
   assert.deepEqual(log.keys, sentences.map(s => s.key))
   assert.equal(env.maxInFlight, 1)
   assert.ok(env.voiceCalls.length >= 2)
-  assert.ok(env.voiceCalls[0].text.length <= CHUNK_PROFILES.qwen.firstMax)
+  // 首块按分块规则 (一两句, 不足 20 字再带一句)
+  assert.equal(env.voiceCalls[0].text, chunkText(planChunks(sentences, CHUNK_PROFILES.qwen)[0].sentences))
   for (const call of env.voiceCalls) {
     assert.deepEqual({ model: call.model, lang: call.lang, voice: call.voice, rate: call.rate }, { model: 'qwen3-tts-1.7b-q4', lang: 'zh', voice: 'male', rate: 1.25 })
   }
@@ -733,7 +748,8 @@ test('播放器: 电脑上用 0.6B (本机语音引擎库) 时按 4 组同步的
   delete env.voiceModelId
   assert.deepEqual(log.keys, sentences.map(s => s.key))
   assert.ok(env.voiceCalls.every(c => c.model === 'qwen3-tts-0.6b-q4'))
-  assert.ok(env.voiceCalls[0].text.length <= CHUNK_PROFILES.qwenPhone.firstMax)
+  // 首块按分块规则 (一两句, 不足 20 字再带一句)
+  assert.equal(env.voiceCalls[0].text, chunkText(planChunks(sentences, CHUNK_PROFILES.qwenPhone)[0].sentences))
   // 1.7B 的分块一块最多 110 字; 0.6B 放大后的块要比它长, 库才凑得满 4 组
   assert.ok(env.voiceCalls.some(c => c.text.length > CHUNK_PROFILES.qwen.max), env.voiceCalls.map(c => c.text.length).join(','))
 })

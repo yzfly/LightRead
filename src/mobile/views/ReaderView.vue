@@ -248,6 +248,14 @@ const ttsFailure = ref('')
 const ttsEnded = ref(false)
 const listenToc = ref(false)
 const listenQuote = computed(() => currentListenKey.value ? listenTexts.get(currentListenKey.value) || '' : listenBookmark.value?.snippet || '')
+/** 听书面板里当前句的上一句 / 下一句 (按朗读次序; 停止时只显示上次听到的那句) */
+const listenNeighbors = computed(() => {
+  const key = currentListenKey.value
+  if (!key || ttsState.value === 'stopped') return { prev: '', next: '' }
+  const keys = [...listenTexts.keys()]
+  const i = keys.indexOf(key)
+  return { prev: i > 0 ? listenTexts.get(keys[i - 1]) ?? '' : '', next: i >= 0 && i < keys.length - 1 ? listenTexts.get(keys[i + 1]) ?? '' : '' }
+})
 const listenPosition = shallowRef<{ index: number; fraction: number } | null>(null)
 const listenFraction = computed(() => ttsState.value !== 'stopped' && listenPosition.value ? listenPosition.value.fraction : fraction.value)
 const listenPercent = computed(() => `${(listenFraction.value * 100).toFixed(1)}%`)
@@ -1467,12 +1475,15 @@ async function docForSection(index: number): Promise<Document | null> {
 }
 
 function rememberText(key: string, text: string) {
+  // 先删再加: 跳回去重读时次序跟着最近一次朗读走 (听书面板据此取上一句 / 下一句)
+  listenTexts.delete(key)
   listenTexts.set(key, text)
   if (listenTexts.size > 400) listenTexts.delete(listenTexts.keys().next().value!)
 }
 
 /** 从 (分节, 位置) 起依次产出句子; 本节读完自动续下一节, 书末返回 null */
-function makeFeed(startIndex: number, startPos: CursorPos | null): ListenFeed {
+/** remember = false: 只取文字 (提前缓存), 不记进朗读的句子表, 免得几百句挤掉正在读的 */
+function makeFeed(startIndex: number, startPos: CursorPos | null, remember = true): ListenFeed {
   let index = startIndex
   let cur: SentenceCursor | null = null
   let fresh = false
@@ -1503,8 +1514,10 @@ function makeFeed(startIndex: number, startPos: CursorPos | null): ListenFeed {
         const paragraphEnd = sentence === cur.sentencesOf(block).length - 1
         const sectionEnd = paragraphEnd && cur.peek(1).length === 0
         const key = `${index}:${block}:${sentence}`
-        rememberText(key, text)
-        rememberListenPosition(key, index, cur.current())
+        if (remember) {
+          rememberText(key, text)
+          rememberListenPosition(key, index, cur.current())
+        }
         return { key, text, paragraphEnd, sectionEnd }
       }
       return null
@@ -2148,7 +2161,7 @@ async function toggleAheadCache() {
   if (aheadCache.running) { aheadCache.stop(); return }
   if (!view || view.isFixedLayout || ttsState.value !== 'stopped') return
   const point = await listenStartPoint('auto')
-  if (point && !aheadCache.start(makeFeed(point.index, point.pos))) toast(t('tts.aheadUnavailable'), 'error')
+  if (point && !aheadCache.start(makeFeed(point.index, point.pos, false))) toast(t('tts.aheadUnavailable'), 'error')
 }
 // 暂停时播放器也接着往后缓存: 隔一会儿看一眼, 缓存完就放开保活
 let aheadPoll: ReturnType<typeof setInterval> | null = null
@@ -3842,11 +3855,23 @@ onBeforeUnmount(() => {
         <button class="icon-btn" :title="t('tts.collapseHint')" :aria-label="t('tts.collapse')" @click="ttsPanel = false"><svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><path fill="currentColor" d="M5.3 8.3a1 1 0 0 1 1.4 0L12 13.6l5.3-5.3a1 1 0 1 1 1.4 1.4l-6 6a1 1 0 0 1-1.4 0l-6-6a1 1 0 0 1 0-1.4z"/></svg></button>
       </div>
       <div class="tts-message-slot" data-message-slot />
-      <div class="listen-hero">
+      <!-- 听书中: 封面缩小, 把位置让给正在读的句子 (2026-12-12 用户要求当前句更友好地显示) -->
+      <div class="listen-hero" :class="{ compact: ttsState !== 'stopped' }">
         <div class="listen-cover"><BookCover :title="meta?.title || ''" :author="meta?.author" :src="library.coverUrls[bookId]" /></div>
-        <h2>{{ meta?.title }}</h2>
-        <p>{{ listenChapter || meta?.author }}</p>
+        <div class="listen-hero-text">
+          <h2>{{ meta?.title }}</h2>
+          <p>{{ listenChapter || meta?.author }}</p>
+        </div>
       </div>
+      <!-- 正在读的句子: 当前句大字, 前后句淡显作上下文; 停止时是上次听到的那句 -->
+      <section v-if="listenQuote" class="listen-now" :class="{ waiting: ttsBuffering, idle: ttsState === 'stopped' }" :aria-label="ttsState === 'stopped' ? t('tts.lastListened') : t('tts.nowReading')">
+        <small v-if="ttsState === 'stopped'" class="listen-now-label">{{ t('tts.lastListened') }}</small>
+        <p v-if="listenNeighbors.prev" class="listen-now-side">{{ listenNeighbors.prev }}</p>
+        <Transition name="listen-line" mode="out-in">
+          <p :key="currentListenKey || 'bookmark'" class="listen-now-current">{{ listenQuote }}</p>
+        </Transition>
+        <p v-if="listenNeighbors.next" class="listen-now-side">{{ listenNeighbors.next }}</p>
+      </section>
       <div class="listen-options">
         <button @click="ttsOptions = 'sleep'"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 6v6l4 2"/></svg><small>{{ t('tts.sleep') }}</small><strong>{{ sleepShort || t('v2.notEnabled') }}</strong></button>
         <button @click="ttsOptions = 'voice'"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><rect x="9" y="3" width="6" height="12" rx="3"/><path d="M6 11a6 6 0 0 0 12 0M12 17v4m-4 0h8"/></svg><small>{{ t('tts.voice') }}</small><strong :title="voiceSummary">{{ voiceSummary }}</strong></button>
@@ -3928,7 +3953,6 @@ onBeforeUnmount(() => {
         <button @click="openListenToc">{{ t('reader.toc') }}</button>
       </nav>
       <AmbientEntry @open="toggleAmbientPanel" />
-      <blockquote v-if="listenQuote" class="listen-quote">{{ listenQuote }}</blockquote>
       <AppModal v-if="ttsOptions && ttsOptions !== 'voice'" :title="t(ttsOptions === 'rate' ? 'tts.rate' : 'tts.sleep')" @close="ttsOptions = null">
         <div class="listen-setting-body">
       <TtsRateControl v-if="ttsOptions === 'rate'" v-model="settings.ttsRate" />
@@ -5285,6 +5309,11 @@ onBeforeUnmount(() => {
 .tts-head { min-height: 44px; flex-shrink: 0; }
 .tts-head strong { font-size: 17px; }
 .listen-hero { display: flex; flex-direction: column; align-items: center; text-align: center; gap: 10px; }
+.listen-hero-text { display: flex; flex-direction: column; gap: 10px; min-width: 0; max-width: 100%; }
+.listen-hero.compact { flex-direction: row; text-align: left; gap: var(--space-3); }
+.listen-hero.compact .listen-cover { width: 56px; height: 78px; margin: 0; }
+.listen-hero.compact .listen-hero-text { gap: 2px; }
+.listen-hero.compact h2 { font-size: var(--fs-subtitle); display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; }
 .listen-cover { width: 150px; height: 210px; margin: 10px auto 8px; flex-shrink: 0; }
 .listen-hero h2 { font-size: 20px; line-height: 1.4; overflow-wrap: anywhere; max-width: 100%; }
 .listen-hero p { font-size: 13px; color: var(--text-3); }
@@ -5302,7 +5331,17 @@ onBeforeUnmount(() => {
 .tts-skip { min-width: 44px; min-height: 48px; padding: 6px 0; }
 .listen-links button { min-height: 44px; border: 0; color: var(--text-2); background: none; flex: 1; border-radius: var(--radius); }
 .listen-links button:hover, .listen-options button:hover { color: var(--brand); background: var(--brand-soft); }
-.listen-quote { margin: 0; background: var(--card); color: var(--text-2); padding: 18px; border-radius: var(--radius-lg); font-size: 16px; line-height: 1.9; }
+/* 正在读的句子 */
+.listen-now { display: flex; flex-direction: column; gap: var(--space-2); padding: var(--space-3) var(--space-4); border-radius: var(--radius-lg); background: var(--card); }
+.listen-now-label { color: var(--text-3); font-size: var(--fs-caption); }
+.listen-now-side { margin: 0; color: var(--text-3); font-size: var(--fs-small); line-height: 1.6; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; }
+.listen-now-current { margin: 0; padding-left: var(--space-3); border-left: 3px solid var(--brand); color: var(--text); font-size: var(--fs-subtitle); font-weight: var(--fw-medium); line-height: 1.75; overflow-wrap: anywhere; transition: opacity var(--dur-fast) var(--ease); }
+.listen-now.idle .listen-now-current { border-left-color: var(--border); color: var(--text-2); font-weight: var(--fw-regular); }
+.listen-now.waiting .listen-now-current { opacity: 0.55; }
+.listen-line-enter-active, .listen-line-leave-active { transition: opacity var(--dur-fast) var(--ease), transform var(--dur-fast) var(--ease); }
+.listen-line-enter-from { opacity: 0; transform: translateY(6px); }
+.listen-line-leave-to { opacity: 0; transform: translateY(-6px); }
+@media (prefers-reduced-motion: reduce) { .listen-line-enter-active, .listen-line-leave-active { transition: none; } }
 .listen-setting-body { padding: 20px; display: flex; flex-direction: column; gap: 20px; }
 .listen-setting-body .tts-row .input { min-height: 44px; height: auto; }
 .listen-setting-body .seg { flex-wrap: wrap; gap: 8px; }
