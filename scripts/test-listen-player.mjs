@@ -290,6 +290,51 @@ test('预取: drain 收回未交付的句子并按序退回, 迟到的结果被�
   assert.deepEqual([...first.chunk.keys, ...rest], sentences.map(s => s.key))
 })
 
+// 2026-12-12 用户: 离线可设置提前缓存 (最多 1 小时), 缓存太久内存顶不住, 要放到硬盘上
+test('预取 (提前缓存): 远处的块只合成进缓存不占内存, 播到附近再取回 (不占引擎), 内存里的块有上限', async () => {
+  const sentences = book(400)
+  const engine = [] // 占引擎的调用: 合成留内存 / 只进缓存
+  const loads = [] // 从缓存取回
+  const cached = new Set()
+  let engineBusy = 0, maxBusy = 0
+  const busy = async (ms, fn) => { engineBusy++; maxBusy = Math.max(maxBusy, engineBusy); await tick(ms); engineBusy--; return fn() }
+  const pf = new ChunkPrefetcher({
+    source: new SentenceSource(makeFeed(sentences, 1)), profile: CHUNK_PROFILES.qwenPhone,
+    concurrency: 1, lookaheadSeconds: 40, maxChunks: 6, rate: 1, cacheSeconds: 300,
+    seconds: r => r.seconds,
+    synth: async chunk => {
+      if (cached.has(chunk)) { loads.push(chunk); await tick(1); return { seconds: chunkWeight(chunk) / 4.5, chunk } }
+      engine.push({ chunk, keep: true })
+      return busy(2, () => ({ seconds: chunkWeight(chunk) / 4.5, chunk }))
+    },
+    warm: async chunk => {
+      engine.push({ chunk, keep: false })
+      return busy(2, () => { cached.add(chunk); return chunkWeight(chunk) / 4.5 })
+    },
+  })
+  pf.start()
+  for (let i = 0; i < 400 && pf.growing; i++) await tick(3)
+  // 攒到 300 秒左右停下; 40 秒以内的留在内存, 之后的只进缓存
+  const total = pf.bufferedSeconds()
+  assert.ok(total >= 300 && total < 340, `攒了 ${total.toFixed(0)} 秒`)
+  assert.ok(engine.some(c => c.keep) && engine.some(c => !c.keep), '近处合成进内存、远处只进缓存')
+  assert.ok(pf.readySeconds() <= 40 + 40, `内存里 ${pf.readySeconds().toFixed(0)} 秒`)
+  assert.equal(maxBusy, 1, '引擎上一次一块')
+  // 往后播: 远处的块进入 40 秒以内时从缓存取回, 不再占引擎合成
+  const before = engine.length
+  const order = []
+  for (let i = 0; i < 12; i++) {
+    const item = await pf.take()
+    order.push(...item.chunk.keys)
+  }
+  assert.ok(loads.length >= 3, `取回 ${loads.length} 块`)
+  for (const c of loads) assert.equal(engine.filter(e => e.chunk === c).length, 1, '取回的块只合成过一次 (进缓存)')
+  await tick(20)
+  assert.ok(engine.length > before, `取走后接着往后缓存 ${before} -> ${engine.length}, 剩 ${pf.bufferedSeconds().toFixed(0)} 秒`)
+  assert.deepEqual(order, sentences.slice(0, order.length).map(s => s.key), '按顺序交付')
+  pf.cancel()
+})
+
 test('句子源: 读取串行; 作废的读者读到的句子留给下一个读者', async () => {
   const sentences = book(5)
   const feed = makeFeed(sentences, 5)
@@ -345,7 +390,7 @@ const SPEED = 50 // 时钟加速: 1 秒音频 = 20ms
 const SR = 1000
 
 const env = {
-  settings: { ttsEngine: 'edge', ttsRate: 1, edgeVoice: '', ttsVoice: '', qwenVoice: 'female' },
+  settings: { ttsEngine: 'edge', ttsRate: 1, edgeVoice: '', ttsVoice: '', qwenVoice: 'female', offlineCacheMinutes: 30 },
   voiceModel: undefined,
   voiceCalls: [],
   voiceCancels: [],
@@ -504,6 +549,14 @@ const mocks = {
       opts.onRequest?.(id)
       env.voiceCalls.push({ id, text, model: opts.model, lang: opts.lang, voice: opts.voice, rate: opts.rate })
       return (${fakeSynth})(text)
+    };
+    // 提前缓存: 同样占引擎, 只回时长
+    export const localWarm = (text, opts) => {
+      const env = globalThis.__listenEnv
+      const id = ++env.voiceSeq
+      opts.onRequest?.(id)
+      env.voiceCalls.push({ id, text, model: opts.model, lang: opts.lang, voice: opts.voice, rate: opts.rate, warm: true })
+      return (${fakeSynth})(text).then(() => text.length / 4.5)
     };
     export const cancelLocalSpeech = id => { globalThis.__listenEnv.voiceCancels.push(id) };
     export const refreshLocalLlm = () => Promise.resolve();

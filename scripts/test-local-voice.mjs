@@ -24,8 +24,9 @@ test('用不用本机语音: 装好、带得动、没停用, 且实测跟得上�
   assert.equal(voiceModelUsable({ ...ok, installed: false }), false)
   assert.equal(voiceModelUsable({ ...ok, supported: false }), false)
   assert.equal(voiceModelUsable({ ...ok, crashed: true }), false)
-  // 与播放速度持平不够: 预取攒不住
-  assert.equal(voiceModelUsable({ ...ok, speed: 1.0 }), false)
+  // 2026-12-12 用户: 跟不上也先缓冲着用 (像在线视频); 只有慢得太多才不用
+  assert.equal(voiceModelUsable({ ...ok, speed: 1.0 }), true)
+  assert.equal(voiceModelUsable({ ...ok, speed: 0.5 }), false)
   // 比播放慢一些照样用 (边播边攒), 太慢才改用在线
   assert.equal(voiceModelTooSlow({ ...ok, speed: 0.9 }), false)
   assert.equal(voiceModelTooSlow({ ...ok, speed: 0.5 }), true)

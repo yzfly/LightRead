@@ -10,7 +10,7 @@ import { t } from '../i18n'
 import { useSettings } from '../stores/settings'
 import { localModel, localVoiceModelId, refreshLocalLlm } from '../services/localLlm'
 import { voiceModelUsable } from '../services/localVoiceCore'
-import { OFFLINE_VOICES, offlineVoiceOf } from '../services/offlineVoices'
+import { OFFLINE_CACHE_MINUTES, OFFLINE_VOICES, offlineCacheLabel, offlineVoiceOf } from '../services/offlineVoices'
 
 defineEmits<{ ready: [] }>()
 const settings = useSettings()
@@ -28,6 +28,11 @@ onMounted(() => void refreshLocalLlm())
     <label>{{ t('tts.voice') }}</label>
     <AppSelect v-model="voice" class="input" :aria-label="t('tts.voice')">
       <option v-for="v in OFFLINE_VOICES" :key="v.id" :value="v.id">{{ t(v.nameKey) }}{{ v.descKey ? ` · ${t(v.descKey)}` : '' }}</option>
+    </AppSelect>
+    <!-- 提前缓存 (2026-12-12 用户要求, 最多 1 小时; 远处的存在硬盘上) -->
+    <label>{{ t('tts.offlineCache') }}</label>
+    <AppSelect v-model="settings.offlineCacheMinutes" class="input" :aria-label="t('tts.offlineCache')" :title="t('tts.offlineCacheHint')">
+      <option v-for="m in OFFLINE_CACHE_MINUTES" :key="m" :value="m">{{ offlineCacheLabel(m, t) }}</option>
     </AppSelect>
   </template>
   <LocalModelPack v-else kind="tts" compact @ready="$emit('ready')" />

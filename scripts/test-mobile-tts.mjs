@@ -36,6 +36,7 @@ const modules = {
   '../../services/localLlm.ts': `export const cancelLocalSpeech = () => {};
     export const isLocalLlmCrash = () => false;
     export const localSpeak = text => globalThis.__ttsTest.synthesize(text);
+    export const localWarm = text => globalThis.__ttsTest.synthesize(text).then(() => 1);
     export const localVoiceModelId = () => 'qwen3-tts-0.6b-q4';
     export const localVoiceOffered = () => globalThis.__ttsTest.voice.offered;
     export const localVoiceReady = () => globalThis.__ttsTest.voice.ready;

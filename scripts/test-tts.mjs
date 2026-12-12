@@ -41,6 +41,7 @@ const modules = {
     export const localVoiceModelId = () => 'qwen3-tts-1.7b-q4';
     export const localVoiceOffered = () => !!globalThis.__ttsTest.voiceModel;
     export const localSpeak = text => globalThis.__ttsTest.synthesize(text);
+    export const localWarm = text => globalThis.__ttsTest.synthesize(text).then(() => 1);
     export const cancelLocalSpeech = () => {};
     export const refreshLocalLlm = () => Promise.resolve();
     export const isLocalLlmCrash = () => false`,

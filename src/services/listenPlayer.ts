@@ -65,10 +65,11 @@ const PIPELINE: Record<ChunkEngine, Pipeline> = {
   // 按字计费: 预取只够消除等待, 跳章时不为没听到的内容多付钱
   cloud: { concurrency: 2, lookaheadSeconds: 30, maxChunks: 4 },
   sapi: { concurrency: 1, lookaheadSeconds: 45, maxChunks: 6 },
-  // 本机语音模型占着显卡 / 处理器, 一块一块来; 暂停时也接着攒 (边播边生成), 最多提前 5 分钟
-  qwen: { concurrency: 1, lookaheadSeconds: 300, maxChunks: 24, rebuffer: 30, rebufferMax: 120 },
-  // 手机的本机语音: 一块 25–40 秒; 发热后合成会比播放慢 (K30 Pro 连续 8 段后 0.86 倍), 靠多攒与缓冲接上
-  qwenPhone: { concurrency: 1, lookaheadSeconds: 300, maxChunks: 16, rebuffer: 30, rebufferMax: 120 },
+  // 本机语音模型占着显卡 / 处理器, 一块一块来; 暂停时也接着攒 (边播边生成)。内存里只留播放点之后 150 秒
+  // (够播空后攒 2 分钟再放), 更远的按设置提前缓存 (offlineCacheMinutes, 最多 1 小时) 存在硬盘上 (NeuralEngine.warm)
+  qwen: { concurrency: 1, lookaheadSeconds: 150, maxChunks: 12, rebuffer: 30, rebufferMax: 120 },
+  // 手机的本机语音: 一块 25–40 秒; 发热后合成会比播放慢 (K30 Pro 连续 8 段后 0.86 倍), 靠提前缓存与缓冲接上
+  qwenPhone: { concurrency: 1, lookaheadSeconds: 150, maxChunks: 12, rebuffer: 30, rebufferMax: 120 },
 }
 /** 提前排进 AudioContext 时间线的秒数 (排上的音频不依赖 JS 定时器) */
 const SCHEDULE_AHEAD = 15
@@ -375,6 +376,11 @@ export class ListenPlayer {
       rate,
       synth: chunk => this.prepare(engine, chunk, rate, () => alive() && !prefetcher.isCancelled),
       seconds: r => r.duration,
+      warm: engine.warm && (chunk => {
+        if (!alive() || prefetcher.isCancelled) return Promise.reject(new DOMException('aborted', 'AbortError'))
+        return engine.warm!(chunk.text)
+      }),
+      cacheSeconds: engine.cacheSeconds,
     })
     const hook = () => {
       switching = true

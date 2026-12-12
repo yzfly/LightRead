@@ -37,3 +37,11 @@ export function visibleOfflineVoices<T extends { id: string }>(rows: readonly T[
   const current = rows.find(r => r.id === currentId)
   return current && !shown.includes(current) ? [...shown, current] : shown
 }
+
+/** 「提前缓存」可选的分钟数 (设置 offlineCacheMinutes; 远处的存在硬盘上, 1 小时约 170 MB) */
+export const OFFLINE_CACHE_MINUTES = [5, 15, 30, 60] as const
+
+/** 选项的文案: 不到 1 小时按分钟, 整小时按小时 */
+export function offlineCacheLabel(minutes: number, tr: (key: string, params?: Record<string, string | number>) => string): string {
+  return minutes % 60 === 0 ? tr('tts.offlineCacheHours', { n: minutes / 60 }) : tr('tts.offlineCacheMinutes', { n: minutes })
+}

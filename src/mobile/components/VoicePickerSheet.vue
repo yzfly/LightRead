@@ -16,7 +16,7 @@ import { DEFAULT_EDGE_VOICE, EDGE_VOICES, edgeAvailable, edgeStop, edgeSynthesiz
 import { applyCloudService, CLOUD_SERVICES as SERVICES, cloudErrorCode, cloudKeyField, cloudServiceOf, cloudSynthesize, cloudVoiceField, defaultCloudVoice, MINIMAX_MODELS, voicesOf, type CloudService } from '../../services/cloudTts'
 import { cancelLocalSpeech, localLlm, localModel, localSpeak, localVoiceExperimental, localVoiceModelId, localVoiceOffered, localVoiceReady, refreshLocalLlm } from '../../services/localLlm'
 import { QWEN_VOICE_CATALOG, VOICE_SAMPLES, speechLang } from '../../services/localVoiceCore'
-import { offlineVoiceGroups, offlineVoiceOf, visibleOfflineVoices, type OfflineVoice } from '../../services/offlineVoices'
+import { OFFLINE_CACHE_MINUTES, offlineCacheLabel, offlineVoiceGroups, offlineVoiceOf, visibleOfflineVoices, type OfflineVoice } from '../../services/offlineVoices'
 import { capSystemRows, cloudVoiceRows, edgeVoiceRows, avatarOf, pickerTabs, shortlistRows, SHORTLISTS, tabOfEngine, type PickerEngine, type PickerTab, type VoiceRow } from '../../services/voicePicker'
 import { listVoicesSorted, resetEdgeFailure, systemSpeechAvailable } from '../services/tts'
 
@@ -257,6 +257,12 @@ onBeforeUnmount(stopPreview)
                 </button>
               </template>
               <p v-if="preview?.key.startsWith('qwen:') && preview.phase === 'loading'" class="vp-note" role="status">{{ t('tts.previewOfflineWaiting') }}</p>
+              <!-- 2026-12-12 用户: 提前缓存的时长自己定, 最多 1 小时; 远处的存在硬盘上 (speech_cache.rs) -->
+              <h3 class="vp-group">{{ t('tts.offlineCache') }}</h3>
+              <div class="segmented vp-cache" role="group" :aria-label="t('tts.offlineCache')">
+                <button v-for="m in OFFLINE_CACHE_MINUTES" :key="m" type="button" :aria-pressed="settings.offlineCacheMinutes === m" :class="{ active: settings.offlineCacheMinutes === m }" @click="settings.offlineCacheMinutes = m">{{ offlineCacheLabel(m, t) }}</button>
+              </div>
+              <p class="vp-desc vp-cache-hint">{{ t('tts.offlineCacheHint') }}</p>
             </template>
             <div class="vp-state vp-model" :class="{ 'vp-model-installed': qwenUsable }"><LocalModelPack kind="tts" compact @ready="use('qwen', () => {})" /></div>
             </template>
@@ -393,6 +399,9 @@ onBeforeUnmount(stopPreview)
 .vp-desc { margin: 0 0 var(--space-2); color: var(--text-2); font-size: var(--fs-small); line-height: 1.55; }
 .vp-note { margin: 0 0 var(--space-2); padding: var(--space-2) var(--space-3); border-radius: var(--radius-sm); background: var(--surface-2); color: var(--text-2); font-size: var(--fs-small); line-height: 1.5; }
 .vp-group { margin: var(--space-4) 0 var(--space-1); color: var(--text-3); font-size: var(--fs-caption); font-weight: var(--fw-medium); }
+.vp-cache { display: flex; width: 100%; }
+.vp-cache button { flex: 1; justify-content: center; min-height: 44px; }
+.vp-cache-hint { margin-top: var(--space-2); }
 
 .vp-list { display: flex; flex-direction: column; gap: 2px; margin: 0; padding: 0; list-style: none; }
 .vp-row { display: flex; align-items: center; gap: var(--space-1); border-radius: var(--radius); transition: background var(--dur-fast) var(--ease); }

@@ -259,6 +259,8 @@ export interface SettingsState {
   edgeVoice: string
   /** 离线语音的音色 id (services/offlineVoices.ts 的目录; 目录里没有的 id 按默认音色读) */
   qwenVoice: string
+  /** 离线语音提前缓存多少分钟 (边播边合成, 远处的存在硬盘上; 2026-12-12 用户要求, 最多 1 小时) */
+  offlineCacheMinutes: number
   /** SAPI 5 语音的令牌 id, 空为系统默认 */
   sapiVoice: string
   /** API 语音服务商 */
@@ -387,6 +389,7 @@ const defaults: SettingsState = {
   ttsVoice: '',
   edgeVoice: 'zh-TW-HsiaoChenNeural',
   qwenVoice: 'zh_female',
+  offlineCacheMinutes: 30,
   sapiVoice: '',
   cloudTtsProvider: 'minimax',
   minimaxRegion: 'cn',
