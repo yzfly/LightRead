@@ -20,8 +20,6 @@ const LIBRARY: &str = "libqtts.dylib";
 const LIBRARY: &str = "libqtts.so";
 /// 库输出的采样率 (qtts.h)
 const SAMPLE_RATE: u32 = 24_000;
-/// 同步生成的句子组数: K30 Pro 实测 4 组时合成速度约为播放速度的 1.5–1.7 倍 (发热后约 1.3 倍), 单句只有 0.9 倍
-const MAX_STREAMS: i32 = super::QTTS_STREAMS;
 /// 固定种子: 各段之间音色与语气更一致 (与 tts.rs 相同)
 const SEED: u32 = 7;
 
@@ -184,6 +182,7 @@ pub(crate) struct QttsRequest {
     pub text: String,
     pub lang: String,
     pub threads: i32,
+    pub max_streams: i32,
     pub request_id: u64,
     /// 加载前先释放翻译 / 对话模型 (手机与不足 12GB 的电脑)
     pub exclusive: bool,
@@ -221,12 +220,25 @@ pub(crate) fn synthesize(req: &QttsRequest) -> Result<(Vec<u8>, TtsStats), Strin
             super::tts::unload(None);
         }
         let started = Instant::now();
-        let params = Params { n_threads: req.threads, max_streams: MAX_STREAMS };
-        let ctx = unsafe { (api.load)(c_path(&req.model_path)?.as_ptr(), c_path(&req.mmproj_path)?.as_ptr(), &params) };
+        let model = c_path(&req.model_path)?;
+        let mmproj = c_path(&req.mmproj_path)?;
+        let load = |max_streams| {
+            let params = Params { n_threads: req.threads, max_streams };
+            unsafe { (api.load)(model.as_ptr(), mmproj.as_ptr(), &params) }
+        };
+        // 只在新建上下文时选并行度，降档后也复用同一个上下文，避免每段重新加载。
+        let mut streams = req.max_streams;
+        let mut ctx = load(streams);
+        if ctx.is_null() && streams > super::device::QTTS_BASE_STREAMS {
+            log::warn!("[local_llm] qtts: {streams} streams failed to load, retrying at baseline");
+            streams = super::device::QTTS_BASE_STREAMS;
+            ctx = load(streams);
+        }
         if ctx.is_null() {
             let why = c_message(unsafe { (api.last_load_error)() }, "未知原因");
             return Err(format!("语音模型加载失败: {why}"));
         }
+        log::info!("[local_llm] qtts: loaded with {} threads, max {streams} streams", req.threads);
         stats.load_ms = started.elapsed().as_millis() as u64;
         *guard = Some(Loaded { id: req.model_id.clone(), ctx, voice: None });
     }

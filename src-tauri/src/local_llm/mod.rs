@@ -206,7 +206,7 @@ const QWEN3_TTS: ModelSpec = ModelSpec {
 
 /// 只用处理器的本机语音 (实验性): 通义 Qwen3-TTS 12Hz 0.6B Base (Apache-2.0), 主干 Q4_K_M + 声码器 Q8_0 (mradermacher 转换)。
 /// 不走绑定的 llama.cpp, 走本机语音引擎库 libqtts (qtts.rs): 打了补丁的 llama.cpp + 手写计算程序 (ARM NEON / x86 AVX2),
-/// 一段文字拆成 4 组句子同步生成。实测 (整段合成速度 ÷ 播放速度, 线程数见 device::qtts_threads):
+/// 按设备最多同时生成 4 或 8 组句子。以下为 4 组实测 (整段合成速度 ÷ 播放速度, 线程数见 device::qtts_threads):
 /// - 手机: 2026-12-10 K30 Pro (骁龙 865, 4 个大核) 约 1.5–1.7 倍 (发热后约 1.3 倍, 单句约 0.9 倍), 内存峰值 2.26GB;
 ///   所以要求点积与半精度指令 (qtts_cpu_supported)、4 个大核、6GB 手机;
 /// - 电脑 (Windows x64 与 Apple 芯片 Mac 的包带这个库): Surface Pro 9 i7-1265U 3.3 倍, i5-1035G1 笔记本 1.78 倍,
@@ -319,9 +319,6 @@ const QWEN35_4B: ModelSpec = ModelSpec {
 };
 
 pub(crate) const MODELS: &[&ModelSpec] = &[&HY_MT2, &HY_MT2_LITE, &HY_MT3, &QWEN3_TTS, &QWEN3_TTS_PHONE, &QWEN35_08B, &QWEN35_2B, &QWEN35_4B];
-
-/// 本机语音引擎库一块最多拆成几组句子同步生成 (qtts.rs 的 MAX_STREAMS)
-const QTTS_STREAMS: i32 = 4;
 
 /// 本机语音的音色, 每项是 (设置里的 id, 音色名), 次序就是 SPEAKER_ROWS 里各行的次序, 也是界面上的次序。
 /// 两种来源: Qwen3-TTS 官方的 9 个预置音色 (Qwen3-TTS-12Hz-0.6B-CustomVoice, Apache-2.0; 向量取自官方模型),
@@ -1106,6 +1103,7 @@ pub async fn local_llm_speak(
                 model_id: spec.id.into(),
                 model_path: dir.join(spec.files[0].name),
                 mmproj_path: dir.join(spec.files[1].name),
+                max_streams: device::qtts_streams(&dev),
                 speaker: speaker_row(&voice),
                 voice,
                 text,
@@ -1145,11 +1143,11 @@ pub async fn local_llm_speak(
         // 刚加载完的第一段不记: 它含预热, 偏慢 (M5 实测首段 1.0、之后 1.9), 会把够用的机器误判成跟不上。
         // 本机语音引擎库只记 15 秒以上的段: 按下播放后的第一段故意很短 (一两句, 早点出声), 句子组凑不满,
         // 单句只有约 0.9 倍; 跟不跟得上取决于之后的长段 (listenPlan 的 qwenPhone 分段)
-        // 而且只记几组句子都跑满的段: 凑不满的段 (段尾、短段) 每秒合成得少, 手机发热时只有 1.1 倍左右,
+        // 只记至少 4 组的段 (8 组是上限，普通段落经常只有 4–7 组): 凑不满 4 组的段 (段尾、短段) 每秒合成得少, 手机发热时只有 1.1 倍左右,
         // 记进去会把能流畅朗读的手机判成跟不上, 之后改用在线语音就再也不会重新测 (K30 实测 2026-12-12)
         let min_audio_ms = if spec.req.qtts { 15_000 } else { 2000 };
-        let full = !spec.req.qtts || stats.streams >= QTTS_STREAMS;
-        if stats.audio_ms >= min_audio_ms && full && stats.gen_ms > 0 && stats.load_ms == 0 {
+        let enough_streams = !spec.req.qtts || stats.streams >= device::QTTS_BASE_STREAMS;
+        if stats.audio_ms >= min_audio_ms && enough_streams && stats.gen_ms > 0 && stats.load_ms == 0 {
             let factor = stats.audio_ms as f32 / stats.gen_ms as f32;
             let old = read_speed(&root, spec.id).filter(|(_, gpu)| *gpu == stats.gpu).map(|s| s.0);
             let _ = std::fs::write(speed_path(&root, spec.id), format!("{:.2} {}", blend_speed(old, factor), if stats.gpu { "gpu" } else { "cpu" }));

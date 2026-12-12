@@ -116,7 +116,7 @@
 
 - **模型**：`qwen3-tts-0.6b-q4`，mradermacher 转换的 Qwen3-TTS 12Hz 0.6B Base，主干 Q4_K_M（361 MB）+ 声码器 mmproj Q8_0（401 MB），固定在 Hugging Face 的 `0762b31` 提交，来源顺序 hf-mirror → huggingface（ModelScope 没有这个仓库）。Apache-2.0。
 - **引擎**：不走绑定的 llama.cpp，走 Android 专用的动态库 `libqtts.so`：llama.cpp `a691b23` 加入库补丁 `src-tauri/vendor/patches/qtts-llama-a691b23.patch`（手写 NEON 计算程序、C 接口 `qtts.h`），由 `scripts/build-qtts-android.mjs` 用 NDK 编译（按补丁摘要缓存在 `~/.cache/lightread/qtts-android/`），`npm run android:build` 放进 APK。Rust 侧（`local_llm/qtts.rs`）运行时 `dlopen`，不在构建时链接：包里没有这个库或加载失败时，状态里给出「这个版本没有带本机语音引擎」，应用照常启动。
-- **快的原因**：代码预测器受内存带宽限制（K30 Pro 约 22–24 GB/s，每帧要读约 1.3 GB 的 8 位权重），所以一块文字由库自己按句分成最多 4 组同步生成，读一次权重供 4 组共用；声码器换成手写的半精度 + 8 位点积计算程序。库里的 ggml 按 `armv8.2-a+dotprod+fp16` 编译，线程自己绑到最快的核上。预测器权重降到 4 位会明显改变输出分布（总变差 0.25，8 位是 0.02），没有采用。
+- **快的原因**：代码预测器受内存带宽限制（K30 Pro 约 22–24 GB/s，每帧要读约 1.3 GB 的 8 位权重），所以一块文字由库自己按句分成最多 4 或 8 组同步生成，每次读取的权重由多组共用；声码器换成手写的半精度 + 8 位点积计算程序。库里的 ggml 按 `armv8.2-a+dotprod+fp16` 编译，线程自己绑到最快的核上。预测器权重降到 4 位会明显改变输出分布（总变差 0.25，8 位是 0.02），没有采用。
 - **K30 Pro 实测**（2026-12-10，骁龙 865，4 个大核 4 线程，速度 = 音频时长 ÷ 合成耗时）：
 
   | 做法 | 速度 |
@@ -135,8 +135,9 @@
 - **首段出声**：应用里单独合成一句约 6.5 秒的话，冷启动（含加载模型）10.4 秒，模型已在内存时 5.8–8.2 秒。听书时首块若是一个长句就更久：实测那一章第一句约 25 秒，等了约 15 秒；「第一块一两句」的规则对它帮不上，要把长句按逗号再拆才行（句子上限在 `readAloud.ts` 的 `MAX_SENTENCE`，各引擎共用，还没动）。
 - **取消**：合成 3 秒后调 `local_llm_cancel`，21 毫秒返回 `LOCAL_LLM_CANCELLED`，随后再合成正常。
 - **设备要求**（`device.rs`，`Requirements::qtts`）：手机上处理器要有点积与半精度浮点指令（ARMv8.2，`qtts_cpu_supported()`）；至少 4 个大核（`mobile_min_perf_cores`，测不到大核时不拦）；内存 6 GB 以上（加载后峰值按 2.4 GB 估，K30 Pro 实测 2.26 GB；常量在 `mod.rs` 的 `QWEN3_TTS_PHONE.req.memory`）。
-- **分块**（`listenPlan.ts` 的 `CHUNK_PROFILES.qwenPhone`）：按下播放后第一块一两句（约 7 秒）好早点出声，之后每块放大 1.5 倍（`ramp`），稳定后一块约 25–40 秒、至少 4 句（`minSentences`），让库凑满 4 组。速度记录只看 15 秒以上的块（短块凑不满 4 组，会把够用的手机误判成跟不上），低于 1.15 倍照旧自动改用在线语音。
-- **线程**：大核数（`device::qtts_threads` 在手机上沿用 `inference_threads`，K30 Pro 为 4），最多 4 组同步。
+- **分块**（`listenPlan.ts` 的 `CHUNK_PROFILES.qwenPhone`）：按下播放后第一块一两句（约 7 秒）好早点出声，之后每块放大 1.5 倍（`ramp`），稳定后一块约 25–40 秒、至少 4 句（`minSentences`），尽量让库凑够 4 组。速度记录只看预热后至少 15 秒且至少有 4 组的块（短块凑不满 4 组，会把够用的手机误判成跟不上），低于 1.15 倍照旧自动改用在线语音。
+- **线程和并行组数**：手机仍按大核数选线程（`device::qtts_threads`）。`device::qtts_streams` 在快速计算可用、系统报告总内存至少 7300 MiB（约 8 GB 档）、检测到至少 4 个大核且能分配至少 4 个推理线程的手机上尝试 8 组。其他设备、信息不足或 8 组初始化返回失败时用 4 组。加载后复用上下文。实际组数取决于文字，不强制凑满 8 组。内存门槛是为每组独立的缓存预留余量，尚未在各档手机上验证收益。
+- **对照测试**：在 2.15.0 的 K30 Pro 上，固定同一段中文、女声、正常语速，预热后从发出合成请求到收到 WAV，4 组上限用时 21.61 秒，8 组上限三次平均 16.27 秒。保留新音色和整句分组规则后再测同一段，固定 4 组与自动选择 8 组各测一次预热后的请求，分别为 19.07 秒和 18.23 秒，生成音频分别为 35.57 秒和 35.52 秒。两次对照仅代表这一段和这台设备。复测时应同时检查实际组数、音频时长和墙钟耗时，分开记录冷启动与预热后的结果。
 - **界面**：App 听书面板的「离线」选项与桌面共用 `QwenVoiceRow.vue` / `LocalModelPack.vue`；模型 id 按构建平台选（`localVoiceCore.ts` 的 `voiceModelFor`）。
 - **实验性功能**（2026-12-11 用户要求）：用 0.6B 的地方界面都写明「实验性功能」——按钮提示、下载说明、朗读提示用 `localVoice.descQtts` / `offerQtts`、`tts.engineQwenTitleQtts` / `hintQwenQtts`（四个字典都有），由 `localLlm.ts` 的 `localVoiceExperimental()` 判断。电脑上 1.7B 那条路不算实验。
 - **还没验证**：K30 Pro 以外的手机；8 位声码器的音质只做过信噪比（对 32 位浮点 36.7 dB，原版 ggml 是 35.9 dB）和语音识别回听，没有人耳评过。

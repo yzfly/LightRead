@@ -230,6 +230,21 @@ pub(crate) fn inference_threads(dev: &Device) -> i32 {
     n.clamp(1, 8).min(logical.saturating_sub(1).max(1)) as i32
 }
 
+/// 4 组是原有并行度，也是长段测速需要的最少组数。增加上限不要求拆短句。
+pub(crate) const QTTS_BASE_STREAMS: i32 = 4;
+
+/// 并行组共用权重，但各有自己的 KV 缓存。只在能确认有 8 GB 级内存和至少
+/// 4 个可用大核的手机上尝试库的上限；桌面保留各平台实测过的配置。
+pub(crate) fn qtts_streams(dev: &Device) -> i32 {
+    if dev.mobile && dev.qtts == QttsSupport::Ready && dev.ram.unwrap_or(0) >= 7_300 << 20
+        && dev.perf_cores >= 4 && qtts_threads(dev) >= 4
+    {
+        8
+    } else {
+        QTTS_BASE_STREAMS
+    }
+}
+
 /// 本机语音引擎 (libqtts) 的线程数, 取自各平台实测 (4 组句子同步生成, 整段合成速度 ÷ 播放速度):
 /// - Apple 芯片: 4 (M5 MacBook Air 约 7.3 倍; 声码器另有一个工作线程, 线程再多反而抢核);
 /// - Intel 大小核: 全部逻辑核, 上限 16 (Surface Pro 9 i7-1265U 12 线程 3.3 倍; 只用大核明显更慢);
@@ -365,6 +380,26 @@ mod tests {
         assert!(!assess(&dev(3.7, 8, true), &HY_MT, false).is_empty());
         assert_eq!(assess(&dev(16.0, 10, false), &LITE, false), vec![Concern::NotOnDesktop]);
         assert!(matches!(assess(&dev(2.8, 8, true), &LITE, false)[0], Concern::LowMemory { need_gb: 4, .. }));
+    }
+
+    #[test]
+    fn qtts_parallelism_depends_on_phone_resources() {
+        let phone = Device { perf_cores: 4, qtts: QttsSupport::Ready, ..dev(7.4, 8, true) };
+        assert_eq!(qtts_streams(&phone), 8);
+        assert_eq!(qtts_threads(&phone), 4);
+        assert_eq!(qtts_streams(&Device { perf_cores: 5, ram: Some(12 << 30), ..phone.clone() }), 8);
+        for limited in [
+            Device { ram: Some((7_300 << 20) - 1), ..phone.clone() },
+            Device { ram: None, ..phone.clone() },
+            Device { perf_cores: 0, ..phone.clone() },
+            Device { perf_cores: 3, ..phone.clone() },
+            Device { logical_cores: 4, ..phone.clone() },
+            Device { qtts: QttsSupport::SlowCpu, ..phone.clone() },
+            Device { qtts: QttsSupport::Missing, ..phone.clone() },
+            Device { mobile: false, ..phone.clone() },
+        ] {
+            assert_eq!(qtts_streams(&limited), 4, "{limited:?}");
+        }
     }
 
     /// 手机语音 (Qwen3-TTS 0.6B 经 libqtts.so): 只给手机; 要库在、处理器有点积与半精度指令、4 个大核、6GB 内存
