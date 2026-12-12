@@ -33,6 +33,8 @@
  *  - View.expand() ignores documents that are already gone.
  *  - Absolute font sizes in the book's CSS (px / pt / keywords) become rem so the reader's
  *    font size applies to every book (services/bookFontSize.ts, issue #22).
+ *  - Scrolled modes count a line that sits less than a pixel above the top of the visible
+ *    range as visible (SCROLL_SLACK), so reopening a book does not save the next line.
  * Vite resolves `foliate-js/view.js`'s `./paginator.js` to this file (vite.config.ts).
  */
 import * as CFI from 'foliate-js/epubcfi.js'
@@ -255,6 +257,12 @@ const getVisibleRange = (doc, start, end, mapRect) => {
     range.setEnd(to, endOffset)
     return range
 }
+
+// LightRead: the browser snaps scroll positions to its pixel grid. Scrolling to a line puts its
+// top exactly on the start of the visible range, and the snap can lift it up to half a pixel past
+// that start; the strict test in getVisibleRange then dropped the line and reported the next one.
+// Reopening a book saved that next line, so the position moved one line forward per open.
+const SCROLL_SLACK = 1
 
 const selectionIsBackward = sel => {
     const range = document.createRange()
@@ -1432,7 +1440,7 @@ export class Paginator extends HTMLElement {
     }
     #getVisibleRange() {
         if (this.scrolled) return getVisibleRange(this.#view.document,
-            this.start + this.#margin, this.end - this.#margin, this.#getRectMapper())
+            this.start + this.#margin - SCROLL_SLACK, this.end - this.#margin, this.#getRectMapper())
         const size = this.#rtl ? -this.size : this.size
         return getVisibleRange(this.#view.document,
             this.start - size, this.end - size, this.#getRectMapper())
@@ -1964,7 +1972,7 @@ export class Paginator extends HTMLElement {
         const st = this.#container.scrollTop
         const start = st - this.#slotTop(slot, st)
         const margin = this.#margin
-        return getVisibleRange(slot.view.document, start + margin, start + this.size - margin,
+        return getVisibleRange(slot.view.document, start + margin - SCROLL_SLACK, start + this.size - margin,
             ({ top, bottom }) => ({ left: top + margin, right: bottom + margin }))
     }
     #contRelocate(reason) {
