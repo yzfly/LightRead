@@ -48,7 +48,7 @@ import { matchesMQ, MQ } from '../../composables/useMediaQuery.ts'
 import { searchBook, type SearchHit } from '../../services/bookSearch.ts'
 import { readerSystemPrompt, explainPrompt } from '../../services/ai.ts'
 import AiChatPanel from '../components/AiChatPanel.vue'
-import { useReaderChat } from '../composables/useReaderChat.ts'
+import { useReaderChat } from '../../composables/useReaderChat.ts'
 import { useKeyboardInset } from '../composables/useKeyboardInset.ts'
 import TocList, { type TocItem } from '../../components/TocList.vue'
 import ReadingModePanel from '../components/ReadingModePanel.vue'
@@ -332,14 +332,14 @@ const searchTruncated = ref(false)
 const searchOpts = reactive({ caseSensitive: false, wholeWord: false, regex: false })
 let searchSession = 0
 
-// ---- AI 阅读助手 (对话状态见 composables/useReaderChat.ts, 界面见 components/AiChatPanel.vue) ----
-const aiChat = useReaderChat(() => readerSystemPrompt(
+// ---- AI 阅读助手 (对话状态见 src/composables/useReaderChat.ts, 按书留着; 界面见 components/AiChatPanel.vue) ----
+const aiChat = useReaderChat(bookId, () => readerSystemPrompt(
   { title: meta.value?.title, author: meta.value?.author },
   chapterLabel.value,
   settings.language,
 ))
 
-/** 划词 → AI 解读: 选中的正文作为引用显示在提问上方 */
+/** 划词 → AI 解读: 选中的正文作为引用显示在提问上方; 正在回答时停下那个回答, 问这一段 */
 function aiExplainSelection() {
   if (!selection.value) return
   const text = selection.value.text.slice(0, 1500)
@@ -3142,10 +3142,10 @@ const dj = useDianjing({
       activeAnnotation.value = saved
     } else toast(t('reader.highlighted'), 'success')
   },
-  openAi: prompt => {
+  openAi: (prompt, shown) => {
     closeOverlays()
     panel.value = 'ai'
-    aiChat.ask(prompt)
+    aiChat.ask(prompt, shown)
   },
   beforeOverlay: closeOverlays,
   // 点睛阅读基础版 = 按词着色 (绘制在阅读模式里)

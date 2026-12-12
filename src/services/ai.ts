@@ -207,6 +207,9 @@ export function chooseAiService(id: string): void {
   }
 }
 
+/** 一次回答正常写完: truncated 表示写到了长度上限 (本机模型的 token 上限, 或服务端返回 finish_reason = length) */
+export type ChatDone = (info: { truncated: boolean }) => void
+
 /**
  * 流式对话。逐段 yield 增量文本; 非 2xx 时抛出带服务端信息的错误。
  * 服务端不支持流式时回退整段返回。
@@ -214,7 +217,7 @@ export function chooseAiService(id: string): void {
 export async function* chatStream(
   messages: AiMessage[],
   signal?: AbortSignal,
-  opts: { temperature?: number; maxTokens?: number } = {},
+  opts: { temperature?: number; maxTokens?: number; onDone?: ChatDone } = {},
 ): AsyncGenerator<string> {
   const state = aiState()
   const fallback = state.kind === 'ready' && state.fallback
@@ -248,37 +251,33 @@ export async function* chatStream(
     signal,
     raw: true,
   })
-  yield* readChatStream(res)
+  yield* readChatStream(res, opts.onDone)
 }
 
 /**
  * 读 OpenAI 兼容 chat/completions 的响应: SSE 逐段 yield 增量文本, 整段 JSON 时一次返回;
  * 非 2xx 时抛出带服务端信息的错误 (message 以状态码开头, 如 "429 {...}")。
+ * 读完时经 onDone 报告是不是写到了长度上限 (finish_reason = length)。
  */
-export async function* readChatStream(res: Response): AsyncGenerator<string> {
+export async function* readChatStream(res: Response, onDone?: ChatDone): AsyncGenerator<string> {
   if (!res.ok) {
     const text = (await res.text().catch(() => '')).slice(0, 300)
     throw new Error(`${res.status} ${text || res.statusText}`)
   }
 
   const contentType = res.headers.get('content-type') ?? ''
+  const reader = contentType.includes('application/json') ? undefined : res.body?.getReader?.()
   // 服务端不支持流式 (返回整段 JSON)
-  if (contentType.includes('application/json')) {
-    const data = await res.json()
-    const content = data?.choices?.[0]?.message?.content
-    if (content) yield String(content)
-    return
-  }
-
-  const reader = res.body?.getReader?.()
   if (!reader) {
-    const data = JSON.parse(await res.text())
-    const content = data?.choices?.[0]?.message?.content
-    if (content) yield String(content)
+    const data = contentType.includes('application/json') ? await res.json() : JSON.parse(await res.text())
+    const choice = data?.choices?.[0]
+    if (choice?.message?.content) yield String(choice.message.content)
+    onDone?.({ truncated: choice?.finish_reason === 'length' })
     return
   }
   const decoder = new TextDecoder()
   let buffer = ''
+  let truncated = false
   for (;;) {
     const { done, value } = await reader.read()
     if (done) break
@@ -289,13 +288,19 @@ export async function* readChatStream(res: Response): AsyncGenerator<string> {
       const trimmed = line.trim()
       if (!trimmed.startsWith('data:')) continue
       const payload = trimmed.slice(5).trim()
-      if (payload === '[DONE]') return
+      if (payload === '[DONE]') {
+        onDone?.({ truncated })
+        return
+      }
       try {
-        const delta = JSON.parse(payload)?.choices?.[0]?.delta?.content
+        const choice = JSON.parse(payload)?.choices?.[0]
+        if (choice?.finish_reason === 'length') truncated = true
+        const delta = choice?.delta?.content
         if (delta) yield String(delta)
       } catch { /* 跳过无法解析的行 (注释/心跳) */ }
     }
   }
+  onDone?.({ truncated })
 }
 
 /** 阅读场景的系统提示 */

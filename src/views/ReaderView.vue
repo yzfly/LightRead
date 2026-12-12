@@ -49,8 +49,9 @@ import { t } from '../i18n'
 import { siteUrlForRepoPath } from '../services/siteLinks'
 import { matchesMQ, MQ } from '../composables/useMediaQuery'
 import { searchBook, type SearchHit } from '../services/bookSearch'
-import { chatStream, aiConfigured, chooseAiService, readerSystemPrompt, explainPrompt, type AiMessage } from '../services/ai'
-import { aiFailureText } from '../services/aiErrorCore'
+import { chooseAiService, readerSystemPrompt, explainPrompt } from '../services/ai'
+import { aiServiceLine } from '../services/aiChatCore'
+import { useReaderChat } from '../composables/useReaderChat'
 import ChatMarkdown from '../components/ChatMarkdown.vue'
 import TocList, { type TocItem } from '../components/TocList.vue'
 import ReadingModePanel from '../components/ReadingModePanel.vue'
@@ -351,64 +352,56 @@ const searchTruncated = ref(false)
 const searchOpts = reactive({ caseSensitive: false, wholeWord: false, regex: false })
 let searchSession = 0
 
-// ---- AI 阅读助手 ----
-const aiMessages = ref<Array<{ role: 'user' | 'assistant'; content: string }>>([])
+// ---- AI 阅读助手 (对话状态见 composables/useReaderChat.ts, 与 App 共用, 按书留着) ----
+const aiChat = useReaderChat(bookId, () => readerSystemPrompt(
+  { title: meta.value?.title, author: meta.value?.author },
+  chapterLabel.value,
+  settings.language,
+))
 const aiInput = ref('')
-const aiStreaming = ref(false)
 const aiListEl = ref<HTMLElement>()
-let aiSession = 0
-
-const aiReady = () => aiConfigured()
+const aiTurns = computed(() => aiChat.turns.value)
+const aiStreaming = computed(() => aiChat.streaming.value)
+const aiLastId = computed(() => aiTurns.value[aiTurns.value.length - 1]?.id)
+/** 标题下的一行: 由谁回答、联不联网 */
+const aiServiceText = computed(() => aiServiceLine(aiChat.state.value, t))
+/** 选了离线 AI 却用不了: 标题与说明 (按钮见模板) */
+const aiOffline = computed(() => {
+  const s = aiChat.state.value
+  if (s.kind !== 'offline') return null
+  if (s.problem === 'missing') return { problem: s.problem, title: t('ai.offlineMissing'), hint: t('ai.offlineMissingHint') }
+  if (s.problem === 'crashed') return { problem: s.problem, title: t('ai.offlineCrashed'), hint: t('ai.offlineCrashedHint') }
+  return { problem: s.problem, title: t('ai.offlineUnavailable'), hint: t('ai.offlineUnavailableHint') }
+})
 
 function aiScrollToEnd() {
   nextTick(() => {
     if (aiListEl.value) aiListEl.value.scrollTop = aiListEl.value.scrollHeight
   })
 }
+// 打开对话时 AI 已经准备好 (比如去设置页下载完回来): 发出之前存着的问题
+watch(panel, p => { if (p === 'ai') aiChat.flushPending() })
+// 跟着回答滚到最新
+watch(() => {
+  const last = aiTurns.value[aiTurns.value.length - 1]
+  return `${aiTurns.value.length}:${last?.content.length ?? 0}:${last?.role === 'assistant' ? last.status : ''}`
+}, aiScrollToEnd)
 
-async function sendAi(text?: string) {
-  const content = (text ?? aiInput.value).trim()
+function sendAi() {
+  const content = aiInput.value.trim()
   if (!content || aiStreaming.value) return
-  if (!text) aiInput.value = ''
-  const session = ++aiSession
-  aiMessages.value.push({ role: 'user', content })
-  aiMessages.value.push({ role: 'assistant', content: '' })
-  const reply = aiMessages.value[aiMessages.value.length - 1]
-  aiStreaming.value = true
-  aiScrollToEnd()
-  try {
-    const history: AiMessage[] = [
-      { role: 'system', content: readerSystemPrompt(
-        { title: meta.value?.title, author: meta.value?.author },
-        chapterLabel.value,
-        settings.language,
-      ) },
-      // 只带最近 8 轮, 控制上下文长度
-      ...aiMessages.value.slice(0, -1).slice(-16).map(m => ({ role: m.role, content: m.content })),
-    ]
-    for await (const delta of chatStream(history)) {
-      if (session !== aiSession) return
-      reply.content += delta
-      aiScrollToEnd()
-    }
-    if (!reply.content) reply.content = t('ai.emptyReply')
-  } catch (e: any) {
-    if (session === aiSession) {
-      reply.content = aiFailureText(e, t)
-    }
-  } finally {
-    if (session === aiSession) aiStreaming.value = false
-  }
+  aiInput.value = ''
+  aiChat.ask(content)
 }
 
-/** 划词 → AI 解读 */
+/** 划词 → AI 解读: 气泡里只放引用的原文和一句「解读这段文字」; 正在回答时停下那个回答, 问这一段 */
 function aiExplainSelection() {
   if (!selection.value) return
   const text = selection.value.text.slice(0, 1500)
   selection.value = null
   panel.value = 'ai'
   showBars()
-  sendAi(explainPrompt(text, settings.language, settings.aiExplainPrompt))
+  aiChat.ask(explainPrompt(text, settings.language, settings.aiExplainPrompt), { label: t('ai.explainAsk'), quote: text })
 }
 
 /** 一键改用内置试用通道 (服务端中转, 免注册免密钥) */
@@ -419,16 +412,7 @@ async function openRegister() {
   openDownload('https://cloud.siliconflow.cn/i/TxUlXG3u')
 }
 
-function clearAi() {
-  aiSession++
-  aiStreaming.value = false
-  aiMessages.value = []
-}
-
-function stopAi() {
-  aiSession++
-  aiStreaming.value = false
-}
+const openAiSettings = () => router.push({ path: '/settings', query: { section: 'ai' } })
 
 // 自动阅读: 翻页模式每隔 N 秒翻一页; 滚动模式 (含竖屏单页滚动) 匀速平滑滚动, 约 N 秒滚过一屏。
 // autoReading 表示开着 (含暂停中), autoPaused 为用户暂停 (轻点正文 / 迷你条)
@@ -2998,10 +2982,10 @@ const dj = useDianjing({
       activeAnnotation.value = saved
     } else toast(t('reader.highlighted'), 'success')
   },
-  openAi: prompt => {
+  openAi: (prompt, shown) => {
     closeOverlays()
     panel.value = 'ai'
-    void sendAi(prompt)
+    aiChat.ask(prompt, shown)
   },
   beforeOverlay: closeOverlays,
   // 点睛阅读基础版 = 按词着色 (绘制在阅读模式里)
@@ -3790,28 +3774,61 @@ onBeforeUnmount(() => {
 
       <template v-else-if="panel === 'ai'">
         <h3 class="ai-title"><svg viewBox="0 0 24 24" width="14" height="14" aria-hidden="true"><path fill="currentColor" d="M10 3a1 1 0 0 1 .95.68l1.3 3.9a3 3 0 0 0 1.9 1.9l3.9 1.3a1 1 0 0 1 0 1.9l-3.9 1.3a3 3 0 0 0-1.9 1.9l-1.3 3.9a1 1 0 0 1-1.9 0l-1.3-3.9a3 3 0 0 0-1.9-1.9l-3.9-1.3a1 1 0 0 1 0-1.9l3.9-1.3a3 3 0 0 0 1.9-1.9l1.3-3.9A1 1 0 0 1 10 3zm8-1a1 1 0 0 1 .95.68l.4 1.2.97.32a1 1 0 0 1 0 1.9l-.97.32-.4 1.2a1 1 0 0 1-1.9 0l-.4-1.2-.97-.32a1 1 0 0 1 0-1.9l.97-.32.4-1.2A1 1 0 0 1 18 2z"/></svg>{{ t('ai.title') }}</h3>
-        <div v-if="!aiReady()" class="ai-setup">
-          <p>{{ t('ai.setupHint') }}</p>
-          <ol class="ai-steps">
-            <li>{{ t('ai.step1') }}</li>
-            <li>{{ t('ai.step2') }}</li>
-            <li>{{ t('ai.step3') }}</li>
-          </ol>
-          <div class="ai-setup-actions">
-            <button class="btn btn-sm btn-primary" @click="useTrialAi">{{ t('ai.useTrial') }}</button>
-            <button class="btn btn-sm" @click="openRegister">{{ t('ai.register') }}</button>
-            <button class="btn btn-sm" @click="router.push('/settings')">{{ t('ai.goSettings') }}</button>
+        <p v-if="aiServiceText" class="ai-via">{{ aiServiceText }}</p>
+        <div v-if="aiChat.state.value.kind === 'setup' || aiOffline" class="ai-setup">
+          <template v-if="aiOffline">
+            <p class="ai-setup-title">{{ aiOffline.title }}</p>
+            <p>{{ aiOffline.hint }}</p>
+            <div class="ai-setup-actions">
+              <button v-if="aiOffline.problem === 'missing'" class="btn btn-sm btn-primary" @click="openAiSettings">{{ t('ai.download') }}</button>
+              <button v-if="aiOffline.problem === 'crashed'" class="btn btn-sm btn-primary" @click="aiChat.retryOffline()">{{ t('localModel.retry') }}</button>
+              <button class="btn btn-sm" :class="{ 'btn-primary': aiOffline.problem === 'unavailable' }" @click="aiChat.useTrialForNow()">{{ t('ai.useTrialOnline') }}</button>
+              <button v-if="aiOffline.problem !== 'missing'" class="btn btn-sm" @click="openAiSettings">{{ t('ai.openSettings') }}</button>
+            </div>
+          </template>
+          <template v-else>
+            <p>{{ t('ai.setupHint') }}</p>
+            <ol class="ai-steps">
+              <li>{{ t('ai.step1') }}</li>
+              <li>{{ t('ai.step2') }}</li>
+              <li>{{ t('ai.step3') }}</li>
+            </ol>
+            <div class="ai-setup-actions">
+              <button class="btn btn-sm btn-primary" @click="useTrialAi">{{ t('ai.useTrial') }}</button>
+              <button class="btn btn-sm" @click="openRegister">{{ t('ai.register') }}</button>
+              <button class="btn btn-sm" @click="openAiSettings">{{ t('ai.goSettings') }}</button>
+            </div>
+            <p class="ai-setup-alt">{{ t('ai.setupAlt') }}</p>
+          </template>
+          <!-- 刚才问的 (划词解读等) 先存着, AI 准备好了就发出去 -->
+          <div v-if="aiChat.pending.value" class="ai-pending">
+            <p class="ai-pending-title">{{ t('ai.pending') }}</p>
+            <p v-if="aiChat.pending.value.quote" class="ai-quote">{{ aiChat.pending.value.quote }}</p>
+            <p>{{ aiChat.pending.value.label ?? aiChat.pending.value.content }}</p>
           </div>
-          <p class="ai-setup-alt">{{ t('ai.setupAlt') }}</p>
         </div>
         <template v-else>
           <div ref="aiListEl" class="panel-body ai-list">
-            <p v-if="!aiMessages.length" class="panel-empty">{{ t('ai.intro') }}</p>
-            <div v-for="(m, i) in aiMessages" :key="i" class="ai-msg" :class="m.role">
-              <div class="ai-bubble">
-                <ChatMarkdown v-if="m.role === 'assistant'" :text="m.content" :streaming="aiStreaming && i === aiMessages.length - 1" />
-                <template v-else>{{ m.content }}</template>
-                <span v-if="m.role === 'assistant' && aiStreaming && i === aiMessages.length - 1" class="ai-cursor">▍</span>
+            <p v-if="!aiTurns.length" class="panel-empty">{{ t('ai.intro') }}</p>
+            <div v-for="turn in aiTurns" :key="turn.id" class="ai-msg" :class="turn.role">
+              <div v-if="turn.role === 'user'" class="ai-bubble">
+                <!-- 划词解读: 引用的原文 + 一句短问话, 不显示整段提示词 -->
+                <span v-if="turn.quote" class="ai-quote" :aria-label="t('ai.quoteLabel')">{{ turn.quote }}</span>{{ turn.label ?? turn.content }}
+              </div>
+              <div v-else class="ai-bubble">
+                <ChatMarkdown v-if="turn.content" :text="turn.content" :streaming="turn.status === 'streaming' || turn.status === 'stopped'" />
+                <span v-if="turn.status === 'streaming' && turn.loading" class="ai-loading" role="status">{{ t('ai.loadingLocal') }}</span>
+                <span v-if="turn.status === 'streaming'" class="ai-cursor">▍</span>
+                <p v-if="turn.status === 'stopped'" class="ai-note">{{ t('ai.stopped') }}</p>
+                <div v-if="turn.status === 'error'" class="ai-error" role="alert">
+                  <p>{{ t('ai.requestFailed') }}</p>
+                  <p v-if="turn.error" class="ai-note">{{ turn.error }}</p>
+                  <button v-if="turn.id === aiLastId" class="btn btn-sm" @click="aiChat.regenerate()">{{ t('ai.retry') }}</button>
+                </div>
+                <div v-if="turn.status === 'done' && turn.truncated" class="ai-truncated">
+                  <span>{{ turn.error ? t('ai.continueFailed', { msg: turn.error }) : t('ai.truncated') }}</span>
+                  <button v-if="turn.id === aiLastId" class="btn btn-sm" @click="aiChat.continueAnswer()">{{ t('ai.continue') }}</button>
+                </div>
               </div>
             </div>
           </div>
@@ -3823,10 +3840,10 @@ onBeforeUnmount(() => {
               :disabled="aiStreaming"
               @keyup.enter="sendAi()"
             />
-            <button v-if="aiStreaming" class="btn btn-sm" @click="stopAi">{{ t('common.stop') }}</button>
+            <button v-if="aiStreaming" class="btn btn-sm" @click="aiChat.stop()">{{ t('common.stop') }}</button>
             <button v-else class="btn btn-sm btn-primary" :disabled="!aiInput.trim()" @click="sendAi()">{{ t('ai.send') }}</button>
           </div>
-          <button v-if="aiMessages.length" class="btn btn-sm ai-clear" @click="clearAi">{{ t('ai.clear') }}</button>
+          <button v-if="aiTurns.length" class="btn btn-sm ai-clear" @click="aiChat.clear()">{{ t('ai.clear') }}</button>
         </template>
       </template>
 
@@ -4717,10 +4734,68 @@ onBeforeUnmount(() => {
 }
 .ai-setup-actions {
   display: flex;
+  flex-wrap: wrap;
   gap: 8px;
 }
 .ai-setup-alt {
   font-size: 12px;
+  color: var(--text-3);
+}
+.ai-setup-title {
+  font-weight: var(--fw-medium);
+  color: var(--text);
+}
+/* 由谁回答、联不联网 */
+.ai-via {
+  margin: calc(var(--space-2) * -1) 0 var(--space-2);
+  font-size: var(--fs-caption);
+  color: var(--text-3);
+}
+/* 存着、等 AI 准备好再发的问题 */
+.ai-pending {
+  align-self: stretch;
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+  padding: var(--space-2) var(--space-3);
+  border-radius: var(--radius);
+  background: var(--surface-2);
+  color: var(--text);
+}
+.ai-pending-title {
+  font-size: var(--fs-caption);
+  color: var(--text-3);
+}
+.ai-quote {
+  display: -webkit-box;
+  -webkit-line-clamp: 3;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+  margin-bottom: var(--space-1);
+  padding-left: var(--space-2);
+  border-left: 2px solid var(--border-strong);
+  color: var(--text-2);
+  font-size: var(--fs-caption);
+}
+.ai-loading,
+.ai-note {
+  font-size: var(--fs-caption);
+  color: var(--text-3);
+}
+.ai-error {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: var(--space-1);
+  color: var(--danger);
+}
+.ai-truncated {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+  margin-top: var(--space-2);
+  font-size: var(--fs-caption);
   color: var(--text-3);
 }
 .ai-list {

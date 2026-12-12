@@ -1,6 +1,7 @@
 /**
  * AI 助手的纯函数 (不依赖 Vue 与设置 store, 测试见 scripts/test-local-chat.mjs):
- * 这台设备现在由谁回答、能不能回答。接到设置与本机模型状态上的是 services/ai.ts 的 aiState。
+ * 这台设备现在由谁回答、能不能回答; 回答写到上限被截断时怎么认出来、怎么接着问。
+ * 接到设置与本机模型状态上的是 services/ai.ts 的 aiState。
  */
 import { LOCAL_AI_PROVIDER, type LocalChatStatus } from './localChatCore.ts'
 
@@ -46,4 +47,37 @@ export function resolveAiState(c: AiChoice): AiState {
   const { cloud } = c
   if (!cloud.baseUrl.trim() || !cloud.model.trim() || (cloud.needsKey && !cloud.apiKey.trim())) return { kind: 'setup' }
   return { kind: 'ready', service: cloud.id, online: !isLocalAddress(cloud.baseUrl), fallback: false }
+}
+
+type Translate = (key: string, params?: Record<string, string | number>) => string
+
+/** 对话标题下的一行: 由谁回答、问题发不发到网上; 还没准备好时为空 (面板里另有说明) */
+export function aiServiceLine(state: AiState, t: Translate): string {
+  if (state.kind === 'checking') return t('ai.viaOffline', { name: t(`aiProvider.${LOCAL_AI_PROVIDER}`) })
+  if (state.kind !== 'ready') return ''
+  const name = t(`aiProvider.${state.service}`)
+  if (state.fallback) return t('ai.viaTemp', { name })
+  return t(state.online ? 'ai.viaOnline' : 'ai.viaOffline', { name })
+}
+
+/**
+ * 本机模型的回答是不是写到上限被截断的 (原生层生成结束时报告的 token 数)。
+ * 上限是 maxTokens 与上下文剩下的位置里小的那个; 读者自己停下的不算。
+ */
+export function localAnswerTruncated(stats: { tokens: number; promptTokens: number; cancelled: boolean }, maxTokens: number, nCtx: number): boolean {
+  if (stats.cancelled) return false
+  const limit = Math.min(maxTokens, nCtx - stats.promptTokens)
+  return limit > 0 && stats.tokens >= limit
+}
+
+/** 「继续」时附上的断开处: 上下文小的本机模型可能已经装不下前面的整段回答 */
+const CONTINUE_TAIL = 160
+
+/** 回答被截断后点「继续」发给模型的话 (不显示在对话里) */
+export function continueAnswerPrompt(answer: string, lang: 'zh' | 'en'): string {
+  const text = answer.trimEnd()
+  const tail = text.length > CONTINUE_TAIL ? `…${text.slice(-CONTINUE_TAIL)}` : text
+  return lang === 'en'
+    ? `Your previous answer was cut off here:\n"${tail}"\nContinue from exactly where it stopped. Do not repeat what you already wrote.`
+    : `你上一条回答没写完，停在这里：\n「${tail}」\n请从停下的地方接着写，不要重复已经写过的内容。`
 }

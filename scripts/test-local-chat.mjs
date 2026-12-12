@@ -2,7 +2,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { chatCharBudget, chatModelStatus, chatModels, fitChatMessages, pickChatModel, stripThink } from '../src/services/localChatCore.ts'
-import { isLocalAddress, resolveAiState } from '../src/services/aiChatCore.ts'
+import { aiServiceLine, continueAnswerPrompt, isLocalAddress, localAnswerTruncated, resolveAiState } from '../src/services/aiChatCore.ts'
 
 const m = (id, size, extra = {}) => ({ id, kind: 'chat', size, installed: false, supported: true, crashed: false, recommended: false, speed: null, ...extra })
 
@@ -82,4 +82,36 @@ test('who answers: offline AI only on the device that chose it, a temporary buil
 test('loopback addresses count as not online; anything else does', () => {
   for (const url of ['http://127.0.0.1:11434/v1', 'http://localhost:8080', 'http://[::1]:11434/v1', 'http://0.0.0.0:1234/v1', ' HTTP://LOCALHOST/v1 ']) assert.ok(isLocalAddress(url), url)
   for (const url of ['https://api.deepseek.com', 'http://192.168.1.5:11434/v1', 'https://localhost.example.com/v1', 'http://127.0.0.1.evil.com/v1', '']) assert.ok(!isLocalAddress(url), url)
+})
+
+test('the chat header says who answers and whether the question goes online', () => {
+  const names = { 'aiProvider.trial': '内置 AI', 'aiProvider.local': '离线 AI', 'aiProvider.ollama': 'Ollama' }
+  const t = (key, p = {}) => ({ 'ai.viaOnline': `${p.name} · 联网`, 'ai.viaOffline': `${p.name} · 不联网`, 'ai.viaTemp': `${p.name}（临时）· 联网` })[key] ?? names[key] ?? key
+  assert.equal(aiServiceLine({ kind: 'ready', service: 'trial', online: true, fallback: false }, t), '内置 AI · 联网')
+  assert.equal(aiServiceLine({ kind: 'ready', service: 'local', online: false, fallback: false }, t), '离线 AI · 不联网')
+  assert.equal(aiServiceLine({ kind: 'ready', service: 'ollama', online: false, fallback: false }, t), 'Ollama · 不联网')
+  assert.equal(aiServiceLine({ kind: 'ready', service: 'trial', online: true, fallback: true }, t), '内置 AI（临时）· 联网')
+  assert.equal(aiServiceLine({ kind: 'checking' }, t), '离线 AI · 不联网')
+  assert.equal(aiServiceLine({ kind: 'setup' }, t), '')
+  assert.equal(aiServiceLine({ kind: 'offline', problem: 'missing' }, t), '')
+})
+
+test('an on-device answer that used up its token budget is reported as cut off', () => {
+  const done = (tokens, promptTokens = 300, cancelled = false) => ({ tokens, promptTokens, cancelled })
+  assert.equal(localAnswerTruncated(done(768), 768, 4096), true)
+  assert.equal(localAnswerTruncated(done(512), 768, 4096), false, '自己写完的')
+  assert.equal(localAnswerTruncated(done(768, 300, true), 768, 4096), false, '读者停下的不算')
+  // 提示词很长: 上限是上下文剩下的位置
+  assert.equal(localAnswerTruncated(done(500, 1548), 768, 2048), true)
+  assert.equal(localAnswerTruncated(done(499, 1548), 768, 2048), false)
+})
+
+test('「继续」 asks the model to pick up where the answer stopped, quoting the end of it', () => {
+  const answer = '甲'.repeat(300) + '最后一句没写'
+  const zh = continueAnswerPrompt(answer + '  ', 'zh')
+  assert.match(zh, /接着写/)
+  assert.ok(zh.includes('…' + answer.slice(-160) + '」'), '只带最后一截')
+  assert.ok(!zh.includes(answer.slice(0, 200)))
+  assert.ok(continueAnswerPrompt('短', 'zh').includes('「短」'))
+  assert.match(continueAnswerPrompt('short answer', 'en'), /cut off here:\n"short answer"\nContinue/)
 })
