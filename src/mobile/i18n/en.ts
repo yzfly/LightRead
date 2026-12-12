@@ -1392,7 +1392,7 @@ export default {
   'tts.cloudGroupMale': "Male",
   'tts.cloudGroupOther': "Other",
   'tts.cloudHint': "Text being read is sent to this provider, which bills you by character. Maximum speed is 2×.",
-  'tts.cloudHintBailian': "Text goes to Alibaba Cloud Model Studio and is billed per character, previews included. A Chinese character counts as two. Beijing and Singapore keys are separate. Still experimental; please report problems.",
+  'tts.cloudHintBailian': "Text goes to Alibaba Cloud Model Studio, billed per character (Chinese counts double), previews included. Beijing and Singapore keys are separate.",
   'tts.cloudError.missing_key': "Add an API key first",
   'tts.cloudError.auth': "The API key is invalid or lacks permission",
   'tts.cloudError.authRegion': 'The key is invalid or belongs to another region (Beijing and Singapore keys are separate). Check and try again',
