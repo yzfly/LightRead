@@ -1,6 +1,6 @@
 /**
  * 离线语音 (本机语音 QwenTTS) 的音色目录: 听书面板按它列出音色, 设置里的 qwenVoice 存的是 id。
- * 目录本身是 services/localVoiceCore.ts 的 QWEN_VOICE_CATALOG (Qwen3-TTS 官方预置音色, 每种性别最多 6 个)。
+ * 目录本身是 services/localVoiceCore.ts 的 QWEN_VOICE_CATALOG。
  */
 import { QWEN_VOICE_CATALOG } from './localVoiceCore.ts'
 

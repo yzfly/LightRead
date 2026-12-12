@@ -115,7 +115,7 @@ test('system voices: no gender from the OS, at most 12, the chosen one is kept',
 test('offline voices: the built-in catalogue has one default per gender and at least one voice per gender', () => {
   for (const gender of ['female', 'male']) assert.equal(OFFLINE_VOICES.filter(v => v.gender === gender && v.default).length, 1, gender)
   // 不认识的 id 用女声的默认音色
-  assert.equal(offlineVoiceOf('someone-else').id, 'female')
+  assert.equal(offlineVoiceOf('someone-else').id, 'zh_female')
   assert.equal(new Set(OFFLINE_VOICES.map(v => v.id)).size, OFFLINE_VOICES.length)
   const groups = offlineVoiceGroups()
   assert.ok(groups.female.length >= 1 && groups.male.length >= 1)
@@ -136,8 +136,9 @@ test('offline voices: grouped by gender, default first; three shown until More, 
   // 真实目录: 每种性别都多于 3 个, 默认音色在最前
   const real = offlineVoiceGroups()
   assert.ok(real.female.length > 3 && real.male.length > 3)
-  assert.equal(real.female[0].id, 'female')
-  assert.equal(real.male[0].id, 'male')
+  // 2026-12-12 用户: 默认普通话女声 / 男声, 其后是早先的「女声」「男声」
+  assert.deepEqual(real.female.slice(0, 3).map(v => v.id), ['zh_female', 'female', 'serena'])
+  assert.deepEqual(real.male.slice(0, 3).map(v => v.id), ['zh_male', 'male', 'uncle_fu'])
 })
 
 test('offline voices: a saved id the catalogue does not know reads with the default voice', () => {
@@ -146,6 +147,6 @@ test('offline voices: a saved id the catalogue does not know reads with the defa
   assert.equal(offlineVoiceOf('gone', voices).id, 'c')
   assert.equal(offlineVoiceOf('gone', voices.slice(0, 2)).id, 'b', 'no default marked: the first female voice')
   assert.equal(offlineVoiceOf('gone', voices.slice(0, 1)).id, 'a')
-  assert.equal(offlineVoiceOf('').id, 'female')
+  assert.equal(offlineVoiceOf('').id, 'zh_female')
   assert.equal(offlineVoiceOf('male').id, 'male')
 })

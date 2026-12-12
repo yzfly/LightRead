@@ -2083,6 +2083,8 @@ export default {
   'localVoice.crashed': "上次用离线语音时轻阅意外退出，已停用，先用在线语音朗读。",
   'localVoice.female': '女声',
   'localVoice.male': '男声',
+  'localVoice.femaleDesc': '轻阅一直用的女声，清亮平稳',
+  'localVoice.maleDesc': '轻阅一直用的男声，平实温和',
   'localVoice.serena': 'Serena',
   'localVoice.serenaDesc': '温柔的年轻女声 · 适合小说、散文',
   'localVoice.vivian': 'Vivian',

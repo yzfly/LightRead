@@ -190,7 +190,7 @@ for (const width of widths) {
       await sheet.getByRole('button', { name: '收起', exact: true }).first().click()
       assert.equal(await sheet.getByRole('radio', { name: /德语女声/ }).count(), 0)
       await sheet.getByRole('radio', { name: /Uncle Fu/ }).click()
-      assert.equal((await settings()).qwenVoice, 'male')
+      assert.equal((await settings()).qwenVoice, 'uncle_fu')
       // 试听要等几秒: 等待时有说明, 再点一次取消
       await sheet.getByRole('button', { name: '试听Uncle Fu', exact: true }).click()
       await sheet.getByText('正在准备试听', { exact: false }).waitFor()
@@ -198,11 +198,11 @@ for (const width of widths) {
       await p.waitForFunction(() => window.__native.calls.some(c => c.cmd === 'local_llm_cancel' && c.args.speech))
       assert.equal(await sheet.getByText('正在准备试听', { exact: false }).count(), 0)
       await sheet.getByRole('button', { name: '试听Uncle Fu', exact: true }).click()
-      await p.waitForFunction(() => window.__native.calls.filter(c => c.cmd === 'local_llm_speak' && c.args.voice === 'male').length === 2)
+      await p.waitForFunction(() => window.__native.calls.filter(c => c.cmd === 'local_llm_speak' && c.args.voice === 'uncle_fu').length === 2)
       await audit('L2-offline-ready')
       // 目录里没有的 id (别的设备同步来的): 按默认音色读, 面板里选中的也是它
       await p.evaluate(() => { document.querySelector('#app').__vue_app__.config.globalProperties.$pinia._s.get('settings').qwenVoice = 'gone' })
-      await p.waitForFunction(() => document.querySelector('.vp-pick[aria-checked=true] .vp-name')?.textContent.includes('Serena'))
+      await p.waitForFunction(() => document.querySelector('.vp-pick[aria-checked=true] .vp-name')?.textContent.includes('普通话女声'))
       await sheet.getByRole('radio', { name: /Uncle Fu/ }).click()
       await closeSheet()
       assert.match(await p.locator('.listen-options button').filter({ hasText: '音色' }).innerText(), /Uncle Fu · 离线/)

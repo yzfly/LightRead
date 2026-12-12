@@ -53,17 +53,22 @@ export interface ListenCallbacks {
 
 export type ListenState = 'idle' | 'playing' | 'paused' | 'buffering'
 
-/** 各引擎的预取参数: 离线推理占满 CPU, 只能一块一块来, 但尽量多攒; 在线可并发 */
-const PIPELINE: Record<ChunkEngine, { concurrency: number; lookaheadSeconds: number; maxChunks: number }> = {
+/**
+ * 各引擎的预取参数: 离线推理占满 CPU, 只能一块一块来, 但尽量多攒; 在线可并发。
+ * rebuffer: 播空了以后先攒够这么多秒再接着放, 每再播空一次翻一倍, 最多 rebufferMax 秒 (像在线视频缓冲:
+ * 合成比播放慢时, 一次等待换来一长段不间断, 而不是合成好一块放一块、句子之间一顿一顿; 2026-12-12 用户要求)
+ */
+interface Pipeline { concurrency: number; lookaheadSeconds: number; maxChunks: number; rebuffer?: number; rebufferMax?: number }
+const PIPELINE: Record<ChunkEngine, Pipeline> = {
   edge: { concurrency: 2, lookaheadSeconds: 45, maxChunks: 8 },
   local: { concurrency: 1, lookaheadSeconds: 90, maxChunks: 12 },
   // 按字计费: 预取只够消除等待, 跳章时不为没听到的内容多付钱
   cloud: { concurrency: 2, lookaheadSeconds: 30, maxChunks: 4 },
   sapi: { concurrency: 1, lookaheadSeconds: 45, maxChunks: 6 },
-  // 本机语音模型占着显卡 / 处理器, 一块一块来; 少攒一些, 换音色或跳章时浪费得少
-  qwen: { concurrency: 1, lookaheadSeconds: 60, maxChunks: 6 },
-  // 手机的本机语音: 一块 25–40 秒, 攒两三块
-  qwenPhone: { concurrency: 1, lookaheadSeconds: 90, maxChunks: 4 },
+  // 本机语音模型占着显卡 / 处理器, 一块一块来; 暂停时也接着攒 (边播边生成), 最多提前 5 分钟
+  qwen: { concurrency: 1, lookaheadSeconds: 300, maxChunks: 24, rebuffer: 30, rebufferMax: 120 },
+  // 手机的本机语音: 一块 25–40 秒; 发热后合成会比播放慢 (K30 Pro 连续 8 段后 0.86 倍), 靠多攒与缓冲接上
+  qwenPhone: { concurrency: 1, lookaheadSeconds: 300, maxChunks: 16, rebuffer: 30, rebufferMax: 120 },
 }
 /** 提前排进 AudioContext 时间线的秒数 (排上的音频不依赖 JS 定时器) */
 const SCHEDULE_AHEAD = 15
@@ -361,10 +366,12 @@ export class ListenPlayer {
     const rate = useSettings().ttsRate
     let switching = false
     const alive = () => session === this.session && !switching
+    const pipe = PIPELINE[engine.kind]
+    const rebuf = { played: 0, stalls: 0 }
     const prefetcher: ChunkPrefetcher<Prepared> = new ChunkPrefetcher<Prepared>({
       source,
       profile: engine.profile ?? CHUNK_PROFILES[engine.kind],
-      ...PIPELINE[engine.kind],
+      ...pipe,
       rate,
       synth: chunk => this.prepare(engine, chunk, rate, () => alive() && !prefetcher.isCancelled),
       seconds: r => r.duration,
@@ -392,7 +399,7 @@ export class ListenPlayer {
         }
         let item: PrefetchedChunk<Prepared> | null
         try {
-          item = await this.takeOrBuffer(prefetcher, alive)
+          item = await this.takeOrBuffer(prefetcher, alive, pipe, rebuf)
           if (item && alive()) await this.playPrepared(item, alive)
         } catch (e) {
           if (e instanceof FeedError) throw e
@@ -426,17 +433,32 @@ export class ListenPlayer {
 
   /** 取下一块; 时间线播空时还没合成好就进入缓冲 (onBuffering), 拿到后由排期处恢复 */
   private async takeOrBuffer(
-    prefetcher: ChunkPrefetcher<Prepared>, alive: () => boolean,
+    prefetcher: ChunkPrefetcher<Prepared>, alive: () => boolean, pipe: Pipeline, rebuf: { played: number; stalls: number },
   ): Promise<PrefetchedChunk<Prepared> | null> {
     const p = prefetcher.take()
-    if (prefetcher.headReady()) return p
+    if (prefetcher.headReady()) return this.counted(p, rebuf)
     let settled = false
     const done = p.then(() => { settled = true }, () => { settled = true })
     const dry = await Promise.race([done.then(() => false), waitForClock(this.clock, this.tail, () => alive() && !settled)])
     // 稍等片刻再报缓冲, 合成恰好完成时不闪一下
     if (dry && !settled) await Promise.race([done, sleep(40)])
-    if (dry && alive() && !settled) this.setWaiting(true)
-    return p
+    const stalled = dry && alive() && !settled
+    if (stalled) this.setWaiting(true)
+    // 播放中途播空 (起播那一块不算): 先攒够一段再接着放
+    if (!stalled || !pipe.rebuffer || !rebuf.played) return this.counted(p, rebuf)
+    const item = await p
+    if (!item) return null
+    rebuf.stalls++
+    const goal = Math.min(pipe.rebufferMax ?? pipe.rebuffer, pipe.rebuffer * 2 ** (rebuf.stalls - 1))
+    while (alive() && item.result.duration + prefetcher.readySeconds() < goal && prefetcher.growing) await Promise.race([prefetcher.changed(), sleep(500)])
+    rebuf.played++
+    return item
+  }
+
+  private async counted(p: Promise<PrefetchedChunk<Prepared> | null>, rebuf: { played: number }) {
+    const item = await p
+    if (item) rebuf.played++
+    return item
   }
 
   /** 一块的合成 + 解码 + 处理 (在预取里并发执行) */

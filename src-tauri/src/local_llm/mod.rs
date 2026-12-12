@@ -323,11 +323,13 @@ pub(crate) const MODELS: &[&ModelSpec] = &[&HY_MT2, &HY_MT2_LITE, &HY_MT3, &QWEN
 /// 本机语音的音色, 每项是 (设置里的 id, 音色名), 次序就是 SPEAKER_ROWS 里各行的次序, 也是界面上的次序。
 /// 两种来源: Qwen3-TTS 官方的 9 个预置音色 (Qwen3-TTS-12Hz-0.6B-CustomVoice, Apache-2.0; 向量取自官方模型),
 /// 与 ExNihilus 用官方 1.7B VoiceDesign 生成的 20 个参考音色 (10 种语言各一男一女, CC0; 向量由 0.6B Base 从录音编出,
-/// 与应用用录音克隆时得到的完全相同)。female / male 是早先两个内置音色的 id, 留给两种性别的默认音色 (Serena / Uncle_Fu)。
+/// 与应用用录音克隆时得到的完全相同), 以及早先 (2.13 及以前) 的两个内置音色 female / male (录音见 voices/README.md, 向量同样由 0.6B Base 编出)。
+/// 第一行是不认识的名字用的默认音色。
 const VOICES: &[(&str, &str)] = &[
-    ("female", "serena"),
-    ("vivian", "vivian"),
     ("zh_female", "zh_female"),
+    ("female", "female"),
+    ("serena", "serena"),
+    ("vivian", "vivian"),
     ("ono_anna", "ono_anna"),
     ("sohee", "sohee"),
     ("en_female", "en_female"),
@@ -339,9 +341,10 @@ const VOICES: &[(&str, &str)] = &[
     ("es_female", "es_female"),
     ("it_female", "it_female"),
     ("pt_female", "pt_female"),
-    ("male", "uncle_fu"),
-    ("dylan", "dylan"),
     ("zh_male", "zh_male"),
+    ("male", "male"),
+    ("uncle_fu", "uncle_fu"),
+    ("dylan", "dylan"),
     ("eric", "eric"),
     ("ryan", "ryan"),
     ("aiden", "aiden"),
@@ -377,9 +380,10 @@ fn speaker_row(name: &str) -> Vec<f32> {
 /// 1.7B (绑定的 llama.cpp 只收参考录音): 官方音色是官方 0.6B CustomVoice 读的一段话, 社区音色是它们自带的参考录音, 次序同 VOICES。只有电脑用 1.7B
 #[cfg(desktop)]
 const VOICE_CLIPS: &[&[u8]] = &[
+    include_bytes!("../../voices/zh_female.wav"),
+    include_bytes!("../../voices/female.wav"),
     include_bytes!("../../voices/serena.wav"),
     include_bytes!("../../voices/vivian.wav"),
-    include_bytes!("../../voices/zh_female.wav"),
     include_bytes!("../../voices/ono_anna.wav"),
     include_bytes!("../../voices/sohee.wav"),
     include_bytes!("../../voices/en_female.wav"),
@@ -391,9 +395,10 @@ const VOICE_CLIPS: &[&[u8]] = &[
     include_bytes!("../../voices/es_female.wav"),
     include_bytes!("../../voices/it_female.wav"),
     include_bytes!("../../voices/pt_female.wav"),
+    include_bytes!("../../voices/zh_male.wav"),
+    include_bytes!("../../voices/male.wav"),
     include_bytes!("../../voices/uncle_fu.wav"),
     include_bytes!("../../voices/dylan.wav"),
-    include_bytes!("../../voices/zh_male.wav"),
     include_bytes!("../../voices/eric.wav"),
     include_bytes!("../../voices/ryan.wav"),
     include_bytes!("../../voices/aiden.wav"),
@@ -1282,10 +1287,10 @@ mod tests {
             assert!((9.0..11.0).contains(&norm), "{} {norm}", VOICES[i].0);
             assert!(rows[..i].iter().all(|other| other != row));
         }
-        // 早先的两个 id 还在; 不认识的名字用默认音色
-        assert_eq!(VOICES[voice_index("female")].1, "serena");
-        assert_eq!(VOICES[voice_index("male")].1, "uncle_fu");
-        assert_eq!(speaker_row("someone"), speaker_row("female"));
+        // 早先的两个音色还在原来的 id 上; 不认识的名字用默认音色 (普通话女声)
+        assert_eq!(VOICES[voice_index("female")].1, "female");
+        assert_eq!(VOICES[voice_index("male")].1, "male");
+        assert_eq!(speaker_row("someone"), speaker_row("zh_female"));
     }
 
     #[cfg(desktop)]
@@ -1293,13 +1298,13 @@ mod tests {
     fn reference_clips_are_written_once_and_repaired() {
         assert_eq!(VOICE_CLIPS.len(), VOICES.len());
         let root = temp_root();
-        let path = voice_file(&root, "male").unwrap().unwrap();
+        let path = voice_file(&root, "uncle_fu").unwrap().unwrap();
         assert!(path.ends_with("voices/uncle_fu.wav"));
         assert_eq!(&std::fs::read(&path).unwrap()[..4], b"RIFF");
         // 被截断的文件会重写; 不认识的名字用默认音色
         std::fs::write(&path, b"RIFF").unwrap();
-        assert!(std::fs::read(voice_file(&root, "male").unwrap().unwrap()).unwrap().len() > 100_000);
-        assert!(voice_file(&root, "someone").unwrap().unwrap().ends_with("voices/serena.wav"));
+        assert!(std::fs::read(voice_file(&root, "uncle_fu").unwrap().unwrap()).unwrap().len() > 100_000);
+        assert!(voice_file(&root, "someone").unwrap().unwrap().ends_with("voices/zh_female.wav"));
         let _ = std::fs::remove_dir_all(&root);
     }
 

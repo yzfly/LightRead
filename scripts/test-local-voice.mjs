@@ -26,7 +26,9 @@ test('用不用本机语音: 装好、带得动、没停用, 且实测跟得上�
   assert.equal(voiceModelUsable({ ...ok, crashed: true }), false)
   // 与播放速度持平不够: 预取攒不住
   assert.equal(voiceModelUsable({ ...ok, speed: 1.0 }), false)
-  assert.equal(voiceModelTooSlow({ ...ok, speed: 1.0 }), true)
+  // 比播放慢一些照样用 (边播边攒), 太慢才改用在线
+  assert.equal(voiceModelTooSlow({ ...ok, speed: 0.9 }), false)
+  assert.equal(voiceModelTooSlow({ ...ok, speed: 0.5 }), true)
   assert.equal(voiceModelTooSlow({ ...ok, speed: LOCAL_VOICE_MIN_SPEED }), false)
   assert.equal(voiceModelTooSlow({ ...ok, speed: null }), false)
   assert.equal(voiceModelTooSlow(undefined), false)
@@ -53,22 +55,28 @@ test('音色目录: 官方预置音色 + CC0 社区音色, 每种性别一个默
     const voices = QWEN_VOICE_CATALOG.filter(v => v.gender === gender)
     assert.ok(voices.length > 3, gender)
     assert.equal(voices.filter(v => v.default).length, 1, gender)
-    // 早先两个内置音色的 id 留给默认音色: 已有的设置不用迁移
-    assert.equal(voices.find(v => v.default).id, gender)
-    assert.equal(voices.find(v => v.default).native, 'zh')
+    // 2026-12-12 用户: 默认用普通话女声 / 普通话男声; 早先的「女声」「男声」留在原来的 id 上
+    assert.equal(voices.find(v => v.default).id, `zh_${gender}`)
+    assert.equal(voices.find(v => v.id === gender).source, 'original')
   }
   assert.equal(new Set(QWEN_VOICES).size, QWEN_VOICES.length)
   for (const v of QWEN_VOICE_CATALOG) assert.ok(v.reads.includes(v.native), v.id)
-  // 读不好中文的音色 (Sohee: 评测集拼音错误率 18%) 遇到中文换成同性别的默认音色; 其余照用
-  assert.equal(qwenVoiceFor('sohee', 'zh'), 'female')
+  // 读不好中文的音色 (Sohee: 评测集拼音错误率 18%) 遇到中文换成同性别里第一个读得好的 (默认音色); 其余照用
+  assert.equal(qwenVoiceFor('sohee', 'zh'), 'zh_female')
   assert.equal(qwenVoiceFor('sohee', 'ko'), 'sohee')
   assert.equal(qwenVoiceFor('dylan', 'zh'), 'dylan')
-  assert.equal(qwenVoiceFor('someone-else', 'zh'), 'female')
+  assert.equal(qwenVoiceFor('someone-else', 'zh'), 'zh_female')
   // 社区音色只读自己的语言; 德文书用德语女声, 中文段落换成默认女声
   assert.equal(qwenVoiceFor('de_female', 'de'), 'de_female')
-  assert.equal(qwenVoiceFor('de_female', 'zh'), 'female')
+  assert.equal(qwenVoiceFor('de_female', 'zh'), 'zh_female')
+  // 默认的普通话音色只读中文: 英文换成早先的「女声」「男声」, 日文换成会读日文的 Ono Anna
+  assert.equal(qwenVoiceFor('zh_female', 'en'), 'female')
+  assert.equal(qwenVoiceFor('zh_male', 'en'), 'male')
+  assert.equal(qwenVoiceFor('someone-else', 'en'), 'female')
+  assert.equal(qwenVoiceFor('zh_female', 'ja'), 'ono_anna')
   assert.equal(qwenVoiceFor('zh_male', 'zh'), 'zh_male')
   assert.equal(QWEN_VOICE_CATALOG.filter(v => v.source === 'community').length, 20)
+  assert.deepEqual(QWEN_VOICE_CATALOG.filter(v => v.source === 'original').map(v => v.id), ['female', 'male'])
 })
 
 test('模型按平台分: 电脑 1.7B (显卡), 手机 0.6B (libqtts.so); 两个都在原生登记表里', () => {

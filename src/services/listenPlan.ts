@@ -82,9 +82,10 @@ export const CHUNK_PROFILES: Record<ChunkEngine, ChunkProfile> = {
   // 本机语音模型: 一块十几秒 (合成约为播放速度的两倍), 首块更短好尽快出声; 上限保证装得进模型的上下文
   qwen: { firstMax: 24, target: 70, max: 110, minParagraph: 12 },
   // 手机的本机语音 (libqtts.so): 一块拆成 4 组句子同步生成才快 (K30 Pro 应用内约 1.3–1.6 倍, 单句只有 0.9 倍),
-  // 所以稳定后一块约 25–40 秒、至少 4 句。首块一两句 (约 7 秒) 好尽快出声, 之后每块放大 1.5 倍,
-  // 让下一块在上一块播完前大致合成完 (直接跳到 30 秒的块, 首块播完后要干等十几秒)
-  qwenPhone: { firstMax: 30, target: 120, max: 180, minParagraph: 112, ramp: 1.5, minSentences: 4 },
+  // 所以稳定后一块约 25–40 秒、至少 4 句。首块一两句 (约 7 秒) 好尽快出声, 之后每块放大 1.3 倍,
+  // 让下一块在上一块播完前合成完 (直接跳到 30 秒的块, 首块播完后要干等十几秒; 1.5 倍时手机发热后
+  // 前几块之间各停 0.3–3 秒, 2026-12-12 应用内日志)
+  qwenPhone: { firstMax: 30, target: 120, max: 180, minParagraph: 112, ramp: 1.3, minSentences: 4 },
 }
 
 /**

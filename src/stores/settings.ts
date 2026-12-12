@@ -386,7 +386,7 @@ const defaults: SettingsState = {
   ttsRate: 1,
   ttsVoice: '',
   edgeVoice: 'zh-TW-HsiaoChenNeural',
-  qwenVoice: 'female',
+  qwenVoice: 'zh_female',
   sapiVoice: '',
   cloudTtsProvider: 'minimax',
   minimaxRegion: 'cn',
