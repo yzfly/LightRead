@@ -168,14 +168,17 @@ export function typicalMinutes(c: TextCount): number {
 }
 
 /**
- * 估算剩余阅读时间 (秒). 读到 5% 以上、累计读了 10 分钟以上时按本人在这本书上的速度;
+ * 估算剩余阅读时间 (秒). 这段时长读了 5% 以上、累计 10 分钟以上时按本人在这本书上的速度;
  * 否则有字数就按通常速度; 都没有返回 undefined. 读完 (≥ 99.5%) 返回 0.
+ * since: 删过阅读记录时, 时长是从哪个进度重新算起的 (本机删的记得); null = 删过但不知道从哪算起 (别的设备删的),
+ * 这时不按本人速度 —— 时长清零而进度还在, 直接相除会把剩余时间算得少得离谱 (2026-12-12 回顾)
  */
-export function estimateSecondsLeft(input: { progress?: number; readingSeconds?: number; count?: TextCount }): number | undefined {
+export function estimateSecondsLeft(input: { progress?: number; readingSeconds?: number; count?: TextCount; since?: number | null }): number | undefined {
   const p = Math.min(1, Math.max(0, input.progress ?? 0))
   if (p >= 0.995) return 0
   const spent = input.readingSeconds ?? 0
-  if (p >= 0.05 && spent >= 600) return Math.round(spent * (1 - p) / p)
+  const from = input.since === undefined ? 0 : input.since === null ? undefined : Math.min(p, Math.max(0, input.since))
+  if (from !== undefined && p - from >= 0.05 && spent >= 600) return Math.round(spent * (1 - p) / (p - from))
   if (input.count) {
     const minutes = typicalMinutes(input.count)
     if (minutes > 0) return Math.round(minutes * 60 * (1 - p))

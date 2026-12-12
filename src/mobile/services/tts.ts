@@ -100,7 +100,7 @@ import { t } from '../../i18n/index.ts'
 import {
   edgeAvailable, edgePause, edgeResume, edgeStop, edgeSynthesize, playAudio,
 } from '../../services/edgeTts.ts'
-import { cloudChunkProfile, cloudErrorCode, cloudSignature, cloudSynthesize, isTransientCloudError } from '../../services/cloudTts.ts'
+import { cloudChunkProfile, cloudErrorCode, cloudErrorTextKey, cloudSignature, cloudSynthesize, isTransientCloudError } from '../../services/cloudTts.ts'
 import type { ChunkProfile } from '../../services/listenPlan.ts'
 import { cancelLocalSpeech, isLocalLlmCrash, localSpeak, localWarm, localVoiceModelId, localVoiceOffered, localVoiceReady, refreshLocalLlm } from '../../services/localLlm.ts'
 import { withoutKokoro } from '../../services/retiredKokoro.ts'
@@ -266,7 +266,7 @@ export function reportNeuralFailure(error: unknown) {
   fallback = 'system'
   const cloudCode = cloudErrorCode(error)
   if (cloudCode) {
-    toast(t(`tts.cloudError.${cloudCode}`), 'error', 6000)
+    toast(t(cloudErrorTextKey(cloudCode, useSettings().cloudTtsProvider)), 'error', 6000)
     return
   }
   toast(t(systemSpeechAvailable() ? 'tts.neuralUnavailable' : 'tts.neuralUnavailableNoFallback'), 'error', 6000)

@@ -25,7 +25,7 @@ pub(crate) mod stretch;
 mod tts;
 #[cfg(qtts_engine)]
 mod qtts;
-mod speech_cache;
+pub(crate) mod speech_cache;
 
 use crate::model_download::{download_file, download_routes, normalize_proxy, Route};
 use device::{Device, QttsSupport, Requirements};
@@ -923,15 +923,20 @@ fn speech_cache_dir(app: &AppHandle) -> Result<PathBuf, String> {
     Ok(app.path().app_cache_dir().map_err(|e| format!("无法定位缓存目录: {e}"))?.join("speech"))
 }
 
-/// 离线朗读的缓存占了多少字节; clear = true 时先清空 (听书面板的「清除缓存」)
+/// API 语音 (百炼) 下载到的原始音频: 改语速时在本机重新变速, 不再付一次钱 (cloud_tts.rs)
+pub(crate) fn cloud_speech_cache_dir(app: &AppHandle) -> Result<PathBuf, String> {
+    Ok(app.path().app_cache_dir().map_err(|e| format!("无法定位缓存目录: {e}"))?.join("speech-cloud"))
+}
+
+/// 朗读缓存 (离线语音 + API 语音的原始音频) 占了多少字节; clear = true 时先清空 (听书面板的「清除缓存」)
 #[tauri::command]
 pub async fn local_llm_speech_cache(app: AppHandle, clear: Option<bool>) -> Result<u64, String> {
-    let dir = speech_cache_dir(&app)?;
+    let dirs = [speech_cache_dir(&app)?, cloud_speech_cache_dir(&app)?];
     tauri::async_runtime::spawn_blocking(move || {
         if clear.unwrap_or(false) {
-            speech_cache::clear(&dir);
+            dirs.iter().for_each(|d| speech_cache::clear(d));
         }
-        speech_cache::size(&dir)
+        dirs.iter().map(|d| speech_cache::size(d)).sum::<u64>()
     })
     .await
     .map_err(|e| format!("任务失败: {e}"))

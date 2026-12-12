@@ -6,8 +6,10 @@
 use base64::Engine;
 use serde::Deserialize;
 use serde_json::{json, Value};
+use std::path::Path;
 use std::time::Duration;
 
+use crate::local_llm::speech_cache;
 use crate::local_llm::stretch;
 
 const MINIMAX_CN: &str = "https://api.minimax.cn";
@@ -291,8 +293,17 @@ fn join_wavs(mut parts: Vec<Vec<u8>>) -> Result<Vec<u8>, String> {
     Ok(stretch::write_wav(&joined, sample_rate))
 }
 
-async fn bailian_synthesize(http: &reqwest::Client, req: &CloudTtsRequest, base: Option<&str>) -> Result<Vec<u8>, String> {
-    let host = base.unwrap_or(if req.region.as_deref() == Some("intl") { BAILIAN_INTL } else { BAILIAN_CN });
+/// cache: 原始音频的缓存目录。百炼没有语速参数, 是合成后在本机变速的: 原始音频按 (地域, 模型, 音色, 文字) 存下,
+/// 改语速时直接用它重新变速, 不再向服务商付一次钱 (2026-12-12 回顾)
+async fn bailian_synthesize(http: &reqwest::Client, req: &CloudTtsRequest, base: Option<&str>, cache: Option<&Path>) -> Result<Vec<u8>, String> {
+    let rate = req.rate.clamp(0.5, 2.0) as f32;
+    let region = req.region.as_deref().unwrap_or("cn");
+    let model = req.model.as_deref().unwrap_or("qwen3-tts-flash");
+    let cached = cache.map(|dir| speech_cache::entry(dir, &format!("bailian:{region}:{model}"), &req.voice, "", 1.0, &req.text));
+    if let Some(raw) = cached.as_deref().and_then(speech_cache::read) {
+        return Ok(stretch::stretch_wav(raw, rate));
+    }
+    let host = base.unwrap_or(if region == "intl" { BAILIAN_INTL } else { BAILIAN_CN });
     let mut parts = Vec::new();
     for piece in bailian_pieces(&req.text) {
         let builder = http
@@ -310,7 +321,11 @@ async fn bailian_synthesize(http: &reqwest::Client, req: &CloudTtsRequest, base:
         parts.push(audio.to_vec());
     }
     // Qwen3-TTS 没有语速参数: 合成后在本机变速不变调, 与本机语音模型同一套
-    Ok(stretch::stretch_wav(join_wavs(parts)?, req.rate.clamp(0.5, 2.0) as f32))
+    let raw = join_wavs(parts)?;
+    if let (Some(dir), Some(path)) = (cache, &cached) {
+        speech_cache::write(dir, path, &raw);
+    }
+    Ok(stretch::stretch_wav(raw, rate))
 }
 
 fn client(proxy: Option<&str>) -> Result<reqwest::Client, String> {
@@ -348,7 +363,7 @@ async fn post(builder: reqwest::RequestBuilder, body: &Value) -> Result<Vec<u8>,
     Ok(bytes)
 }
 
-async fn synthesize_at(req: &CloudTtsRequest, base: Option<&str>) -> Result<Vec<u8>, String> {
+async fn synthesize_at(req: &CloudTtsRequest, base: Option<&str>, cache: Option<&Path>) -> Result<Vec<u8>, String> {
     if req.text.trim().is_empty() {
         return Err(fail("text", "文本为空"));
     }
@@ -378,15 +393,16 @@ async fn synthesize_at(req: &CloudTtsRequest, base: Option<&str>) -> Result<Vec<
             };
             doubao_audio(&post(builder, &doubao_body(req)).await?)
         }
-        "bailian" => bailian_synthesize(&http, req, base).await,
+        "bailian" => bailian_synthesize(&http, req, base, cache).await,
         other => Err(fail("bad_response", format!("未知服务商 {other}"))),
     }
 }
 
 /// 合成一段文本, 返回音频字节流 (MiniMax / 豆包是 mp3, 百炼是 wav)
 #[tauri::command]
-pub async fn cloud_tts_synthesize(request: CloudTtsRequest) -> Result<tauri::ipc::Response, String> {
-    Ok(tauri::ipc::Response::new(synthesize_at(&request, None).await?))
+pub async fn cloud_tts_synthesize(app: tauri::AppHandle, request: CloudTtsRequest) -> Result<tauri::ipc::Response, String> {
+    let cache = crate::local_llm::cloud_speech_cache_dir(&app).ok();
+    Ok(tauri::ipc::Response::new(synthesize_at(&request, None, cache.as_deref()).await?))
 }
 
 #[cfg(test)]
@@ -488,7 +504,7 @@ mod tests {
     async fn minimax_request_on_the_wire() {
         let body = r#"{"data":{"audio":"fffb"},"base_resp":{"status_code":0,"status_msg":"success"}}"#;
         let (base, seen) = serve_once("200 OK", body.into()).await;
-        let audio = synthesize_at(&request("minimax"), Some(&base)).await.unwrap();
+        let audio = synthesize_at(&request("minimax"), Some(&base), None).await.unwrap();
         assert_eq!(audio, vec![0xff, 0xfb]);
         let raw = seen.await.unwrap();
         assert!(raw.starts_with("POST /v1/t2a_v2 "));
@@ -504,7 +520,7 @@ mod tests {
     async fn doubao_uses_api_key_or_legacy_headers() {
         let ok = r#"{"code":0,"data":"AQ=="}{"code":20000000,"message":"OK"}"#;
         let (base, seen) = serve_once("200 OK", ok.into()).await;
-        synthesize_at(&request("doubao"), Some(&base)).await.unwrap();
+        synthesize_at(&request("doubao"), Some(&base), None).await.unwrap();
         let raw = seen.await.unwrap().to_lowercase();
         assert!(raw.starts_with("post /api/v3/tts/unidirectional "));
         assert!(raw.contains("x-api-key: secret-key"));
@@ -514,7 +530,7 @@ mod tests {
         let mut legacy = request("doubao");
         legacy.app_id = Some("12345".into());
         let (base, seen) = serve_once("200 OK", ok.into()).await;
-        synthesize_at(&legacy, Some(&base)).await.unwrap();
+        synthesize_at(&legacy, Some(&base), None).await.unwrap();
         let raw = seen.await.unwrap().to_lowercase();
         assert!(raw.contains("x-api-app-id: 12345"));
         assert!(raw.contains("x-api-access-key: secret-key"));
@@ -626,7 +642,7 @@ mod tests {
         req.voice = "Cherry".into();
         req.model = Some("qwen3-tts-flash".into());
         req.rate = 1.0;
-        assert_eq!(synthesize_at(&req, Some(&base)).await.unwrap(), audio);
+        assert_eq!(synthesize_at(&req, Some(&base), None).await.unwrap(), audio);
 
         let raw = seen.await.unwrap();
         assert!(raw.starts_with("POST /api/v1/services/aigc/multimodal-generation/generation "));
@@ -649,7 +665,7 @@ mod tests {
         let (base, seen, audio_seen) = serve_bailian(wav(&samples)).await;
         let mut req = request("bailian");
         req.rate = 2.0;
-        let fast = synthesize_at(&req, Some(&base)).await.unwrap();
+        let fast = synthesize_at(&req, Some(&base), None).await.unwrap();
         seen.await.unwrap();
         audio_seen.await.unwrap();
         let (rate, out) = stretch::parse_wav(&fast).unwrap();
@@ -657,11 +673,35 @@ mod tests {
         assert!((out.len() as f32 / samples.len() as f32 - 0.5).abs() < 0.1, "2 倍速后约一半长: {}", out.len());
     }
 
+    /// 2026-12-12 回顾: 百炼按字计费, 改语速 (本机变速) 不该再付一次钱 —— 第二次从缓存的原始音频变速, 不发请求
+    #[tokio::test]
+    async fn bailian_speed_change_reuses_the_downloaded_audio() {
+        let dir = std::env::temp_dir().join(format!("lr-cloud-cache-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let samples: Vec<i16> = (0..24_000).map(|i| ((i as f32 / 20.0).sin() * 8000.0) as i16).collect();
+        let (base, seen, audio_seen) = serve_bailian(wav(&samples)).await;
+        let mut req = request("bailian");
+        req.rate = 1.0;
+        let normal = synthesize_at(&req, Some(&base), Some(&dir)).await.unwrap();
+        seen.await.unwrap();
+        audio_seen.await.unwrap();
+        // 服务已经关了 (只回一次): 换成 2 倍速仍然拿得到, 说明没有再请求
+        req.rate = 2.0;
+        let fast = synthesize_at(&req, Some("http://127.0.0.1:9"), Some(&dir)).await.unwrap();
+        let (_, a) = stretch::parse_wav(&normal).unwrap();
+        let (_, b) = stretch::parse_wav(&fast).unwrap();
+        assert!((b.len() as f32 / a.len() as f32 - 0.5).abs() < 0.1, "{} vs {}", b.len(), a.len());
+        // 换音色、换地域或改了文字都要重新合成
+        req.voice = "Ethan".into();
+        assert!(synthesize_at(&req, Some("http://127.0.0.1:9"), Some(&dir)).await.is_err());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
     #[tokio::test]
     async fn bailian_error_body_decides_the_class() {
         let body = r#"{"request_id":"r","code":"Arrearage","message":"Access denied, please make sure your account is in good standing."}"#;
         let (base, seen) = serve_once("400 Bad Request", body.into()).await;
-        let error = synthesize_at(&request("bailian"), Some(&base)).await.unwrap_err();
+        let error = synthesize_at(&request("bailian"), Some(&base), None).await.unwrap_err();
         seen.await.unwrap();
         assert!(error.starts_with("cloud_tts:quota:Arrearage "), "{error}");
         assert!(!error.contains("secret-key"));
@@ -672,7 +712,7 @@ mod tests {
         let (audio_base, audio_seen) = serve_once("403 Forbidden", "expired".into()).await;
         let reply = format!(r#"{{"code":"","output":{{"audio":{{"url":"{audio_base}/x.wav?Signature=topsecret"}}}}}}"#);
         let (base, seen) = serve_once("200 OK", reply).await;
-        let error = synthesize_at(&request("bailian"), Some(&base)).await.unwrap_err();
+        let error = synthesize_at(&request("bailian"), Some(&base), None).await.unwrap_err();
         seen.await.unwrap();
         audio_seen.await.unwrap();
         assert!(error.starts_with("cloud_tts:server:"), "{error}");
@@ -698,7 +738,7 @@ mod tests {
             req.region = Some(region.into());
             req.rate = 1.0;
             req.proxy = std::env::var("BAILIAN_PROXY").ok();
-            match synthesize_at(&req, None).await {
+            match synthesize_at(&req, None, None).await {
                 Ok(audio) => {
                     let path = std::env::temp_dir().join(format!("lightread-bailian-{region}.wav"));
                     std::fs::write(&path, &audio).unwrap();
@@ -714,7 +754,7 @@ mod tests {
     #[tokio::test]
     async fn errors_never_contain_the_key() {
         let (base, seen) = serve_once("401 Unauthorized", "invalid".into()).await;
-        let error = synthesize_at(&request("minimax"), Some(&base)).await.unwrap_err();
+        let error = synthesize_at(&request("minimax"), Some(&base), None).await.unwrap_err();
         seen.await.unwrap();
         assert!(error.starts_with("cloud_tts:auth:"));
         assert!(!error.contains("secret-key"));
@@ -724,7 +764,7 @@ mod tests {
     async fn missing_key_fails_before_any_request() {
         let mut req = request("doubao");
         req.api_key = "  ".into();
-        let error = synthesize_at(&req, Some("http://127.0.0.1:9")).await.unwrap_err();
+        let error = synthesize_at(&req, Some("http://127.0.0.1:9"), None).await.unwrap_err();
         assert!(error.starts_with("cloud_tts:missing_key:"));
     }
 }

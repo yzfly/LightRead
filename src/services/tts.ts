@@ -96,7 +96,7 @@ import { t } from '../i18n'
 import {
   edgeAvailable, edgePause, edgeResume, edgeStop, edgeSynthesize, playAudio,
 } from './edgeTts'
-import { cloudChunkProfile, cloudErrorCode, cloudSignature, cloudSynthesize, isTransientCloudError } from './cloudTts.ts'
+import { cloudChunkProfile, cloudErrorCode, cloudErrorTextKey, cloudSignature, cloudSynthesize, isTransientCloudError } from './cloudTts.ts'
 import type { ChunkProfile } from './listenPlan.ts'
 import { prepareSpeech } from './speechText.ts'
 import { loadZhConverter } from './zhConvert.ts'
@@ -252,7 +252,7 @@ export function reportNeuralFailure(error: unknown) {
   neuralFailed = true
   const cloudCode = cloudErrorCode(error)
   if (cloudCode) {
-    toast(t(`tts.cloudError.${cloudCode}`), 'error', 6000)
+    toast(t(cloudErrorTextKey(cloudCode, useSettings().cloudTtsProvider)), 'error', 6000)
     return
   }
   if (isLocalLlmCrash(error)) {

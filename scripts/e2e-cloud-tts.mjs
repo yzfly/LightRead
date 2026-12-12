@@ -73,7 +73,7 @@ try {
 
   // 阿里云百炼: 地域在「服务商」一项里选, Key 单独保存, 没有模型和 App ID 两栏
   await config.getByRole('button', { name: '服务商' }).click()
-  await page.getByRole('dialog').getByText('阿里云百炼 · 新加坡（国际）').click()
+  await page.getByRole('dialog').getByText('阿里云百炼 · 新加坡（国际，实验）').click()
   assert.equal(await key.inputValue(), '', '百炼的 Key 单独保存')
   assert.equal(await key.getAttribute('type'), 'password')
   assert.equal(await audition.isDisabled(), true, '没填百炼的 Key 时不能试听')
@@ -132,7 +132,7 @@ try {
   // 朗读中换成百炼: 从当前位置用百炼重新合成 (配置签名变了), 用的是先前填好的 Key 与音色
   await voiceSheet(true)
   await config.getByRole('button', { name: '服务商' }).click()
-  await page.getByRole('dialog').getByText('阿里云百炼 · 新加坡（国际）').click()
+  await page.getByRole('dialog').getByText('阿里云百炼 · 新加坡（国际，实验）').click()
   await page.waitForFunction(() => window.__cloudCalls.some(c => c.provider === 'bailian' && c.text.length > 20), null, { timeout: 15000 })
   const reread = (await calls()).findLast(c => c.provider === 'bailian')
   assert.deepEqual([reread.region, reread.voice, reread.apiKey], ['intl', 'Serena', 'bl-test-key'])

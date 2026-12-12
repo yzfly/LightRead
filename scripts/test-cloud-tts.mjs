@@ -5,7 +5,7 @@ import { test } from 'node:test'
 import {
   BAILIAN_MODEL, BAILIAN_VOICES, CLOUD_SERVICES, CloudTtsError, DEFAULT_BAILIAN_VOICE, DEFAULT_DOUBAO_VOICE, DEFAULT_MINIMAX_VOICE,
   DOUBAO_VOICES, MINIMAX_MODELS, MINIMAX_VOICES,
-  applyCloudService, buildCloudRequest, cloudChunkProfile, cloudErrorCode, cloudKeyField, cloudServiceOf, cloudSignature, cloudVoiceField,
+  applyCloudService, buildCloudRequest, cloudChunkProfile, cloudErrorCode, cloudErrorTextKey, cloudKeyField, cloudServiceOf, cloudSignature, cloudVoiceField,
   defaultCloudVoice, doubaoResourceId, isTransientCloudError, voicesOf,
 } from '../src/services/cloudTts.ts'
 import { CHUNK_PROFILES } from '../src/services/listenPlan.ts'
@@ -102,6 +102,11 @@ test('没填 Key: 不发请求, 抛 missing_key', () => {
 
 test('错误分类: 只认 cloud_tts 前缀; 只有临时错误才重试', () => {
   assert.equal(cloudErrorCode('cloud_tts:auth:invalid'), 'auth')
+  // 分地域的服务商报 Key 无效时, 文案同时提醒地域可能选错 (北京和新加坡的 Key 不通用)
+  assert.equal(cloudErrorTextKey('auth', 'bailian'), 'tts.cloudError.authRegion')
+  assert.equal(cloudErrorTextKey('auth', 'minimax'), 'tts.cloudError.authRegion')
+  assert.equal(cloudErrorTextKey('auth', 'doubao'), 'tts.cloudError.auth')
+  assert.equal(cloudErrorTextKey('quota', 'bailian'), 'tts.cloudError.quota')
   assert.equal(cloudErrorCode(new Error('cloud_tts:quota:')), 'quota')
   assert.equal(cloudErrorCode('cloud_tts:unknown:x'), null)
   assert.equal(cloudErrorCode('连接语音服务失败'), null)

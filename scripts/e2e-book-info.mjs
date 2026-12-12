@@ -147,7 +147,7 @@ async function checkStats(p) {
   // 「继续阅读」仍可以是这本 (阅读位置保留), 但按时长列出的书里不再有它
   assert.equal(await rows.filter({ hasText: TITLE }).count(), 0, '阅读记录页的书单不再列出删掉记录的书')
   // 阅读记录页逐本删除
-  await p.getByRole('button', { name: `删除《${TXT_TITLE}》的阅读记录` }).first().click()
+  await p.getByRole('button', { name: `删除《${TXT_TITLE}》所有日期的阅读记录` }).first().click()
   const confirm = p.getByRole('dialog', { name: '删除阅读记录' })
   await confirm.waitFor()
   assert.match(await confirm.textContent(), /5 分钟/)

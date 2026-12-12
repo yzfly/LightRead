@@ -13,7 +13,7 @@ import { t } from '../../i18n'
 import { useSettings } from '../../stores/settings'
 import { toast } from '../../services/toast'
 import { DEFAULT_EDGE_VOICE, EDGE_VOICES, edgeAvailable, edgeStop, edgeSynthesize, playAudio } from '../../services/edgeTts'
-import { applyCloudService, CLOUD_SERVICES as SERVICES, cloudErrorCode, cloudKeyField, cloudServiceOf, cloudSynthesize, cloudVoiceField, defaultCloudVoice, MINIMAX_MODELS, voicesOf, type CloudService } from '../../services/cloudTts'
+import { applyCloudService, CLOUD_SERVICES as SERVICES, cloudErrorCode, cloudErrorTextKey, cloudKeyField, cloudServiceOf, cloudSynthesize, cloudVoiceField, defaultCloudVoice, MINIMAX_MODELS, voicesOf, type CloudService } from '../../services/cloudTts'
 import { cancelLocalSpeech, localLlm, localModel, localSpeak, localVoiceExperimental, localVoiceModelId, localVoiceOffered, localVoiceReady, refreshLocalLlm, speechCacheBytes } from '../../services/localLlm'
 import { formatBytes } from '../../services/bookInfoCore'
 import { QWEN_VOICE_CATALOG, VOICE_SAMPLES, speechLang } from '../../services/localVoiceCore'
@@ -187,7 +187,7 @@ async function play(engine: 'edge' | 'cloud' | 'qwen', id: string) {
   } catch (e) {
     if (seq !== previewSeq) return
     const code = engine === 'cloud' ? cloudErrorCode(e) : null
-    toast(code ? t(`tts.cloudError.${code}`) : t('tts.auditionFailed'), 'error', 6000)
+    toast(code ? t(cloudErrorTextKey(code, settings.cloudTtsProvider)) : t('tts.auditionFailed'), 'error', 6000)
   } finally {
     if (seq === previewSeq) { preview.value = null; offlinePreviewRequest = 0 }
   }

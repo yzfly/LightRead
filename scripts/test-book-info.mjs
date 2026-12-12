@@ -86,6 +86,19 @@ test('estimateSecondsLeft: 有足够个人数据按本人速度, 否则按字数
   assert.equal(estimateSecondsLeft({ progress: 0.999, readingSeconds: 3600 }), 0)
 })
 
+// 2026-12-12 回顾: 读到 60% 时删了阅读记录, 又读 10 分钟到 62%, 原先按 600 秒 ÷ 62% 算只剩 6 分钟, 实际要 3 个多小时
+test('estimateSecondsLeft: 删过阅读记录后按删除之后读的那段算; 不知道从哪算起时按通常速度', () => {
+  const count = { cjk: 300_000, words: 0 }
+  assert.ok(estimateSecondsLeft({ progress: 0.62, readingSeconds: 600 }) < 600, '旧算法: 剩余时间少得离谱')
+  // 删除时在 60%: 10 分钟读了 2%, 不到 5% 不按本人速度, 按字数的通常速度 (30 万字 750 分钟, 剩 38%)
+  assert.equal(estimateSecondsLeft({ progress: 0.62, readingSeconds: 600, count, since: 0.6 }), Math.round(750 * 60 * 0.38))
+  // 之后读到 70% 花了 1 小时: 10% 一小时 → 剩 30% 要 3 小时
+  assert.equal(estimateSecondsLeft({ progress: 0.7, readingSeconds: 3600, count, since: 0.6 }), 3 * 3600)
+  // 别的设备删的, 本机不知道从哪算起: 按通常速度
+  assert.equal(estimateSecondsLeft({ progress: 0.62, readingSeconds: 3600, count, since: null }), Math.round(750 * 60 * 0.38))
+  assert.equal(estimateSecondsLeft({ progress: 0.62, readingSeconds: 3600, since: null }), undefined)
+})
+
 test('formatPublished: 只取年月日; 认不出原样', () => {
   assert.equal(formatPublished('2012-03-01T00:00:00Z'), '2012-03-01')
   assert.equal(formatPublished('1998'), '1998')

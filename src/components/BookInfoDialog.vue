@@ -12,7 +12,8 @@ import { getStorage, type AnnotationRec } from '../storage'
 import { formatLabelOf } from '../services/plainText'
 import { formatReadingTime } from '../composables/useReadingTimer'
 import { shortAuthor } from '../services/displayTitle'
-import { loadDaily, onReadingLogChange } from '../services/readingLog'
+import { loadDaily, onReadingLogChange, readingWasCleared } from '../services/readingLog'
+import { readingRestartOf } from '../services/readingRestart'
 import { bookReadingSummary } from '../services/readingStats'
 import { bookFileSize, cachedBookStats, confirmClearReading, loadBookStats, type StatsState } from '../services/bookInfo'
 import { countKind, estimateSecondsLeft, formatBytes, formatCount, formatPublished, type BookTextStats } from '../services/bookInfoCore'
@@ -30,6 +31,8 @@ const size = ref<number>()
 const stats = ref<BookTextStats>()
 const statsState = ref<StatsState['status'] | 'loading'>('loading')
 const reading = ref({ seconds: 0, days: 0 })
+/** 删过阅读记录: 本机记得删除时的进度就从那里算起, 否则 (别的设备删的) 不按本人速度估算 */
+const restartFrom = ref<number | null | undefined>(readingRestartOf(props.bookId))
 const annotations = ref<AnnotationRec[]>()
 
 async function loadReading() {
@@ -45,6 +48,7 @@ onMounted(async () => {
   const b = book.value
   if (!b) return
   void loadReading()
+  if (restartFrom.value === undefined) void readingWasCleared(b.id).then(cleared => { if (cleared) restartFrom.value = null })
   stopLog = onReadingLogChange(() => void loadReading())
   void getStorage().then(s => s.listAnnotations(b.id)).then(list => { annotations.value = list }).catch(() => { annotations.value = [] })
   size.value = await bookFileSize(b)
@@ -101,6 +105,7 @@ const secondsLeft = computed(() => {
     progress: b.progress,
     readingSeconds: totalSeconds.value,
     count: s && !s.pages ? s : undefined,
+    since: restartFrom.value,
   })
 })
 
