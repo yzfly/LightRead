@@ -150,6 +150,13 @@ export class ChunkPrefetcher<T> {
     return this.slots[0]?.state === 'ready'
   }
 
+  /** 已合成进缓存文件、还没取回内存的秒数 */
+  cachedSeconds(): number {
+    let s = 0
+    for (const slot of this.slots) if (slot.state === 'cached') s += slot.secs ?? 0
+    return s
+  }
+
   /** 从队首起连续合成好的秒数 (现在取走就能接着播的) */
   readySeconds(): number {
     let s = 0
@@ -160,10 +167,14 @@ export class ChunkPrefetcher<T> {
     return s
   }
 
-  /** 不取走的话还会有更多块合成好: 有块在排队 / 合成中, 正在读句子, 或者没到预取上限、还有句子可分 */
+  /**
+   * 不取走的话还会有更多块合成好: 有块在排队 / 合成中 / 取回中, 播放点附近有已缓存待取回的块,
+   * 正在读句子, 或者没到预取上限、还有句子可分。远处已缓存的块要等播放点走近才取回, 不算
+   */
   get growing(): boolean {
     if (this.cancelled) return false
-    if (this.reading || this.slots.some(slot => slot.state !== 'ready' && slot.state !== 'failed')) return true
+    if (this.reading || this.slots.some(slot => slot.state === 'queued' || slot.state === 'running' || slot.state === 'loading')) return true
+    if (this.slots.some((slot, i) => slot.state === 'cached' && this.isNear(i))) return true
     const room = this.bufferedSeconds() < this.horizon() && (this.slots.length < this.opts.maxChunks || !!this.opts.warm)
     return room && (!this.sourceDone || this.pending.length > 0)
   }
@@ -240,15 +251,23 @@ export class ChunkPrefetcher<T> {
     }
     // 2. 按顺序开始合成: 播放点附近的块合成后留在内存 (已进缓存的取回来, 不占引擎);
     //    更远的只合成进缓存。引擎上的合成按顺序, 最多 concurrency 块同时进行
-    let at = 0
     for (const [i, slot] of this.slots.entries()) {
-      const near = !o.warm || (at < o.lookaheadSeconds && i < o.maxChunks)
-      at += this.slotSeconds(slot)
+      const near = this.isNear(i)
       if (near && slot.state === 'cached') this.load(slot)
       if (slot.state !== 'queued' || this.running >= o.concurrency) continue
       if (near) this.run(slot)
       else this.cache(slot)
     }
+  }
+
+  /** 第 i 块在播放点附近 (合成后留在内存): 前面的块不到 lookaheadSeconds 秒且不到 maxChunks 块; 没有提前缓存时都算 */
+  private isNear(i: number): boolean {
+    const o = this.opts
+    if (!o.warm) return true
+    if (i >= o.maxChunks) return false
+    let at = 0
+    for (let k = 0; k < i; k++) at += this.slotSeconds(this.slots[k])
+    return at < o.lookaheadSeconds
   }
 
   /** 只合成进缓存 (占引擎) */

@@ -194,6 +194,18 @@ for (const width of widths) {
       assert.equal(await cache.getByRole('button', { name: '30 分钟', exact: true }).getAttribute('aria-pressed'), 'true')
       await cache.getByRole('button', { name: '1 小时', exact: true }).click()
       assert.equal((await settings()).offlineCacheMinutes, 60)
+      // 预设之外手动输入: 就地展开输入框, 保存后按钮显示所填时长; 超出范围的按 1–180 分钟收紧
+      await cache.getByRole('button', { name: '自定义', exact: true }).click()
+      const custom = sheet.getByRole('spinbutton', { name: '提前缓存多久' })
+      await custom.fill('45')
+      await sheet.getByRole('button', { name: '保存', exact: true }).click()
+      assert.equal((await settings()).offlineCacheMinutes, 45)
+      assert.equal(await cache.getByRole('button', { name: '45 分钟', exact: true }).getAttribute('aria-pressed'), 'true')
+      await cache.getByRole('button', { name: '45 分钟', exact: true }).click()
+      await sheet.getByRole('spinbutton', { name: '提前缓存多久' }).fill('999')
+      await sheet.getByRole('button', { name: '保存', exact: true }).click()
+      assert.equal((await settings()).offlineCacheMinutes, 180)
+      await cache.getByRole('button', { name: '30 分钟', exact: true }).click()
       await sheet.getByRole('radio', { name: /Uncle Fu/ }).click()
       assert.equal((await settings()).qwenVoice, 'uncle_fu')
       // 试听要等几秒: 等待时有说明, 再点一次取消

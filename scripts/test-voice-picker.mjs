@@ -5,7 +5,7 @@ import { registerHooks } from 'node:module'
 import { test } from 'node:test'
 
 import { BAILIAN_VOICES, DOUBAO_VOICES, MINIMAX_VOICES, DEFAULT_BAILIAN_VOICE, DEFAULT_DOUBAO_VOICE, DEFAULT_MINIMAX_VOICE } from '../src/services/cloudTts.ts'
-import { OFFLINE_CACHE_MINUTES, offlineCacheLabel, OFFLINE_VOICES, OFFLINE_VOICE_VISIBLE_PER_GENDER, offlineVoiceGroups, offlineVoiceOf, visibleOfflineVoices } from '../src/services/offlineVoices.ts'
+import { OFFLINE_CACHE_MINUTES, clampCacheMinutes, offlineCacheLabel, OFFLINE_VOICES, OFFLINE_VOICE_VISIBLE_PER_GENDER, offlineVoiceGroups, offlineVoiceOf, visibleOfflineVoices } from '../src/services/offlineVoices.ts'
 import { avatarOf, cloudVoiceRows, edgeVoiceRows, pickerTabs, tabOfEngine, SHORTLISTS, SHORTLIST_MAX, shortlistRows, capSystemRows } from '../src/services/voicePicker.ts'
 
 // edgeTts.ts 引用 '../storage/types' (无扩展名), 换成桩
@@ -151,9 +151,15 @@ test('offline voices: a saved id the catalogue does not know reads with the defa
   assert.equal(offlineVoiceOf('male').id, 'male')
 })
 
-// 2026-12-12 用户: 离线可以自己设置提前缓存多久, 最长 1 小时
-test('offline voices: cache-ahead choices go up to one hour and read as minutes or hours', () => {
-  assert.deepEqual([...OFFLINE_CACHE_MINUTES], [5, 15, 30, 60])
+// 2026-12-12 用户: 离线可以自己设置提前缓存多久 (预设之外可以手动输入)
+test('offline voices: cache-ahead presets plus a custom value clamped to 1–180 minutes', () => {
+  assert.deepEqual([...OFFLINE_CACHE_MINUTES], [15, 30, 60])
+  assert.equal(clampCacheMinutes('45'), 45)
+  assert.equal(clampCacheMinutes(' 7.6 '), 8)
+  assert.equal(clampCacheMinutes(0), 1)
+  assert.equal(clampCacheMinutes('600'), 180)
+  assert.equal(clampCacheMinutes(''), null)
+  assert.equal(clampCacheMinutes('abc'), null)
   const tr = (key, p) => `${key}:${p.n}`
   assert.equal(offlineCacheLabel(30, tr), 'tts.offlineCacheMinutes:30')
   assert.equal(offlineCacheLabel(60, tr), 'tts.offlineCacheHours:1')

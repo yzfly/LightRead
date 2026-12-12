@@ -570,7 +570,7 @@ const hook = registerHooks({
     return nextResolve(specifier, context)
   },
 })
-const { ListenPlayer } = await import('../src/services/listenPlayer.ts')
+const { AheadCache, ListenPlayer } = await import('../src/services/listenPlayer.ts')
 const { resetEdgeFailure } = await import('../src/services/tts.ts')
 hook.deregister()
 
@@ -739,7 +739,7 @@ test('播放器: 电脑上用 0.6B (本机语音引擎库) 时按 4 组同步的
 })
 
 // 2026-12-12 用户: 离线合成跟不上时像在线视频那样缓冲 —— 边播边攒, 播空了先攒够一段再放, 不要合成好一块放一块
-test('播放器: 本机语音比播放慢时, 播空后先攒够一段再放 (30 秒起, 每次翻倍), 停顿次数少而不是每块都停', async () => {
+test('播放器: 本机语音比播放慢时, 播空后先攒够一段再放 (10 秒起, 每次乘 3, 最多 2 分钟), 停顿次数少而不是每块都停', async () => {
   resetEnv('qwen')
   env.voiceModel = { installed: true, supported: true, crashed: false, speed: 0.9 }
   env.voiceModelId = 'qwen3-tts-0.6b-q4'
@@ -762,8 +762,10 @@ test('播放器: 本机语音比播放慢时, 播空后先攒够一段再放 (30
   // 起播一次, 之后每次播空都攒够再放: 整本只停几次
   const later = stalls.slice(1)
   assert.ok(later.length >= 1 && later.length <= 4, `停了 ${stalls.length} 次`)
-  // 每次攒的音频 ≥ 30 秒: 合成 0.85 倍时等待至少约 30 × 0.15 ÷ 0.85 秒以上 (按假时钟的秒)
-  for (const s of later.filter(s => s.to !== undefined)) assert.ok(s.to - s.from >= 30 / 0.85 - 30 - 1, `只等了 ${(s.to - s.from).toFixed(1)} 秒`)
+  // 越往后一次攒得越多: 第二次起至少攒 30 秒 (合成 0.85 倍时等待约 30 × 0.15 ÷ 0.85 秒以上, 按假时钟的秒)
+  const waits = later.filter(s => s.to !== undefined).map(s => s.to - s.from)
+  for (const w of waits.slice(1)) assert.ok(w >= 30 / 0.85 - 30 - 1, `只等了 ${w.toFixed(1)} 秒`)
+  assert.ok(waits.every((w, i) => i === 0 || w >= waits[i - 1] - 1), `等待没有逐次变长: ${waits.map(w => w.toFixed(1))}`)
 })
 
 test('播放器: 本机语音模型不能用 (没下载 / 实测太慢 / 停用) 时自动走在线语音', async () => {
@@ -1039,6 +1041,54 @@ test('pumpListenTimers releases due sleeps and sentence marks without waiting fo
     globalThis.setTimeout = realSetTimeout
     performance.now = realNow
   }
+})
+
+// 2026-12-12 用户: 提前缓存也能在不听书时、在后台运行
+test('提前缓存 (不播放): 只合成进缓存到设定时长, 之后从同一位置播放每块都直接读缓存; 停止时取消正在合成的请求', async () => {
+  resetEnv('qwen')
+  env.voiceModel = { installed: true, supported: true, crashed: false, speed: 1.4 }
+  env.voiceModelId = 'qwen3-tts-0.6b-q4'
+  env.settings.offlineCacheMinutes = 2
+  const sentences = book(200)
+  env.synth = async text => { await tick(2); return new Blob([text]) }
+  let changes = 0
+  const cache = new AheadCache(() => { changes++ })
+  assert.equal(cache.start(makeFeed(sentences)), true)
+  assert.equal(cache.running, true)
+  while (cache.running) await tick(20)
+  const warmed = env.voiceCalls.filter(c => c.warm)
+  assert.equal(warmed.length, env.voiceCalls.length, '只合成进缓存, 不把音频传回网页')
+  const { cached, target } = cache.progress
+  assert.equal(target, 120)
+  assert.ok(cached >= 120 && cached < 160, `缓存了 ${cached.toFixed(0)} 秒`)
+  assert.ok(changes >= 2, '报过进度')
+  // 从同一位置播放: 播放器分出的块与缓存的一模一样 (文字相同, 原生层按文字找缓存文件)
+  const texts = new Set(warmed.map(c => c.text))
+  env.voiceCalls.length = 0
+  const { player, log } = makePlayer()
+  player.play(makeFeed(sentences.slice(0, 40)))
+  while (env.voiceCalls.length < 4) await tick(5)
+  player.stop()
+  await log.done
+  for (const c of env.voiceCalls.slice(0, 4)) assert.ok(texts.has(c.text), `第一段之后的块没对上缓存: ${c.text.length} 字`)
+  // 停止: 正在合成的请求交给原生层取消
+  env.voiceCalls.length = 0
+  env.voiceCancels.length = 0
+  env.synth = async text => { await tick(200); return new Blob([text]) }
+  assert.equal(cache.start(makeFeed(sentences)), true)
+  while (!env.voiceCalls.length) await tick(2)
+  cache.stop()
+  assert.equal(cache.running, false)
+  assert.deepEqual(env.voiceCancels, [env.voiceCalls[0].id])
+  delete env.voiceModelId
+  env.settings.offlineCacheMinutes = 30
+})
+
+test('提前缓存: 在线语音没有这一步, 不开始', () => {
+  resetEnv('edge')
+  const cache = new AheadCache(() => {})
+  assert.equal(cache.start(makeFeed(book(5))), false)
+  assert.equal(cache.running, false)
 })
 
 test('reportListenState tells the native shell once per change and survives a missing bridge', async () => {

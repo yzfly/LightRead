@@ -38,8 +38,18 @@ export function visibleOfflineVoices<T extends { id: string }>(rows: readonly T[
   return current && !shown.includes(current) ? [...shown, current] : shown
 }
 
-/** 「提前缓存」可选的分钟数 (设置 offlineCacheMinutes; 远处的存在硬盘上, 1 小时约 170 MB) */
-export const OFFLINE_CACHE_MINUTES = [5, 15, 30, 60] as const
+/** 「提前缓存」的预设分钟数 (设置 offlineCacheMinutes; 远处的存在硬盘上, 1 小时约 170 MB); 其他时长用「自定义」 */
+export const OFFLINE_CACHE_MINUTES = [15, 30, 60] as const
+/** 自定义时长的范围 (分钟): 3 小时约 510 MB, 原生缓存目录上限 1 GB (speech_cache.rs) */
+export const OFFLINE_CACHE_MIN = 1
+export const OFFLINE_CACHE_MAX = 180
+
+/** 输入的分钟数取整并限制在范围内; 不是数字时返回 null */
+export function clampCacheMinutes(value: unknown): number | null {
+  const n = typeof value === 'number' ? value : Number(String(value ?? '').trim())
+  if (!Number.isFinite(n) || String(value ?? '').trim() === '') return null
+  return Math.min(OFFLINE_CACHE_MAX, Math.max(OFFLINE_CACHE_MIN, Math.round(n)))
+}
 
 /** 选项的文案: 不到 1 小时按分钟, 整小时按小时 */
 export function offlineCacheLabel(minutes: number, tr: (key: string, params?: Record<string, string | number>) => string): string {
