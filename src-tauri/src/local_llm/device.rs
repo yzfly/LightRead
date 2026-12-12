@@ -216,6 +216,18 @@ pub(crate) fn chat_tier(dev: &Device) -> u8 {
 }
 
 /// 由各核心的最高频率数出大核: 高于最低一档的都算。频率全相同 (或读不到) 返回 0。
+/// 内核的 CPU 列表 (如 `0-7`、`0-3,5,7`) 里有几个核; 读不懂返回 None
+pub(crate) fn count_cpu_list(list: &str) -> Option<usize> {
+    let mut n = 0;
+    for part in list.trim().split(',').filter(|p| !p.is_empty()) {
+        n += match part.split_once('-') {
+            Some((a, b)) => b.trim().parse::<usize>().ok()?.checked_sub(a.trim().parse::<usize>().ok()?)? + 1,
+            None => part.trim().parse::<usize>().map(|_| 1).ok()?,
+        };
+    }
+    (n > 0).then_some(n)
+}
+
 pub(crate) fn perf_cores_from_freqs(freqs: &[u64]) -> usize {
     let Some(min) = freqs.iter().copied().min() else { return 0 };
     let big = freqs.iter().filter(|f| **f > min).count();
@@ -352,6 +364,16 @@ mod tests {
         d.free_disk = Some(1 << 30);
         assert!(matches!(assess(&d, &HY_MT, false)[0], Concern::LowDisk { .. }));
         assert!(assess(&d, &HY_MT, true).is_empty());
+    }
+
+    #[test]
+    fn cpu_lists_count_every_core() {
+        assert_eq!(count_cpu_list("0-7\n"), Some(8));
+        assert_eq!(count_cpu_list("0-3,5,7"), Some(6));
+        assert_eq!(count_cpu_list("0"), Some(1));
+        assert_eq!(count_cpu_list(""), None);
+        assert_eq!(count_cpu_list("x-7"), None);
+        assert_eq!(count_cpu_list("7-3"), None);
     }
 
     #[test]
