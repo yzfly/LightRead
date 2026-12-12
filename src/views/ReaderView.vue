@@ -3779,12 +3779,6 @@ onBeforeUnmount(() => {
       <div v-else-if="edgeAvailable() && settings.ttsEngine === 'qwen'" class="tts-row">
         <QwenVoiceRow />
       </div>
-      <!-- 提前缓存: 不听的时候先把后面合成好存起来; 听书时显示已提前准备多少 -->
-      <div v-if="aheadOffered && (ttsState === 'stopped' || aheadInfo.running)" class="tts-row listen-ahead">
-        <p role="status">{{ aheadInfo.running ? t('tts.aheadRunningDesktop', { done: aheadInfo.cached, total: aheadInfo.target }) : aheadInfo.cached ? t('tts.aheadDone', { n: aheadInfo.cached }) : t('tts.aheadIdleDesktop', { n: aheadInfo.target }) }}</p>
-        <button class="btn btn-sm" @click="toggleAheadCache">{{ aheadInfo.running ? t('tts.aheadStop') : t('tts.aheadStart') }}</button>
-      </div>
-      <p v-else-if="aheadOffered && aheadReady > 0" class="listen-ahead-ready" role="status">{{ t('tts.aheadReady', { n: aheadReady }) }}</p>
       <div v-else class="tts-row">
         <label>{{ t('tts.voice') }}</label>
         <AppSelect v-model="settings.ttsVoice" class="input" :aria-label="t('tts.voice')">
@@ -3792,6 +3786,12 @@ onBeforeUnmount(() => {
           <option v-for="v in ttsVoices" :key="v.name" :value="v.name">{{ v.name }} ({{ v.lang }})</option>
         </AppSelect>
       </div>
+      <!-- 提前缓存: 不听的时候先把后面合成好存起来; 听书时显示已提前准备多少。放在音色那串 v-if / v-else 之后 -->
+      <div v-if="aheadOffered && (ttsState === 'stopped' || aheadInfo.running)" class="tts-row listen-ahead">
+        <p role="status">{{ aheadInfo.running ? t('tts.aheadRunningDesktop', { done: aheadInfo.cached, total: aheadInfo.target }) : aheadInfo.cached ? t('tts.aheadDone', { n: aheadInfo.cached }) : t('tts.aheadIdleDesktop', { n: aheadInfo.target }) }}</p>
+        <button class="btn btn-sm" @click="toggleAheadCache">{{ aheadInfo.running ? t('tts.aheadStop') : t('tts.aheadStart') }}</button>
+      </div>
+      <p v-else-if="aheadOffered && aheadReady > 0" class="listen-ahead-ready" role="status">{{ t('tts.aheadReady', { n: aheadReady }) }}</p>
       <p v-if="settings.ttsEngine !== 'cloud' || !edgeAvailable()" class="tts-hint">
         {{ !edgeAvailable() ? t('tts.hintSystem') : settings.ttsEngine === 'edge' ? t('tts.hintEdge') : settings.ttsEngine === 'qwen' ? t(!localVoiceReady() ? 'tts.hintQwenFallback' : localVoiceExperimental() ? 'tts.hintQwenQtts' : 'tts.hintQwen') : settings.ttsEngine === 'sapi' ? t('tts.hintSapi') : t('tts.hintSystem') }}
       </p>

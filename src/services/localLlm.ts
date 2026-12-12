@@ -7,6 +7,8 @@ import { reactive } from 'vue'
 import { isTauri } from '../storage/types'
 import { useSettings } from '../stores/settings'
 import { logEvent } from './diagnostics'
+import { askConfirm } from './confirm'
+import { t } from '../i18n'
 import { QTTS_VOICE_MODEL, pickVoiceModel, voiceModelUsable } from './localVoiceCore'
 import { LOCAL_CHAT_MAX_TOKENS, chatCharBudget, fitChatMessages, pickChatModel, type ChatTurn } from './localChatCore'
 import { LOCAL_TRANSLATE_LITE_MODEL, LOCAL_TRANSLATE_MODEL, LOCAL_TRANSLATE_MT3_MODEL, pickTranslateModel } from './translateCore'
@@ -107,6 +109,21 @@ function listenProgress() {
  * 下载模型 (断点续传, 走设置里的代理; 中文界面先国内来源)。同一个模型只有一个任务, 重复调用接到它上面。
  * 失败时 reject, 已下载的部分保留。
  */
+/** 正在用移动数据 (或开了省流量): 系统告诉得了才算 (安卓 WebView 有 navigator.connection; 电脑、iOS 没有就当不是) */
+export function onMeteredNetwork(): boolean {
+  const c = (globalThis.navigator as unknown as { connection?: { type?: string; saveData?: boolean } } | undefined)?.connection
+  return !!c && (c.type === 'cellular' || c.saveData === true)
+}
+
+/** 下载模型前: 用移动数据时先问一句 (动辄几百 MB 到 1 GB 多), 返回要不要下 */
+export async function confirmModelDownload(id: string): Promise<boolean> {
+  if (!onMeteredNetwork()) return true
+  const m = localModel(id)
+  const left = m ? Math.max(0, m.size - m.downloaded) : 0
+  const size = left >= 1073741824 ? `${(left / 1073741824).toFixed(1)} GB` : `${Math.round(left / 1048576)} MB`
+  return askConfirm(t('localModel.meteredConfirm', { size }), { confirmLabel: t('localModel.meteredContinue') })
+}
+
 export function downloadLocalModel(id: string): Promise<void> {
   let job = downloads.get(id)
   if (job) return job

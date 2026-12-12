@@ -14,10 +14,11 @@ import { t } from '../i18n'
 import { useSettings } from '../stores/settings'
 import { askConfirm } from '../services/confirm'
 import { toast } from '../services/toast'
-import { clearLocalLlmCrash, downloadLocalModel, localLlm, localModel, localTranslateModel, localVoiceExperimental, localVoiceModelId, refreshLocalLlm, removeLocalModel } from '../services/localLlm'
+import { clearLocalLlmCrash, confirmModelDownload, downloadLocalModel, speechCacheBytes, localLlm, localModel, localTranslateModel, localVoiceExperimental, localVoiceModelId, refreshLocalLlm, removeLocalModel } from '../services/localLlm'
 import { LOCAL_TRANSLATE_LITE_MODEL, LOCAL_TRANSLATE_MODEL, LOCAL_TRANSLATE_SLOW_TPS } from '../services/translateCore'
 import { BOOK_TRANSLATE_MODEL } from '../services/bookTranslateCore'
-import { LOCAL_VOICE_MIN_SPEED } from '../services/localVoiceCore'
+import { formatBytes } from '../services/bookInfoCore'
+import { LOCAL_VOICE_MIN_SPEED, LOCAL_VOICE_SMOOTH_SPEED } from '../services/localVoiceCore'
 
 const props = defineProps<{ compact?: boolean; kind?: 'translate' | 'tts' | 'book' }>()
 const emit = defineEmits<{ ready: [] }>()
@@ -41,6 +42,14 @@ const removing = ref(false)
 
 onMounted(() => void refreshLocalLlm())
 
+// 设置页里离线语音那一栏: 朗读缓存占多少、清除 (听书面板「离线」页也有同样一行)
+const cacheBytes = ref(0)
+onMounted(async () => { if (voice.value && !props.compact) cacheBytes.value = await speechCacheBytes() })
+async function clearCache() {
+  cacheBytes.value = await speechCacheBytes(true)
+  toast(t('tts.cacheCleared'))
+}
+
 const mb = (n: number) => Math.round(n / 1048576)
 const sizeOf = (bytes: number) => (bytes >= 1073741824 ? `${(bytes / 1073741824).toFixed(1)} GB` : `${mb(bytes)} MB`)
 const sizeText = computed(() => sizeOf(model.value?.size ?? 0))
@@ -63,7 +72,7 @@ const downloadLabel = computed(() => {
 const speedText = computed(() => {
   const m = model.value
   if (!m || m.speed === null) return t(voice.value ? 'localVoice.speedUnknown' : 'localModel.speedUnknown')
-  if (voice.value) return t(m.speed < LOCAL_VOICE_MIN_SPEED ? 'localVoice.speedSlow' : 'localVoice.speedOk')
+  if (voice.value) return t(m.speed < LOCAL_VOICE_MIN_SPEED ? 'localVoice.speedSlow' : m.speed < LOCAL_VOICE_SMOOTH_SPEED ? 'localVoice.speedBuffered' : 'localVoice.speedOk')
   if (m.speed < LOCAL_TRANSLATE_SLOW_TPS) return t('localModel.speedSlow')
   return t(m.speed >= 30 ? 'localModel.speedFast' : 'localModel.speedOk')
 })
@@ -77,6 +86,7 @@ const visible = computed(() => {
 })
 
 async function download(id = modelId.value) {
+  if (!(await confirmModelDownload(id))) return
   try {
     await downloadLocalModel(id)
     toast(t(`${ns.value}.ready`), 'success')
@@ -91,6 +101,7 @@ async function remove() {
   removing.value = true
   try {
     await removeLocalModel(modelId.value)
+    cacheBytes.value = 0
   } catch (e: any) {
     toast(e?.message ?? String(e), 'error')
   } finally {
@@ -128,7 +139,9 @@ async function retry() {
       </template>
       <template v-else>
         <p class="mp-note">{{ t(voice ? 'localVoice.installed' : lite ? 'localModel.installedLite' : 'localModel.installed', { size: sizeText }) }} · {{ speedText }}</p>
+        <p v-if="voice && !compact && cacheBytes" class="mp-note">{{ t('tts.cacheUsageVoice', { size: formatBytes(cacheBytes) }) }}</p>
         <div class="mp-actions">
+          <button v-if="voice && !compact && cacheBytes" class="btn btn-sm" @click="clearCache">{{ t('tts.cacheClear') }}</button>
           <button class="btn btn-sm" :disabled="removing" @click="remove">{{ t(voice ? 'localVoice.remove' : 'localModel.remove') }}</button>
         </div>
       </template>
