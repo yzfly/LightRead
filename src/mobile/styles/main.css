@@ -13,6 +13,23 @@
   --lr-safe-bottom: env(safe-area-inset-bottom);
   --lr-safe-left: env(safe-area-inset-left);
 
+  /* 收敛档位 (与桌面 src/styles/main.css 相同, 见 docs/design/style-convergence.md)。2026-12-12 以前 App 没有这组,
+     组件里写的 var(--fs-small) 等全部失效、退回继承的字号 (听书面板当前句与前后句一样大) */
+  --fs-caption: 12px;
+  --fs-small: 13px;
+  --fs-body: 14px;
+  --fs-subtitle: 16px;
+  --fs-title: 20px;
+  --fs-display: 28px;
+  --fw-regular: 400;
+  --fw-medium: 500;
+  --fw-semibold: 600;
+  --radius-xs: 4px;
+  --space-12: 48px;
+  --shadow-1: var(--shadow);
+  --shadow-2: var(--shadow-md);
+  --shadow-3: var(--shadow-lg);
+
   /* 品牌 */
   --brand: #0066cf;
   --brand-hover: #0054ad;
