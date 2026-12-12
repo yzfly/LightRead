@@ -5,6 +5,7 @@
  */
 import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
 import AppModal from './AppModal.vue'
+import BookTranslationsRow from './BookTranslationsRow.vue'
 import { t } from '../i18n'
 import { useLibrary } from '../stores/library'
 import { useSettings } from '../stores/settings'
@@ -205,6 +206,8 @@ async function clearRecords() {
           </template>
         </dl>
       </section>
+
+      <BookTranslationsRow :book-id="book.id" :title="book.title" />
 
       <div v-if="canClear" class="actions">
         <button type="button" class="btn btn-ghost btn-sm clear-btn" @click="clearRecords">
