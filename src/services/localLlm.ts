@@ -293,6 +293,21 @@ export async function localSpeak(
   return new Blob([bytes], { type: 'audio/wav' })
 }
 
+/**
+ * 提前缓存: 只合成进原生层的缓存文件 (硬盘), 不把音频传回网页层, 返回时长 (秒)。
+ * 之后用同样的文字和设置调 localSpeak 直接读文件 (src-tauri/src/local_llm/speech_cache.rs)
+ */
+export async function localWarm(
+  text: string,
+  opts: { model: string; lang: string; voice: string; rate: number; onRequest?: (id: number) => void },
+): Promise<number> {
+  const requestId = nextRequestId()
+  opts.onRequest?.(requestId)
+  const bytes = await invoke<ArrayBuffer>('local_llm_speak', { model: opts.model, text, lang: opts.lang, voice: opts.voice, rate: opts.rate, requestId, keep: false })
+  const view = new DataView(bytes instanceof ArrayBuffer ? bytes : new Uint8Array(bytes as unknown as number[]).buffer)
+  return view.byteLength >= 4 ? view.getUint32(0, true) / 1000 : 0
+}
+
 /** 让原生层放弃这一条已经发出、还没合成完的朗读请求 (不再占着处理器 / 显卡) */
 export function cancelLocalSpeech(requestId: number): void {
   if (requestId > 0) void invoke('local_llm_cancel', { requestId, speech: true }).catch(() => {})

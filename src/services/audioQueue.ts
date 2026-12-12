@@ -80,13 +80,21 @@ export interface PrefetchOptions<T> {
   synth: (chunk: ListenChunk) => Promise<T>
   /** 合成结果的实际时长 (秒) */
   seconds: (result: T) => number
+  /**
+   * 提前缓存 (本机语音): 播放点 lookaheadSeconds 之后、cacheSeconds 之内的块只合成进原生层的缓存文件,
+   * 不占内存, 返回时长 (秒); 播到 lookaheadSeconds 以内时再用 synth 取回 (读缓存, 不排队等引擎)
+   */
+  warm?: (chunk: ListenChunk) => Promise<number>
+  cacheSeconds?: number
 }
 
 interface Slot<T> {
   chunk: ListenChunk
   est: number
-  state: 'queued' | 'running' | 'ready' | 'failed'
+  /** cached: 已合成进缓存文件 (secs 为实际时长), 结果还没取回内存 */
+  state: 'queued' | 'running' | 'cached' | 'loading' | 'ready' | 'failed'
   result?: T
+  secs?: number
   error?: unknown
 }
 
@@ -128,10 +136,13 @@ export class ChunkPrefetcher<T> {
   /** 已合成或在合成中、尚未交付的秒数 */
   bufferedSeconds(): number {
     let s = 0
-    for (const slot of this.slots) {
-      s += slot.state === 'ready' ? this.opts.seconds(slot.result as T) : slot.est
-    }
+    for (const slot of this.slots) s += this.slotSeconds(slot)
     return s
+  }
+
+  private slotSeconds(slot: Slot<T>): number {
+    if (slot.state === 'ready') return this.opts.seconds(slot.result as T)
+    return slot.secs ?? slot.est
   }
 
   /** 队首已合成好, take() 会立即返回 */
@@ -152,8 +163,8 @@ export class ChunkPrefetcher<T> {
   /** 不取走的话还会有更多块合成好: 有块在排队 / 合成中, 正在读句子, 或者没到预取上限、还有句子可分 */
   get growing(): boolean {
     if (this.cancelled) return false
-    if (this.reading || this.slots.some(slot => slot.state === 'queued' || slot.state === 'running')) return true
-    const room = this.slots.length < this.opts.maxChunks && this.bufferedSeconds() < this.opts.lookaheadSeconds
+    if (this.reading || this.slots.some(slot => slot.state !== 'ready' && slot.state !== 'failed')) return true
+    const room = this.bufferedSeconds() < this.horizon() && (this.slots.length < this.opts.maxChunks || !!this.opts.warm)
     return room && (!this.sourceDone || this.pending.length > 0)
   }
 
@@ -207,11 +218,17 @@ export class ChunkPrefetcher<T> {
     for (const w of waiters) w()
   }
 
+  /** 预取到播放前多少秒: 有提前缓存时取两者中长的 */
+  private horizon(): number {
+    const cache = this.opts.warm ? this.opts.cacheSeconds ?? 0 : 0
+    return Math.max(this.opts.lookaheadSeconds, Number.isFinite(cache) ? cache : 0)
+  }
+
   private pump() {
     if (this.cancelled) return
     const o = this.opts
-    // 1. 缓冲不够就再分一块; 句子不够就去读
-    while (this.slots.length < o.maxChunks && this.bufferedSeconds() < o.lookaheadSeconds) {
+    // 1. 缓冲不够就再分一块; 句子不够就去读 (有提前缓存时块数不受 maxChunks 限制: 远处的块不占内存)
+    while ((this.slots.length < o.maxChunks || o.warm) && this.bufferedSeconds() < this.horizon()) {
       const n = nextChunkSize(this.pending, o.profile, this.cut, this.sourceDone)
       if (!n) {
         if (!this.sourceDone && !this.reading) this.readMore()
@@ -221,11 +238,52 @@ export class ChunkPrefetcher<T> {
       this.cut++
       this.slots.push({ chunk, est: estimateSeconds(chunkWeight(chunk), o.rate), state: 'queued' })
     }
-    // 2. 按顺序开始合成
-    for (const slot of this.slots) {
-      if (this.running >= o.concurrency) break
-      if (slot.state === 'queued') this.run(slot)
+    // 2. 按顺序开始合成: 播放点附近的块合成后留在内存 (已进缓存的取回来, 不占引擎);
+    //    更远的只合成进缓存。引擎上的合成按顺序, 最多 concurrency 块同时进行
+    let at = 0
+    for (const [i, slot] of this.slots.entries()) {
+      const near = !o.warm || (at < o.lookaheadSeconds && i < o.maxChunks)
+      at += this.slotSeconds(slot)
+      if (near && slot.state === 'cached') this.load(slot)
+      if (slot.state !== 'queued' || this.running >= o.concurrency) continue
+      if (near) this.run(slot)
+      else this.cache(slot)
     }
+  }
+
+  /** 只合成进缓存 (占引擎) */
+  private cache(slot: Slot<T>) {
+    slot.state = 'running'
+    this.running++
+    this.started++
+    this.opts.warm!(slot.chunk).then(secs => {
+      slot.state = 'cached'
+      slot.secs = secs
+    }, error => {
+      slot.state = 'failed'
+      slot.error = error
+    }).finally(() => {
+      this.running--
+      if (this.cancelled) return
+      this.pump()
+      this.wake()
+    })
+  }
+
+  /** 从缓存取回内存 (不占引擎) */
+  private load(slot: Slot<T>) {
+    slot.state = 'loading'
+    this.opts.synth(slot.chunk).then(result => {
+      slot.state = 'ready'
+      slot.result = result
+    }, error => {
+      slot.state = 'failed'
+      slot.error = error
+    }).finally(() => {
+      if (this.cancelled) return
+      this.pump()
+      this.wake()
+    })
   }
 
   private readMore() {

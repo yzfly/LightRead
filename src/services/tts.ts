@@ -101,7 +101,7 @@ import type { ChunkProfile } from './listenPlan.ts'
 import { prepareSpeech } from './speechText.ts'
 import { loadZhConverter } from './zhConvert.ts'
 import { sapiPlatform, sapiSynthesize } from './sapiTts.ts'
-import { cancelLocalSpeech, isLocalLlmCrash, localModel, localSpeak, localVoiceModelId, localVoiceOffered, refreshLocalLlm } from './localLlm.ts'
+import { cancelLocalSpeech, isLocalLlmCrash, localModel, localSpeak, localWarm, localVoiceModelId, localVoiceOffered, refreshLocalLlm } from './localLlm.ts'
 import { withoutKokoro } from './retiredKokoro.ts'
 import { offlineVoiceOf } from './offlineVoices.ts'
 import { QTTS_VOICE_MODEL, speechLang, voiceModelUsable, qwenVoiceFor } from './localVoiceCore.ts'
@@ -165,6 +165,10 @@ export function splitSpeechText(text: string, maxLen = 80): string[] {
 export interface NeuralEngine {
   kind: 'edge' | 'cloud' | 'sapi' | 'qwen' | 'qwenPhone'
   synth: (text: string) => Promise<Blob>
+  /** 本机语音: 只合成进硬盘上的缓存, 返回时长 (秒); 提前缓存远处的块用 (localLlm.ts 的 localWarm) */
+  warm?: (text: string) => Promise<number>
+  /** 提前缓存多少秒 (设置里的 offlineCacheMinutes) */
+  cacheSeconds?: number
   /** 离线引擎: 单线程推理, 合成请求串行排队并按句切块 */
   local: boolean
   /** 失败后值得重试一次 (网络抖动、限流) */
@@ -211,21 +215,25 @@ export function neuralEngine(): NeuralEngine | null {
     if (voiceModelUsable(localModel(model))) {
       // 只取消这个引擎对象自己发出的请求: 下一次朗读是新的对象, 不会被上一次的收尾误伤
       const pending = new Set<number>()
+      // 合成与提前缓存共用: 整理文字、挑音色, 登记请求号以便取消
+      const onDevice = <R>(text: string, run: (spoken: string, opts: Parameters<typeof localSpeak>[1]) => Promise<R>): Promise<R> => {
+        let request = 0
+        const lang = speechLang(text)
+        return speakable(text, lang).then(spoken => run(spoken, {
+          model,
+          lang,
+          voice: qwenVoiceFor(offlineVoiceOf(settings.qwenVoice).id, lang),
+          rate: settings.ttsRate,
+          onRequest: id => { request = id; pending.add(id) },
+        })).finally(() => { pending.delete(request) })
+      }
       return {
         // 0.6B (本机语音引擎库) 一块拆成 4 组句子同步生成才快, 分块与手机相同
         kind: model === QTTS_VOICE_MODEL ? 'qwenPhone' : 'qwen',
         local: true,
-        synth: text => {
-          let request = 0
-          const lang = speechLang(text)
-          return speakable(text, lang).then(spoken => localSpeak(spoken, {
-            model,
-            lang,
-            voice: qwenVoiceFor(offlineVoiceOf(settings.qwenVoice).id, lang),
-            rate: settings.ttsRate,
-            onRequest: id => { request = id; pending.add(id) },
-          })).finally(() => { pending.delete(request) })
-        },
+        synth: text => onDevice(text, localSpeak),
+        warm: text => onDevice(text, localWarm),
+        cacheSeconds: settings.offlineCacheMinutes * 60,
         cancel: () => {
           for (const id of pending) cancelLocalSpeech(id)
           pending.clear()

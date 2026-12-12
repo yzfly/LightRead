@@ -25,6 +25,7 @@ pub(crate) mod stretch;
 mod tts;
 #[cfg(qtts_engine)]
 mod qtts;
+mod speech_cache;
 
 use crate::model_download::{download_file, download_routes, normalize_proxy, Route};
 use device::{Device, QttsSupport, Requirements};
@@ -1084,10 +1085,19 @@ pub async fn local_llm_speak(
     voice: String,
     rate: f32,
     request_id: u64,
+    keep: Option<bool>,
 ) -> Result<tauri::ipc::Response, String> {
     let spec = spec(&model)?;
     if spec.kind != "tts" {
         return Err("这个模型不能朗读".into());
+    }
+    // 提前缓存 (speech_cache.rs): 合成过的直接读文件, 不排队等引擎; keep = false 只合成进缓存, 回传时长 (毫秒, u32 小端)
+    let keep = keep.unwrap_or(true);
+    let rate = rate.clamp(0.5, 3.0);
+    let cache_dir = app.path().app_cache_dir().map_err(|e| format!("无法定位缓存目录: {e}"))?.join("speech");
+    let cached = speech_cache::entry(&cache_dir, &model, &voice, &lang, rate, &text);
+    if let Some(wav) = speech_cache::read(&cached) {
+        return Ok(tauri::ipc::Response::new(if keep { wav } else { speech_cache::wav_ms(&wav).to_le_bytes().to_vec() }));
     }
     let root = models_root(&app)?;
     if !installed(&root, spec) {
@@ -1157,11 +1167,13 @@ pub async fn local_llm_speak(
             let old = read_speed(&root, spec.id).filter(|(_, gpu)| *gpu == stats.gpu).map(|s| s.0);
             let _ = std::fs::write(speed_path(&root, spec.id), format!("{:.2} {}", blend_speed(old, factor), if stats.gpu { "gpu" } else { "cpu" }));
         }
-        Ok(stretch::stretch_wav(wav, rate.clamp(0.5, 3.0)))
+        let wav = stretch::stretch_wav(wav, rate);
+        speech_cache::write(&cache_dir, &cached, &wav);
+        Ok(wav)
     })
     .await?;
     schedule_idle_unload();
-    Ok(tauri::ipc::Response::new(wav))
+    Ok(tauri::ipc::Response::new(if keep { wav } else { speech_cache::wav_ms(&wav).to_le_bytes().to_vec() }))
 }
 
 #[cfg(not(llm_engine))]
@@ -1174,6 +1186,7 @@ pub async fn local_llm_speak(
     _voice: String,
     _rate: f32,
     _request_id: u64,
+    _keep: Option<bool>,
 ) -> Result<tauri::ipc::Response, String> {
     Err("此版本不支持本机模型".into())
 }
