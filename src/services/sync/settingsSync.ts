@@ -105,6 +105,9 @@ export const SETTINGS_SYNC_SPEC: SettingsSpec = {
   aiBaseUrl: SYNC,
   aiApiKey: SECRET,
   aiModel: SYNC,
+  /** 离线 AI 的模型在这台设备上下载: 用不用、用哪一档都按设备 (一台设备选了, 别的设备的 AI 服务不变) */
+  aiOffline: LOCAL,
+  aiLocalModel: LOCAL,
   aiExplainPrompt: SYNC,
   translateTarget: SYNC,
   /** 模型按设备下载, 用不用也按设备 */

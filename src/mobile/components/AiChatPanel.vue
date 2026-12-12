@@ -8,17 +8,15 @@ import { computed, nextTick, ref, watch } from 'vue'
 import { useRouter } from 'vue-router'
 import ChatMarkdown from '../../components/ChatMarkdown.vue'
 import { copyChatText } from '../../components/ChatMarkdownBody.ts'
-import { aiConfigured, providerById } from '../../services/ai.ts'
+import { aiConfigured, chooseAiService } from '../../services/ai.ts'
 import { chatMarkdownSource } from '../../services/chatMarkdown.ts'
 import { askConfirm } from '../../services/confirm.ts'
-import { useSettings } from '../../stores/settings.ts'
 import { t } from '../../i18n/index.ts'
 import type { ReaderChat } from '../composables/useReaderChat.ts'
 
 const props = defineProps<{ chat: ReaderChat }>()
 
 const router = useRouter()
-const settings = useSettings()
 const turns = computed(() => props.chat.turns.value)
 const streaming = computed(() => props.chat.streaming.value)
 const lastId = computed(() => turns.value[turns.value.length - 1]?.id)
@@ -99,12 +97,7 @@ async function clear() {
 const copy = (content: string) => copyChatText(chatMarkdownSource(content))
 
 // ---- 还没接入 AI ----
-function useTrialAi() {
-  const trial = providerById('trial')
-  settings.aiProvider = trial.id
-  settings.aiBaseUrl = trial.baseUrl
-  settings.aiModel = trial.defaultModel
-}
+const useTrialAi = () => chooseAiService('trial')
 async function openRegister() {
   const { openDownload } = await import('../../services/updater.ts')
   void openDownload('https://cloud.siliconflow.cn/i/TxUlXG3u')

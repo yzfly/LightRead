@@ -14,13 +14,14 @@ import { LOCAL_CHAT_SLOW_TPS, chatModels, pickChatModel } from '../services/loca
 
 const settings = useSettings()
 const models = computed(() => chatModels(localLlm.models))
-const active = computed(() => pickChatModel(localLlm.models, settings.aiModel))
+// 用哪一档只记在这台设备 (aiLocalModel, 不随同步)
+const active = computed(() => pickChatModel(localLlm.models, settings.aiLocalModel))
 const busy = ref('')
 
 onMounted(() => void refreshLocalLlm())
-// 设置里记着的模型没下载 (换了设备, 或刚选「本机模型」): 改记实际会用的那个
+// 设置里记着的那档没下载 (刚选离线 AI, 或删掉了): 改记实际会用的那个
 watch(active, m => {
-  if (m && settings.aiModel !== m.id) settings.aiModel = m.id
+  if (m && settings.aiLocalModel !== m.id) settings.aiLocalModel = m.id
 }, { immediate: true })
 
 const mb = (n: number) => Math.round(n / 1048576)
@@ -51,7 +52,7 @@ async function download(m: LocalModel) {
   try {
     await downloadLocalModel(m.id)
     // 刚下好的就是要用的
-    settings.aiModel = m.id
+    settings.aiLocalModel = m.id
     toast(t('localChat.ready'), 'success')
   } catch (e: any) {
     toast(t('localModel.downloadFailed', { msg: e?.message ?? e }), 'error', 8000)
@@ -97,7 +98,7 @@ async function retry(m: LocalModel) {
           <p v-else class="cm-note">{{ speedText(m) }}</p>
           <div class="cm-actions">
             <button v-if="m.crashed" class="btn btn-sm" @click="retry(m)">{{ t('localModel.retry') }}</button>
-            <button v-else-if="active?.id !== m.id" class="btn btn-sm" @click="settings.aiModel = m.id">{{ t('localChat.use') }}</button>
+            <button v-else-if="active?.id !== m.id" class="btn btn-sm" @click="settings.aiLocalModel = m.id">{{ t('localChat.use') }}</button>
             <button class="btn btn-sm" :disabled="busy === m.id" @click="remove(m)">{{ t('localModel.remove') }}</button>
           </div>
         </template>

@@ -49,7 +49,7 @@ import { t } from '../i18n'
 import { siteUrlForRepoPath } from '../services/siteLinks'
 import { matchesMQ, MQ } from '../composables/useMediaQuery'
 import { searchBook, type SearchHit } from '../services/bookSearch'
-import { chatStream, aiConfigured, readerSystemPrompt, explainPrompt, providerById, type AiMessage } from '../services/ai'
+import { chatStream, aiConfigured, chooseAiService, readerSystemPrompt, explainPrompt, type AiMessage } from '../services/ai'
 import { aiFailureText } from '../services/aiErrorCore'
 import ChatMarkdown from '../components/ChatMarkdown.vue'
 import TocList, { type TocItem } from '../components/TocList.vue'
@@ -412,12 +412,7 @@ function aiExplainSelection() {
 }
 
 /** 一键改用内置试用通道 (服务端中转, 免注册免密钥) */
-function useTrialAi() {
-  const trial = providerById('trial')
-  settings.aiProvider = trial.id
-  settings.aiBaseUrl = trial.baseUrl
-  settings.aiModel = trial.defaultModel
-}
+const useTrialAi = () => chooseAiService('trial')
 
 async function openRegister() {
   const { openDownload } = await import('../services/updater')

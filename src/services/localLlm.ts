@@ -8,7 +8,7 @@ import { isTauri } from '../storage/types'
 import { useSettings } from '../stores/settings'
 import { logEvent } from './diagnostics'
 import { QTTS_VOICE_MODEL, pickVoiceModel, voiceModelUsable } from './localVoiceCore'
-import { LOCAL_CHAT_MAX_TOKENS, chatCharBudget, fitChatMessages, pickChatModel, type ChatTurn } from './localChatCore'
+import { LOCAL_CHAT_MAX_TOKENS, chatCharBudget, chatModelStatus, chatModels, fitChatMessages, pickChatModel, type ChatTurn, type LocalChatStatus } from './localChatCore'
 import { LOCAL_TRANSLATE_LITE_MODEL, LOCAL_TRANSLATE_MODEL, LOCAL_TRANSLATE_MT3_MODEL, pickTranslateModel } from './translateCore'
 
 export interface LocalModel {
@@ -74,7 +74,8 @@ export function refreshLocalLlm(): Promise<void> {
       localLlm.models = status.models
       if (status.chatCtx) localLlm.chatCtx = status.chatCtx
       const running = status.models.find(m => m.running)
-      if (running && !downloads.has(running.id)) void downloadLocalModel(running.id)
+      // 接上后台的下载只为跟进度; 它的成败由发起下载的界面报告
+      if (running && !downloads.has(running.id)) void downloadLocalModel(running.id).catch(() => {})
     } catch (e) {
       // 旧版原生层没有这些命令: 当作不支持
       localLlm.available = false
@@ -215,14 +216,28 @@ export async function* localGenerate(
   }
 }
 
-/** 「AI 服务」选了本机模型时, 这次对话能用的模型 (一个都没下载为 undefined) */
 /** 离线翻译用的模型 (Hy-MT3 / Hy-MT2 标准 / 轻量, 规则见 translateCore 的 pickTranslateModel); 没有引擎时为空 */
 export function localTranslateModel(): LocalModel | undefined {
   return pickTranslateModel(localModel(LOCAL_TRANSLATE_MT3_MODEL), localModel(LOCAL_TRANSLATE_MODEL), localModel(LOCAL_TRANSLATE_LITE_MODEL))
 }
 
+/** 选了离线 AI 时, 这次对话能用的模型 (一个都没下载为 undefined); 用哪一档记在按设备的 aiLocalModel */
 export function localChatModel(): LocalModel | undefined {
-  return localLlm.available ? pickChatModel(localLlm.models, useSettings().aiModel) : undefined
+  return localLlm.available ? pickChatModel(localLlm.models, useSettings().aiLocalModel) : undefined
+}
+
+/** 离线 AI 现在能不能用 (还没问过原生层时顺便去问, 先报 checking) */
+export function localChatStatus(): LocalChatStatus {
+  if (!localLlm.loaded) void refreshLocalLlm()
+  return chatModelStatus(localLlm, localLlm.models, useSettings().aiLocalModel)
+}
+
+/** 离线 AI 因闪退停用后, 读者点「再试一次」: 清掉对话模型的闪退标记 */
+export async function retryLocalChat(): Promise<void> {
+  for (const m of chatModels(localLlm.models).filter(x => x.installed && x.crashed)) {
+    await invoke('local_llm_clear_crash', { model: m.id })
+  }
+  await refreshLocalLlm()
 }
 
 /** 本机对话还没准备好 (没下载模型, 或这个版本不带引擎) */
