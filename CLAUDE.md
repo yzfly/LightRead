@@ -223,7 +223,7 @@ sync-server/           轻阅账号后端 (Cloudflare Worker + D1 + R2, sync.jia
 - **格式兼容语料是发版关卡（2026-11-23 用户要求）**：`scripts/format-corpus/manifest.json` 列各种格式的测试书（EPUB 2/3、kepub、MOBI/KF8/AZW/AZW3、TXT 的 UTF-8/GBK/Big5/UTF-16、HTML、MD、FB2/FBZ、CBZ/CBR、DjVu、各类 PDF），**只收公有领域 / 开放许可的书**（Gutenberg 镜像 gutenberg.pglaf.org、Standard Ebooks、Internet Archive、arXiv、pdf.js 测试集），不从 Z-Library 等影子图书馆取。书不进 git：`npm run corpus:fetch` 按 SHA-256 下载到 `~/.cache/lightread-format-corpus`（t9 已备好）；`npm run test:format-corpus` 在全新浏览器里逐本导入 → 看书卡书名 / 作者 / 封面 → 打开 → 正文、图片、目录、跳章，PDF / DjVu 看页数与首页是否画出内容，报告与失败截图在缓存目录 `report/`。`format-corpus.yml` 被 `release.yml`、`release-mobile.yml` 调用，`build-android.mjs`、`build-ios.mjs` 也先跑它。加书：在 manifest 写 url 与 expect，`node scripts/format-corpus/fetch.mjs --pin` 固定摘要；读者反馈打不开的文件，能找到同类公有领域样本或能派生（`derive`）出同样问题的，就加一本。已知问题写 `known`（修好后测试会提示删掉）；不为让关卡变绿而放宽 expect。
 - 推送用 yzfly 账号（`gh auth switch -u yzfly`）。获得发版授权后才创建并推送 annotated tag；只整理发版规范的任务不推送、不发布。
 - 仓库变量 `RELEASE_BUILD_MODE=manual`：推 tag 不自动构建，由下面的 `gh workflow run` 显式触发。
-- 任一环节失败都保留草稿，修复后用同一 tag 重跑；workflow 只续建草稿，拒绝覆盖已公开版本，也不移动已有 tag。审核脚本取自本次 workflow 的固定 SHA，旧 tag 不必自带新版脚本。
+- 任一环节失败都保留草稿，修复后用同一 tag 重跑；workflow 只续建草稿，拒绝覆盖已公开版本，也不移动已有 tag。审核脚本取自本次 workflow 的固定 SHA，旧 tag 不必自带新版脚本。格式语料关卡里翻页与重新打开位置两项检查的脚本（`e2e-page-turn.mjs`、`e2e-reopen-position.mjs`）也取自 workflow 的提交：脚本误报在主干修好后，同一 tag 直接重跑（app-v2.16.0 就是这样过的）。
 
 ### 桌面 `vX.Y.Z`
 

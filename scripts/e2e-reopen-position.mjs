@@ -197,12 +197,18 @@ async function runCase(browser, base, book, c) {
 const label = c => `${c.layout} ${c.viewport.width}×${c.viewport.height}@${c.scale}` +
   (c.fontSize ? ` 字号${c.fontSize}` : '') + (c.lineHeight ? ` 行距${c.lineHeight}` : '')
 
+/**
+ * 位置范围的开头。同一个位置有两种写法: 段落元素的开头 (…/48) 与它第一个文字节点的第 0 个字 (…/48/1:0);
+ * 翻到某段正好顶在屏幕上沿时保存的是前一种, 重新打开后报的是后一种 (CI 上的字体度量下出现过), 不算挪动。
+ */
+const startOf = cfi => collapse(cfi).replace(/\/1:0\)$/, ')')
+
 export async function checkReopenPosition(browser, base, { book = builtinBook(), cases = REOPEN_CASES, log = console.log } = {}) {
   const failures = []
   for (const c of cases) {
     const seen = await runCase(browser, base, book, c)
     // 保存的是屏幕上那一段的范围; 读者停在它的开头, 结尾随屏幕上多露出的半行而变, 不算挪动
-    const moved = seen.findIndex(s => collapse(s.location) !== collapse(seen[0].location))
+    const moved = seen.findIndex(s => startOf(s.location) !== startOf(seen[0].location))
     // 离开时最上面那行可能只露出一半, 重新打开会把它完整摆在顶上, 所以首行只在各次打开之间比
     const textMoved = seen.slice(1).findIndex(s => s.text !== seen[1].text)
     if (process.env.VERBOSE) for (const s of seen) log(`    ${s.location}  「${s.text}」`)
