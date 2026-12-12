@@ -14,7 +14,7 @@ import { t } from '../i18n'
 import { useSettings } from '../stores/settings'
 import { askConfirm } from '../services/confirm'
 import { toast } from '../services/toast'
-import { clearLocalLlmCrash, confirmModelDownload, downloadLocalModel, speechCacheBytes, localLlm, localModel, localTranslateModel, localVoiceExperimental, localVoiceModelId, refreshLocalLlm, removeLocalModel } from '../services/localLlm'
+import { cancelLocalModelDownload, clearLocalLlmCrash, confirmModelDownload, downloadLocalModel, isDownloadCancelled, speechCacheBytes, localLlm, localModel, localTranslateModel, localVoiceExperimental, localVoiceModelId, refreshLocalLlm, removeLocalModel } from '../services/localLlm'
 import { LOCAL_TRANSLATE_LITE_MODEL, LOCAL_TRANSLATE_MODEL, LOCAL_TRANSLATE_SLOW_TPS } from '../services/translateCore'
 import { BOOK_TRANSLATE_MODEL } from '../services/bookTranslateCore'
 import { formatBytes } from '../services/bookInfoCore'
@@ -92,7 +92,26 @@ async function download(id = modelId.value) {
     toast(t(`${ns.value}.ready`), 'success')
     emit('ready')
   } catch (e: any) {
+    // 读者自己点了「停止下载」: 不算失败
+    if (isDownloadCancelled(e)) return
     toast(t('localModel.downloadFailed', { msg: e?.message ?? e }), 'error', 8000)
+  }
+}
+
+/** 停止下载 (正在下) 或删掉上次没下完的部分 (与对话模型列表 LocalChatModels 相同, 2026-12-12 回顾) */
+async function discard() {
+  const m = model.value
+  if (!m) return
+  const running = m.running
+  if (!(await askConfirm(t(running ? 'localChat.stopConfirm' : 'localChat.discardConfirm'), { confirmLabel: t(running ? 'localChat.stopDownload' : 'localChat.discardPartial'), danger: true }))) return
+  removing.value = true
+  try {
+    await cancelLocalModelDownload(modelId.value)
+    if (running) toast(t('localChat.downloadStopped'))
+  } catch (e: any) {
+    toast(e?.message ?? String(e), 'error')
+  } finally {
+    removing.value = false
   }
 }
 
@@ -151,6 +170,7 @@ async function retry() {
       <template v-else>
         <div class="mp-actions">
           <button class="btn btn-sm" :class="{ 'btn-primary': !compact }" :disabled="model.running" @click="download()">{{ downloadLabel }}</button>
+          <button v-if="model.running || model.downloaded > 0" class="btn btn-sm" :disabled="removing" @click="discard">{{ t(model.running ? 'localChat.stopDownload' : 'localChat.discardPartial') }}</button>
           <button v-if="liteOffer" class="btn btn-sm" @click="download(liteOffer.id)">{{ t('localModel.liteDownload', { size: sizeOf(liteOffer.size) }) }}</button>
         </div>
         <p v-if="liteOffer" class="mp-note">{{ t('localModel.liteHint') }}</p>
