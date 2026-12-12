@@ -2083,6 +2083,8 @@ export default {
   'localVoice.crashed': "LightRead quit unexpectedly while using the offline voice, so it is switched off and the online voice reads for now.",
   'localVoice.female': 'Female',
   'localVoice.male': 'Male',
+  'localVoice.femaleDesc': 'The female voice LightRead has always used, clear and even',
+  'localVoice.maleDesc': 'The male voice LightRead has always used, plain and warm',
   'localVoice.serena': 'Serena',
   'localVoice.serenaDesc': 'Gentle young female voice · fiction and essays',
   'localVoice.vivian': 'Vivian',

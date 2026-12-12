@@ -6100,10 +6100,10 @@ index 0000000..fe6a5c8
 +}
 diff --git a/tools/qtts/qtts.cpp b/tools/qtts/qtts.cpp
 new file mode 100644
-index 0000000..2c78944
+index 0000000..a819f10
 --- /dev/null
 +++ b/tools/qtts/qtts.cpp
-@@ -0,0 +1,1255 @@
+@@ -0,0 +1,1306 @@
 +// libqtts: Qwen3-TTS behind a small C API (qtts.h).
 +//
 +// The text is cut into pieces (sentences, long ones at clause marks) and up to max_streams pieces are generated
@@ -6146,6 +6146,9 @@ index 0000000..2c78944
 +constexpr int     kCellsPerStream = 1024;
 +constexpr int     kBatch          = 512;
 +constexpr float   kMaxPieceSecs   = 20.0f; // keeps a piece (prompt + frame cap) inside its 1k KV cells
++// a sentence up to this long is generated whole: every piece ends on its own closing intonation, so cutting
++// ordinary sentences at commas makes the reading halt clause by clause
++constexpr float   kWholeSentence  = 12.0f;
 +constexpr int     kPenaltyLastN   = 64;
 +constexpr float   kPenaltyRepeat  = 1.05f;
 +constexpr int32_t kTopK           = 50;
@@ -6324,7 +6327,8 @@ index 0000000..2c78944
 +    return res;
 +}
 +
-+// pieces near target seconds: sentences, long sentences cut at clause marks, short neighbours merged.
++// pieces near target seconds: sentences, short neighbours merged; only sentences over kWholeSentence are cut at
++// clause marks.
 +// None is shorter than ~8 CJK / 25 ASCII characters unless the whole text is
 +std::vector<piece> make_pieces(const std::string & text, int n_streams) {
 +    const std::vector<piece> atoms = atoms_of(text);
@@ -6338,7 +6342,9 @@ index 0000000..2c78944
 +    }
 +    const float target = n_streams <= 1 ? kMaxPieceSecs : std::clamp(total / (div * n_streams), 2.5f, kMaxPieceSecs);
 +
-+    // sentences, then sentences over the target cut into clause groups
++    const float whole = std::max(target, kWholeSentence);
++    const float group = std::max(target, kWholeSentence / 2);
++    // sentences, then sentences too long to keep whole cut into clause groups
 +    std::vector<piece> chunks;
 +    for (size_t i = 0; i < atoms.size();) {
 +        size_t j = i;
@@ -6349,7 +6355,7 @@ index 0000000..2c78944
 +                break;
 +            }
 +        }
-+        if (s <= target) {
++        if (s <= whole) {
 +            piece p;
 +            for (size_t k = i; k < j; k++) {
 +                p.append(atoms[k]);
@@ -6359,7 +6365,7 @@ index 0000000..2c78944
 +            const size_t first = chunks.size();
 +            piece cur;
 +            for (size_t k = i; k < j; k++) {
-+                if (!cur.text.empty() && cur.big_enough() && cur.secs() + atoms[k].secs() > target) {
++                if (!cur.text.empty() && cur.big_enough() && cur.secs() + atoms[k].secs() > group) {
 +                    chunks.push_back(cur);
 +                    cur = piece();
 +                }
@@ -6386,6 +6392,51 @@ index 0000000..2c78944
 +        const piece last = pieces.back();
 +        pieces.pop_back();
 +        pieces.back().append(last);
++    }
++    // Whole sentences leave streams idle when the chunk has only a few of them, or one runs far longer than the
++    // rest: then split the longest piece at the clause mark nearest its middle, until every stream has a piece
++    // and none is over twice the average.
++    const float fair = total / std::max(1, n_streams);
++    for (;;) {
++        size_t longest = 0;
++        for (size_t i = 1; i < pieces.size(); i++) {
++            if (pieces[i].secs() > pieces[longest].secs()) {
++                longest = i;
++            }
++        }
++        if (pieces.empty() || ((int) pieces.size() >= n_streams && pieces[longest].secs() <= 2 * fair)) {
++            break;
++        }
++        const std::vector<piece> parts = atoms_of(pieces[longest].text);
++        float all = 0;
++        for (const auto & a : parts) {
++            all += a.secs();
++        }
++        size_t cut = 0; // split before parts[cut]
++        float  best = all, left = 0;
++        piece  head;
++        for (size_t k = 0; k + 1 < parts.size(); k++) {
++            left += parts[k].secs();
++            head.append(parts[k]);
++            piece tail;
++            for (size_t m = k + 1; m < parts.size(); m++) {
++                tail.append(parts[m]);
++            }
++            if (head.big_enough() && tail.big_enough() && std::fabs(2 * left - all) < best) {
++                best = std::fabs(2 * left - all);
++                cut  = k + 1;
++            }
++        }
++        if (cut == 0) {
++            break; // nothing left to split
++        }
++        piece a, b;
++        for (size_t k = 0; k < parts.size(); k++) {
++            (k < cut ? a : b).append(parts[k]);
++        }
++        b.end = pieces[longest].end;
++        pieces[longest] = a;
++        pieces.insert(pieces.begin() + (long) longest + 1, b);
 +    }
 +    return pieces;
 +}

@@ -78,10 +78,11 @@ test('手机本机语音: 首块一两句, 之后逐块放大, 稳定后一块 2
   const chunks = planChunks(sentences, p)
   const secs = chunks.map(c => estimateSeconds(chunkWeight(c), 1))
   assert.ok(chunks[0].keys.length <= 2 && secs[0] <= 8, `首块 ${chunks[0].keys.length} 句 ${secs[0]} 秒`)
-  // 起播后逐块变长, 每块不超过上一块的 1.5 倍 (多出的部分在上一块播放期间合成得完)
-  for (let i = 1; i < 4; i++) assert.ok(secs[i] > secs[i - 1] && secs[i] <= secs[i - 1] * 1.5 + 4.5, `第 ${i} 块 ${secs[i]} 秒`)
+  // 起播后逐块变长, 每块不超过上一块的 1.3 倍 (多出的部分在上一块播放期间合成得完; 按整句取整, 相邻两块可能一样长)
+  for (let i = 1; i < 6; i++) assert.ok(secs[i] >= secs[i - 1] && secs[i] <= secs[i - 1] * 1.3 + 4.5, `第 ${i} 块 ${secs[i]} 秒`)
+  assert.ok(secs[5] > secs[0] * 2, '几块之后明显变长')
   for (const [i, c] of chunks.entries()) {
-    if (i < 5 || i === chunks.length - 1) continue
+    if (i < 7 || i === chunks.length - 1) continue
     assert.ok(secs[i] >= 25 && secs[i] <= 40, `第 ${i} 块 ${secs[i]} 秒`)
     assert.ok(c.keys.length >= 4, `第 ${i} 块只有 ${c.keys.length} 句`)
   }
@@ -684,8 +685,36 @@ test('播放器: 电脑上用 0.6B (本机语音引擎库) 时按 4 组同步的
   assert.ok(env.voiceCalls.some(c => c.text.length > CHUNK_PROFILES.qwen.max), env.voiceCalls.map(c => c.text.length).join(','))
 })
 
+// 2026-12-12 用户: 离线合成跟不上时像在线视频那样缓冲 —— 边播边攒, 播空了先攒够一段再放, 不要合成好一块放一块
+test('播放器: 本机语音比播放慢时, 播空后先攒够一段再放 (30 秒起, 每次翻倍), 停顿次数少而不是每块都停', async () => {
+  resetEnv('qwen')
+  env.voiceModel = { installed: true, supported: true, crashed: false, speed: 0.9 }
+  env.voiceModelId = 'qwen3-tts-0.6b-q4'
+  const sentences = book(240)
+  // 合成速度 = 播放速度的 0.85 倍 (手机发热后): 1 秒音频在假时钟上是 1000 / SPEED 毫秒
+  env.synth = async text => { await tick((speechWeight(text) / 4.5 + 0.6) * 1000 / SPEED / 0.85); return new Blob([text]) }
+  const stalls = []
+  let resolveEnd
+  const done = new Promise(resolve => { resolveEnd = resolve })
+  const keys = []
+  const player = new ListenPlayer({
+    onSentenceStart: k => keys.push(k),
+    onEnd: reason => resolveEnd(reason),
+    onBuffering: w => { if (w) stalls.push({ from: env.ctx.currentTime }); else if (stalls.length) stalls.at(-1).to = env.ctx.currentTime },
+  })
+  player.play(makeFeed(sentences))
+  assert.equal(await done, 'finished')
+  delete env.voiceModelId
+  assert.deepEqual(keys, sentences.map(s => s.key), '不丢句、不乱序')
+  // 起播一次, 之后每次播空都攒够再放: 整本只停几次
+  const later = stalls.slice(1)
+  assert.ok(later.length >= 1 && later.length <= 4, `停了 ${stalls.length} 次`)
+  // 每次攒的音频 ≥ 30 秒: 合成 0.85 倍时等待至少约 30 × 0.15 ÷ 0.85 秒以上 (按假时钟的秒)
+  for (const s of later.filter(s => s.to !== undefined)) assert.ok(s.to - s.from >= 30 / 0.85 - 30 - 1, `只等了 ${(s.to - s.from).toFixed(1)} 秒`)
+})
+
 test('播放器: 本机语音模型不能用 (没下载 / 实测太慢 / 停用) 时自动走在线语音', async () => {
-  for (const model of [undefined, { installed: false, supported: true, crashed: false, speed: null }, { installed: true, supported: true, crashed: false, speed: 0.8 }, { installed: true, supported: true, crashed: true, speed: 2 }]) {
+  for (const model of [undefined, { installed: false, supported: true, crashed: false, speed: null }, { installed: true, supported: true, crashed: false, speed: 0.5 }, { installed: true, supported: true, crashed: true, speed: 2 }]) {
     resetEnv('qwen')
     env.voiceModel = model
     const sentences = book(6)

@@ -139,6 +139,29 @@ export class ChunkPrefetcher<T> {
     return this.slots[0]?.state === 'ready'
   }
 
+  /** 从队首起连续合成好的秒数 (现在取走就能接着播的) */
+  readySeconds(): number {
+    let s = 0
+    for (const slot of this.slots) {
+      if (slot.state !== 'ready') break
+      s += this.opts.seconds(slot.result as T)
+    }
+    return s
+  }
+
+  /** 不取走的话还会有更多块合成好: 有块在排队 / 合成中, 正在读句子, 或者没到预取上限、还有句子可分 */
+  get growing(): boolean {
+    if (this.cancelled) return false
+    if (this.reading || this.slots.some(slot => slot.state === 'queued' || slot.state === 'running')) return true
+    const room = this.slots.length < this.opts.maxChunks && this.bufferedSeconds() < this.opts.lookaheadSeconds
+    return room && (!this.sourceDone || this.pending.length > 0)
+  }
+
+  /** 下一次有块合成完成 (或读到句子、取消) 时 resolve */
+  changed(): Promise<void> {
+    return new Promise<void>(resolve => this.waiters.push(resolve))
+  }
+
   /**
    * 按序取下一块; null = 读完或已取消。队首合成失败时抛出原错误 (块仍留在队首, 由 drain() 收回);
    * feed 出错抛 FeedError。

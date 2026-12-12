@@ -33,8 +33,8 @@ export function pickVoiceModel(platform: string, models: readonly { id: string; 
  * 应用带的是每个音色在官方模型里的那一行说话人向量 (src-tauri/voices/qwen3-tts-0.6b-speakers.f32),
  * 直接交给 Base 模型, 不经过参考录音。次序与依据见 docs/local-models.md「朗读效果与音色」。
  *
- * id 存在设置里 (qwenVoice), 不能改名。'female' / 'male' 是早先两个内置音色的 id, 留给两种性别各自的默认音色,
- * 已有的设置不用迁移; 其余 id 是官方音色名的小写。
+ * id 存在设置里 (qwenVoice), 不能改名。'female' / 'male' 是早先 (2.13 及以前) 的两个内置音色「女声」「男声」,
+ * 2026-12-12 用户要求保留; 两种性别的默认音色是普通话女声 / 普通话男声 (default)。官方音色的 id 是音色名的小写。
  */
 export interface QwenVoiceSpec {
   id: string
@@ -51,16 +51,18 @@ export interface QwenVoiceSpec {
   /** 这种性别的默认音色 */
   default?: boolean
   /**
-   * 来源: 官方预置音色 (缺省), 或 community: ExNihilus 用官方 1.7B VoiceDesign 生成的参考音色
-   * (huggingface.co/ExNihilus/qwen3-tts-reference-voices, CC0; 向量由 0.6B Base 从录音编出)
+   * 来源: 官方预置音色 (缺省); community: ExNihilus 用官方 1.7B VoiceDesign 生成的参考音色
+   * (huggingface.co/ExNihilus/qwen3-tts-reference-voices, CC0); original: 轻阅早先的两段参考录音。
+   * 后两种的向量由 0.6B Base 从录音编出
    */
-  source?: 'community'
+  source?: 'community' | 'original'
 }
 
 export const QWEN_VOICE_CATALOG: readonly QwenVoiceSpec[] = [
-  { id: 'female', speaker: 'Serena', gender: 'female', nameKey: 'localVoice.serena', descKey: 'localVoice.serenaDesc', native: 'zh', reads: ['zh', 'en'], default: true },
+  { id: 'zh_female', speaker: 'zh_female', gender: 'female', nameKey: 'localVoice.zhFemale', descKey: 'localVoice.zhFemaleDesc', native: 'zh', reads: ['zh'], source: 'community', default: true },
+  { id: 'female', speaker: 'female', gender: 'female', nameKey: 'localVoice.female', descKey: 'localVoice.femaleDesc', native: 'zh', reads: ['zh', 'en'], source: 'original' },
+  { id: 'serena', speaker: 'Serena', gender: 'female', nameKey: 'localVoice.serena', descKey: 'localVoice.serenaDesc', native: 'zh', reads: ['zh', 'en'] },
   { id: 'vivian', speaker: 'Vivian', gender: 'female', nameKey: 'localVoice.vivian', descKey: 'localVoice.vivianDesc', native: 'zh', reads: ['zh', 'en'] },
-  { id: 'zh_female', speaker: 'zh_female', gender: 'female', nameKey: 'localVoice.zhFemale', descKey: 'localVoice.zhFemaleDesc', native: 'zh', reads: ['zh'], source: 'community' },
   { id: 'ono_anna', speaker: 'Ono_Anna', gender: 'female', nameKey: 'localVoice.onoAnna', descKey: 'localVoice.onoAnnaDesc', native: 'ja', reads: ['ja', 'zh', 'en'] },
   { id: 'sohee', speaker: 'Sohee', gender: 'female', nameKey: 'localVoice.sohee', descKey: 'localVoice.soheeDesc', native: 'ko', reads: ['ko', 'en'] },
   { id: 'en_female', speaker: 'en_female', gender: 'female', nameKey: 'localVoice.enFemale', descKey: 'localVoice.enFemaleDesc', native: 'en', reads: ['en'], source: 'community' },
@@ -72,9 +74,10 @@ export const QWEN_VOICE_CATALOG: readonly QwenVoiceSpec[] = [
   { id: 'es_female', speaker: 'es_female', gender: 'female', nameKey: 'localVoice.esFemale', descKey: 'localVoice.esFemaleDesc', native: 'es', reads: ['es'], source: 'community' },
   { id: 'it_female', speaker: 'it_female', gender: 'female', nameKey: 'localVoice.itFemale', descKey: 'localVoice.itFemaleDesc', native: 'it', reads: ['it'], source: 'community' },
   { id: 'pt_female', speaker: 'pt_female', gender: 'female', nameKey: 'localVoice.ptFemale', descKey: 'localVoice.ptFemaleDesc', native: 'pt', reads: ['pt'], source: 'community' },
-  { id: 'male', speaker: 'Uncle_Fu', gender: 'male', nameKey: 'localVoice.uncleFu', descKey: 'localVoice.uncleFuDesc', native: 'zh', reads: ['zh', 'en'], default: true },
+  { id: 'zh_male', speaker: 'zh_male', gender: 'male', nameKey: 'localVoice.zhMale', descKey: 'localVoice.zhMaleDesc', native: 'zh', reads: ['zh'], source: 'community', default: true },
+  { id: 'male', speaker: 'male', gender: 'male', nameKey: 'localVoice.male', descKey: 'localVoice.maleDesc', native: 'zh', reads: ['zh', 'en'], source: 'original' },
+  { id: 'uncle_fu', speaker: 'Uncle_Fu', gender: 'male', nameKey: 'localVoice.uncleFu', descKey: 'localVoice.uncleFuDesc', native: 'zh', reads: ['zh', 'en'] },
   { id: 'dylan', speaker: 'Dylan', gender: 'male', nameKey: 'localVoice.dylan', descKey: 'localVoice.dylanDesc', native: 'zh', reads: ['zh', 'en'] },
-  { id: 'zh_male', speaker: 'zh_male', gender: 'male', nameKey: 'localVoice.zhMale', descKey: 'localVoice.zhMaleDesc', native: 'zh', reads: ['zh'], source: 'community' },
   { id: 'eric', speaker: 'Eric', gender: 'male', nameKey: 'localVoice.eric', descKey: 'localVoice.ericDesc', native: 'zh', reads: ['zh', 'en'] },
   { id: 'ryan', speaker: 'Ryan', gender: 'male', nameKey: 'localVoice.ryan', descKey: 'localVoice.ryanDesc', native: 'en', reads: ['en', 'zh'] },
   { id: 'aiden', speaker: 'Aiden', gender: 'male', nameKey: 'localVoice.aiden', descKey: 'localVoice.aidenDesc', native: 'en', reads: ['en', 'zh'] },
@@ -90,13 +93,13 @@ export const QWEN_VOICE_CATALOG: readonly QwenVoiceSpec[] = [
 ]
 
 /**
- * 这段文字实际用哪个音色读: 选中的音色读不好这种语言时 (reads 里没有), 换成同性别的默认音色。
- * 目录里没有的 id (旧版本、别的设备同步来的) 用女声的默认音色。
+ * 这段文字实际用哪个音色读: 选中的音色读不好这种语言时 (reads 里没有), 换成同性别里按目录次序第一个读得好的
+ * (普通话音色读英文换成「女声」「男声」)。目录里没有的 id (旧版本、别的设备同步来的) 从女声的默认音色算起。
  */
 export function qwenVoiceFor(id: string, lang: SpeechLang): string {
-  const fallback = (gender: QwenVoiceSpec['gender']) => QWEN_VOICE_CATALOG.find(v => v.gender === gender && v.default)!
-  const voice = QWEN_VOICE_CATALOG.find(v => v.id === id) ?? fallback('female')
-  return voice.reads.includes(lang) ? voice.id : fallback(voice.gender).id
+  const voice = QWEN_VOICE_CATALOG.find(v => v.id === id) ?? QWEN_VOICE_CATALOG.find(v => v.gender === 'female' && v.default)!
+  if (voice.reads.includes(lang)) return voice.id
+  return (QWEN_VOICE_CATALOG.find(v => v.gender === voice.gender && v.reads.includes(lang)) ?? voice).id
 }
 
 /** 目录里的音色 id (与原生层 local_llm/mod.rs 的 VOICES 一一对应) */
@@ -104,10 +107,11 @@ export const QWEN_VOICES: readonly string[] = QWEN_VOICE_CATALOG.map(v => v.id)
 export type QwenVoice = string
 
 /**
- * 合成速度 ÷ 播放速度 低于它算跟不上: 预取攒不住, 听一会儿就会停下来等。
- * 留 15% 余量给变速 (加快播放时每秒要合成的更多) 和其他程序。
+ * 合成速度 ÷ 播放速度 低于它才改用在线语音。比播放慢一些也照样用离线: 播放器像在线视频那样边播边攒,
+ * 断了就先攒够一段再放 (listenPlayer 的 PIPELINE.rebuffer, 2026-12-12 用户要求)。手机发热后会掉到 0.9 倍左右
+ * (K30 Pro 连续合成 8 段: 1.63 → 0.86 倍), 低于 0.6 倍时攒一段也只够听很短, 才不用。
  */
-export const LOCAL_VOICE_MIN_SPEED = 1.15
+export const LOCAL_VOICE_MIN_SPEED = 0.6
 
 /** Qwen3-TTS 支持的朗读语言里, 能从文字本身分辨出来的几种; 拉丁字母的语言一律按英语读 */
 export type SpeechLang = 'zh' | 'en' | 'ja' | 'ko' | 'ru' | 'de' | 'fr' | 'es' | 'it' | 'pt'
