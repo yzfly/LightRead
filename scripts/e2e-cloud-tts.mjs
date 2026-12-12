@@ -137,12 +137,13 @@ try {
   const reread = (await calls()).findLast(c => c.provider === 'bailian')
   assert.deepEqual([reread.region, reread.voice, reread.apiKey], ['intl', 'Serena', 'bl-test-key'])
 
-  // 换 Key 会重置失败状态; 鉴权失败给明确提示, 不只说音色不可用
+  // 换 Key 会重置失败状态; 鉴权失败给明确提示, 不只说音色不可用。百炼分地域 (北京 / 新加坡的 Key 不通用):
+  // 提示同时说可能是地域选错了 (2026-12-12 回顾)
   await page.evaluate(() => { window.__cloudError = 'cloud_tts:auth:invalid key' })
   await key.fill('bl-bad-key')
   const failedFrom = (await calls()).length
   await page.waitForFunction(from => window.__cloudCalls.length > from, failedFrom, { timeout: 15000 }).catch(() => {})
-  await page.getByText('API Key 无效或没有权限').first().waitFor({ timeout: 15000 })
+  await page.getByText('Key 无效，或与所选地域不符', { exact: false }).first().waitFor({ timeout: 15000 })
 
   assert.deepEqual(errors, [])
   console.log(`e2e-cloud-tts ok (${mobile ? 'mobile' : 'desktop'})`)
