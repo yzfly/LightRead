@@ -1,11 +1,15 @@
-// API 语音端到端: 听书面板配置 MiniMax / 豆包 / 阿里云百炼, 试听与朗读走原生命令 (模拟 IPC), 错误有明确提示.
+// API 语音端到端 (桌面界面): 听书面板配置 MiniMax / 豆包 / 阿里云百炼, 试听与朗读走原生命令 (模拟 IPC), 错误有明确提示.
 // 需先起 vite dev: E2E_BASE=http://127.0.0.1:<端口> node scripts/e2e-cloud-tts.mjs
-// App 界面: LIGHTREAD_UI=mobile 起 dev, 并加 E2E_MOBILE=1
+// App 的 API 语音在音色面板里 (分页, 不是这里的按钮), 由 scripts/e2e-voice-picker.mjs 的 L2 / L3 API 各步覆盖
 import assert from 'node:assert/strict'
 import { chromium } from 'playwright'
 
 const base = process.env.E2E_BASE ?? 'http://localhost:5173'
 const mobile = process.env.E2E_MOBILE === '1'
+if (mobile) {
+  console.log('App 的 API 语音由 scripts/e2e-voice-picker.mjs 覆盖 (音色面板的 L2 / L3 API 各步), 这里只测桌面界面')
+  process.exit(0)
+}
 const shot = process.env.E2E_SHOT
 const browser = await chromium.launch()
 const page = await browser.newPage(mobile
