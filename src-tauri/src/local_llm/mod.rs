@@ -32,7 +32,8 @@ use device::{Device, QttsSupport, Requirements};
 use serde::Serialize;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Mutex, OnceLock};
+use std::sync::Mutex;
+use std::time::{Duration, Instant};
 use tauri::{AppHandle, Emitter, Manager};
 
 /// `llm_engine` 由 build.rs 按平台与特性给出
@@ -489,23 +490,40 @@ fn only_engine_missing(root: &Path, spec: &ModelSpec) -> bool {
         && spec.files.iter().filter(|f| f.name != QTTS_ANDROID_ENGINE.name).all(complete)
 }
 
-/// 只缺引擎库的语音模型在后台补下 (6MB, 每次运行最多试一次): 朗读要先看到模型装好才会用离线语音,
-/// 等读者自己发现再点下载, 升级后就一直是在线语音。下好后测速与闪退记录保留 (模型没变)。
-fn top_up_engine(app: &AppHandle, root: &Path) {
-    static TRIED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
-    if !cfg!(target_os = "android") || running_download().is_some() {
-        return;
-    }
-    let Some(spec) = MODELS.iter().copied().find(|m| m.req.qtts && only_engine_missing(root, m)) else { return };
-    if TRIED.swap(true, Ordering::SeqCst) {
-        return;
-    }
-    let app = app.clone();
-    tauri::async_runtime::spawn(async move {
-        if let Err(e) = local_llm_download(app, spec.id.into(), None, None).await {
-            log::warn!("[local_llm] voice engine top-up failed: {e}");
+/// 设备评估里算不算「已经在硬盘上」: 只缺引擎库 (6MB) 的语音模型也算, 不按整个模型的大小查剩余空间
+fn on_disk(root: &Path, spec: &ModelSpec) -> bool {
+    installed(root, spec) || only_engine_missing(root, spec)
+}
+
+/// 后台补引擎库的节流, 每次运行一份: 失败 (离线等) 后隔 TOP_UP_RETRY 由之后的状态查询再试;
+/// 读者点了「停止下载」就这次运行不再自动补
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum TopUp {
+    Idle,
+    Tried(Instant),
+    Stopped,
+}
+const TOP_UP_RETRY: Duration = Duration::from_secs(5 * 60);
+static TOP_UP: Mutex<TopUp> = Mutex::new(TopUp::Idle);
+
+/// 查状态时: 只缺引擎库的语音模型在后台补下 (朗读要先看到模型装好才会用离线语音, 等读者自己发现再点下载, 升级后就一直是在线语音),
+/// 返回这次状态里正在下载的模型。下载任务在返回前就登记好, 所以开始补的这一次状态就报告它在下载, 前端据此接上进度、下完刷新。
+/// `run` 拿到登记好的任务去下载, 下完把结果发回。下好后测速与闪退记录保留 (模型没变)。
+fn top_up_and_running(state: &mut TopUp, models: &[&'static ModelSpec], root: &Path, now: Instant, run: impl FnOnce(&'static ModelSpec, JobSender)) -> Option<String> {
+    let due = match *state {
+        TopUp::Idle => true,
+        TopUp::Tried(at) => now.duration_since(at) >= TOP_UP_RETRY,
+        TopUp::Stopped => false,
+    };
+    if due && running_download().is_none() {
+        if let Some(spec) = models.iter().copied().find(|m| m.req.qtts && only_engine_missing(root, m)) {
+            *state = TopUp::Tried(now);
+            if let Ok((_, Some(tx))) = claim_download(spec, root) {
+                run(spec, tx);
+            }
         }
-    });
+    }
+    running_download()
 }
 
 /// 需要改写类型编号的文件确认已改好 (幂等; 每个文件每次运行只检查一次)。
@@ -796,8 +814,18 @@ pub fn local_llm_status(app: AppHandle, lang: Option<String>) -> Result<LocalLlm
     let en = lang.as_deref() == Some("en");
     let root = models_root(&app)?;
     let dev = this_device(&root);
-    top_up_engine(&app, &root);
-    let running = running_download();
+    let top_up_models: &[&'static ModelSpec] = if cfg!(target_os = "android") { MODELS } else { &[] };
+    let running = top_up_and_running(&mut TOP_UP.lock().unwrap_or_else(|e| e.into_inner()), top_up_models, &root, Instant::now(), |spec, tx| {
+        let app = app.clone();
+        let root = root.clone();
+        tauri::async_runtime::spawn(async move {
+            let result = run_download(app, spec, root, None, true).await;
+            if let Err(e) = &result {
+                log::warn!("[local_llm] voice engine top-up failed: {e}");
+            }
+            let _ = tx.send(Some(result));
+        });
+    });
     // 推荐的对话模型: 不超过本机档位、且带得动的里面最大的一个
     let tier = device::chat_tier(&dev);
     let recommended = MODELS
@@ -809,7 +837,7 @@ pub fn local_llm_status(app: AppHandle, lang: Option<String>) -> Result<LocalLlm
         .iter()
         .map(|m| {
             let is_installed = installed(&root, m);
-            let concerns = device::assess(&dev, &m.req, is_installed);
+            let concerns = device::assess(&dev, &m.req, on_disk(&root, m));
             let speed = read_speed(&root, m.id);
             ModelStatus {
                 id: m.id,
@@ -854,14 +882,46 @@ struct Progress {
 }
 
 type JobResult = Option<Result<(), String>>;
+type JobSender = tokio::sync::watch::Sender<JobResult>;
+type JobReceiver = tokio::sync::watch::Receiver<JobResult>;
+
+struct DownloadJob {
+    id: &'static str,
+    /// 开始时模型已经在硬盘上、只缺引擎库 (升级后补下): 停下时只丢引擎库, 不删读者原有的模型
+    had_model: bool,
+    rx: JobReceiver,
+}
+
+impl DownloadJob {
+    fn running(&self) -> bool {
+        self.rx.borrow().is_none()
+    }
+}
+
 /// 同一时间只有一个下载任务 (模型都是 GB 级, 并行只会互相拖慢); 重复点击接到正在进行的任务上
-static DOWNLOAD_JOB: OnceLock<Mutex<Option<(String, tokio::sync::watch::Receiver<JobResult>)>>> = OnceLock::new();
+static DOWNLOAD_JOB: Mutex<Option<DownloadJob>> = Mutex::new(None);
 /// 读者点了「停止下载」(local_llm_cancel_download): 下载循环看到就停; 开始新任务时清掉
 static DOWNLOAD_CANCEL: AtomicBool = AtomicBool::new(false);
 
 fn running_download() -> Option<String> {
-    let job = DOWNLOAD_JOB.get_or_init(|| Mutex::new(None)).lock().ok()?;
-    job.as_ref().filter(|(_, rx)| rx.borrow().is_none()).map(|(id, _)| id.clone())
+    let job = DOWNLOAD_JOB.lock().ok()?;
+    job.as_ref().filter(|j| j.running()).map(|j| j.id.to_string())
+}
+
+/// 登记下载任务, 返回等结果的接收端; 新登记的另给发送端, 由调用方去下载、下完发结果。
+/// 同一个模型已在下载时接到它上面, 别的模型在下载时拒绝。登记是同步的: 返回后 running_download 就看得到它
+fn claim_download(spec: &'static ModelSpec, root: &Path) -> Result<(JobReceiver, Option<JobSender>), String> {
+    let mut job = DOWNLOAD_JOB.lock().map_err(|_| "下载状态锁已损坏")?;
+    if let Some(j) = job.as_ref().filter(|j| j.running()) {
+        if j.id != spec.id {
+            return Err("另一个模型正在下载，请等它完成".into());
+        }
+        return Ok((j.rx.clone(), None));
+    }
+    let (tx, rx) = tokio::sync::watch::channel(None);
+    *job = Some(DownloadJob { id: spec.id, had_model: only_engine_missing(root, spec), rx: rx.clone() });
+    DOWNLOAD_CANCEL.store(false, Ordering::SeqCst);
+    Ok((rx, Some(tx)))
 }
 
 /// 下载模型; 进度经 `local-llm-progress` 事件推送。后台独立运行, 离开页面不中断。
@@ -875,27 +935,13 @@ pub async fn local_llm_download(app: AppHandle, model: String, proxy: Option<Str
     if installed(&root, spec) {
         return Ok(());
     }
-    let mut rx = {
-        let mut job = DOWNLOAD_JOB.get_or_init(|| Mutex::new(None)).lock().map_err(|_| "下载状态锁已损坏")?;
-        match job.as_ref() {
-            Some((id, rx)) if rx.borrow().is_none() => {
-                if id != spec.id {
-                    return Err("另一个模型正在下载，请等它完成".into());
-                }
-                rx.clone()
-            }
-            _ => {
-                let (tx, rx) = tokio::sync::watch::channel(None);
-                *job = Some((spec.id.to_string(), rx.clone()));
-                DOWNLOAD_CANCEL.store(false, Ordering::SeqCst);
-                tauri::async_runtime::spawn(async move {
-                    let result = run_download(app, spec, root, proxy, prefer_cn.unwrap_or(true)).await;
-                    let _ = tx.send(Some(result));
-                });
-                rx
-            }
-        }
-    };
+    let (mut rx, tx) = claim_download(spec, &root)?;
+    if let Some(tx) = tx {
+        tauri::async_runtime::spawn(async move {
+            let result = run_download(app, spec, root, proxy, prefer_cn.unwrap_or(true)).await;
+            let _ = tx.send(Some(result));
+        });
+    }
     let waited = rx.wait_for(|r| r.is_some()).await.ok().map(|r| r.clone());
     let result = waited.unwrap_or_else(|| rx.borrow().clone());
     result.unwrap_or_else(|| Err("下载任务意外结束".into()))
@@ -1001,29 +1047,35 @@ pub async fn local_llm_speech_cache(app: AppHandle, clear: Option<bool>) -> Resu
 #[tauri::command]
 pub async fn local_llm_cancel_download(app: AppHandle, model: String) -> Result<(), String> {
     let spec = spec(&model)?;
+    if spec.req.qtts {
+        // 读者停下了: 这次运行不再自动补引擎库 (否则停下后的下一次状态查询又开始下)
+        *TOP_UP.lock().unwrap_or_else(|e| e.into_inner()) = TopUp::Stopped;
+    }
     let running = {
-        let job = DOWNLOAD_JOB.get_or_init(|| Mutex::new(None)).lock().map_err(|_| "下载状态锁已损坏")?;
-        job.as_ref().filter(|(id, rx)| id == spec.id && rx.borrow().is_none()).map(|(_, rx)| rx.clone())
+        let job = DOWNLOAD_JOB.lock().map_err(|_| "下载状态锁已损坏")?;
+        job.as_ref().filter(|j| j.id == spec.id && j.running()).map(|j| (j.rx.clone(), j.had_model))
     };
-    if let Some(mut rx) = running {
+    let keep_model = running.as_ref().is_some_and(|(_, had_model)| *had_model);
+    if let Some((mut rx, _)) = running {
         DOWNLOAD_CANCEL.store(true, Ordering::SeqCst);
         // 等下载循环放下文件再删 (Windows 上开着的文件删不掉)
         let _ = rx.wait_for(|r| r.is_some()).await;
     }
     let root = models_root(&app)?;
-    tauri::async_runtime::spawn_blocking(move || discard_unfinished(&root, spec))
+    tauri::async_runtime::spawn_blocking(move || discard_unfinished(&root, spec, keep_model))
         .await
         .map_err(|e| format!("任务失败: {e}"))?
 }
 
-/// 没下完的模型: 删掉它的目录 (半截文件, 以及几个文件里已经下好的那些); 已经装好的不动
-fn discard_unfinished(root: &Path, spec: &ModelSpec) -> Result<(), String> {
+/// 没下完的模型: 删掉它的目录 (半截文件, 以及几个文件里已经下好的那些); 已经装好的不动。
+/// keep_model: 停下的是升级后补引擎库的那次下载, 模型 (几百 MB) 是读者原有的, 留着, 只丢引擎库的半截文件。
+/// 其余情况 (新下载停在最后的引擎库, 或读者点「删除已下载的部分」) 整个删掉, 不留界面上删不掉的模型
+fn discard_unfinished(root: &Path, spec: &ModelSpec, keep_model: bool) -> Result<(), String> {
     if installed(root, spec) {
         return Ok(());
     }
     let dir = model_dir(root, spec.id);
-    if only_engine_missing(root, spec) {
-        // 只在补引擎库: 模型文件 (几百 MB) 留着, 只丢引擎库的半截文件
+    if keep_model && only_engine_missing(root, spec) {
         let _ = std::fs::remove_file(part_path(&dir, &QTTS_ANDROID_ENGINE));
         return Ok(());
     }
@@ -1502,16 +1554,16 @@ mod tests {
         std::fs::write(root.join("two/a.gguf"), b"abcd").unwrap();
         std::fs::write(root.join("two/b.gguf.part"), b"ab").unwrap();
         assert_eq!(downloaded_bytes(&root, &TWO), 6);
-        discard_unfinished(&root, &TWO).unwrap();
+        discard_unfinished(&root, &TWO, false).unwrap();
         assert!(!root.join("two").exists());
         assert_eq!(downloaded_bytes(&root, &TWO), 0);
         // 没下载过: 什么都不做
-        discard_unfinished(&root, &TWO).unwrap();
+        discard_unfinished(&root, &TWO, false).unwrap();
         // 已经装好的不动
         std::fs::create_dir_all(root.join("two")).unwrap();
         std::fs::write(root.join("two/a.gguf"), b"abcd").unwrap();
         std::fs::write(root.join("two/b.gguf"), b"efgh").unwrap();
-        discard_unfinished(&root, &TWO).unwrap();
+        discard_unfinished(&root, &TWO, false).unwrap();
         assert!(installed(&root, &TWO));
         let _ = std::fs::remove_dir_all(&root);
     }
@@ -1540,17 +1592,31 @@ mod tests {
         let _ = std::fs::remove_dir_all(&root);
     }
 
-    /// 2.15 及以前装过语音模型的 Android 读者升级后只缺引擎库: 认得出这种状态, 取消补下时不删已有的模型
+    /// 只缺引擎库的语音模型 (一个模型文件 + Android 引擎库)
+    const VOICE: ModelSpec = ModelSpec {
+        id: "voice",
+        kind: "tts",
+        n_ctx: 1024,
+        tier: 0,
+        req: Requirements { qtts: true, ..Requirements::text(4, 1024) },
+        files: &[ModelFile { name: "a.gguf", size: 4, sha256: "", retype: None, urls_cn: &[], urls_global: &[] }, QTTS_ANDROID_ENGINE],
+    };
+
+    /// 下载任务是进程级的 (同一时间只有一个): 用到它的测试不能并行
+    static DOWNLOAD_TESTS: Mutex<()> = Mutex::new(());
+
+    /// 读者原有的模型文件在, 引擎库没有: 2.15 及以前装过语音模型的读者升级后就是这样
+    fn upgraded_root() -> PathBuf {
+        let root = temp_root();
+        std::fs::create_dir_all(root.join("voice")).unwrap();
+        std::fs::write(root.join("voice/a.gguf"), b"abcd").unwrap();
+        root
+    }
+
+    /// 2.15 及以前装过语音模型的 Android 读者升级后只缺引擎库: 认得出这种状态, 停下补下时不删已有的模型;
+    /// 读者点「删除已下载的部分」, 或新下载停在最后的引擎库, 照旧整个删掉 (界面上不留删不掉的模型)
     #[test]
     fn upgrade_missing_only_the_engine_keeps_the_model() {
-        const VOICE: ModelSpec = ModelSpec {
-            id: "voice",
-            kind: "tts",
-            n_ctx: 1024,
-            tier: 0,
-            req: Requirements::text(4, 1024),
-            files: &[ModelFile { name: "a.gguf", size: 4, sha256: "", retype: None, urls_cn: &[], urls_global: &[] }, QTTS_ANDROID_ENGINE],
-        };
         let root = temp_root();
         let dir = root.join("voice");
         std::fs::create_dir_all(&dir).unwrap();
@@ -1558,13 +1624,92 @@ mod tests {
         std::fs::write(dir.join("a.gguf"), b"abcd").unwrap();
         assert!(only_engine_missing(&root, &VOICE) && !installed(&root, &VOICE));
         std::fs::write(part_path(&dir, &QTTS_ANDROID_ENGINE), b"half").unwrap();
-        discard_unfinished(&root, &VOICE).unwrap();
-        assert!(dir.join("a.gguf").exists(), "取消补下引擎库不能删掉模型");
+        discard_unfinished(&root, &VOICE, true).unwrap();
+        assert!(dir.join("a.gguf").exists(), "停下补下引擎库不能删掉模型");
         assert!(!part_path(&dir, &QTTS_ANDROID_ENGINE).exists());
-        std::fs::remove_file(dir.join("a.gguf")).unwrap();
-        discard_unfinished(&root, &VOICE).unwrap();
+        discard_unfinished(&root, &VOICE, false).unwrap();
+        assert!(!dir.exists(), "删除已下载的部分: 只缺引擎库的模型也整个删掉");
+        std::fs::create_dir_all(&dir).unwrap();
+        discard_unfinished(&root, &VOICE, true).unwrap();
         assert!(!dir.exists(), "没下完的新模型照旧整个删掉");
         let _ = std::fs::remove_dir_all(&root);
+    }
+
+    /// 停下下载时留不留模型, 看的是开始下载时模型在不在: 新下载停在最后的引擎库也整个删掉
+    #[test]
+    fn a_download_remembers_whether_the_model_was_already_there() {
+        let _serial = DOWNLOAD_TESTS.lock().unwrap_or_else(|e| e.into_inner());
+        let had_model = |root: &Path| {
+            let (_rx, tx) = claim_download(&VOICE, root).unwrap();
+            let had = DOWNLOAD_JOB.lock().unwrap().as_ref().unwrap().had_model;
+            tx.unwrap().send(Some(Ok(()))).unwrap();
+            had
+        };
+        let fresh = temp_root();
+        assert!(!had_model(&fresh));
+        let upgraded = upgraded_root();
+        assert!(had_model(&upgraded));
+        let _ = std::fs::remove_dir_all(&fresh);
+        let _ = std::fs::remove_dir_all(&upgraded);
+    }
+
+    /// 升级后查状态时开始补引擎库: 开始补的这一次状态就报告它在下载 (前端只在看到「在下载」时接上进度、下完刷新;
+    /// 先返回状态、后登记任务, 读者一直用在线语音, 直到自己打开设置或重启应用)
+    #[test]
+    fn the_status_that_starts_the_top_up_reports_it_running() {
+        let _serial = DOWNLOAD_TESTS.lock().unwrap_or_else(|e| e.into_inner());
+        let root = upgraded_root();
+        let mut state = TopUp::Idle;
+        let mut started = None;
+        let running = top_up_and_running(&mut state, &[&VOICE], &root, Instant::now(), |spec, tx| started = Some((spec.id, tx)));
+        assert_eq!(running.as_deref(), Some("voice"));
+        let (id, tx) = started.expect("开始补下");
+        assert_eq!(id, "voice");
+        // 前端接上进度: 同一个模型的下载接到这个任务上, 不另开一个
+        let (rx, again) = claim_download(&VOICE, &root).unwrap();
+        assert!(again.is_none());
+        tx.send(Some(Ok(()))).unwrap();
+        assert_eq!(rx.borrow().clone(), Some(Ok(())), "接上的一方看得到下完");
+        assert_eq!(running_download(), None);
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    /// 补下失败 (离线等) 后隔一段时间由之后的状态查询再试, 每秒查一次也不会每秒都下; 读者停下过就不再自动补
+    #[test]
+    fn a_failed_top_up_is_retried_later_but_not_on_every_poll() {
+        let _serial = DOWNLOAD_TESTS.lock().unwrap_or_else(|e| e.into_inner());
+        let root = upgraded_root();
+        let mut attempts = 0;
+        let mut poll = |state: &mut TopUp, at: Instant| {
+            top_up_and_running(state, &[&VOICE], &root, at, |_, tx| {
+                attempts += 1;
+                tx.send(Some(Err("offline".into()))).unwrap();
+            })
+        };
+        let t0 = Instant::now();
+        let mut state = TopUp::Idle;
+        assert_eq!(poll(&mut state, t0), None, "失败了, 不在下载");
+        for s in 1..TOP_UP_RETRY.as_secs() {
+            poll(&mut state, t0 + Duration::from_secs(s));
+        }
+        poll(&mut state, t0 + TOP_UP_RETRY);
+        drop(poll);
+        assert_eq!(attempts, 2, "第一次 + 隔了 TOP_UP_RETRY 的一次");
+        let mut stopped = TopUp::Stopped;
+        top_up_and_running(&mut stopped, &[&VOICE], &root, t0 + TOP_UP_RETRY * 10, |_, _| panic!("读者停下过, 不再自动补"));
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    /// 剩余空间不够再下一整个模型, 但模型已经在、只缺 6MB 的引擎库: 照常提供, 不说「存储空间不足」
+    #[test]
+    fn low_disk_does_not_hide_a_model_missing_only_the_engine() {
+        let dev = Device { ram: Some(8 << 30), logical_cores: 8, perf_cores: 4, mobile: true, free_disk: Some(100 << 20), qtts: QttsSupport::Ready, ..Device::default() };
+        let root = upgraded_root();
+        assert_eq!(device::assess(&dev, &VOICE.req, on_disk(&root, &VOICE)), vec![]);
+        let fresh = temp_root();
+        assert!(matches!(device::assess(&dev, &VOICE.req, on_disk(&fresh, &VOICE))[..], [device::Concern::LowDisk { .. }]), "没下过的照旧要查空间");
+        let _ = std::fs::remove_dir_all(&root);
+        let _ = std::fs::remove_dir_all(&fresh);
     }
 
     #[test]

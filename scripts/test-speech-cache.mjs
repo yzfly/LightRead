@@ -2,6 +2,7 @@
 // 2026-12-12 手机上发现: 启动后第一次打开「设置 → AI 助手」, 离线语音一栏不显示缓存占用和「清除缓存」。
 // 页面一打开就问缓存多大, 这时原生层的模型状态还没读回来, 被当成「这台设备没有本机语音」答了 0。
 // 用 esbuild 把服务打成一个模块, 换掉原生调用 (状态晚一点才返回) 与界面依赖。
+// 同一套还测升级后在后台补引擎库: 原生层报告「在下载」时接上它, 下完自己刷新状态。
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { dirname, relative, resolve } from 'node:path'
@@ -19,12 +20,13 @@ const STUBS = {
   i18n: 'export const t = key => key',
   // 原生层: 模型状态过一会儿才返回; 缓存按请求清空
   'tauri-core': `
-    export const native = { available: true, bytes: 0, cacheCalls: 0 }
+    export const native = { available: true, bytes: 0, cacheCalls: 0, models: [], download: null }
     export async function invoke(cmd, args) {
       if (cmd === 'local_llm_status') {
         await new Promise(r => setTimeout(r, 20))
-        return { available: native.available, models: [] }
+        return { available: native.available, models: structuredClone(native.models) }
       }
+      if (cmd === 'local_llm_download') return native.download
       if (cmd === 'local_llm_speech_cache') {
         native.cacheCalls++
         if (args.clear) native.bytes = 0
@@ -38,7 +40,7 @@ const STUBS = {
 
 const bundle = await build({
   stdin: {
-    contents: `export { speechCacheBytes } from './src/services/localLlm.ts'
+    contents: `export { speechCacheBytes, refreshLocalLlm, localVoiceReady } from './src/services/localLlm.ts'
       export { native } from '@tauri-apps/api/core'`,
     resolveDir: ROOT,
     loader: 'ts',
@@ -56,7 +58,7 @@ const bundle = await build({
     },
   }],
   bundle: true, format: 'esm', platform: 'neutral', mainFields: ['module', 'main'], write: false, logLevel: 'silent',
-  define: { __VUE_OPTIONS_API__: 'true', __VUE_PROD_DEVTOOLS__: 'false', __VUE_PROD_HYDRATION_MISMATCH_DETAILS__: 'false', 'process.env.NODE_ENV': '"production"' },
+  define: { __VUE_OPTIONS_API__: 'true', __VUE_PROD_DEVTOOLS__: 'false', __VUE_PROD_HYDRATION_MISMATCH_DETAILS__: 'false', 'process.env.NODE_ENV': '"production"', __APP_PLATFORM__: '"android"' },
 })
 
 /** 每次拿一份新的模块 (模型状态从「还没读」开始), 就像刚启动的应用 */
@@ -86,4 +88,25 @@ test('设备没有本机语音: 不去问原生层, 占用为 0', async () => {
   app.native.bytes = 1_000
   assert.equal(await app.speechCacheBytes(), 0)
   assert.equal(app.native.cacheCalls, 0)
+})
+
+/** 等到条件成立 (最多 1 秒) */
+async function until(cond) {
+  for (let i = 0; i < 100 && !cond(); i++) await new Promise(r => setTimeout(r, 10))
+  return cond()
+}
+
+// 2026-12-12: 安装包不再带语音引擎库, 升级前就有语音模型的读者在后台补下它。补完之前朗读用在线语音;
+// 补完后不用打开设置、音色面板或重启, 阅读页 (看着 localVoiceReady) 下一句就用离线语音
+test('升级后在后台补引擎库: 接上原生层的下载, 下完自己刷新, 离线语音随即可用', async () => {
+  const app = await launchApp()
+  const voice = { id: 'qwen3-tts-0.6b-q4', kind: 'tts', size: 766, installed: false, downloaded: 760, running: true, supported: true, reasons: [], crashed: false, speed: 1.6, gpu: false }
+  app.native.models = [voice]
+  let finish
+  app.native.download = new Promise(resolve => { finish = resolve })
+  await app.refreshLocalLlm()
+  assert.equal(app.localVoiceReady(), false, '还在补, 先用在线语音')
+  app.native.models = [{ ...voice, installed: true, running: false, downloaded: 766 }]
+  finish()
+  assert.equal(await until(() => app.localVoiceReady()), true, '补完后没有任何界面操作也用上离线语音')
 })
