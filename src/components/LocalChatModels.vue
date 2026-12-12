@@ -9,7 +9,7 @@ import { t } from '../i18n'
 import { useSettings } from '../stores/settings'
 import { askConfirm } from '../services/confirm'
 import { toast } from '../services/toast'
-import { clearLocalLlmCrash, downloadLocalModel, localLlm, refreshLocalLlm, removeLocalModel, type LocalModel } from '../services/localLlm'
+import { clearLocalLlmCrash, confirmModelDownload, downloadLocalModel, localLlm, refreshLocalLlm, removeLocalModel, type LocalModel } from '../services/localLlm'
 import { LOCAL_CHAT_SLOW_TPS, chatModels, pickChatModel } from '../services/localChatCore'
 
 const settings = useSettings()
@@ -48,6 +48,7 @@ function speedText(m: LocalModel): string {
 const anotherRunning = (m: LocalModel) => localLlm.models.some(x => x.running && x.id !== m.id)
 
 async function download(m: LocalModel) {
+  if (!(await confirmModelDownload(m.id))) return
   try {
     await downloadLocalModel(m.id)
     // 刚下好的就是要用的

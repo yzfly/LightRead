@@ -11,6 +11,8 @@ export interface OfflineVoice {
   nameKey: string
   descKey?: string
   default?: boolean
+  /** 读得好的语言 (localVoiceCore 的 reads); 只有一种时界面标「只读中文」等 —— 遇到别的语言会换成别的音色读 */
+  reads?: readonly string[]
 }
 
 /** 每种性别先列几个 (其余点「更多」) */
@@ -54,4 +56,9 @@ export function clampCacheMinutes(value: unknown): number | null {
 /** 选项的文案: 不到 1 小时按分钟, 整小时按小时 */
 export function offlineCacheLabel(minutes: number, tr: (key: string, params?: Record<string, string | number>) => string): string {
   return minutes % 60 === 0 ? tr('tts.offlineCacheHours', { n: minutes / 60 }) : tr('tts.offlineCacheMinutes', { n: minutes })
+}
+
+/** 只读一种语言的音色: 「只读中文」等提示 (读别的语言时换成同性别里读得好的音色, 见 qwenVoiceFor); 否则空 */
+export function offlineVoiceLimit(v: OfflineVoice, tr: (key: string, params?: Record<string, string | number>) => string): string {
+  return v.reads?.length === 1 ? tr('localVoice.onlyReads', { lang: tr(`localVoice.langName.${v.reads[0]}`) }) : ''
 }

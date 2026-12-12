@@ -113,6 +113,9 @@ export type QwenVoice = string
  */
 export const LOCAL_VOICE_MIN_SPEED = 0.6
 
+/** 合成速度 ÷ 播放速度 不到它时听书会时不时停下来缓冲 (留 15% 给变速和其他程序); 界面据此提示「可以先提前缓存」 */
+export const LOCAL_VOICE_SMOOTH_SPEED = 1.15
+
 /** Qwen3-TTS 支持的朗读语言里, 能从文字本身分辨出来的几种; 拉丁字母的语言一律按英语读 */
 export type SpeechLang = 'zh' | 'en' | 'ja' | 'ko' | 'ru' | 'de' | 'fr' | 'es' | 'it' | 'pt'
 

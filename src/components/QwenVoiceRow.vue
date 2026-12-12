@@ -12,7 +12,7 @@ import { localModel, localVoiceModelId, refreshLocalLlm, speechCacheBytes } from
 import { formatBytes } from '../services/bookInfoCore'
 import { toast } from '../services/toast'
 import { voiceModelUsable } from '../services/localVoiceCore'
-import { OFFLINE_CACHE_MAX, OFFLINE_CACHE_MIN, OFFLINE_VOICES, clampCacheMinutes, offlineVoiceOf } from '../services/offlineVoices'
+import { OFFLINE_CACHE_MAX, OFFLINE_CACHE_MIN, OFFLINE_VOICES, clampCacheMinutes, offlineVoiceLimit, offlineVoiceOf } from '../services/offlineVoices'
 
 defineEmits<{ ready: [] }>()
 const settings = useSettings()
@@ -45,7 +45,7 @@ onMounted(async () => {
   <template v-if="usable">
     <label>{{ t('tts.voice') }}</label>
     <AppSelect v-model="voice" class="input" :aria-label="t('tts.voice')">
-      <option v-for="v in OFFLINE_VOICES" :key="v.id" :value="v.id">{{ t(v.nameKey) }}{{ v.descKey ? ` · ${t(v.descKey)}` : '' }}</option>
+      <option v-for="v in OFFLINE_VOICES" :key="v.id" :value="v.id">{{ t(v.nameKey) }}{{ offlineVoiceLimit(v, t) ? ` · ${offlineVoiceLimit(v, t)}` : '' }}{{ v.descKey ? ` · ${t(v.descKey)}` : '' }}</option>
     </AppSelect>
     <!-- 提前缓存 (2026-12-12 用户要求, 最多 1 小时; 远处的存在硬盘上) -->
     <label>{{ t('tts.offlineCache') }} · {{ t('tts.offlineCacheCustomLabel') }}</label>

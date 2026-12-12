@@ -1424,6 +1424,8 @@ const APPEARANCE_OPTIONS = [
       <AiExplainPromptField />
       <LocalModelPack />
       <LocalModelPack kind="book" />
+      <!-- 离线语音的下载 / 删除与朗读缓存 (与电脑设置页一致; 听书面板的「离线」页也能管) -->
+      <LocalModelPack kind="tts" />
     </section>
 
     <section

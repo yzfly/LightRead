@@ -17,7 +17,7 @@ import { applyCloudService, CLOUD_SERVICES as SERVICES, cloudErrorCode, cloudKey
 import { cancelLocalSpeech, localLlm, localModel, localSpeak, localVoiceExperimental, localVoiceModelId, localVoiceOffered, localVoiceReady, refreshLocalLlm, speechCacheBytes } from '../../services/localLlm'
 import { formatBytes } from '../../services/bookInfoCore'
 import { QWEN_VOICE_CATALOG, VOICE_SAMPLES, speechLang } from '../../services/localVoiceCore'
-import { OFFLINE_CACHE_MAX, OFFLINE_CACHE_MIN, OFFLINE_CACHE_MINUTES, clampCacheMinutes, offlineCacheLabel, offlineVoiceGroups, offlineVoiceOf, visibleOfflineVoices, type OfflineVoice } from '../../services/offlineVoices'
+import { OFFLINE_CACHE_MAX, OFFLINE_CACHE_MIN, OFFLINE_CACHE_MINUTES, clampCacheMinutes, offlineCacheLabel, offlineVoiceLimit, offlineVoiceGroups, offlineVoiceOf, visibleOfflineVoices, type OfflineVoice } from '../../services/offlineVoices'
 import { capSystemRows, cloudVoiceRows, edgeVoiceRows, avatarOf, pickerTabs, shortlistRows, SHORTLISTS, tabOfEngine, type PickerEngine, type PickerTab, type VoiceRow } from '../../services/voicePicker'
 import { listVoicesSorted, resetEdgeFailure, systemSpeechAvailable } from '../services/tts'
 
@@ -72,7 +72,7 @@ const edgeHint = computed(() => t(systemSpeechAvailable() ? 'tts.hintEdge' : 'tt
 // ---- 离线 · QwenTTS ----
 const qwenUsable = computed(() => localVoiceReady())
 // 音色目录 (services/offlineVoices.ts): 女声 / 男声两节, 每节最多 6 个
-const offlineRow = (v: OfflineVoice): VoiceRow => ({ id: v.id, name: t(v.nameKey), traits: v.descKey ? [t(v.descKey)] : [], avatar: avatarOf(t(v.nameKey)), gender: v.gender, ...(v.default ? { tag: 'default' as const } : {}) })
+const offlineRow = (v: OfflineVoice): VoiceRow => ({ id: v.id, name: t(v.nameKey), traits: [offlineVoiceLimit(v, t), v.descKey ? t(v.descKey) : ''].filter(Boolean), avatar: avatarOf(t(v.nameKey)), gender: v.gender, ...(v.default ? { tag: 'default' as const } : {}) })
 const qwenGroups = computed(() => { const g = offlineVoiceGroups(); return { female: g.female.map(offlineRow), male: g.male.map(offlineRow) } })
 // 每种性别先列 3 个, 「更多」展开其余 (正在用的音色排在后面时也列出来)
 const qwenExpanded = ref<Record<'female' | 'male', boolean>>({ female: false, male: false })

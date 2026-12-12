@@ -5,7 +5,7 @@ import { registerHooks } from 'node:module'
 import { test } from 'node:test'
 
 import { BAILIAN_VOICES, DOUBAO_VOICES, MINIMAX_VOICES, DEFAULT_BAILIAN_VOICE, DEFAULT_DOUBAO_VOICE, DEFAULT_MINIMAX_VOICE } from '../src/services/cloudTts.ts'
-import { OFFLINE_CACHE_MINUTES, clampCacheMinutes, offlineCacheLabel, OFFLINE_VOICES, OFFLINE_VOICE_VISIBLE_PER_GENDER, offlineVoiceGroups, offlineVoiceOf, visibleOfflineVoices } from '../src/services/offlineVoices.ts'
+import { OFFLINE_CACHE_MINUTES, clampCacheMinutes, offlineCacheLabel, offlineVoiceLimit, OFFLINE_VOICES, OFFLINE_VOICE_VISIBLE_PER_GENDER, offlineVoiceGroups, offlineVoiceOf, visibleOfflineVoices } from '../src/services/offlineVoices.ts'
 import { avatarOf, cloudVoiceRows, edgeVoiceRows, pickerTabs, tabOfEngine, SHORTLISTS, SHORTLIST_MAX, shortlistRows, capSystemRows } from '../src/services/voicePicker.ts'
 
 // edgeTts.ts 引用 '../storage/types' (无扩展名), 换成桩
@@ -163,4 +163,14 @@ test('offline voices: cache-ahead presets plus a custom value clamped to 1–180
   const tr = (key, p) => `${key}:${p.n}`
   assert.equal(offlineCacheLabel(30, tr), 'tts.offlineCacheMinutes:30')
   assert.equal(offlineCacheLabel(60, tr), 'tts.offlineCacheHours:1')
+})
+
+// 2026-12-12 回顾: 只读一种语言的音色 (默认的普通话音色、各语言的社区音色) 标出来, 读别的语言时会换成别的音色
+test('offline voices: voices that read only one language say so', () => {
+  const tr = (key, p) => key === 'localVoice.onlyReads' ? `只读${p.lang}` : key === 'localVoice.langName.zh' ? '中文' : key === 'localVoice.langName.de' ? '德文' : key
+  const byId = id => OFFLINE_VOICES.find(v => v.id === id)
+  assert.equal(offlineVoiceLimit(byId('zh_female'), tr), '只读中文')
+  assert.equal(offlineVoiceLimit(byId('de_male'), tr), '只读德文')
+  assert.equal(offlineVoiceLimit(byId('serena'), tr), '')
+  assert.equal(offlineVoiceLimit(byId('female'), tr), '')
 })
