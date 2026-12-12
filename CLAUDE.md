@@ -230,9 +230,10 @@ sync-server/           轻阅账号后端 (Cloudflare Worker + D1 + R2, sync.jia
 3. `git tag -a vX.Y.Z -m "vX.Y.Z"`、`git push origin main vX.Y.Z`，再 `gh workflow run release.yml --ref main -f tag=vX.Y.Z`。触发前先按下方说明上传 jiangshuMac 签好的两个 macOS DMG。`.github/workflows/release.yml`：preflight 校验版本与回归测试并建草稿 → Windows NSIS、Linux AppImage / deb 构建上传，macOS DMG 签名与公证复核，Rust 1.87 最低版本检查 → publish 核对安装包齐全且**不含 APK**，生成并回验 `SHA256SUMS`，公开为 latest → GitCode 镜像。
 4. 公开后核对下载链接、版本说明、`SHA256SUMS` 与桌面应用内更新。
 
-**macOS 包在 jiangshuMac 上签名公证（2026-11-13 用户指定，issue #20）**：CI 不构建 macOS。只有链接器自带签名的包，浏览器下载后在 Apple 芯片 Mac 上报「已损坏」且无法放行；v2.10.1 及更早的包全都没签名（应用内更新下载的不带隔离标记，所以长期没暴露）。
+**macOS 包在 jiangshuMac 上签名公证（2026-11-13 用户指定，issue #20；2026-12-12 用户补充：MacAir 一样可以签名）**：CI 不构建 macOS。只有链接器自带签名的包，浏览器下载后在 Apple 芯片 Mac 上报「已损坏」且无法放行；v2.10.1 及更早的包全都没签名（应用内更新下载的不带隔离标记，所以长期没暴露）。
 - 证书 `Developer ID Application: YUANZHONG LIU (3HNKBKJ59V)` 在 jiangshuMac 登录钥匙串，公证用的 App Store Connect API 密钥与签名身份由该机 `~/.zshrc` 的 `APPLE_*` 环境变量提供；值不入仓库、不输出。
 - 推 tag 后把该提交的源码同步到 jiangshuMac，在**桌面会话启动的 tmux** 里跑 `scripts/build-macos-signed.sh <输出目录>`（ssh 直接跑 codesign 拿不到私钥，报 `errSecInternalComponent`；`tmux new-session -d` 借已有 tmux 服务即可）。脚本打 arm64 / x64 两个 DMG，应用与 DMG 都公证并装订，逐项校验后才出包。
+- jiangshuMac 连不上时在 MacAir 上做：签名钥匙串里也有同一张 Developer ID 证书，载入 `~/.config/apple-signing/env` 后把 `APPLE_SIGNING_IDENTITY` 改成 Developer ID（那份 env 默认是给 iOS 的 Apple Distribution），用 `keychain-pass` 解锁 `signing.keychain-db`，经 ssh 直接跑脚本即可（不需要 tmux）；源码与缓存放 `~/Agents/work/` 下（`XDG_CACHE_HOME`、`CARGO_TARGET_DIR` 指过去），MacAir 取 GitHub 不稳，可把打好补丁的引擎源码预先放进 `qtts-desktop/<提交>-<补丁摘要>/src` 并写 `src.patched`。MacAir 是有人在用的办公电脑：全程静音，不在它的桌面上开应用窗口做界面测试。
 - 把两个 DMG 传回开发机，`gh release create vX.Y.Z --verify-tag --draft`（已有草稿则跳过）后 `gh release upload`，**再**触发 workflow；`macos-signed` job 在 GitHub 的 Mac 上带隔离标记复核签名、团队、公证票据、架构与版本，不过就不公开。
 - `tauri.conf.json` 的 `signingIdentity: "-"` 是没有证书时的兜底（整包临时签名，首次打开要到「隐私与安全性」放行），正式包由环境变量里的 Developer ID 覆盖，不要删。强化运行时保持开启（公证要求）。
 
