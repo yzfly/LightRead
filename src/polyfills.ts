@@ -165,6 +165,18 @@ if (typeof AbortSignal !== 'undefined' && typeof AbortController === 'function' 
   })
 }
 
+// ---- AbortSignal.prototype.throwIfAborted (Chrome 100 / Safari 15.4) — App 字体下载 ----
+// Chrome 98 以前 abort() 不记 reason, 这时按规范抛 AbortError。
+if (typeof AbortSignal !== 'undefined' && typeof (AbortSignal.prototype as any).throwIfAborted !== 'function') {
+  define(AbortSignal.prototype, 'throwIfAborted', function throwIfAborted(this: AbortSignal) {
+    if (!this.aborted) return
+    const reason = (this as any).reason
+    if (reason !== undefined) throw reason
+    if (typeof DOMException === 'function') throw new DOMException('signal is aborted without reason', 'AbortError')
+    throw Object.assign(new Error('signal is aborted without reason'), { name: 'AbortError' })
+  })
+}
+
 // ---- crypto.randomUUID (Chrome 92 / Safari 15.4, 且仅安全上下文) — 书籍/标注 id、设备 id ----
 // 旧 WebView、http:// 局域网访问的网页版都没有它; getRandomValues 在非安全上下文同样可用。
 {
