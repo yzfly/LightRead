@@ -19,6 +19,9 @@
 //     不压 PNG (启动器图标要与入库图标逐字节一致), 原生库在 APK 里压缩存放 (下载小一半, 装时解出),
 //     R8 精简 dex 时保留本包的类 (网页经 @JavascriptInterface 按名字调它们);
 //     gradle.properties 关掉资源路径缩短 (否则 res/mipmap-*/ic_launcher.png 变成 res/-B.png, 图标核对找不到)。
+// 真机验收 (K30 上的工具经 WebView 远程调试驱动应用; 正式构建的 WebView 默认不开):
+//  7. LIGHTREAD_ANDROID_WEBVIEW_DEBUG=1 时在清单里加 <meta-data lightread.webview_debug>, MainActivity 见到它才打开远程调试;
+//     没设时把它删掉 (gen/android 在两次打包之间留着)。带这个标记的 APK 只用于验收, check-release.mjs 拒收。
 // 脚本是幂等的。
 import { appendFileSync, readFileSync, writeFileSync } from 'node:fs'
 import { join, resolve } from 'node:path'
@@ -91,6 +94,17 @@ function patchListenService(xml) {
   return `${next.slice(0, at)}    ${LISTEN_SERVICE}\n    ${next.slice(at)}`
 }
 
+export const WEBVIEW_DEBUG_META = 'lightread.webview_debug'
+
+/** 验收包才带远程调试标记; 没要求时删掉上一次打包留下的 */
+export function patchWebviewDebug(xml, enabled) {
+  const without = xml.replace(new RegExp(`[ \\t]*<meta-data android:name="${WEBVIEW_DEBUG_META}"[^>]*/>\\n`, 'g'), '')
+  if (!enabled) return without
+  const at = without.lastIndexOf('</application>')
+  if (at < 0) throw new Error('AndroidManifest.xml 缺少 </application>')
+  return `${without.slice(0, at)}    <meta-data android:name="${WEBVIEW_DEBUG_META}" android:value="true" />\n    ${without.slice(at)}`
+}
+
 export function patchManifest(xml) {
   if (!/android:authorities="\$\{applicationId\}\.fileprovider"/.test(xml) || !xml.includes('androidx.core.content.FileProvider')) {
     throw new Error('AndroidManifest.xml 缺少 ${applicationId}.fileprovider 的 FileProvider, 应用内更新无法安装')
@@ -149,7 +163,8 @@ function main() {
   const manifest = readFileSync(manifestPath, 'utf8')
   const paths = readFileSync(pathsPath, 'utf8')
   const gradle = readFileSync(gradlePath, 'utf8')
-  const nextManifest = patchManifest(manifest)
+  const webviewDebug = process.env.LIGHTREAD_ANDROID_WEBVIEW_DEBUG === '1'
+  const nextManifest = patchWebviewDebug(patchManifest(manifest), webviewDebug)
   const nextPaths = patchFilePaths(paths)
   const nextGradle = patchAppGradle(gradle)
   if (nextManifest !== manifest) writeFileSync(manifestPath, nextManifest)
@@ -158,7 +173,7 @@ function main() {
   if (!readFileSync(proguardPath, 'utf8').includes('# lightread-release')) appendFileSync(proguardPath, `\n${PROGUARD_RULES}`)
   const properties = readFileSync(propertiesPath, 'utf8')
   if (!properties.includes('android.enableResourceOptimizations=')) writeFileSync(propertiesPath, `${properties.trimEnd()}\nandroid.enableResourceOptimizations=false\n`)
-  console.log(`Android 工程已就绪: 清单${nextManifest !== manifest ? '已补上' : '无需改动'}, 缓存共享路径${nextPaths !== paths ? '已补上' : '已存在'}, 正式构建${nextGradle !== gradle ? '已补上' : '已配置'}`)
+  console.log(`Android 工程已就绪: 清单${nextManifest !== manifest ? '已补上' : '无需改动'}, 缓存共享路径${nextPaths !== paths ? '已补上' : '已存在'}, 正式构建${nextGradle !== gradle ? '已补上' : '已配置'}${webviewDebug ? ', 验收包 (WebView 可远程调试, 不能发布)' : ''}`)
 }
 
 if (process.argv[1] && fileURLToPath(import.meta.url) === resolve(process.argv[1])) main()

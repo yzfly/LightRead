@@ -100,6 +100,19 @@ export function verifyLlamaLibraries(libraries, required = androidLlamaLibs()) {
   return required
 }
 
+/**
+ * 验收包 (LIGHTREAD_ANDROID_WEBVIEW_DEBUG=1, 见 patch-android-project.mjs) 的清单里有 lightread.webview_debug,
+ * 应用见到它就打开 WebView 远程调试。编译后的清单是二进制 XML, 字符串池按 UTF-8 或 UTF-16 存, 两种都找。
+ */
+export function apkAllowsWebviewDebug(data, mark = 'lightread.webview_debug') {
+  const entry = zipEntries(data).entries.find(e => e.name === 'AndroidManifest.xml')
+  assert.ok(entry, 'APK has no AndroidManifest.xml')
+  assert.ok(entry.method === 0 || entry.method === 8, `AndroidManifest.xml uses unsupported ZIP compression ${entry.method}`)
+  const raw = data.subarray(entry.start, entry.end)
+  const manifest = entry.method === 8 ? inflateRawSync(raw) : raw
+  return manifest.includes(Buffer.from(mark, 'utf8')) || manifest.includes(Buffer.from(mark, 'utf16le'))
+}
+
 /** 入库图标 (src-tauri/icons/android) 下的全部文件, 键是 APK 里的路径 res/<目录>/<文件> */
 export function androidIconFiles(iconsDir = 'src-tauri/icons/android') {
   const files = new Map()

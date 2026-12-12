@@ -243,7 +243,7 @@ sync-server/           轻阅账号后端 (Cloudflare Worker + D1 + R2, sync.jia
 1. 修改 `tauri.android.conf.json` / `tauri.ios.conf.json` 的版本，执行 `node scripts/check-release.mjs --platform android --tag app-vX.Y.Z`。
 2. 在 t9 **只用 `npm run android:build`** 打包（`scripts/build-android.mjs`：正式构建并按体积优化、先 `:app:clean`、要求固定签名；手敲 `tauri android build` 会漏掉这些设置，app-v2.15.0 的 debug 包有 118MB）。对产物执行 `node scripts/check-release.mjs --platform android --tag app-vX.Y.Z --apk LightRead_app-vX.Y.Z_android_arm64.apk --cert <固定证书SHA256>`（`aapt` / `apksigner` 在 PATH 或经 `AAPT` / `APKSIGNER` 指定），校验包名、versionName、versionCode、仅 arm64-v8a、minSdk 24、targetSdk 36、签名证书、ZIP 布局与 `.so` 无 `.debug_*` 段，并生成 `.apk.json` 与 `.apk.sha256`。API 基线升级必须显式审查并更新检查脚本。
 3. 手写 `LightRead_app-vX.Y.Z_android_arm64.apk.build.json`（`tag`、`commit`、`sha256`）并生成 `SHA256SUMS`；推送 tag，建 `app-vX.Y.Z` 草稿，**只**上传这五个文件（APK、`.apk.json`、`.apk.sha256`、`.apk.build.json`、`SHA256SUMS`）。再 `gh workflow run release-mobile.yml --ref main -f tag=app-vX.Y.Z`：复核源码提交、版本、身份、签名与 ZIP 布局后以 `latest=false` 公开，并镜像到 GitCode。
-4. 真机记录 Android API、ABI、WebView 版本；用相同固定签名的前一版本覆盖升级，验证藏书 / 阅读进度 / 设置保留、离线启动、导入和阅读，以及点开下载 → 返回应用 → 版本检查。
+4. 真机验收用**验收包**：`LIGHTREAD_ANDROID_WEBVIEW_DEBUG=1 npm run android:build` 打出，与发布的包只差清单里的 `lightread.webview_debug` 标记（应用见到它才打开 WebView 远程调试；正式构建默认不开，K30 上经 DevTools 驱动的验收工具连不上）。验收包不能发布，`check-release.mjs --apk` 拒收；验收通过后去掉这个变量重打发布包，两个包的原生库应逐字节相同。真机记录 Android API、ABI、WebView 版本；用相同固定签名的前一版本覆盖升级，验证藏书 / 阅读进度 / 设置保留、离线启动、导入和阅读，以及点开下载 → 返回应用 → 版本检查。
 
 ### Android 身份与签名
 

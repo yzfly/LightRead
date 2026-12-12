@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict'
-import { verifyApkIcons, verifyApkLayout, verifyLlamaLibraries, verifyNativeLibraries } from './apk-layout.mjs'
+import { apkAllowsWebviewDebug, verifyApkIcons, verifyApkLayout, verifyLlamaLibraries, verifyNativeLibraries } from './apk-layout.mjs'
 import { createHash } from 'node:crypto'
 import { execFileSync } from 'node:child_process'
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
@@ -145,7 +145,11 @@ function selfTest() {
   assert.throws(() => verifyApkMetadata(badging, '', expected))
   assert.throws(() => verifyApkMetadata(`${badging}\napplication-debuggable`, certificates, expected), /debug build/)
   iconSelfTest()
-  console.log('Release checks: 14 assertions passed (versions, tag, Android identity, APIs, ABI, release build, certificate, launcher icons).')
+  const manifest = text => storedZip([['AndroidManifest.xml', Buffer.concat([Buffer.from([3, 0, 8, 0]), text])]])
+  assert.equal(apkAllowsWebviewDebug(manifest(Buffer.from('com.yzfly.lightread', 'utf16le'))), false)
+  assert.equal(apkAllowsWebviewDebug(manifest(Buffer.from('lightread.webview_debug', 'utf16le'))), true)
+  assert.equal(apkAllowsWebviewDebug(manifest(Buffer.from('lightread.webview_debug', 'utf8'))), true)
+  console.log('Release checks: 17 assertions passed (versions, tag, Android identity, APIs, ABI, release build, acceptance mark, certificate, launcher icons).')
 }
 
 try {
@@ -161,6 +165,7 @@ try {
       const tool = (name, args) => execFileSync(process.env[name.toUpperCase()] || name, args, { encoding: 'utf8' })
       const metadata = verifyApkMetadata(tool('aapt', ['dump', 'badging', values.apk]), tool('apksigner', ['verify', '--verbose', '--print-certs', values.apk]), { ...expected, cert: values.cert })
       const bytes = readFileSync(values.apk)
+      assert.ok(!apkAllowsWebviewDebug(bytes), 'APK is an acceptance build (WebView remote debugging on); rebuild without LIGHTREAD_ANDROID_WEBVIEW_DEBUG')
       const layout = verifyApkLayout(bytes)
       const nativeLibraries = verifyNativeLibraries(bytes)
       verifyLlamaLibraries(nativeLibraries)

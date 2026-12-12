@@ -39,6 +39,7 @@ import android.content.ActivityNotFoundException
 import android.content.ContentValues
 import android.content.Context
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.graphics.Color
 import android.media.MediaMetadata
 import android.media.session.MediaSession
@@ -182,6 +183,11 @@ class MainActivity : TauriActivity() {
   override fun onCreate(savedInstanceState: Bundle?) {
     enableEdgeToEdge()
     super.onCreate(savedInstanceState)
+    // 验收包 (LIGHTREAD_ANDROID_WEBVIEW_DEBUG=1 打出, 清单带 lightread.webview_debug): 正式构建的 WebView 默认不能远程调试,
+    // 真机验收的工具连不上。发版检查拒收带这个标记的 APK。
+    if (packageManager.getApplicationInfo(packageName, PackageManager.GET_META_DATA).metaData?.getBoolean("lightread.webview_debug") == true) {
+      WebView.setWebContentsDebuggingEnabled(true)
+    }
     ListenService.onMediaKey = mediaKeyHandler
     Thread { cleanInstalledUpdates() }.start()
     // 重建 Activity (savedInstanceState 非空) 或从最近任务回来时, 这份 intent 已经处理过

@@ -59,3 +59,12 @@ test('requires every llama.cpp library in the APK',()=>{
  assert.throws(()=>verifyLlamaLibraries(all.filter(n=>!n.endsWith('armv8.0_1.so')), required),/libggml-cpu-android_armv8\.0_1\.so/)
  assert.throws(()=>verifyLlamaLibraries(all.filter(n=>!n.endsWith('/libllama.so')), required),/missing llama\.cpp libraries: libllama\.so/)
 })
+test('验收包的远程调试标记: 要了才加, 没要就删掉上一次打包留下的',async()=>{
+ const { patchWebviewDebug, WEBVIEW_DEBUG_META } = await import('./patch-android-project.mjs')
+ const xml = '<manifest>\n    <application>\n        <activity android:name=".MainActivity">\n        </activity>\n    </application>\n</manifest>\n'
+ const marked = patchWebviewDebug(xml, true)
+ assert.match(marked, new RegExp(`<application>[\\s\\S]*<meta-data android:name="${WEBVIEW_DEBUG_META}" android:value="true" />\\n    </application>`))
+ assert.equal(patchWebviewDebug(marked, true), marked)
+ assert.equal(patchWebviewDebug(marked, false), xml)
+ assert.equal(patchWebviewDebug(xml, false), xml)
+})

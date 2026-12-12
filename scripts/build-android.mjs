@@ -14,12 +14,14 @@
 //  - 手机本机语音 (libqtts.so, src-tauri/src/local_llm/qtts.rs) 由 build-qtts-android.mjs 用 NDK 编出 (有缓存),
 //    放进 jniLibs; Rust 不链接它, 运行时 dlopen;
 //  - 启动器图标: 打包前把 src-tauri/icons/android 整套覆盖进 res (init 生成的是 Tauri 默认图标);
+//  - 真机验收用的包: LIGHTREAD_ANDROID_WEBVIEW_DEBUG=1 npm run android:build, 与发布的包只差清单里一个标记
+//    (应用见到它才打开 WebView 远程调试, 验收工具靠它驱动界面); 它不能发布, check-release.mjs 拒收;
 //  - 打完立即跑 verifyApkLayout / verifyNativeLibraries / verifyApkIcons, 不合格直接失败。
 import { execFileSync } from 'node:child_process'
 import { copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { dirname, join } from 'node:path'
-import { androidIconFiles, verifyApkIcons, verifyApkLayout, verifyNativeLibraries, verifyLlamaLibraries } from './apk-layout.mjs'
+import { androidIconFiles, apkAllowsWebviewDebug, verifyApkIcons, verifyApkLayout, verifyNativeLibraries, verifyLlamaLibraries } from './apk-layout.mjs'
 import { QTTS_ANDROID, verifyQttsEnginePin } from './build-qtts-android.mjs'
 
 const env = {
@@ -88,6 +90,8 @@ for (const lib of RETIRED_LIBS) {
   if (libraries.some(l => l.name === `lib/arm64-v8a/${lib}`)) throw new Error(`APK 里还带着 ${lib} (离线语音 Kokoro 已去掉)`)
 }
 if (libraries.some(l => l.name === `lib/arm64-v8a/${QTTS_ANDROID.lib}`)) throw new Error(`APK 里带着 ${QTTS_ANDROID.lib}: 它随语音模型下载, 不进安装包`)
+const webviewDebug = env.LIGHTREAD_ANDROID_WEBVIEW_DEBUG === '1'
+if (apkAllowsWebviewDebug(bytes) !== webviewDebug) throw new Error(`APK ${webviewDebug ? '缺少' : '带着'} WebView 远程调试标记, 与 LIGHTREAD_ANDROID_WEBVIEW_DEBUG 不符`)
 // llama.cpp 的动态库 (本机翻译 / 对话): 主库链接的缺了应用启动即崩溃, 处理器后端缺了老手机或新手机用不了本机模型
 verifyLlamaLibraries(libraries)
-console.log(`\n${apk}\n${(statSync(apk).size / 1048576).toFixed(1)} MB; ${libraries.map(lib => `${lib.name} ${(lib.bytes / 1048576).toFixed(1)} MB`).join(', ')}; no debug sections; ${icons.length} launcher icons match src-tauri/icons/android`)
+console.log(`\n${apk}\n${(statSync(apk).size / 1048576).toFixed(1)} MB; ${libraries.map(lib => `${lib.name} ${(lib.bytes / 1048576).toFixed(1)} MB`).join(', ')}; no debug sections; ${icons.length} launcher icons match src-tauri/icons/android${webviewDebug ? '\n验收包: WebView 可远程调试, 不能发布' : ''}`)
