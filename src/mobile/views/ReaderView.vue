@@ -5398,6 +5398,11 @@ onBeforeUnmount(() => {
 .listen-now-current { margin: 0; padding-left: var(--space-3); border-left: 3px solid var(--brand); color: var(--text); font-size: var(--fs-subtitle); font-weight: var(--fw-medium); line-height: 1.75; overflow-wrap: anywhere; transition: opacity var(--dur-fast) var(--ease); }
 .listen-now.idle .listen-now-current { border-left-color: var(--border); color: var(--text-2); font-weight: var(--fw-regular); }
 .listen-now.waiting .listen-now-current { opacity: 0.55; }
+/* 听书中整块高度固定 (前后句各一行、当前句最多四行): 句子有长有短, 下面的播放键不跟着上下跳。
+   不许收缩: 面板内容比屏幕高时, 弹性布局会把这块 (overflow: hidden) 压扁, 前后句被拦腰截断 */
+.listen-now:not(.idle) { flex-shrink: 0; height: calc(var(--space-3) * 2 + var(--space-2) * 2 + var(--fs-small) * 1.6 * 2 + var(--fs-subtitle) * 1.75 * 4); justify-content: center; overflow: hidden; }
+.listen-now:not(.idle) .listen-now-side { -webkit-line-clamp: 1; }
+.listen-now:not(.idle) .listen-now-current { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 4; overflow: hidden; }
 .listen-line-enter-active, .listen-line-leave-active { transition: opacity var(--dur-fast) var(--ease), transform var(--dur-fast) var(--ease); }
 .listen-line-enter-from { opacity: 0; transform: translateY(6px); }
 .listen-line-leave-to { opacity: 0; transform: translateY(-6px); }
