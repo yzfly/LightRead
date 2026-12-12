@@ -227,7 +227,7 @@ const QWEN3_TTS_PHONE: ModelSpec = ModelSpec {
         desktop_min_cores: 8,
         qtts: true,
         mobile_min_perf_cores: 4,
-        ..Requirements::text(361_023_168 + 401_129_632, 2048)
+        ..Requirements::text(361_023_168 + 401_129_632 + if cfg!(target_os = "android") { QTTS_ANDROID_ENGINE.size } else { 0 }, 2048)
     },
     files: &[
         ModelFile {
@@ -246,7 +246,22 @@ const QWEN3_TTS_PHONE: ModelSpec = ModelSpec {
             urls_cn: &["https://hf-mirror.com/mradermacher/Qwen3-TTS-12Hz-0.6B-Base-GGUF/resolve/0762b31e9cd99274d49dca4e895bd81863134f08/Qwen3-TTS-12Hz-0.6B-Base.mmproj-Q8_0.gguf"],
             urls_global: &["https://huggingface.co/mradermacher/Qwen3-TTS-12Hz-0.6B-Base-GGUF/resolve/0762b31e9cd99274d49dca4e895bd81863134f08/Qwen3-TTS-12Hz-0.6B-Base.mmproj-Q8_0.gguf"],
         },
+        #[cfg(target_os = "android")]
+        QTTS_ANDROID_ENGINE,
     ],
+};
+
+/// Android 的本机语音引擎库 (qtts.rs) 不进 APK (2026-12-12 用户要求安装包要小), 作为 0.6B 语音模型的第三个文件随模型下载,
+/// 下载时按 SHA-256 校验后才会加载。路径里的 <提交>-<补丁摘要> 与 scripts/build-qtts-android.mjs 的缓存目录相同:
+/// 补丁变了, npm run android:build 会拒绝打包, 要先 `node scripts/build-qtts-android.mjs --publish` 传新库并把它打印的值填到这里。
+/// 已经下载过模型的读者升级后只缺这一个文件, 状态显示未装好, 再点下载只取它 (前两个文件大小对得上就跳过)。
+pub(crate) const QTTS_ANDROID_ENGINE: ModelFile = ModelFile {
+    name: "libqtts.so",
+    size: 6_288_576,
+    sha256: "02ab854a7cef377ab2e9755d4929ad7a323a9d3806b42d8db633be8f103ebfcb",
+    retype: None,
+    urls_cn: &["https://lightread-assets.jiangshu.ai/engines/qtts-android/a691b23-2be5da166e896591/libqtts.so"],
+    urls_global: &[],
 };
 
 /// 通义千问 Qwen3.5 (Apache-2.0): 阅读助手 (问书 / 解读 / 翻译) 的本机对话模型, 按设备分三档 (device::chat_tier)。
@@ -466,6 +481,13 @@ pub(crate) fn installed(root: &Path, spec: &ModelSpec) -> bool {
     spec.files.iter().all(|f| std::fs::metadata(dir.join(f.name)).is_ok_and(|m| m.len() == f.size))
 }
 
+/// 除了 Android 的引擎库 (QTTS_ANDROID_ENGINE) 都装好了
+#[cfg(llm_engine)]
+fn only_engine_missing(root: &Path, spec: &ModelSpec) -> bool {
+    let dir = model_dir(root, spec.id);
+    spec.files.iter().filter(|f| f.name != QTTS_ANDROID_ENGINE.name).all(|f| std::fs::metadata(dir.join(f.name)).is_ok_and(|m| m.len() == f.size))
+}
+
 /// 需要改写类型编号的文件确认已改好 (幂等; 每个文件每次运行只检查一次)。
 /// 下载完成时已经改过, 这里兜住「改到一半应用被关」的情况。
 fn ensure_retyped(dir: &Path, spec: &ModelSpec) -> Result<(), String> {
@@ -670,7 +692,7 @@ fn this_device(root: &Path) -> Device {
         free_disk: crate::sys_info::free_disk(root),
         // 编译期就能确定, 不必为了回答状态去初始化引擎
         gpu: cfg!(any(all(target_os = "macos", target_arch = "aarch64"), feature = "local-llm-vulkan")),
-        qtts: qtts_support(),
+        qtts: qtts_support(root),
         cpu: cpu_kind(),
     }
 }
@@ -695,12 +717,13 @@ fn cpu_kind() -> device::CpuKind {
 }
 
 #[cfg(qtts_engine)]
-fn qtts_support() -> QttsSupport {
+fn qtts_support(root: &Path) -> QttsSupport {
+    qtts::set_engine_dir(model_dir(root, QWEN3_TTS_PHONE.id));
     qtts::support()
 }
 
 #[cfg(not(qtts_engine))]
-fn qtts_support() -> QttsSupport {
+fn qtts_support(_root: &Path) -> QttsSupport {
     QttsSupport::Missing
 }
 
@@ -1194,6 +1217,10 @@ pub async fn local_llm_speak(
         return Ok(tauri::ipc::Response::new(if keep { wav } else { speech_cache::wav_ms(&wav).to_le_bytes().to_vec() }));
     }
     let root = models_root(&app)?;
+    // 2.15 及以前装过语音模型的 Android 读者, 升级后只缺随模型下载的引擎库 (6MB): 第一次朗读时自动补上
+    if cfg!(target_os = "android") && spec.req.qtts && !installed(&root, spec) && only_engine_missing(&root, spec) {
+        local_llm_download(app.clone(), model.clone(), None, None).await?;
+    }
     if !installed(&root, spec) {
         return Err("语音模型还没有下载".into());
     }
@@ -1377,6 +1404,12 @@ mod tests {
         // 1.7B 只给有显卡加速的电脑; 0.6B 走 libqtts, 手机与电脑都提供 (电脑上要这个库, 见 device 的测试)
         assert!(QWEN3_TTS.req.desktop_ok && !QWEN3_TTS.req.mobile_ok && !QWEN3_TTS.req.qtts && QWEN3_TTS.req.needs_gpu);
         assert!(QWEN3_TTS_PHONE.req.mobile_ok && QWEN3_TTS_PHONE.req.desktop_ok && QWEN3_TTS_PHONE.req.qtts && !QWEN3_TTS_PHONE.req.needs_gpu);
+        // Android 的语音引擎库随 0.6B 下载: 自家的固定地址 (路径带补丁摘要, 内容不变), 与 build-qtts-android.mjs 的缓存键一致
+        let engine = &QTTS_ANDROID_ENGINE;
+        assert!(engine.sha256.len() == 64 && engine.size > 1 << 20 && engine.urls_global.is_empty());
+        let patch = include_bytes!("../../vendor/patches/qtts-llama-a691b23.patch");
+        let digest: String = <sha2::Sha256 as sha2::Digest>::digest(patch).iter().take(8).map(|b| format!("{b:02x}")).collect();
+        assert_eq!(engine.urls_cn, &[format!("https://lightread-assets.jiangshu.ai/engines/qtts-android/a691b23-{digest}/libqtts.so").as_str()], "补丁变了: 先 node scripts/build-qtts-android.mjs --publish");
         // 对话模型: 三档各一个, 档位不重复
         let mut tiers: Vec<u8> = MODELS.iter().filter(|m| m.kind == "chat").map(|m| m.tier).collect();
         tiers.sort_unstable();

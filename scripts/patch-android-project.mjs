@@ -14,8 +14,13 @@
 // 用轻阅打开 / 分享到轻阅 (MainActivity.kt 的 receiveOpenIntent, 2026-11-23 读者反馈「只能添加后才能打开」):
 //  5. Tauri 按 fileAssociations 生成的过滤器只认各格式的标准 MIME; 文件管理器 / 聊天软件对 azw3 等常报
 //     application/octet-stream 或 Kindle 的其他 MIME, 轻阅就不出现在「打开方式」里。这里补一组。
+// 发布用正式构建 (2026-12-12 用户要求「发布的都要是正式包, 要小」), app/build.gradle.kts 的 release 需要:
+//  6. 保持已发布的身份 com.yzfly.lightread.debug 和固定签名 (LIGHTREAD_ANDROID_KEYSTORE), 否则装着的轻阅不能覆盖升级;
+//     不压 PNG (启动器图标要与入库图标逐字节一致), 原生库在 APK 里压缩存放 (下载小一半, 装时解出),
+//     R8 精简 dex 时保留本包的类 (网页经 @JavascriptInterface 按名字调它们);
+//     gradle.properties 关掉资源路径缩短 (否则 res/mipmap-*/ic_launcher.png 变成 res/-B.png, 图标核对找不到)。
 // 脚本是幂等的。
-import { readFileSync, writeFileSync } from 'node:fs'
+import { appendFileSync, readFileSync, writeFileSync } from 'node:fs'
 import { join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
@@ -107,17 +112,53 @@ export function patchFilePaths(xml) {
   return xml.replace('</paths>', '  <cache-path name="lightread_updates" path="updates/" />\n</paths>')
 }
 
+const RELEASE_MARK = '// lightread-release'
+const RELEASE_SETTINGS = `${RELEASE_MARK}: 与已发布的包同一身份与签名, 见 scripts/patch-android-project.mjs
+            applicationIdSuffix = ".debug"
+            manifestPlaceholders["usesCleartextTraffic"] = "true"
+            isCrunchPngs = false
+            System.getenv("LIGHTREAD_ANDROID_KEYSTORE")?.let { key ->
+                signingConfig = signingConfigs.create("lightread") {
+                    storeFile = file(key)
+                    storePassword = "android"
+                    keyAlias = "androiddebugkey"
+                    keyPassword = "android"
+                }
+            }`
+const PACKAGING = `${RELEASE_MARK}-packaging
+    packaging { jniLibs { useLegacyPackaging = true } }`
+export const PROGUARD_RULES = '# lightread-release\n-keep class com.yzfly.lightread.** { *; }\n-keepattributes JavascriptInterface\n'
+
+export function patchAppGradle(kts) {
+  if (kts.includes(RELEASE_MARK)) return kts
+  const release = kts.match(/getByName\("release"\) \{\n/)
+  const buildTypes = kts.match(/^    buildTypes \{/m)
+  if (!release || !buildTypes) throw new Error('app/build.gradle.kts 缺少 buildTypes / release')
+  const at = release.index + release[0].length
+  const next = `${kts.slice(0, at)}            ${RELEASE_SETTINGS}\n${kts.slice(at)}`
+  return next.replace(/^    buildTypes \{/m, `    ${PACKAGING}\n    buildTypes {`)
+}
+
 function main() {
   const root = process.argv[2] ?? 'src-tauri/gen/android'
   const manifestPath = join(root, 'app/src/main/AndroidManifest.xml')
   const pathsPath = join(root, 'app/src/main/res/xml/file_paths.xml')
+  const gradlePath = join(root, 'app/build.gradle.kts')
+  const propertiesPath = join(root, 'gradle.properties')
+  const proguardPath = join(root, 'app/proguard-rules.pro')
   const manifest = readFileSync(manifestPath, 'utf8')
   const paths = readFileSync(pathsPath, 'utf8')
+  const gradle = readFileSync(gradlePath, 'utf8')
   const nextManifest = patchManifest(manifest)
   const nextPaths = patchFilePaths(paths)
+  const nextGradle = patchAppGradle(gradle)
   if (nextManifest !== manifest) writeFileSync(manifestPath, nextManifest)
   if (nextPaths !== paths) writeFileSync(pathsPath, nextPaths)
-  console.log(`Android 工程已就绪: 清单${nextManifest !== manifest ? '已补上' : '无需改动'}, 缓存共享路径${nextPaths !== paths ? '已补上' : '已存在'}`)
+  if (nextGradle !== gradle) writeFileSync(gradlePath, nextGradle)
+  if (!readFileSync(proguardPath, 'utf8').includes('# lightread-release')) appendFileSync(proguardPath, `\n${PROGUARD_RULES}`)
+  const properties = readFileSync(propertiesPath, 'utf8')
+  if (!properties.includes('android.enableResourceOptimizations=')) writeFileSync(propertiesPath, `${properties.trimEnd()}\nandroid.enableResourceOptimizations=false\n`)
+  console.log(`Android 工程已就绪: 清单${nextManifest !== manifest ? '已补上' : '无需改动'}, 缓存共享路径${nextPaths !== paths ? '已补上' : '已存在'}, 正式构建${nextGradle !== gradle ? '已补上' : '已配置'}`)
 }
 
 if (process.argv[1] && fileURLToPath(import.meta.url) === resolve(process.argv[1])) main()

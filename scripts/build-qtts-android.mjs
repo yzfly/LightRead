@@ -2,14 +2,15 @@
 // 手机本机语音 (src-tauri/src/local_llm/qtts.rs) 用的 libqtts.so: llama.cpp 固定提交 + 入库补丁
 // (src-tauri/vendor/patches/qtts-llama-a691b23.patch: 手写的 NEON 计算程序与 tools/qtts 的 C 接口 qtts.h),
 // 用 NDK 编成 arm64-v8a 的动态库。应用运行时才 dlopen 它, 构建 Rust 时不链接;
-// npm run android:build 把它放进 APK 的 jniLibs, 与 liblightread_lib.so 一起分发。
+// 它不进 APK (2026-12-12 用户要求安装包要小): 传到 R2 的固定地址, 随 0.6B 语音模型下载 (local_llm/mod.rs 的 QTTS_ANDROID_ENGINE)。
 // - 缓存在 ~/.cache/lightread/qtts-android/<提交>-<补丁摘要>/, 补丁变了才重编;
 // - llama.cpp 源码: LLAMA_CPP_DIR 指向已有的 checkout (要含这个提交), 否则从 GitHub 浅取这一个提交;
 // - 库里的 ggml 按 armv8.2-a+dotprod+fp16 编译 (K30 Pro 实测比普通 armv8-a 快三成: 1.75 倍对 1.31 倍);
 //   处理器没有这两组指令时 qtts_cpu_supported() 为 0、qtts_load 拒绝加载, 应用据此不提供这个模型;
 // - C++ 运行库静态链接 (APK 里没有 libc++_shared.so), 去掉调试段 (发版检查 verifyNativeLibraries 会拒收)。
 //
-//   node scripts/build-qtts-android.mjs     # 打印库所在目录
+//   node scripts/build-qtts-android.mjs             # 打印库所在目录
+//   node scripts/build-qtts-android.mjs --publish   # 传到 R2 并回读校验, 打印要填进 QTTS_ANDROID_ENGINE 的值 (补丁变了时)
 import { execFileSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
 import { copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
@@ -85,13 +86,44 @@ export function fetchSource(src, env) {
   run(['-C', src, 'checkout', '-q', 'FETCH_HEAD'])
 }
 
+/** 缓存目录与 R2 地址共用的键: <提交>-<补丁摘要> */
+export function qttsKey() {
+  const patch = join(repo, QTTS_ANDROID.patch)
+  if (!existsSync(patch)) throw new Error(`找不到 ${QTTS_ANDROID.patch}: 手机语音引擎的 llama.cpp 补丁`)
+  return `${QTTS_ANDROID.llamaCommit.slice(0, 7)}-${sha256(patch).slice(0, 16)}`
+}
+const R2_BUCKET = 'lightread-assets'
+const r2Key = () => `engines/qtts-android/${qttsKey()}/${QTTS_ANDROID.lib}`
+export const qttsEngineUrl = () => `https://lightread-assets.jiangshu.ai/${r2Key()}`
+
+/** 登记表 (QTTS_ANDROID_ENGINE) 指向的必须是当前补丁编出的库, 否则读者下到的引擎与应用对不上 */
+export function verifyQttsEnginePin(registry = join(repo, 'src-tauri/src/local_llm/mod.rs')) {
+  const body = readFileSync(registry, 'utf8').match(/const QTTS_ANDROID_ENGINE: ModelFile = ModelFile \{([\s\S]*?)\n\};/)?.[1]
+  if (!body) throw new Error(`${registry} 里没有 QTTS_ANDROID_ENGINE`)
+  if (!body.includes(`"${qttsEngineUrl()}"`)) {
+    throw new Error(`手机语音引擎的补丁变了, QTTS_ANDROID_ENGINE 还指着旧库: 运行 node scripts/build-qtts-android.mjs --publish, 把它打印的值填进 ${registry}`)
+  }
+}
+
+/** 编出 (或取缓存) 后传到 R2, 回读校验, 打印登记表要填的值 */
+async function publish() {
+  const file = join(await ensureQttsAndroid(), QTTS_ANDROID.lib)
+  const bytes = readFileSync(file), digest = sha256(file)
+  execFileSync('npx', ['wrangler', 'r2', 'object', 'put', `${R2_BUCKET}/${r2Key()}`, '--file', file,
+    '--content-type', 'application/octet-stream', '--cache-control', 'public, max-age=31536000, immutable', '--remote'],
+  // 在 sync-server/ 下运行: 根目录构建会留下 .wrangler/deploy/config.json 干扰 wrangler
+  { stdio: 'inherit', cwd: join(repo, 'sync-server') })
+  const live = Buffer.from(await (await fetch(qttsEngineUrl())).arrayBuffer())
+  if (createHash('sha256').update(live).digest('hex') !== digest) throw new Error(`${qttsEngineUrl()} 回读校验失败`)
+  console.log(`已发布并回读校验. QTTS_ANDROID_ENGINE:\n    size: ${bytes.length.toLocaleString('en').replaceAll(',', '_')},\n    sha256: "${digest}",\n    urls_cn: &["${qttsEngineUrl()}"],`)
+}
+
 /** 确保 libqtts.so 在本机缓存里 (没有就取源码、打补丁、编译), 返回所在目录 */
 export async function ensureQttsAndroid() {
   const patch = join(repo, QTTS_ANDROID.patch)
-  if (!existsSync(patch)) throw new Error(`找不到 ${QTTS_ANDROID.patch}: 手机语音引擎的 llama.cpp 补丁`)
   const env = { ...process.env }
   env.PATH = toolPath(env)
-  const key = `${QTTS_ANDROID.llamaCommit.slice(0, 7)}-${sha256(patch).slice(0, 16)}`
+  const key = qttsKey()
   const root = join(env.XDG_CACHE_HOME || join(homedir(), '.cache'), 'lightread/qtts-android', key)
   const dir = join(root, ABI)
   const out = join(dir, QTTS_ANDROID.lib)
@@ -126,4 +158,7 @@ export async function ensureQttsAndroid() {
   return dir
 }
 
-if (process.argv[1] === fileURLToPath(import.meta.url)) console.log(await ensureQttsAndroid())
+if (process.argv[1] === fileURLToPath(import.meta.url)) {
+  if (process.argv.includes('--publish')) await publish()
+  else console.log(await ensureQttsAndroid())
+}
