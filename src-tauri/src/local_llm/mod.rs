@@ -254,7 +254,7 @@ const QWEN3_TTS_PHONE: ModelSpec = ModelSpec {
 /// Android 的本机语音引擎库 (qtts.rs) 不进 APK (2026-12-12 用户要求安装包要小), 作为 0.6B 语音模型的第三个文件随模型下载,
 /// 下载时按 SHA-256 校验后才会加载。路径里的 <提交>-<补丁摘要> 与 scripts/build-qtts-android.mjs 的缓存目录相同:
 /// 补丁变了, npm run android:build 会拒绝打包, 要先 `node scripts/build-qtts-android.mjs --publish` 传新库并把它打印的值填到这里。
-/// 已经下载过模型的读者升级后只缺这一个文件, 状态显示未装好, 再点下载只取它 (前两个文件大小对得上就跳过)。
+/// 已经下载过模型的读者升级后只缺这一个文件, 查状态时在后台自动补下 (top_up_engine)。
 pub(crate) const QTTS_ANDROID_ENGINE: ModelFile = ModelFile {
     name: "libqtts.so",
     size: 6_288_576,
@@ -481,11 +481,31 @@ pub(crate) fn installed(root: &Path, spec: &ModelSpec) -> bool {
     spec.files.iter().all(|f| std::fs::metadata(dir.join(f.name)).is_ok_and(|m| m.len() == f.size))
 }
 
-/// 除了 Android 的引擎库 (QTTS_ANDROID_ENGINE) 都装好了
-#[cfg(llm_engine)]
+/// 还没装好, 但只缺 Android 的引擎库 (QTTS_ANDROID_ENGINE): 2.15 及以前装过语音模型的读者升级后就是这样
 fn only_engine_missing(root: &Path, spec: &ModelSpec) -> bool {
     let dir = model_dir(root, spec.id);
-    spec.files.iter().filter(|f| f.name != QTTS_ANDROID_ENGINE.name).all(|f| std::fs::metadata(dir.join(f.name)).is_ok_and(|m| m.len() == f.size))
+    let complete = |f: &ModelFile| std::fs::metadata(dir.join(f.name)).is_ok_and(|m| m.len() == f.size);
+    spec.files.iter().any(|f| f.name == QTTS_ANDROID_ENGINE.name && !complete(f))
+        && spec.files.iter().filter(|f| f.name != QTTS_ANDROID_ENGINE.name).all(complete)
+}
+
+/// 只缺引擎库的语音模型在后台补下 (6MB, 每次运行最多试一次): 朗读要先看到模型装好才会用离线语音,
+/// 等读者自己发现再点下载, 升级后就一直是在线语音。下好后测速与闪退记录保留 (模型没变)。
+fn top_up_engine(app: &AppHandle, root: &Path) {
+    static TRIED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+    if !cfg!(target_os = "android") || running_download().is_some() {
+        return;
+    }
+    let Some(spec) = MODELS.iter().copied().find(|m| m.req.qtts && only_engine_missing(root, m)) else { return };
+    if TRIED.swap(true, Ordering::SeqCst) {
+        return;
+    }
+    let app = app.clone();
+    tauri::async_runtime::spawn(async move {
+        if let Err(e) = local_llm_download(app, spec.id.into(), None, None).await {
+            log::warn!("[local_llm] voice engine top-up failed: {e}");
+        }
+    });
 }
 
 /// 需要改写类型编号的文件确认已改好 (幂等; 每个文件每次运行只检查一次)。
@@ -776,6 +796,7 @@ pub fn local_llm_status(app: AppHandle, lang: Option<String>) -> Result<LocalLlm
     let en = lang.as_deref() == Some("en");
     let root = models_root(&app)?;
     let dev = this_device(&root);
+    top_up_engine(&app, &root);
     let running = running_download();
     // 推荐的对话模型: 不超过本机档位、且带得动的里面最大的一个
     let tier = device::chat_tier(&dev);
@@ -891,12 +912,15 @@ async fn run_download(app: AppHandle, spec: &'static ModelSpec, root: PathBuf, p
     emit_progress(downloaded_bytes(&root, spec), "connecting");
 
     let mut done_before: u64 = 0;
+    // 只补了引擎库时模型没变, 测速与闪退记录留着
+    let mut model_changed = false;
     for file in spec.files {
         let target = dir.join(file.name);
         if std::fs::metadata(&target).is_ok_and(|m| m.len() == file.size) {
             done_before += file.size;
             continue;
         }
+        model_changed |= file.name != QTTS_ANDROID_ENGINE.name;
         let part = part_path(&dir, file);
         let base = done_before;
         let emit = {
@@ -939,9 +963,11 @@ async fn run_download(app: AppHandle, spec: &'static ModelSpec, root: PathBuf, p
     }
     // 改写放在改名之后: 改过的文件过不了原文件的摘要, 留在 .part 里会被当成坏文件重下
     ensure_retyped(&dir, spec)?;
-    let _ = std::fs::remove_file(cpu_only_path(&root, spec.id));
-    let _ = std::fs::remove_file(speed_path(&root, spec.id));
-    let _ = std::fs::remove_file(marker_path(&root, spec.id));
+    if model_changed {
+        let _ = std::fs::remove_file(cpu_only_path(&root, spec.id));
+        let _ = std::fs::remove_file(speed_path(&root, spec.id));
+        let _ = std::fs::remove_file(marker_path(&root, spec.id));
+    }
     emit_progress(total, "done");
     Ok(())
 }
@@ -996,6 +1022,11 @@ fn discard_unfinished(root: &Path, spec: &ModelSpec) -> Result<(), String> {
         return Ok(());
     }
     let dir = model_dir(root, spec.id);
+    if only_engine_missing(root, spec) {
+        // 只在补引擎库: 模型文件 (几百 MB) 留着, 只丢引擎库的半截文件
+        let _ = std::fs::remove_file(part_path(&dir, &QTTS_ANDROID_ENGINE));
+        return Ok(());
+    }
     if dir.exists() {
         std::fs::remove_dir_all(&dir).map_err(|e| format!("删除失败: {e}"))?;
     }
@@ -1217,10 +1248,6 @@ pub async fn local_llm_speak(
         return Ok(tauri::ipc::Response::new(if keep { wav } else { speech_cache::wav_ms(&wav).to_le_bytes().to_vec() }));
     }
     let root = models_root(&app)?;
-    // 2.15 及以前装过语音模型的 Android 读者, 升级后只缺随模型下载的引擎库 (6MB): 第一次朗读时自动补上
-    if cfg!(target_os = "android") && spec.req.qtts && !installed(&root, spec) && only_engine_missing(&root, spec) {
-        local_llm_download(app.clone(), model.clone(), None, None).await?;
-    }
     if !installed(&root, spec) {
         return Err("语音模型还没有下载".into());
     }
@@ -1510,6 +1537,33 @@ mod tests {
         std::fs::write(root.join("tiny/a.gguf"), b"abcd").unwrap();
         assert!(installed(&root, &TINY));
         assert_eq!(downloaded_bytes(&root, &TINY), 4);
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    /// 2.15 及以前装过语音模型的 Android 读者升级后只缺引擎库: 认得出这种状态, 取消补下时不删已有的模型
+    #[test]
+    fn upgrade_missing_only_the_engine_keeps_the_model() {
+        const VOICE: ModelSpec = ModelSpec {
+            id: "voice",
+            kind: "tts",
+            n_ctx: 1024,
+            tier: 0,
+            req: Requirements::text(4, 1024),
+            files: &[ModelFile { name: "a.gguf", size: 4, sha256: "", retype: None, urls_cn: &[], urls_global: &[] }, QTTS_ANDROID_ENGINE],
+        };
+        let root = temp_root();
+        let dir = root.join("voice");
+        std::fs::create_dir_all(&dir).unwrap();
+        assert!(!only_engine_missing(&root, &VOICE), "模型本身没下");
+        std::fs::write(dir.join("a.gguf"), b"abcd").unwrap();
+        assert!(only_engine_missing(&root, &VOICE) && !installed(&root, &VOICE));
+        std::fs::write(part_path(&dir, &QTTS_ANDROID_ENGINE), b"half").unwrap();
+        discard_unfinished(&root, &VOICE).unwrap();
+        assert!(dir.join("a.gguf").exists(), "取消补下引擎库不能删掉模型");
+        assert!(!part_path(&dir, &QTTS_ANDROID_ENGINE).exists());
+        std::fs::remove_file(dir.join("a.gguf")).unwrap();
+        discard_unfinished(&root, &VOICE).unwrap();
+        assert!(!dir.exists(), "没下完的新模型照旧整个删掉");
         let _ = std::fs::remove_dir_all(&root);
     }
 
