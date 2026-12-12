@@ -99,14 +99,17 @@ test('断点时间分档', () => {
 // 2026-12-12 手机上: 听书面板停止时「上次听到」只显示句子开头 28 字, 停在「我是如何看待这」, 没有省略号
 test('上次听到: 存整句, 太长才截断并加省略号; 旧版只存开头 28 字的也补省略号', () => {
   const short = '正义是强者的利益。'
-  assert.deepEqual(bookmarkSnippet(short), { snippet: short })
+  assert.deepEqual(bookmarkSnippet(short), { snippet: short, cut: false })
   assert.equal(bookmarkQuote(bookmarkSnippet(short)), short)
   const long = '在本章和第一部分的其他章节中，我将详细说明我是如何看待这些周期的，以及它们怎样决定了各个国家的兴衰起落，'.repeat(2)
   const mark = bookmarkSnippet(long)
   assert.equal(mark.cut, true)
   assert.equal(mark.snippet, long.slice(0, 80))
   assert.equal(bookmarkQuote(mark), `${long.slice(0, 80)}…`)
-  assert.deepEqual(bookmarkSnippet('  第一卷\n  苏格拉底  '), { snippet: '第一卷 苏格拉底' }, '换行与多余空白合并')
+  assert.deepEqual(bookmarkSnippet('  第一卷\n  苏格拉底  '), { snippet: '第一卷 苏格拉底', cut: false }, '换行与多余空白合并')
+  // 2026-12-12 手机上: 28–80 字的整句也被加了省略号 (没截断时没写 cut, 落到了旧版判断上)
+  const whole = '这种现象出现在别种人身上问题还不大，例如一个皮匠，他腐败了，不愿干皮匠活儿，问题还不大。'
+  assert.equal(bookmarkQuote(bookmarkSnippet(whole)), whole)
   assert.equal(bookmarkQuote({ snippet: '在本章和第一部分的其他章节中，我将详细说明我是如何看待这' }), '在本章和第一部分的其他章节中，我将详细说明我是如何看待这…')
   assert.equal(bookmarkQuote({ snippet: '昨天我到比雷埃夫斯港去了。' }), '昨天我到比雷埃夫斯港去了。')
 })

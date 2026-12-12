@@ -185,6 +185,25 @@ for (const width of widths) {
       assert.equal(look.border, '3px')
       assert.ok(look.below, 'the sentence sits right under the title, above the options')
       assert.ok((await current.innerText()).length > 0)
+      // 播放键不随句子长短上下跳 (2026-12-12 手机上: 一分钟里在 547–764px 之间移动)
+      const tops = await p.evaluate(async () => {
+        const seen = new Map()
+        for (const until = Date.now() + 8000; Date.now() < until && seen.size < 4;) {
+          const text = document.querySelector('.listen-now-current')?.textContent ?? ''
+          if (text && !seen.has(text)) {
+            // 句子块固定高度后不能被面板压扁: 前后句、当前句都要整行落在块里 (手机上曾被压到 113px, 前后句拦腰截断)
+            const box = document.querySelector('.listen-now').getBoundingClientRect()
+            const cut = [...document.querySelectorAll('.listen-now-side, .listen-now-current')].map(n => n.getBoundingClientRect()).some(r => r.top < box.top - 1 || r.bottom > box.bottom + 1)
+            seen.set(text, [Math.round(document.querySelector('.tts-play').getBoundingClientRect().top), cut])
+          }
+          await new Promise(r => setTimeout(r, 50))
+        }
+        return [...seen]
+      })
+      assert.ok(new Set(tops.map(([text]) => text.length)).size >= 2, `sentences of different lengths: ${JSON.stringify(tops)}`)
+      const ys = tops.map(([, [top]]) => top)
+      assert.ok(Math.max(...ys) - Math.min(...ys) <= 1, `the play button stays put: ${JSON.stringify(tops)}`)
+      assert.ok(tops.every(([, [, cut]]) => !cut), `no line of the sentence block is cut off: ${JSON.stringify(tops)}`)
       await shot('L1-playing')
       await p.locator('.tts-panel').getByRole('button', { name: '停止' }).click()
       await p.locator('.listen-now-label').waitFor()
@@ -196,13 +215,14 @@ for (const width of widths) {
       const stopped = await p.evaluate(() => {
         const panel = document.querySelector('.tts-panel')
         panel.scrollTop = 0
-        const leaves = [...panel.querySelectorAll('*')].filter(n => !n.children.length && n.textContent.includes('上次听到'))
-        return { playBottom: panel.querySelector('.tts-play').getBoundingClientRect().bottom, vh: innerHeight, lastListened: leaves.length, compact: !!panel.querySelector('.listen-hero.compact') }
+        const quote = panel.querySelector('.listen-now-current')?.textContent.trim().slice(0, 8) ?? ''
+        const shown = [...panel.querySelectorAll('*')].filter(n => !n.children.length && quote && n.textContent.includes(quote)).length
+        return { playBottom: panel.querySelector('.tts-play').getBoundingClientRect().bottom, vh: innerHeight, shown, compact: !!panel.querySelector('.listen-hero.compact') }
       })
       await shot('L1-stopped-667')
       await p.setViewportSize({ width, height: 800 })
       assert.ok(stopped.playBottom <= stopped.vh, `play button ends at ${stopped.playBottom}px, screen is ${stopped.vh}px`)
-      assert.equal(stopped.lastListened, 1, '「上次听到」只出现一次')
+      assert.equal(stopped.shown, 1, '上次听到的那句只出现一次')
       assert.ok(stopped.compact, 'the cover stays small while there is a last-listened sentence')
     })
 
