@@ -107,9 +107,9 @@ test('电脑上按设备选模型: 带得动 1.7B (显卡) 用它, 否则用处�
   assert.equal(pickVoiceModel('android', [{ ...big, supported: true }, { ...small, supported: true }]), small.id)
 })
 
-test('手机分块: 稳定后一块不超过 40 秒, 首块一两句', () => {
+test('手机分块: 稳定后一块不超过 40 秒, 首块约 60 字 (够分 3 组 20 字以上的句子组, 第一声约 12 秒)', () => {
   const p = CHUNK_PROFILES.qwenPhone
-  assert.ok(p.firstMax / WEIGHT_PER_SECOND <= 8)
+  assert.ok(p.firstMax >= 60 && p.firstMax / WEIGHT_PER_SECOND <= 15)
   assert.ok(p.target / WEIGHT_PER_SECOND >= 25 && p.max / WEIGHT_PER_SECOND <= 40)
   assert.ok((p.minSentences ?? 1) >= 4, '库按句分 4 组同步生成')
 })

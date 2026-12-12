@@ -79,13 +79,15 @@ test('句子不够决定时要求读入更多, 读完时整批交付', () => {
   assert.equal(nextChunkSize([], p, 1, true), 0)
 })
 
-test('手机本机语音: 首块一两句, 之后逐块放大, 稳定后一块 25–40 秒且至少 4 句', () => {
+test('手机本机语音: 首块 40–60 字 (分得出几组 20 字以上的句子组), 之后逐块放大, 稳定后一块 25–40 秒且至少 4 句', () => {
   const p = CHUNK_PROFILES.qwenPhone
   // 每句约 4 秒, 三句一段
   const sentences = Array.from({ length: 120 }, (_, i) => S(`k${i}`, zh(18), { paragraphEnd: i % 3 === 2 }))
   const chunks = planChunks(sentences, p)
   const secs = chunks.map(c => estimateSeconds(chunkWeight(c), 1))
-  assert.ok(chunks[0].keys.length <= 2 && secs[0] <= 8, `首块 ${chunks[0].keys.length} 句 ${secs[0]} 秒`)
+  const firstWeight = chunks[0].weights.reduce((x, y) => x + y, 0)
+  // 按整句取: 落在「60 字减一句」到 60 字之间, 至少分得出 2 组 20 字以上的句子组
+  assert.ok(firstWeight >= 2 * MIN_CHUNK && firstWeight <= p.firstMax && secs[0] <= 15, `首块 ${chunks[0].keys.length} 句 ${firstWeight} 字 ${secs[0]} 秒`)
   // 起播后逐块变长, 每块不超过上一块的 1.3 倍 (多出的部分在上一块播放期间合成得完; 按整句取整, 相邻两块可能一样长)
   for (let i = 1; i < 6; i++) assert.ok(secs[i] >= secs[i - 1] && secs[i] <= secs[i - 1] * 1.3 + 4.5, `第 ${i} 块 ${secs[i]} 秒`)
   assert.ok(secs[5] > secs[0] * 2, '几块之后明显变长')
