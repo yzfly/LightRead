@@ -507,6 +507,11 @@ fn marker_path(root: &Path, id: &str) -> PathBuf {
     root.join(format!("{id}.running"))
 }
 
+/// 上次合成没正常结束过一次 (可能只是进程被结束): 再有一次才算闪退
+fn strike_path(root: &Path, id: &str) -> PathBuf {
+    root.join(format!("{id}.interrupted"))
+}
+
 fn cpu_only_path(root: &Path, id: &str) -> PathBuf {
     root.join(format!("{id}.cpu-only"))
 }
@@ -525,6 +530,9 @@ pub(crate) enum CrashState {
 }
 
 /// 检查上次留下的闪退标记 (本进程正在用引擎时不算)。显卡上的闪退自动降到处理器并清掉标记。
+/// 处理器上的标记第一次出现时照常使用: 合成中进程被结束 (从最近任务划掉、系统回收、覆盖安装) 也会留下它,
+/// 提前缓存在后台一跑几十分钟, 这很常见 (2026-12-12 实测覆盖安装后离线语音被停用)。连续第二次 (中间没有一次
+/// 正常合成完) 才算闪退、停用到用户确认; 真正的闪退会重复出现。
 pub(crate) fn settle_crash(root: &Path, id: &str) -> CrashState {
     if ENGINE_BUSY.load(Ordering::SeqCst) {
         return CrashState::Clean;
@@ -537,6 +545,12 @@ pub(crate) fn settle_crash(root: &Path, id: &str) -> CrashState {
         // 显卡上的速度不再适用
         let _ = std::fs::remove_file(speed_path(root, id));
         return CrashState::SteppedDown;
+    }
+    let strike = strike_path(root, id);
+    if !strike.exists() {
+        let _ = std::fs::write(&strike, b"1");
+        let _ = std::fs::remove_file(&marker);
+        return CrashState::Clean;
     }
     CrashState::Crashed
 }
@@ -556,6 +570,8 @@ impl CrashGuard {
 impl Drop for CrashGuard {
     fn drop(&mut self) {
         let _ = std::fs::remove_file(&self.0);
+        // 正常结束了一次: 之前那次中断不再算数
+        let _ = std::fs::remove_file(self.0.with_extension("interrupted"));
         ENGINE_BUSY.store(false, Ordering::SeqCst);
     }
 }
@@ -764,9 +780,11 @@ pub fn local_llm_status(app: AppHandle, lang: Option<String>) -> Result<LocalLlm
 #[tauri::command]
 pub fn local_llm_clear_crash(app: AppHandle, model: String) -> Result<(), String> {
     let root = models_root(&app)?;
-    let path = marker_path(&root, spec(&model)?.id);
-    if path.exists() {
-        std::fs::remove_file(&path).map_err(|e| format!("清除失败: {e}"))?;
+    let id = spec(&model)?.id;
+    for path in [marker_path(&root, id), strike_path(&root, id)] {
+        if path.exists() {
+            std::fs::remove_file(&path).map_err(|e| format!("清除失败: {e}"))?;
+        }
     }
     Ok(())
 }
@@ -1366,7 +1384,11 @@ mod tests {
         assert!(!marker_path(&root, "m").exists());
         assert!(read_speed(&root, "m").is_none(), "显卡的速度不再适用");
         assert_eq!(settle_crash(&root, "m"), CrashState::Clean);
-        // 处理器上又闪退: 停用
+        // 处理器上第一次没正常结束: 可能只是进程被结束, 照常用
+        std::fs::write(marker_path(&root, "m"), "cpu").unwrap();
+        assert_eq!(settle_crash(&root, "m"), CrashState::Clean);
+        assert!(!marker_path(&root, "m").exists());
+        // 中间没有正常合成完又一次: 停用
         std::fs::write(marker_path(&root, "m"), "cpu").unwrap();
         assert_eq!(settle_crash(&root, "m"), CrashState::Crashed);
         assert_eq!(settle_crash(&root, "m"), CrashState::Crashed, "重复检查不会自己解除");
@@ -1386,6 +1408,15 @@ mod tests {
             assert_eq!(settle_crash(&root, "g"), CrashState::Clean, "本进程正在用时不算闪退");
         }
         assert!(!marker_path(&root, "g").exists());
+        // 中断过一次之后正常合成完: 那次中断不再算数, 下一次中断仍照常用
+        std::fs::write(marker_path(&root, "g"), "cpu").unwrap();
+        std::fs::write(cpu_only_path(&root, "g"), "1").unwrap();
+        assert_eq!(settle_crash(&root, "g"), CrashState::Clean);
+        assert!(strike_path(&root, "g").exists());
+        drop(CrashGuard::arm(&root, "g", false));
+        assert!(!strike_path(&root, "g").exists());
+        std::fs::write(marker_path(&root, "g"), "cpu").unwrap();
+        assert_eq!(settle_crash(&root, "g"), CrashState::Clean);
         let _ = std::fs::remove_dir_all(&root);
     }
 
