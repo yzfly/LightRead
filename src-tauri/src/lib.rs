@@ -300,7 +300,9 @@ pub fn run() {
       translations::translations_get,
       translations::translations_put,
       translations::translations_stats,
-      translations::translations_delete
+      translations::translations_delete,
+      translations::translations_total,
+      translations::translations_clear
     ])
     .plugin(tauri_plugin_sql::Builder::new().build())
     .plugin(tauri_plugin_fs::init())

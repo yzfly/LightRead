@@ -142,6 +142,23 @@ fn delete(conn: &mut Connection, pack: &str) -> rusqlite::Result<u64> {
   Ok(conn.execute("DELETE FROM seg WHERE pack = ?1", params![pack])? as u64)
 }
 
+/// 全部译文包合计 (设置 → 数据), 口径同 stats
+fn total(conn: &mut Connection) -> rusqlite::Result<PackStats> {
+  let (count, bytes): (i64, Option<i64>) = conn.query_row(
+    "SELECT COUNT(*), SUM(length(CAST(text AS BLOB)) + length(seg) + length(engine) + 16) FROM seg",
+    [],
+    |r| Ok((r.get(0)?, r.get(1)?)),
+  )?;
+  Ok(PackStats { count: count as u64, bytes: bytes.unwrap_or(0) as u64 })
+}
+
+/// 删掉全部译文, 尽量把磁盘空间还回去 (VACUUM 失败不算删除失败)
+fn clear(conn: &mut Connection) -> rusqlite::Result<u64> {
+  let n = conn.execute("DELETE FROM seg", [])? as u64;
+  let _ = conn.execute_batch("VACUUM;");
+  Ok(n)
+}
+
 #[tauri::command(async)]
 pub fn translations_get<R: Runtime>(app: AppHandle<R>, db: State<'_, TranslationsDb>, pack: String, segs: Vec<String>) -> Result<Vec<Entry>, String> {
   check_pack(&pack)?;
@@ -171,6 +188,16 @@ pub fn translations_stats<R: Runtime>(app: AppHandle<R>, db: State<'_, Translati
 pub fn translations_delete<R: Runtime>(app: AppHandle<R>, db: State<'_, TranslationsDb>, pack: String) -> Result<u64, String> {
   check_pack(&pack)?;
   db.with(&app, |c| delete(c, &pack))
+}
+
+#[tauri::command(async)]
+pub fn translations_total<R: Runtime>(app: AppHandle<R>, db: State<'_, TranslationsDb>) -> Result<PackStats, String> {
+  db.with(&app, total)
+}
+
+#[tauri::command(async)]
+pub fn translations_clear<R: Runtime>(app: AppHandle<R>, db: State<'_, TranslationsDb>) -> Result<u64, String> {
+  db.with(&app, clear)
 }
 
 #[cfg(test)]
@@ -215,6 +242,23 @@ mod tests {
   }
 
   #[test]
+  fn total_and_clear_cover_every_pack() {
+    let (mut c, dir) = db();
+    let other = PACK.replace("zh-Hans", "ja");
+    put(&mut c, PACK, &[entry("v1:a", "你好", "exact")]).unwrap();
+    put(&mut c, &other, &[entry("v1:a", "こんにちは", "exact"), entry("v1:b", "x", "degraded")]).unwrap();
+    let all = total(&mut c).unwrap();
+    assert_eq!(all.count, 3);
+    assert_eq!(all.bytes, stats(&mut c, PACK).unwrap().bytes + stats(&mut c, &other).unwrap().bytes);
+    assert_eq!(clear(&mut c).unwrap(), 3);
+    assert_eq!(total(&mut c).unwrap(), PackStats { count: 0, bytes: 0 });
+    // 清空后照常能写
+    put(&mut c, PACK, &[entry("v1:c", "再来", "exact")]).unwrap();
+    assert_eq!(total(&mut c).unwrap().count, 1);
+    let _ = std::fs::remove_dir_all(dir);
+  }
+
+  #[test]
   fn get_more_keys_than_one_query_holds() {
     let (mut c, dir) = db();
     let entries: Vec<Entry> = (0..1000).map(|i| entry(&format!("v1:{i}"), "x", "exact")).collect();
@@ -239,7 +283,7 @@ mod tests {
     let (_, dir) = db();
     let app = mock_builder()
       .manage(TranslationsDb::at(dir.clone()))
-      .invoke_handler(tauri::generate_handler![translations_get, translations_put, translations_stats, translations_delete])
+      .invoke_handler(tauri::generate_handler![translations_get, translations_put, translations_stats, translations_delete, translations_total, translations_clear])
       .build(mock_context(noop_assets()))
       .unwrap();
     let w = WebviewWindowBuilder::new(&app, "main", Default::default()).build().unwrap();
@@ -263,8 +307,12 @@ mod tests {
     assert_eq!(call("translations_get", json!({ "pack": PACK, "segs": ["v1:abc-1", "v1:none"] })).unwrap(), json!([e]));
     assert_eq!(call("translations_stats", json!({ "pack": PACK })).unwrap()["count"], json!(1));
     assert!(call("translations_put", json!({ "pack": "book-uuid|zh-Hans", "entries": [e] })).is_err());
+    assert_eq!(call("translations_total", json!({})).unwrap()["count"], json!(1));
     assert_eq!(call("translations_delete", json!({ "pack": PACK })).unwrap(), json!(1));
     assert_eq!(call("translations_get", json!({ "pack": PACK, "segs": ["v1:abc-1"] })).unwrap(), json!([]));
+    call("translations_put", json!({ "pack": PACK, "entries": [e] })).expect("put again");
+    assert_eq!(call("translations_clear", json!({})).unwrap(), json!(1));
+    assert_eq!(call("translations_total", json!({})).unwrap(), json!({ "count": 0, "bytes": 0 }));
     assert!(dir.join(FILE).exists(), "译文库在指定目录");
     let _ = std::fs::remove_dir_all(dir);
   }
