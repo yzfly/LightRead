@@ -42,6 +42,15 @@ function installNative() {
     model: { id: 'qwen3-tts-0.6b-q4', kind: 'tts', size: 708 * MB, installed: false, downloaded: 0, running: false, supported: true, reasons: [], crashed: false, speed: null, gpu: null },
   }
   const emit = (event, payload) => callbacks.get(handlers[event])?.({ event, id: 1, payload })
+  // 1.5 秒的静音 WAV (24 kHz 单声道 16 位): 播放器解得出来, 句子才会往前走
+  const silentWav = () => {
+    const rate = 24000, n = rate * 3 / 2, buf = new ArrayBuffer(44 + n * 2), v = new DataView(buf)
+    const str = (o, t) => { for (let i = 0; i < t.length; i++) v.setUint8(o + i, t.charCodeAt(i)) }
+    str(0, 'RIFF'); v.setUint32(4, 36 + n * 2, true); str(8, 'WAVEfmt '); v.setUint32(16, 16, true); v.setUint16(20, 1, true); v.setUint16(22, 1, true)
+    v.setUint32(24, rate, true); v.setUint32(28, rate * 2, true); v.setUint16(32, 2, true); v.setUint16(34, 16, true); str(36, 'data'); v.setUint32(40, n * 2, true)
+    for (let i = 0; i < n; i++) v.setInt16(44 + i * 2, i % 40 < 20 ? 300 : -300, true)
+    return buf
+  }
   window.__TAURI_INTERNALS__ = {
     transformCallback(cb) { const i = ++id; callbacks.set(i, cb); return i },
     unregisterCallback(i) { callbacks.delete(i) },
@@ -52,7 +61,7 @@ function installNative() {
       const m = native.model
       switch (cmd) {
         case 'plugin:event|listen': handlers[args.event] = args.handler; return ++id
-        case 'edge_tts_synthesize': case 'cloud_tts_synthesize': await wait(80); return new ArrayBuffer(8)
+        case 'edge_tts_synthesize': case 'cloud_tts_synthesize': await wait(80); return silentWav()
         case 'local_llm_speak': await wait(400); return new ArrayBuffer(8)
         case 'local_llm_status': return { available: true, models: [{ ...m }] }
         case 'local_llm_download': {
@@ -154,6 +163,30 @@ for (const width of widths) {
       await entry.waitFor()
       assert.match(await entry.innerText(), /曉臻 · 在线/)
       await shot('L1-panel')
+    })
+
+    // 2026-12-12 用户: 听书面板里正在读的句子要更友好地显示 —— 紧接书名、大字, 前后句淡显, 封面让位
+    await step('L1 listening panel: the sentence being read stands out, with its neighbours dimmed', async () => {
+      await p.locator('.tts-panel').getByRole('button', { name: '开始听书' }).click()
+      const current = p.locator('.listen-now-current')
+      await p.waitForFunction(() => /第\d+段/.test(document.querySelector('.listen-now-current')?.textContent ?? '') && document.querySelectorAll('.listen-now-side').length > 0, null, { timeout: 15000 })
+      assert.equal(await p.locator('.listen-hero.compact').count(), 1, 'the cover shrinks while listening')
+      const look = await p.evaluate(() => {
+        const cur = getComputedStyle(document.querySelector('.listen-now-current'))
+        const side = getComputedStyle(document.querySelector('.listen-now-side'))
+        const hero = document.querySelector('.listen-hero').getBoundingClientRect()
+        const now = document.querySelector('.listen-now').getBoundingClientRect()
+        const options = document.querySelector('.listen-options').getBoundingClientRect()
+        return { cur: parseFloat(cur.fontSize), side: parseFloat(side.fontSize), border: cur.borderLeftWidth, sideColor: side.color, curColor: cur.color, below: now.top >= hero.bottom - 1 && now.bottom <= options.top + 1 }
+      })
+      assert.ok(look.cur > look.side, `current ${look.cur}px vs neighbours ${look.side}px`)
+      assert.notEqual(look.sideColor, look.curColor, 'neighbours are dimmed')
+      assert.equal(look.border, '3px')
+      assert.ok(look.below, 'the sentence sits right under the title, above the options')
+      assert.ok((await current.innerText()).length > 0)
+      await shot('L1-playing')
+      await p.locator('.tts-panel').getByRole('button', { name: '停止' }).click()
+      await p.locator('.listen-now-label').waitFor()
     })
 
     await step('L2 sheet: four sources, online voices grouped, pick and preview', async () => {
