@@ -8,7 +8,10 @@
  * 段落的原文 (Seg.source) 与缓存键都用这一种写法。
  */
 import { paragraphHash, paragraphTarget } from './bilingualCore.ts'
-import { LOCAL_TRANSLATE_MT3_MODEL, localTranslatePrompt, mostlyChinese, resolveTarget, translateMaxTokens, type TranslateLang, type TranslateTarget } from './translateCore.ts'
+import {
+  LOCAL_TRANSLATE_LITE_MODEL, LOCAL_TRANSLATE_MODEL, LOCAL_TRANSLATE_MT3_MODEL, localTranslatePrompt, mostlyChinese, resolveTarget, translateMaxTokens,
+  type TranslateLang, type TranslateTarget,
+} from './translateCore.ts'
 
 // ---- 标识 ----
 
@@ -458,14 +461,29 @@ export interface ModelState {
 }
 
 /**
- * 用哪个本机模型翻: Hy-MT3 能用就用它 (formatting: 译文保留粗体、链接等);
- * 否则用划词翻译那一档 (Hy-MT2), 只出纯文字 (它保不住占位符, 送去的原文也去掉格式标记)。都不能用为 null。
+ * 排版面板里「翻译」那一块怎么显示, 以及用哪个本机模型翻:
+ * - ready: 能翻。Hy-MT3 能用就用它 (formatting: 译文保留粗体、链接等); 否则用 Hy-MT2 (标准 / 轻量), 只出纯文字
+ *   (它保不住占位符, 送去的原文也去掉格式标记)。upgrade: 这时 Hy-MT3 能下载 (download) 或闪退停用了 (crashed), 带不动为 null;
+ * - crashed: 下载了, 但上次用时轻阅意外退出, 已停用 (说明 + 「再试一次」);
+ * - download: 带得动, 还没下载 (给下载入口);
+ * - hidden: 这台设备一个翻译模型都用不了 (面板里不出现翻译, 免得只给一句做不到的说明)。
  */
-export function pickBookModel<T extends ModelState>(mt3: T | undefined, fallback: T | undefined): { model: T; formatting: boolean } | null {
+export type TranslateOffer<T extends ModelState> =
+  | { kind: 'ready'; model: T; formatting: boolean; upgrade: 'download' | 'crashed' | null }
+  | { kind: 'crashed'; model: T }
+  | { kind: 'download' }
+  | { kind: 'hidden' }
+
+export function translateOffer<T extends ModelState>(mt3: T | undefined, standard: T | undefined, lite: T | undefined): TranslateOffer<T> {
   const usable = (m: T | undefined): m is T => !!m && m.installed && m.supported && !m.crashed
-  if (usable(mt3)) return { model: mt3, formatting: true }
-  if (usable(fallback)) return { model: fallback, formatting: false }
-  return null
+  const crashed = (m: T | undefined): m is T => !!m && m.installed && m.supported && m.crashed
+  const downloadable = (m: T | undefined) => !!m && m.supported && !m.installed
+  if (usable(mt3)) return { kind: 'ready', model: mt3, formatting: true, upgrade: null }
+  const plain = [standard, lite].find(usable)
+  if (plain) return { kind: 'ready', model: plain, formatting: false, upgrade: crashed(mt3) ? 'crashed' : downloadable(mt3) ? 'download' : null }
+  const stopped = [mt3, standard, lite].find(crashed)
+  if (stopped) return { kind: 'crashed', model: stopped }
+  return [mt3, standard, lite].some(downloadable) ? { kind: 'download' } : { kind: 'hidden' }
 }
 
 /** 整本书译成什么: 按设置; 自动时看书的正文 (取样) —— 中文书译成英文, 其他译成界面语言 */
@@ -473,32 +491,161 @@ export function bookTarget(setting: TranslateTarget, uiLang: 'zh' | 'en', sample
   return resolveTarget(sample, setting, uiLang)
 }
 
+/** 正文翻译能选的目标语言 (排版面板的「译成」) */
+export const BOOK_LANGS: readonly TranslateLang[] = ['zh-Hans', 'zh-Hant', 'en', 'ja', 'ko', 'fr', 'de', 'es', 'ru']
+
+/** 拉丁字母的几种语言各自最常见的词: 取样里这些词占得多就是这种语言 */
+const COMMON_WORDS: [TranslateLang, Set<string>][] = [
+  ['en', new Set(['the', 'and', 'of', 'to', 'a', 'in', 'is', 'that', 'it', 'was', 'he', 'for', 'with', 'as', 'his', 'on', 'be', 'at', 'by', 'i', 'you', 'not', 'this', 'are', 'but', 'from', 'or', 'have', 'an', 'they', 'which', 'she', 'her', 'we', 'had', 'were'])],
+  ['fr', new Set(['le', 'la', 'les', 'de', 'des', 'du', 'et', 'est', 'un', 'une', 'que', 'qui', 'dans', 'pour', 'pas', 'il', 'elle', 'je', 'nous', 'vous', 'sur', 'au', 'aux', 'ce', 'cette', 'avec', 'ne', 'se', 'son', 'sa', 'ses', 'mais', 'était'])],
+  ['de', new Set(['der', 'die', 'das', 'und', 'ist', 'nicht', 'ein', 'eine', 'zu', 'den', 'dem', 'des', 'mit', 'von', 'sich', 'auf', 'für', 'ich', 'er', 'sie', 'es', 'war', 'wie', 'auch', 'aus', 'bei', 'nach', 'dass', 'aber'])],
+  ['es', new Set(['el', 'la', 'los', 'las', 'de', 'del', 'y', 'que', 'en', 'un', 'una', 'es', 'no', 'por', 'con', 'para', 'se', 'su', 'sus', 'al', 'lo', 'como', 'pero', 'más', 'era', 'muy'])],
+]
+
+/**
+ * 一段取样 (一章开头几十段) 大致是哪种语言: 中文 (简繁不分, 记为 zh-Hans)、日、韩、俄看文字,
+ * 英、法、德、西看最常见的词; 看不准 (太短、几种混着) 为 null —— 这时不拦, 照常按段落判断要不要翻。
+ */
+export function textLanguage(text: string): TranslateLang | null {
+  let letters = 0
+  let han = 0
+  let kana = 0
+  let hangul = 0
+  let cyrillic = 0
+  let latin = 0
+  for (const ch of text) {
+    if (!/\p{L}/u.test(ch)) continue
+    letters++
+    if (/\p{Script=Han}/u.test(ch)) han++
+    else if (/[\p{Script=Hiragana}\p{Script=Katakana}]/u.test(ch)) kana++
+    else if (/\p{Script=Hangul}/u.test(ch)) hangul++
+    else if (/\p{Script=Cyrillic}/u.test(ch)) cyrillic++
+    else if (/\p{Script=Latin}/u.test(ch)) latin++
+  }
+  if (letters < 20) return null
+  if (kana / letters >= 0.1) return 'ja'
+  if (hangul / letters >= 0.5) return 'ko'
+  if (han / letters >= 0.5) return 'zh-Hans'
+  if (cyrillic / letters >= 0.7) return 'ru'
+  if (latin / letters < 0.7) return null
+  const words = text.toLowerCase().match(/\p{L}+/gu) ?? []
+  if (words.length < 20) return null
+  const scores = COMMON_WORDS.map(([lang, common]) => [lang, words.filter(w => common.has(w)).length / words.length] as const)
+    .sort((a, b) => b[1] - a[1])
+  const [[best, top], [, second]] = scores
+  return top >= 0.15 && top >= second * 1.5 ? best : null
+}
+
+/** 书本来就是目标语言 (中文不分简繁: 简繁互转用「简繁转换」): 不用翻; 看不出书是什么语言时不拦 */
+export function sameLanguage(book: TranslateLang | null, target: TranslateLang): boolean {
+  const family = (l: TranslateLang) => (l === 'zh-Hant' ? 'zh-Hans' : l)
+  return !!book && family(book) === family(target)
+}
+
 /** 这一段要不要翻成 lang (本来就是这种语言、没有文字、太短的不翻) */
 export function segNeedsTranslation(seg: Pick<Seg, 'source'>, lang: TranslateLang, uiLang: 'zh' | 'en'): boolean {
   return paragraphTarget(plainText(seg.source), lang, uiLang) === lang
 }
 
-// ---- 整本翻译的进度 ----
+// ---- 按书记的翻译设置与整本进度 ----
 
-/** 整本翻译的状态, 按书存在本机 (不同步): 关掉阅读页再打开时据此接着翻 */
+/** 整本翻译的状态: 进行中 / 暂停 / 译完 */
 export type RunStatus = 'running' | 'paused' | 'done'
-export interface RunRecord {
-  lang: TranslateLang
-  status: RunStatus
+
+/**
+ * 一本书的正文翻译, 按书存在本机 (不同步)。显示方式与目标语言都跟着书走 (2026-12-12): 读完英文书的「仅译文」,
+ * 打开中文小说不会接着翻; 在划词翻译里临时换目标语言, 也不会让这本书从头再翻。
+ */
+export interface BookRecord {
+  /** 正文怎么显示译文; 新书为关 */
+  view: TranslateView
+  /** 译成什么: 第一次翻时按划词翻译的目标定下, 之后在排版面板的「译成」里改 */
+  lang?: TranslateLang
+  /** 整本翻译: 关掉阅读页再打开时据此接着翻; 没在整本翻时没有 */
+  run?: RunStatus
   at: number
 }
 
-const LANGS = new Set<string>(['zh-Hans', 'zh-Hant', 'en', 'ja', 'ko', 'fr', 'de', 'es', 'ru'])
+/** 记录存在 localStorage 的这个键下 (书 id → 记录); 沿用以前只存整本状态的键, 旧记录 { lang, status, at } 读时转换 */
+export const BOOK_RECORDS_KEY = 'lightread-book-translate-runs'
 
-/** 读存下来的记录 (书 id → 记录); 坏的条目丢掉 */
-export function parseRuns(raw: unknown): Record<string, RunRecord> {
-  const out: Record<string, RunRecord> = {}
+const LANGS = new Set<string>(BOOK_LANGS)
+const RUN_STATUSES = new Set<string>(['running', 'paused', 'done'])
+
+/**
+ * 读存下来的记录; 坏的字段丢掉, 什么都没剩的条目丢掉。
+ * 以前显示方式是全局的一项设置, 只有整本状态的旧记录取 legacyView (升级时由设置迁移传入当时的显示方式)。
+ */
+export function parseBookRecords(raw: unknown, legacyView: TranslateView = 'off'): Record<string, BookRecord> {
+  const out: Record<string, BookRecord> = {}
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return out
   for (const [id, r] of Object.entries(raw as Record<string, any>)) {
-    if (!r || typeof r !== 'object' || !LANGS.has(r.lang) || !['running', 'paused', 'done'].includes(r.status) || typeof r.at !== 'number') continue
-    out[id] = { lang: r.lang, status: r.status, at: r.at }
+    if (!r || typeof r !== 'object') continue
+    const view: TranslateView = (TRANSLATE_VIEWS as readonly string[]).includes(r.view) ? r.view : 'view' in r ? 'off' : legacyView
+    const lang = LANGS.has(r.lang) ? (r.lang as TranslateLang) : undefined
+    const status = r.run ?? r.status
+    const rec = updateBookRecord(undefined, { view, lang, run: lang && RUN_STATUSES.has(status) ? status : undefined }, typeof r.at === 'number' ? r.at : 0)
+    if (rec) out[id] = rec
   }
   return out
+}
+
+/** 改一本书的记录 (字段给 undefined 即删掉); 回到默认 (关、没定语言、没在整本翻) 时返回 null, 由调用方删掉这一条 */
+export function updateBookRecord(prev: BookRecord | undefined, patch: Partial<Omit<BookRecord, 'at'>>, at: number): BookRecord | null {
+  const next: BookRecord = { view: 'off', ...prev, ...patch, at }
+  if (!next.lang) delete next.lang
+  if (!next.run) delete next.run
+  return next.view === 'off' && !next.lang && !next.run ? null : next
+}
+
+// ---- 整本翻译的进度 ----
+
+/**
+ * 出这份译文的引擎保不保得住段内格式: 只出纯文字的是 Hy-MT2 (标准 / 轻量, 也包括迁来的旧双语缓存);
+ * 其余 (Hy-MT3、以后的模型) 都送带占位符的原文。
+ */
+export function engineKeepsFormatting(engine: EngineId): boolean {
+  const model = /^(?:local|api):(.+)@p\d+$/.exec(engine)?.[1]
+  return model !== LOCAL_TRANSLATE_MODEL && model !== LOCAL_TRANSLATE_LITE_MODEL
+}
+
+/**
+ * 已有的译文算不算译好了: 现在用的模型保得住格式时, 只出纯文字的模型留下的退化译文 (原文有格式、译文丢了) 不算,
+ * 要重翻 (升级到 Hy-MT3 后粗体、链接能回来); Hy-MT3 自己也只能退化的段落算译好, 不反复重翻。
+ */
+export function translationDone(tr: SegTranslation | undefined, formattingNow: boolean): boolean {
+  if (!tr) return false
+  return !(formattingNow && tr.quality === 'degraded' && !engineKeepsFormatting(tr.engine))
+}
+
+/** 整本翻译这次打开里的状态: 记下的三种, 加上开始 / 接着翻之前统计段落的 preparing */
+export type RunPhase = RunStatus | 'preparing'
+
+/** 整本在翻: 进行中, 或开始 / 接着翻之前在统计段落。只有这时安卓上保活、离开阅读页时提示「下次接着翻」 */
+export function runActive(status: RunPhase | undefined): boolean {
+  return status === 'running' || status === 'preparing'
+}
+
+/**
+ * 打开书 (译文包定下) 时要不要马上接上记下的整本 (统计要切分整本书、读出全部译文):
+ * 记下的是进行中且模型能用 (接着翻), 或正文正显示着译文; 暂停 / 译完的书显示关着时等排版面板打开再统计。
+ */
+export function restoreOnOpen(saved: RunStatus | undefined, engine: boolean, showing: boolean): boolean {
+  return !!saved && ((saved === 'running' && engine) || showing)
+}
+
+/**
+ * 接上记下的整本、统计完进度后的状态: 都译完了为 done; 记下的是暂停 → 暂停; 没有能用的模型 → 等模型 (不能算在翻);
+ * 上次译完后又有要翻的段落 (换了模型、上次没译出来) 而正文没显示译文 → 暂停, 等读者点继续; 其余接着翻。
+ */
+export function restoredRun(
+  saved: RunStatus, left: { done: number; total: number }, engine: boolean, showing: boolean,
+): { status: RunStatus; reason: 'user' | 'model' | null } {
+  if (left.done >= left.total) return { status: 'done', reason: null }
+  if (saved === 'paused') return { status: 'paused', reason: 'user' }
+  if (!engine) return { status: 'paused', reason: 'model' }
+  if (saved === 'done' && !showing) return { status: 'paused', reason: 'user' }
+  return { status: 'running', reason: null }
 }
 
 /**

@@ -1,5 +1,6 @@
 // 整本翻译: 占位符协议 (校验 / 退化 / 收译文), 段落 ↔ 带占位符原文的往返 (真实 Chromium DOM),
-// 缓存键稳定 (简繁转换 / 重排 / 改字号 / 双语译文), 翻译队列, 上下文预算, 旧双语缓存迁移, 译文库契约 (假实现 + Dexie)。
+// 缓存键稳定 (简繁转换 / 重排 / 改字号 / 双语译文), 翻译队列, 上下文预算, 旧双语缓存迁移, 译文库契约 (假实现 + Dexie),
+// 按书记的显示方式与语言 (含升级迁移)、本来就是目标语言的书不翻、换上 Hy-MT3 后重翻退化译文、删掉一本书 / 全部译文。
 // 原生译文库另见 cargo test translations (src-tauri/src/translations.rs)。
 import assert from 'node:assert/strict'
 import { after, before, test } from 'node:test'
@@ -7,9 +8,9 @@ import { fileURLToPath } from 'node:url'
 import { build } from 'esbuild'
 import { chromium } from 'playwright'
 import {
-  CONTEXT_BEFORE_MAX, FOLLOW_AHEAD, GLOSSARY_MAX, LOW_BATTERY, SEG_PROTOCOL,
-  acceptOutput, bookTarget, degrade, engineId, etaSeconds, localSegPrompt, estimateTokens, fitContext, migrateBilingualEntries, packId, parseBookHash,
-  parseRuns, pickBookModel, powerPause, runProgress, segNeedsTranslation, strictPrompt, translateSeg,
+  BOOK_RECORDS_KEY, CONTEXT_BEFORE_MAX, FOLLOW_AHEAD, GLOSSARY_MAX, LOW_BATTERY, SEG_PROTOCOL,
+  acceptOutput, bookTarget, degrade, engineId, engineKeepsFormatting, etaSeconds, localSegPrompt, estimateTokens, fitContext, migrateBilingualEntries, packId, parseBookHash,
+  parseBookRecords, powerPause, restoreOnOpen, restoredRun, runActive, runProgress, sameLanguage, segNeedsTranslation, strictPrompt, textLanguage, translateOffer, translateSeg, translationDone, updateBookRecord,
   BOOK_CTX_TOKENS, fatalModelError, segFits,
   SEG_MAX_CHARS, joinParts, planQueue, plainText, segKey, slotsIn, splitTagged, validatePlaceholders,
 } from '../src/services/bookTranslateCore.ts'
@@ -226,13 +227,40 @@ test('migrateBilingualEntries: 没有格式的段落按旧键沿用, 有格式�
 
 // ---- 阅读页: 选模型 / 目标语言 / 重试 / 整本进度与接着翻 ----
 
-test('pickBookModel: Hy-MT3 能用就保留格式; 只有 Hy-MT2 时出纯文字; 都不能用为 null', () => {
+test('translateOffer: Hy-MT3 能用就保留格式; 只有 Hy-MT2 时出纯文字, 带得动 Hy-MT3 才给下载; 闪退给「再试一次」; 一个都用不了时不显示', () => {
   const m = (id, over = {}) => ({ id, installed: true, supported: true, crashed: false, ...over })
-  assert.deepEqual(pickBookModel(m('mt3'), m('mt2')), { model: m('mt3'), formatting: true })
-  assert.deepEqual(pickBookModel(m('mt3', { installed: false }), m('mt2')), { model: m('mt2'), formatting: false })
-  assert.deepEqual(pickBookModel(m('mt3', { crashed: true }), m('mt2')), { model: m('mt2'), formatting: false }, 'Hy-MT3 闪退停用时退到 Hy-MT2')
-  assert.equal(pickBookModel(m('mt3', { supported: false }), m('mt2', { installed: false })), null)
-  assert.equal(pickBookModel(undefined, undefined), null)
+  const none = id => m(id, { installed: false, supported: false })
+  assert.deepEqual(translateOffer(m('mt3'), m('mt2'), undefined), { kind: 'ready', model: m('mt3'), formatting: true, upgrade: null })
+  assert.deepEqual(translateOffer(m('mt3', { installed: false }), m('mt2'), undefined), { kind: 'ready', model: m('mt2'), formatting: false, upgrade: 'download' })
+  // 4GB 手机 / 8GB 以下的电脑: 带不动 Hy-MT3, 不说「下载新版模型可保留」
+  assert.deepEqual(translateOffer(none('mt3'), none('mt2'), m('lite')), { kind: 'ready', model: m('lite'), formatting: false, upgrade: null })
+  assert.deepEqual(translateOffer(m('mt3', { crashed: true }), m('mt2'), undefined), { kind: 'ready', model: m('mt2'), formatting: false, upgrade: 'crashed' }, 'Hy-MT3 闪退停用时退到 Hy-MT2, 并给再试一次')
+  assert.deepEqual(translateOffer(m('mt3', { crashed: true }), m('mt2', { installed: false }), undefined), { kind: 'crashed', model: m('mt3', { crashed: true }) }, '唯一下载了的模型闪退: 不再说「先下载」')
+  assert.equal(translateOffer(none('mt3'), m('mt2', { crashed: true }), m('lite')).model.id, 'lite', '标准档闪退、轻量档能用: 用轻量档')
+  assert.deepEqual(translateOffer(m('mt3', { installed: false }), m('mt2', { installed: false }), undefined), { kind: 'download' })
+  assert.deepEqual(translateOffer(none('mt3'), none('mt2'), none('lite')), { kind: 'hidden' }, '设备带不动任何翻译模型: 不显示翻译')
+  assert.deepEqual(translateOffer(undefined, undefined, undefined), { kind: 'hidden' }, '这个版本没有引擎')
+})
+
+test('书本来是什么语言 (看取样): 已是目标语言的书整本不翻; 中文不分简繁; 看不准时不拦', () => {
+  const samples = {
+    en: 'It is a truth universally acknowledged, that a single man in possession of a good fortune, must be in want of a wife. However little known the feelings or views of such a man may be on his first entering a neighbourhood, this truth is so well fixed in the minds of the surrounding families.',
+    fr: 'Longtemps, je me suis couché de bonne heure. Parfois, à peine ma bougie éteinte, mes yeux se fermaient si vite que je n’avais pas le temps de me dire : « Je m’endors. » Et, une demi-heure après, la pensée qu’il était temps de chercher le sommeil m’éveillait ; je voulais poser le volume que je croyais avoir encore dans les mains.',
+    de: 'Als Gregor Samsa eines Morgens aus unruhigen Träumen erwachte, fand er sich in seinem Bett zu einem ungeheueren Ungeziefer verwandelt. Er lag auf seinem panzerartig harten Rücken und sah, wenn er den Kopf ein wenig hob, seinen gewölbten, braunen Bauch, auf dessen Höhe sich die Bettdecke kaum noch erhalten konnte.',
+    es: 'En un lugar de la Mancha, de cuyo nombre no quiero acordarme, no ha mucho tiempo que vivía un hidalgo de los de lanza en astillero, adarga antigua, rocín flaco y galgo corredor. Una olla de algo más vaca que carnero, salpicón las más noches, duelos y quebrantos los sábados, lantejas los viernes.',
+    'zh-Hans': '满纸荒唐言，一把辛酸泪。都云作者痴，谁解其中味？此开卷第一回也。作者自云：因曾历过一番梦幻之后，故将真事隐去，而借通灵之说，撰此石头记一书也。',
+    ja: '吾輩は猫である。名前はまだ無い。どこで生れたかとんと見当がつかぬ。何でも薄暗いじめじめした所でニャーニャー泣いていた事だけは記憶している。',
+    ko: '나는 고양이로소이다. 이름은 아직 없다. 어디서 태어났는지 도무지 짐작이 가지 않는다. 어쨌든 어두컴컴하고 축축한 곳에서 야옹야옹 울고 있던 것만은 기억한다.',
+    ru: 'Все счастливые семьи похожи друг на друга, каждая несчастливая семья несчастлива по-своему. Всё смешалось в доме Облонских. Жена узнала, что муж был в связи с бывшею в их доме француженкою-гувернанткой.',
+  }
+  for (const [lang, text] of Object.entries(samples)) assert.equal(textLanguage(text), lang, lang)
+  assert.equal(textLanguage('滿紙荒唐言，一把辛酸淚。都云作者癡，誰解其中味？此開卷第一回也。作者自云：因曾歷過一番夢幻之後。'), 'zh-Hans', '繁体也算中文')
+  assert.equal(textLanguage('Chapter 1'), null, '太短看不准')
+  assert.equal(textLanguage(`${samples.en} ${samples['zh-Hans']} ${samples.ru}`), null, '几种语言混着')
+  assert.equal(sameLanguage('zh-Hans', 'zh-Hant'), true, '中文书译成繁体: 交给简繁转换')
+  assert.equal(sameLanguage('ja', 'ja'), true)
+  assert.equal(sameLanguage('en', 'zh-Hans'), false)
+  assert.equal(sameLanguage(null, 'en'), false, '看不出时不拦')
 })
 
 test('目标语言与要不要翻: 自动时英文书译中文、中文书译英文; 已是目标语言的段落不翻', () => {
@@ -306,17 +334,104 @@ test('整本进度只从译文库推出来: 重复的段只算一次; 接着翻�
   assert.deepEqual(runProgress(segs, () => true, () => false), { total: 4, done: 4, failed: 0, remainingChars: 0 })
 })
 
-test('整本记录: 坏条目丢掉; 剩余时间按最近的实测速度估, 少于 3 段不估', () => {
-  const runs = parseRuns({
-    b1: { lang: 'zh-Hans', status: 'running', at: 1 },
-    b2: { lang: 'xx', status: 'running', at: 1 },
-    b3: { lang: 'en', status: 'gone', at: 1 },
-    b4: { lang: 'ja', status: 'paused', at: '1' },
-    b5: { lang: 'ja', status: 'done', at: 2, extra: true },
+test('按书记的显示方式与语言: 新书为关; 坏字段丢掉, 没有语言就没有整本记录; 旧的整本记录取升级时的全局显示方式', () => {
+  const recs = parseBookRecords({
+    old: { lang: 'zh-Hans', status: 'running', at: 1 }, // 以前只存整本状态
+    cur: { view: 'translation', lang: 'ja', run: 'paused', at: 2 },
+    badLang: { view: 'bilingual', lang: 'xx', run: 'running', at: 3 },
+    badView: { view: 'side-by-side', lang: 'en', at: 4 },
+    badRun: { view: 'off', lang: 'en', run: 'gone', at: '5' },
+    empty: { view: 'off', at: 6 },
+    junk: null,
+  }, 'bilingual')
+  assert.deepEqual(recs, {
+    old: { view: 'bilingual', lang: 'zh-Hans', run: 'running', at: 1 },
+    cur: { view: 'translation', lang: 'ja', run: 'paused', at: 2 },
+    badLang: { view: 'bilingual', at: 3 },
+    badView: { view: 'off', lang: 'en', at: 4 },
+    badRun: { view: 'off', lang: 'en', at: 0 },
   })
-  assert.deepEqual(runs, { b1: { lang: 'zh-Hans', status: 'running', at: 1 }, b5: { lang: 'ja', status: 'done', at: 2 } })
-  assert.deepEqual(parseRuns(null), {})
-  assert.deepEqual(parseRuns([1]), {})
+  assert.equal(parseBookRecords({ old: { lang: 'en', status: 'done', at: 1 } }).old.view, 'off', '没有旧的全局值: 从关开始')
+  assert.deepEqual(parseBookRecords(JSON.parse(JSON.stringify(recs)), 'translation'), recs, '迁移写回后再读不变 (不再套用全局值)')
+  assert.deepEqual(parseBookRecords(null), {})
+  assert.deepEqual(parseBookRecords([1]), {})
+})
+
+test('改一本书的记录: 显示方式、语言、整本状态各改各的; 删译文只清整本进度; 回到默认时删掉这一条', () => {
+  let r = updateBookRecord(undefined, { view: 'bilingual' }, 1)
+  assert.deepEqual(r, { view: 'bilingual', at: 1 })
+  r = updateBookRecord(updateBookRecord(r, { lang: 'zh-Hans' }, 2), { run: 'running' }, 3)
+  assert.deepEqual(r, { view: 'bilingual', lang: 'zh-Hans', run: 'running', at: 3 })
+  assert.deepEqual(updateBookRecord(r, { run: undefined }, 4), { view: 'bilingual', lang: 'zh-Hans', at: 4 }, '删了这本书的译文: 显示方式与「译成」照旧')
+  assert.deepEqual(updateBookRecord(r, { lang: 'ja', run: undefined }, 5), { view: 'bilingual', lang: 'ja', at: 5 }, '换语言: 旧语言的整本记录作废')
+  assert.equal(updateBookRecord({ view: 'bilingual', at: 1 }, { view: 'off' }, 6), null, '关掉、没翻过: 不留记录')
+  assert.deepEqual(updateBookRecord({ view: 'bilingual', lang: 'en', at: 1 }, { view: 'off' }, 6), { view: 'off', lang: 'en', at: 6 }, '翻过的书关掉后仍记得译成什么')
+})
+
+test('升级: 原来全局的显示方式只交给当时在整本翻译的书, 设置里不再存; 其他书从关开始', async () => {
+  const { useSettings } = await import('../src/stores/settings.ts')
+  const { createPinia } = await import('pinia')
+  const previous = globalThis.localStorage
+  const stored = new Map()
+  globalThis.localStorage = { getItem: k => stored.get(k) ?? null, setItem: (k, v) => stored.set(k, String(v)), removeItem: k => stored.delete(k) }
+  try {
+    for (const [legacy, view] of [[{ bookTranslate: 'translation' }, 'translation'], [{ bilingual: true }, 'bilingual'], [{ bookTranslate: 'off' }, 'off'], [{}, 'off']]) {
+      stored.clear()
+      stored.set('lightread-settings', JSON.stringify({ version: 18, ...legacy }))
+      stored.set(BOOK_RECORDS_KEY, JSON.stringify({ a: { lang: 'en', status: 'paused', at: 1 } }))
+      const settings = useSettings(createPinia())
+      assert.equal('bookTranslate' in settings.$state || 'bilingual' in settings.$state, false, '设置里不再有全局显示方式')
+      assert.equal(parseBookRecords(JSON.parse(stored.get(BOOK_RECORDS_KEY))).a.view, view, JSON.stringify(legacy))
+    }
+  } finally {
+    if (previous === undefined) delete globalThis.localStorage
+    else globalThis.localStorage = previous
+  }
+})
+
+test('换上 Hy-MT3 后, Hy-MT2 留下的丢了格式的译文要重翻; 原文没格式的、Hy-MT3 自己退化的不重翻', () => {
+  const mt2 = engineId('local', 'hy-mt2-1.8b-q4', 1)
+  const lite = engineId('local', 'hy-mt2-1.8b-stq1', 1)
+  const legacy = engineId('local', 'hy-mt2-1.8b-q4', 0) // 迁来的旧双语缓存
+  const made = (engine, quality) => ({ text: 'x', engine, quality, at: 1 })
+  assert.deepEqual([ENGINE, mt2, lite, legacy, engineId('api', 'some-model', 1)].map(engineKeepsFormatting), [true, false, false, false, true])
+  assert.equal(translationDone(made(mt2, 'degraded'), true), false, '原文有格式、Hy-MT2 丢了: 重翻')
+  assert.equal(translationDone(made(legacy, 'degraded'), true), false)
+  assert.equal(translationDone(made(lite, 'degraded'), true), false)
+  assert.equal(translationDone(made(mt2, 'exact'), true), true, '原文没有格式: 纯文字就是全部')
+  assert.equal(translationDone(made(ENGINE, 'degraded'), true), true, 'Hy-MT3 也只能退化的不反复重翻')
+  assert.equal(translationDone(made(mt2, 'degraded'), false), true, '现在只有 Hy-MT2: 照旧算译好')
+  assert.equal(translationDone(undefined, true), false)
+  // 整本进度与排队跟着这条规则: 退化的旧译文算没译完, 排进队里
+  const segs = [mk(0, 0, 'a'), mk(0, 1, 'b'), mk(0, 2, 'c')]
+  const stored = new Map([['a', made(mt2, 'degraded')], ['b', made(mt2, 'exact')], ['c', made(ENGINE, 'degraded')]])
+  const done = k => translationDone(stored.get(k), true)
+  assert.deepEqual(runProgress(segs, done, () => false), { total: 3, done: 2, failed: 0, remainingChars: 10 })
+  assert.deepEqual(keysOf(planQueue(segs, { section: 0, order: 0 }, 'book', done)), ['a'])
+})
+
+test('接上记下的整本: 在翻的 (模型能用) 打开就接着翻; 暂停 / 译完的显示关着时等面板; 没有模型时等模型, 不算在翻', () => {
+  // 打开书时要不要马上统计 (切分整本、读出全部译文)
+  assert.equal(restoreOnOpen('running', true, false), true, '在翻的: 显示关着也接着翻')
+  assert.equal(restoreOnOpen('running', false, false), false, '模型用不了: 打开书时不统计')
+  assert.equal(restoreOnOpen('paused', true, false), false, '暂停的: 显示关着时打开书不统计')
+  assert.equal(restoreOnOpen('done', true, false), false, '译完的: 同上')
+  assert.equal(restoreOnOpen('done', false, true), true, '显示着译文: 统计')
+  assert.equal(restoreOnOpen(undefined, true, true), false)
+  // 统计完的状态
+  const left = (done, total) => ({ done, total })
+  assert.deepEqual(restoredRun('running', left(3, 10), true, false), { status: 'running', reason: null })
+  assert.deepEqual(restoredRun('running', left(3, 10), false, true), { status: 'paused', reason: 'model' }, '模型删了 / 闪退停用: 等模型, 不能一直算在翻')
+  assert.deepEqual(restoredRun('paused', left(3, 10), true, true), { status: 'paused', reason: 'user' })
+  assert.deepEqual(restoredRun('paused', left(10, 10), true, true), { status: 'done', reason: null }, '暂停期间跟读把剩下的都译完了')
+  assert.deepEqual(restoredRun('done', left(9, 10), true, true), { status: 'running', reason: null }, '换了模型后有要重翻的, 显示着译文: 接着翻')
+  assert.deepEqual(restoredRun('done', left(9, 10), true, false), { status: 'paused', reason: 'user' }, '显示关着: 不在后台自己翻, 等读者点继续')
+  assert.deepEqual(restoredRun('done', left(0, 0), true, true), { status: 'done', reason: null }, '没有要翻的文字')
+  // 在翻 = 安卓保活 + 离开时提示「下次接着翻」; 暂停 (含等模型)、译完都不算
+  assert.deepEqual(['running', 'preparing', 'paused', 'done', undefined].map(runActive), [true, true, false, false, false])
+})
+
+test('整本剩余时间按最近的实测速度估, 少于 3 段不估', () => {
   assert.equal(etaSeconds(1000, [{ chars: 100, ms: 1000 }, { chars: 100, ms: 1000 }]), null)
   assert.equal(etaSeconds(1000, [{ chars: 100, ms: 1000 }, { chars: 100, ms: 1000 }, { chars: 100, ms: 1000 }]), 10)
   const slowThenFast = [...Array(30).fill({ chars: 10, ms: 10000 }), ...Array(20).fill({ chars: 100, ms: 1000 })]
@@ -355,6 +470,15 @@ async function storageContract(store, eq) {
   eq((await store.translationPackStats(PACK)).count, 0, '删包')
   eq((await store.getTranslations(OTHER, ['v1:a'])).get('v1:a')?.text, 'こんにちは', '删一个包不影响别的包')
   await store.deleteTranslationPack(OTHER)
+  // 合计与全部删除 (设置 → 数据)
+  await store.putTranslations(PACK, new Map([['v1:a', tr('甲')]]))
+  await store.putTranslations(OTHER, new Map([['v1:a', tr('乙')], ['v1:b', tr('丙', 'degraded')]]))
+  const all = await store.translationTotalStats()
+  eq(all.count, 3, '合计所有包')
+  eq(all.bytes, (await store.translationPackStats(PACK)).bytes + (await store.translationPackStats(OTHER)).bytes, '合计体积与各包之和一致')
+  await store.deleteAllTranslations()
+  eq((await store.translationTotalStats()).count, 0, '全部删除')
+  eq((await store.getTranslations(OTHER, ['v1:a'])).size, 0, '全部删除后哪个包都没有')
   return 'ok'
 }
 
@@ -367,6 +491,8 @@ class FakeStore {
     return { count: rows.length, bytes: rows.reduce((n, [, e]) => n + Buffer.byteLength(e.text) + 16, 0) }
   }
   async deleteTranslationPack(pack) { for (const k of [...this.rows.keys()]) if (k.startsWith(`${pack}\0`)) this.rows.delete(k) }
+  async translationTotalStats() { return { count: this.rows.size, bytes: [...this.rows.values()].reduce((n, e) => n + Buffer.byteLength(e.text) + 16, 0) } }
+  async deleteAllTranslations() { this.rows.clear() }
 }
 
 test('译文库契约: 假实现', async () => {
@@ -388,12 +514,26 @@ before(async () => {
     },
     bundle: true, format: 'iife', globalName: 'BT', write: false, external: ['opencc-js/*'], logLevel: 'silent',
   })
+  // 删译文要走真实的书库存储 (网页版 IndexedDB) 与同步层记下的指纹
+  const store = await build({
+    stdin: {
+      contents: `export { bookTranslationStats, clearBookTranslations, clearAllTranslations, savedTranslationStats } from './src/services/bookTranslate.ts'
+        export { getStorage } from './src/storage/index.ts'
+        export { createDexieSyncStore } from './src/services/sync/baseline.ts'`,
+      resolveDir: ROOT,
+      loader: 'ts',
+    },
+    bundle: true, format: 'iife', globalName: 'BTS', write: false, external: ['opencc-js/*'], logLevel: 'silent',
+    // vite.config.ts 里的构建期常量
+    define: { __APP_PLATFORM__: '"web"', __APP_VERSION__: '"0.0.0"', __APP_ARCH__: '""', __E2E_DRIVER__: '""' },
+  })
   browser = await chromium.launch()
   page = await browser.newPage()
-  // IndexedDB 要真实的源 (about:blank 不行)
-  await page.route('http://lightread.test/**', r => r.fulfill({ contentType: 'text/html', body: '<!doctype html><title>t</title>' }))
-  await page.goto('http://lightread.test/')
+  // IndexedDB 要真实的源 (about:blank 不行); localhost 是安全上下文, 书库存储要用 crypto.randomUUID
+  await page.route('http://localhost/**', r => r.fulfill({ contentType: 'text/html', body: '<!doctype html><title>t</title>' }))
+  await page.goto('http://localhost/')
   await page.addScriptTag({ content: bundle.outputFiles[0].text })
+  await page.addScriptTag({ content: store.outputFiles[0].text })
   await page.evaluate(src => { window.storageContract = eval(`(${src})`) }, storageContract.toString()
     .replace(/\bPACK\b/g, JSON.stringify(PACK)).replace(/\bOTHER\b/g, JSON.stringify(OTHER))
     .replace(/\btr\(/g, `((text, quality = 'exact') => ({ text, engine: ${JSON.stringify(ENGINE)}, quality, at: 1 }))(`))
@@ -592,4 +732,46 @@ test('译文库契约: Dexie (真实 IndexedDB)', async () => {
     return window.storageContract(store, eq)
   })
   assert.equal(res, 'ok')
+})
+
+test('删掉一本书的译文 (书籍信息) / 全部译文 (设置): 各语言的译文包与整本进度; 别的书、显示方式与「译成」不动', async () => {
+  const res = await page.evaluate(async key => {
+    const [h1, h2] = ['1'.repeat(64), '2'.repeat(64)]
+    const sync = BTS.createDexieSyncStore()
+    await sync.setHash('book-1', h1) // 翻过的书, 同步层记着文件指纹
+    await sync.setHash('book-2', h2)
+    const storage = await BTS.getStorage()
+    const made = text => ({ text, engine: 'local:hy-mt3-1.8b-q4@p1', quality: 'exact', at: 1 })
+    await storage.putTranslations(`${h1}|zh-Hans`, new Map([['v1:a', made('甲')], ['v1:b', made('乙')]]))
+    await storage.putTranslations(`${h1}|ja`, new Map([['v1:a', made('こんにちは')]]))
+    await storage.putTranslations(`${h2}|zh-Hans`, new Map([['v1:a', made('丙')]]))
+    localStorage.setItem(key, JSON.stringify({
+      'book-1': { view: 'translation', lang: 'zh-Hans', run: 'running', at: 1 },
+      'book-2': { view: 'bilingual', lang: 'zh-Hans', run: 'paused', at: 1 },
+    }))
+    const before = await BTS.bookTranslationStats('book-1')
+    await BTS.clearBookTranslations('book-1')
+    const out = {
+      before,
+      after: await BTS.bookTranslationStats('book-1'),
+      other: await BTS.bookTranslationStats('book-2'),
+      // 没翻过的书: 不读文件算指纹, 直接没有
+      unknown: await BTS.bookTranslationStats('never-translated'),
+      records: JSON.parse(localStorage.getItem(key)),
+      totalBefore: await BTS.savedTranslationStats(),
+    }
+    await BTS.clearAllTranslations()
+    return { ...out, totalAfter: await BTS.savedTranslationStats(), recordsAfter: JSON.parse(localStorage.getItem(key)) }
+  }, BOOK_RECORDS_KEY)
+  assert.equal(res.before.count, 3, '各种语言合计')
+  assert.deepEqual(res.after, { count: 0, bytes: 0 })
+  assert.equal(res.other.count, 1, '别的书不动')
+  assert.deepEqual(res.unknown, { count: 0, bytes: 0 })
+  const { at, ...book1 } = res.records['book-1']
+  assert.deepEqual(book1, { view: 'translation', lang: 'zh-Hans' }, '整本进度清掉, 显示方式与「译成」照旧')
+  assert.ok(at > 1)
+  assert.equal(res.records['book-2'].run, 'paused')
+  assert.equal(res.totalBefore.count, 1)
+  assert.deepEqual(res.totalAfter, { count: 0, bytes: 0 })
+  assert.deepEqual(res.recordsAfter['book-2'], { view: 'bilingual', lang: 'zh-Hans', at: 1 }, '全部删除: 各书的整本进度清掉')
 })

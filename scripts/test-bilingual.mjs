@@ -76,10 +76,10 @@ test('四份字典都有正文翻译文案', () => {
   }
 })
 
-test('仅译文时开始听书, 两个阅读页都提示读的是原文', () => {
+test('仅译文时开始听书, 两个阅读页都提示读的是原文 (显示方式按书记, 看这本书的)', () => {
   for (const f of ['src/views/ReaderView.vue', 'src/mobile/views/ReaderView.vue']) {
     const src = readFileSync(new URL(`../${f}`, import.meta.url), 'utf8')
     const start = src.slice(src.indexOf('async function startTTS'), src.indexOf('function pauseTTS'))
-    assert.match(start, /settings\.bookTranslate === 'translation'\) toast\(t\('reader\.listenReadsOriginal'\)\)/, f)
+    assert.match(start, /tr\.state\.view === 'translation'\) toast\(t\('reader\.listenReadsOriginal'\)\)/, f)
   }
 })
