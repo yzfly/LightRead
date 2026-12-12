@@ -944,6 +944,7 @@ export default {
   'reader.translateBookPausedBattery': 'Battery low, paused',
   'reader.translateBookPausedCharging': 'Resumes when charging',
   'reader.translateBookPausedError': 'Model failed, paused',
+  'reader.translateBookPausedModel': 'Waiting for the translation model',
   'reader.translateBookDone': 'Whole book translated',
   'reader.translateBookFailedSegs': '{n} paragraphs not translated',
   'reader.translateBookDoneToast': 'Whole-book translation finished',

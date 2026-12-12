@@ -12,6 +12,7 @@ import { logEvent } from '../services/diagnostics'
 import { localLlm, refreshLocalLlm } from '../services/localLlm'
 import { humanizeDuration } from '../services/listenEta'
 import { formatBytes } from '../services/bookInfoCore'
+import { runActive } from '../services/bookTranslateCore'
 import {
   bookModelChoice, bookTranslateController, clearAllTranslations, savedTranslationStats,
   type BookTranslateController, type RunState,
@@ -43,8 +44,7 @@ export function useBookTranslate(host: { view: () => any; bookId: () => string |
   watch(() => [settings.translateTarget, settings.language], () => ctl.inspect())
   watch(() => settings.bookTranslateChargingOnly, () => ctl.onPower())
   onBeforeUnmount(() => {
-    const status = ctl.state.run?.status
-    if (status === 'running' || status === 'preparing') toast(t('reader.translateBookLeaveToast'))
+    if (runActive(ctl.state.run?.status)) toast(t('reader.translateBookLeaveToast'))
     ctl.destroy()
   })
   return ctl
@@ -73,7 +73,8 @@ export function bookRunText(run: RunState | null): string {
   if (run.status === 'paused') {
     const why = run.reason === 'battery' ? 'reader.translateBookPausedBattery'
       : run.reason === 'charging' ? 'reader.translateBookPausedCharging'
-        : run.reason === 'error' ? 'reader.translateBookPausedError' : 'reader.translateBookPaused'
+        : run.reason === 'error' ? 'reader.translateBookPausedError'
+          : run.reason === 'model' ? 'reader.translateBookPausedModel' : 'reader.translateBookPaused'
     return `${count} · ${t(why)}`
   }
   return run.eta === null ? count : `${count} · ${t('reader.translateBookLeft', { time: humanTime(run.eta) })}`

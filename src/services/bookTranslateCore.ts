@@ -618,6 +618,36 @@ export function translationDone(tr: SegTranslation | undefined, formattingNow: b
   return !(formattingNow && tr.quality === 'degraded' && !engineKeepsFormatting(tr.engine))
 }
 
+/** 整本翻译这次打开里的状态: 记下的三种, 加上开始 / 接着翻之前统计段落的 preparing */
+export type RunPhase = RunStatus | 'preparing'
+
+/** 整本在翻: 进行中, 或开始 / 接着翻之前在统计段落。只有这时安卓上保活、离开阅读页时提示「下次接着翻」 */
+export function runActive(status: RunPhase | undefined): boolean {
+  return status === 'running' || status === 'preparing'
+}
+
+/**
+ * 打开书 (译文包定下) 时要不要马上接上记下的整本 (统计要切分整本书、读出全部译文):
+ * 记下的是进行中且模型能用 (接着翻), 或正文正显示着译文; 暂停 / 译完的书显示关着时等排版面板打开再统计。
+ */
+export function restoreOnOpen(saved: RunStatus | undefined, engine: boolean, showing: boolean): boolean {
+  return !!saved && ((saved === 'running' && engine) || showing)
+}
+
+/**
+ * 接上记下的整本、统计完进度后的状态: 都译完了为 done; 记下的是暂停 → 暂停; 没有能用的模型 → 等模型 (不能算在翻);
+ * 上次译完后又有要翻的段落 (换了模型、上次没译出来) 而正文没显示译文 → 暂停, 等读者点继续; 其余接着翻。
+ */
+export function restoredRun(
+  saved: RunStatus, left: { done: number; total: number }, engine: boolean, showing: boolean,
+): { status: RunStatus; reason: 'user' | 'model' | null } {
+  if (left.done >= left.total) return { status: 'done', reason: null }
+  if (saved === 'paused') return { status: 'paused', reason: 'user' }
+  if (!engine) return { status: 'paused', reason: 'model' }
+  if (saved === 'done' && !showing) return { status: 'paused', reason: 'user' }
+  return { status: 'running', reason: null }
+}
+
 /**
  * 整本的进度: 不重复的段落里已译 / 译不出 (这次打开里重试过仍失败) 的各有多少, 还剩多少字。
  * 进度只从译文库推出来 (不另存计数), 所以中断、重开、换设备上的旧记录都不会对不上。

@@ -22,19 +22,20 @@ import { LOCAL_TRANSLATE_LITE_MODEL, LOCAL_TRANSLATE_MODEL, translateMaxTokens, 
 import {
   BOOK_CTX_TOKENS, BOOK_LANGS, BOOK_RECORDS_KEY, BOOK_TRANSLATE_MODEL, FOLLOW_AHEAD, LOCAL_PROMPT_VERSION, fatalModelError,
   bookTarget, engineId, etaSeconds, joinParts, localSegPrompt, migrateBilingualEntries, packId, parseBookHash, parseBookRecords,
-  planQueue, plainText, powerPause, runProgress, sameLanguage, segNeedsTranslation, strictPrompt, textLanguage, translateOffer,
-  translateSeg, translationDone, updateBookRecord,
-  type BookHash, type BookRecord, type Cursor, type PackId, type RunStatus, type Seg, type SegKey, type SegTranslation,
-  type SpeedSample, type TranslateEngine, type TranslateOffer, type TranslateView,
+  planQueue, plainText, powerPause, restoreOnOpen, restoredRun, runProgress, sameLanguage, segNeedsTranslation, strictPrompt,
+  textLanguage, translateOffer, translateSeg, translationDone, updateBookRecord,
+  type BookHash, type BookRecord, type Cursor, type PackId, type RunPhase, type RunStatus, type Seg, type SegKey,
+  type SegTranslation, type SpeedSample, type TranslateEngine, type TranslateOffer, type TranslateView,
 } from './bookTranslateCore'
 import {
   clearTranslations, removeTranslation, renderTranslation, segmentSection, serializeBlock, showTranslations, translationOf,
   type ShowItem,
 } from './bookTranslateDom'
 
-export type PauseReason = 'user' | 'battery' | 'charging' | 'error'
+/** model: 翻译模型删了 / 闪退停用, 等它能用了自动接着翻 (不记下, 重开这本书也照样等) */
+export type PauseReason = 'user' | 'battery' | 'charging' | 'error' | 'model'
 export interface RunState {
-  status: 'preparing' | 'running' | 'paused' | 'done'
+  status: RunPhase
   reason: PauseReason | null
   done: number
   total: number
@@ -298,6 +299,8 @@ export function bookTranslateController(host: BookTranslateHost) {
   const loaded = new Map<Document, Loaded>()
   let bookSegs: Seg[] | null = null
   let preparing: Promise<void> | null = null
+  /** 正在接上记下的整本 (统计段落中) */
+  let restoring = false
   /** 阅读位置: 最近一次 relocate 的范围; 排队时才换算成 (分节, 段落序号), 那时段落一定已切好 */
   let lastRange: Range | null = null
   let cursor: Cursor = { section: 0, order: 0 }
@@ -385,12 +388,18 @@ export function bookTranslateController(host: BookTranslateHost) {
     return target
   }
 
-  /** 排版面板打开时: 还没在翻的书也先算出「译成」什么、是不是本来就是这种语言 */
+  /**
+   * 排版面板打开时: 还没在翻的书也先算出「译成」什么、是不是本来就是这种语言 (译文包已定或正在定时以它为准);
+   * 显示关着时暂停 / 译完的整本打开书时不统计, 这时才算出进度给读者看
+   */
   function inspect() {
-    if (pack || fixedLayout()) return
-    const sample = sampleText()
-    if (sample) judge(sample)
-    else state.lang = record.lang ?? null
+    if (fixedLayout()) return
+    if (!pack && !packing) {
+      const sample = sampleText()
+      if (sample) judge(sample)
+      else state.lang = record.lang ?? null
+    }
+    if (record.run && !state.run) void ensurePack().then(ok => { if (ok) restoreSaved() })
   }
 
   async function ensurePack(): Promise<boolean> {
@@ -413,6 +422,9 @@ export function bookTranslateController(host: BookTranslateHost) {
           if (record.lang !== target) saveRecord({ lang: target })
           lang = target
           pack = packId(hash, target)
+          // 等指纹期间面板可能按新的划词目标改了显示: 以实际用的为准
+          state.lang = target
+          state.sameLang = false
         } catch (e) {
           unavailable = true
           logEvent('warn', 'book-translate', 'book file unavailable', e)
@@ -701,7 +713,7 @@ export function bookTranslateController(host: BookTranslateHost) {
   /** 译完的整本又有要翻的段落 (换上了保得住格式的模型、点了重试): 接着翻 */
   function reviveRun() {
     const run = state.run
-    if (!run || run.status !== 'done' || !bookSegs) return
+    if (!run || run.status !== 'done' || !bookSegs || !engine) return
     const p = runProgress(bookSegs, isDone, isFailed)
     if (p.done + p.failed >= p.total) return
     run.status = 'running'
@@ -721,13 +733,20 @@ export function bookTranslateController(host: BookTranslateHost) {
     if (!run || run.status === 'done') return
     run.status = 'paused'
     run.reason = reason
-    saveRun('paused')
+    // 等模型的暂停不记下: 模型回来 (下载好、再试一次) 就接着翻, 重开这本书也照样等
+    if (reason !== 'model') saveRun('paused')
     abortIfOutsideFollow()
   }
 
   function resume() {
     const run = state.run
     if (!run) return
+    // 没有能用的模型时不能算在翻 (安卓上会一直保活、离开时说「下次接着翻」), 等模型
+    if (!engine) {
+      run.status = 'paused'
+      run.reason = 'model'
+      return
+    }
     state.halted = false
     run.reason = null
     run.status = 'running'
@@ -736,19 +755,35 @@ export function bookTranslateController(host: BookTranslateHost) {
     void pump()
   }
 
-  /** 打开书时接上整本记录: 先统计进度, 记录是「进行中」(或上次有段落没译出来) 时接着翻 */
+  /** 接上记下的整本 (书已打开、译文包已定) */
+  function restoreSaved() {
+    if (record.run && !state.run && !restoring && pack && host.view()?.book?.sections) void restoreRun(record.run)
+  }
+
+  /**
+   * 接上整本记录: 先统计进度。记录是「进行中」(或上次译完后又有要翻的段落, 显示着译文时) 且模型能用就接着翻;
+   * 只有接着翻的才先显示「统计段落」(算在翻: 安卓保活、离开时提示); 其余统计完直接显示暂停 / 译完。
+   */
   async function restoreRun(saved: RunStatus) {
-    state.run = { status: 'preparing', reason: null, done: 0, total: 0, failed: 0, eta: null }
-    await prepareBook()
-    const run = state.run
-    if (!run || run.status !== 'preparing' || !bookSegs) return
-    const left = runProgress(bookSegs, isDone, isFailed)
-    const status: RunStatus = saved === 'paused' ? 'paused' : left.done < left.total ? 'running' : 'done'
-    run.status = status
-    run.reason = status === 'paused' ? 'user' : null
-    if (status !== saved) saveRun(status)
-    progress()
-    void pump()
+    restoring = true
+    try {
+      const active = saved === 'running' && !!engine
+      if (active) state.run = { status: 'preparing', reason: null, done: 0, total: 0, failed: 0, eta: null }
+      await prepareBook()
+      if (!bookSegs) return
+      // 统计期间点了暂停 / 停止, 或自己点了开始: 只补上进度
+      if (active ? state.run?.status !== 'preparing' : state.run) {
+        progress()
+        return
+      }
+      const { status, reason } = restoredRun(saved, runProgress(bookSegs, isDone, isFailed), !!engine, view !== 'off')
+      state.run = { status, reason, done: 0, total: 0, failed: 0, eta: null }
+      if (status !== saved && (status === 'done' || status === 'running')) saveRun(status)
+      progress()
+      void pump()
+    } finally {
+      restoring = false
+    }
   }
 
   /** 重试: 出错停下的接着翻, 这次没译出来的段落再翻一次 */
@@ -758,11 +793,7 @@ export function bookTranslateController(host: BookTranslateHost) {
     failStreak = 0
     state.halted = false
     const run = state.run
-    if (run?.status === 'paused' && run.reason === 'error') {
-      run.status = 'running'
-      run.reason = null
-      saveRun('running')
-    }
+    if (run?.status === 'paused' && (run.reason === 'error' || run.reason === 'model')) resume()
     reviveRun()
     for (const l of liveLoaded()) render(l)
     progress()
@@ -822,6 +853,10 @@ export function bookTranslateController(host: BookTranslateHost) {
     const engineChanged = next?.id !== engine?.id
     if (engineChanged) state.halted = false
     engine = next
+    // 模型删了 / 闪退停用: 整本不能算在翻; 模型回来了接着翻
+    const run = state.run
+    if (!engine && (run?.status === 'running' || run?.status === 'preparing')) pause('model')
+    else if (engine && run?.status === 'paused' && run.reason === 'model') resume()
     const want: TranslateView = fixedLayout() ? 'off' : state.view
     if (want !== view) {
       state.halted = false // 出错后换一下显示方式即重试
@@ -830,7 +865,7 @@ export function bookTranslateController(host: BookTranslateHost) {
       }
       view = want
     }
-    if (view === 'off' && !record.run && !state.run) {
+    if (view === 'off' && !state.run && record.run !== 'running') {
       abortInflight()
       return
     }
@@ -845,12 +880,15 @@ export function bookTranslateController(host: BookTranslateHost) {
     void pump()
   }
 
-  /** 要整本切分的事 (接上整本记录、迁旧缓存) 等 foliate 打开了书再做; 分节加载时再查一次 */
+  /**
+   * 要整本切分的事 (接上整本记录、迁旧缓存) 等 foliate 打开了书再做; 分节加载时再查一次。
+   * 在翻的整本 (模型能用) 打开就接着翻; 暂停 / 译完的只在显示译文时统计, 否则等排版面板打开 (inspect)
+   */
   function afterBookOpen() {
     const id = host.bookId()
     if (!id || !pack || !host.view()?.book?.sections) return
     void migrateLegacy()
-    if (record.run && !state.run) void restoreRun(record.run)
+    if (restoreOnOpen(record.run, !!engine, view !== 'off')) restoreSaved()
   }
 
   return {
@@ -860,7 +898,7 @@ export function bookTranslateController(host: BookTranslateHost) {
     onPower,
     retry,
     /** 这本书要用本机模型 (显示着译文, 或有没翻完的整本): 阅读页打开时先问一次模型状态 */
-    wantsModel: () => record.view !== 'off' || !!record.run,
+    wantsModel: () => record.view !== 'off' || record.run === 'running',
     setView(next: TranslateView) {
       if (next === state.view) return
       saveRecord({ view: next })
@@ -900,8 +938,8 @@ export function bookTranslateController(host: BookTranslateHost) {
     /** 分节加载: 有缓存的段落马上贴上译文, 其余查译文库后贴上, 再接着翻 */
     onSectionLoad(detail: { doc: Document; index: number }) {
       if (destroyed || fixedLayout()) return
-      // 显示关着也要接上没翻完的整本 (关掉阅读页前在翻的, 打开就接着翻)
-      if (view === 'off' && !state.run && !record.run) return
+      // 显示关着也要接上在翻的整本 (关掉阅读页前在翻的, 打开就接着翻); 暂停 / 译完的不用管
+      if (view === 'off' && !state.run && record.run !== 'running') return
       if (!pack) {
         void refresh()
         return

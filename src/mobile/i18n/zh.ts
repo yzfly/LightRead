@@ -977,6 +977,7 @@ export default {
   'reader.translateBookPausedBattery': '电量低，已暂停',
   'reader.translateBookPausedCharging': '充电时继续',
   'reader.translateBookPausedError': '模型出错，已暂停',
+  'reader.translateBookPausedModel': '翻译模型用不了，能用后接着翻',
   'reader.translateBookDone': '整本已译完',
   'reader.translateBookFailedSegs': '{n} 段没译出来',
   'reader.translateBookDoneToast': '整本翻译完成',
