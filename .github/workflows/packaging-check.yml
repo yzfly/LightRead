@@ -36,8 +36,7 @@ jobs:
         shell: pwsh
         run: |
           # 运行器自带的 winget 较旧，不认识新 schema 的清单头；先升到最新版
-          Install-PackageProvider -Name NuGet -Force | Out-Null
-          Install-Module -Name Microsoft.WinGet.Client -Force -Repository PSGallery | Out-Null
+          Install-PSResource -Name Microsoft.WinGet.Client -Repository PSGallery -TrustRepository -Quiet
           Repair-WinGetPackageManager -AllUsers -Latest -Force
           winget --version
           winget validate --manifest packaging/winget
