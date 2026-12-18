@@ -49,36 +49,32 @@ jobs:
           $others = $warnings | Where-Object { $_ -notmatch 'schema header URL does not match' }
           if ($out -match 'Manifest validation succeeded with warnings' -and -not $others) { exit 0 }
           exit 1
-      - name: 用清单安装并卸载（静默、当前用户）
+      # 托管运行器上 winget install 会在启动安装包后一直等（安装包没有代码签名，SmartScreen 拦着），
+      # 所以这里按清单里的地址、摘要和 winget 传的静默参数直接运行安装包，核对 winget 依赖的注册表信息。
+      - name: 按清单静默安装、核对、卸载
         shell: pwsh
         timeout-minutes: 15
         run: |
-          $wv = 'HKLM:\SOFTWARE\WOW6432Node\Microsoft\EdgeUpdate\Clients\{F3017226-FE2A-4295-8BDF-00C3A9A7E4C5}'
-          Write-Output "WebView2: $((Get-ItemProperty $wv -ErrorAction SilentlyContinue).pv)"
-          # 安装包没有 Authenticode 签名：SmartScreen 会弹「Windows 已保护你的电脑」，无人值守时一直等着。
-          # 这里只测安装流程，所以在运行器上关掉 SmartScreen（读者那边的提示见 docs/distribution.md）
-          New-Item 'HKLM:\SOFTWARE\Policies\Microsoft\Windows\System' -Force | Out-Null
-          Set-ItemProperty 'HKLM:\SOFTWARE\Policies\Microsoft\Windows\System' EnableSmartScreen 0 -Type DWord
-          Set-ItemProperty 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Explorer' SmartScreenEnabled 'Off'
-          winget settings --enable LocalManifestFiles
-          $p = Start-Process winget -PassThru -NoNewWindow -ArgumentList @(
-            'install', '--manifest', 'packaging/winget', '--silent', '--verbose-logs',
-            '--accept-package-agreements', '--accept-source-agreements', '--disable-interactivity')
-          if (-not $p.WaitForExit(600000)) {
-            Write-Output '安装 10 分钟没有结束，当前进程：'
-            Get-CimInstance Win32_Process | Select-Object ProcessId, ParentProcessId, Name, CommandLine | Format-Table -AutoSize -Wrap | Out-String -Width 400
-            Get-ChildItem "$env:LOCALAPPDATA\Packages\Microsoft.DesktopAppInstaller_8wekyb3d8bbwe\LocalState\DiagOutputDir" -ErrorAction SilentlyContinue |
-              Sort-Object LastWriteTime | Select-Object -Last 2 | ForEach-Object { Get-Content $_.FullName -Tail 60 }
-            exit 1
-          }
-          if ($p.ExitCode -ne 0) { Write-Error "winget install 返回 $($p.ExitCode)"; exit 1 }
+          $m = Get-Content packaging/winget/yzfly.LightRead.installer.yaml -Raw
+          $url = [regex]::Match($m, '(?m)^\s*InstallerUrl: (\S+_x64-setup\.exe)').Groups[1].Value
+          $sha = [regex]::Match($m, '(?ms)_x64-setup\.exe\s+InstallerSha256: (\w+)').Groups[1].Value
+          $code = [regex]::Match($m, '(?m)^ProductCode: (\S+)').Groups[1].Value
+          $setup = Join-Path $env:RUNNER_TEMP 'setup.exe'
+          Invoke-WebRequest $url -OutFile $setup
+          if ((Get-FileHash $setup -Algorithm SHA256).Hash -ne $sha) { Write-Error '摘要与清单不符'; exit 1 }
+          $p = Start-Process $setup -ArgumentList '/S' -PassThru
+          if (-not $p.WaitForExit(300000)) { Write-Error '静默安装 5 分钟没有结束'; exit 1 }
+          if ($p.ExitCode -ne 0) { Write-Error "安装包返回 $($p.ExitCode)"; exit 1 }
+          $key = "HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\$code"
+          $arp = Get-ItemProperty $key
+          $expected = (Get-Content packaging/release.json | ConvertFrom-Json).version
+          Write-Output "ARP: $($arp.DisplayName) $($arp.DisplayVersion) / $($arp.Publisher) / $($arp.InstallLocation)"
+          if ($arp.DisplayVersion -ne $expected) { Write-Error "已安装 $($arp.DisplayVersion)，清单是 $expected"; exit 1 }
           $exe = Join-Path $env:LOCALAPPDATA 'LightRead\lightread.exe'
           if (-not (Test-Path $exe)) { Write-Error "没有找到 $exe"; exit 1 }
-          $key = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\LightRead'
-          $version = (Get-ItemProperty $key).DisplayVersion
-          $expected = (Get-Content packaging/release.json | ConvertFrom-Json).version
-          if ($version -ne $expected) { Write-Error "已安装 $version，清单是 $expected"; exit 1 }
-          winget uninstall --manifest packaging/winget --silent --disable-interactivity
+          $u = Start-Process (Join-Path $env:LOCALAPPDATA 'LightRead\uninstall.exe') -ArgumentList '/S' -PassThru
+          $u.WaitForExit(120000) | Out-Null
+          for ($i = 0; $i -lt 30 -and (Test-Path $key); $i++) { Start-Sleep -Seconds 2 }
           if (Test-Path $key) { Write-Error '卸载后安装记录仍在'; exit 1 }
 
   homebrew:
