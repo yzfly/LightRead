@@ -12,6 +12,7 @@ import { isTauri } from '../storage/types'
 import { fetchRemote, remoteProxy } from './net'
 import { t } from '../i18n'
 import { toast } from './toast'
+import { appDistribution } from './distribution.ts'
 
 const REPO = 'yzfly/LightRead'
 export const RELEASES_URL = `https://github.com/${REPO}/releases`
@@ -42,9 +43,8 @@ export const SOURCE_TIMEOUTS = {
 
 export const CURRENT_VERSION = __APP_VERSION__
 
-/** 由包管理器负责更新的构建 (目前只有 'flatpak'), 应用里不检查也不下载更新; 其余构建为空串 */
-export const updatesManagedBy = (): string =>
-  typeof __APP_DISTRIBUTION__ !== 'undefined' ? __APP_DISTRIBUTION__ : ''
+/** 由商店或包管理器负责更新的构建 ('flatpak' / 'mas'), 应用里不检查也不下载更新; 其余构建为空串 */
+export const updatesManagedBy = (): string => appDistribution()
 
 export type ReleaseSource = 'github' | 'gitcode'
 

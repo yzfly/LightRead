@@ -1,3 +1,5 @@
+import { appDistribution, type Distribution } from './distribution.ts'
+
 /** Website sources use the system browser so sign-in stays on the provider's site. */
 export interface WebBookSource {
   id: string
@@ -5,7 +7,7 @@ export interface WebBookSource {
   url: string
   searchUrl?: string
   descriptionKey: string
-  /** 影子图书馆: App Store / TestFlight 审核会以版权为由拒绝, iOS 构建不提供 (2026-11-14 用户要求) */
+  /** 影子图书馆: App Store / TestFlight 审核会以版权为由拒绝, iOS 与 Mac App Store 构建不提供 (2026-11-14 用户要求) */
   shadowLibrary?: boolean
 }
 
@@ -18,13 +20,15 @@ export const ALL_WEB_BOOK_SOURCES: WebBookSource[] = [
   { id: 'annas', title: "Anna’s Archive", url: 'https://annas-archive.gl/', searchUrl: 'https://annas-archive.gl/search?q={query}', descriptionKey: 'catalog.annasHint', shadowLibrary: true },
 ]
 
-/** 某个构建平台 (__APP_PLATFORM__) 提供的网站书源 */
-export function webBookSourcesFor(platform: string): WebBookSource[] {
-  return platform === 'ios' ? ALL_WEB_BOOK_SOURCES.filter(s => !s.shadowLibrary) : ALL_WEB_BOOK_SOURCES
+/** 某个构建平台 (__APP_PLATFORM__) 与发行渠道 (__APP_DISTRIBUTION__) 提供的网站书源 */
+export function webBookSourcesFor(platform: string, distribution: Distribution = ''): WebBookSource[] {
+  const store = platform === 'ios' || distribution === 'mas'
+  return store ? ALL_WEB_BOOK_SOURCES.filter(s => !s.shadowLibrary) : ALL_WEB_BOOK_SOURCES
 }
 
 export const WEB_BOOK_SOURCES: WebBookSource[] = webBookSourcesFor(
   typeof __APP_PLATFORM__ !== 'undefined' ? __APP_PLATFORM__ : 'web',
+  appDistribution(),
 )
 
 export function webBookSourceUrl(source: WebBookSource, query: string): string {

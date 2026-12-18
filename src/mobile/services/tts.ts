@@ -103,7 +103,7 @@ import {
 import { cloudChunkProfile, cloudErrorCode, cloudErrorTextKey, cloudSignature, cloudSynthesize, isTransientCloudError } from '../../services/cloudTts.ts'
 import type { ChunkProfile } from '../../services/listenPlan.ts'
 import { cancelLocalSpeech, isLocalLlmCrash, localSpeak, localWarm, localVoiceModelId, localVoiceOffered, localVoiceReady, refreshLocalLlm } from '../../services/localLlm.ts'
-import { withoutKokoro } from '../../services/retiredKokoro.ts'
+import { offeredTtsEngine } from '../../services/retiredKokoro.ts'
 import { offlineVoiceOf } from '../../services/offlineVoices.ts'
 import { prepareSpeech } from '../../services/speechText.ts'
 import { loadZhConverter } from '../../services/zhConvert.ts'
@@ -198,7 +198,7 @@ export function neuralEngine(): NeuralEngine | null {
   const settings = useSettings()
   if (fallback) return null
   // 设置里还存着已去掉的 Kokoro 时 (App.vue 改写之前的一瞬间), 按同一条规则朗读
-  const kind = withoutKokoro(settings.ttsEngine, localVoiceOffered())
+  const kind = offeredTtsEngine(settings.ttsEngine, localVoiceOffered())
   if (kind === 'edge' && edgeAvailable()) {
     return { kind: 'edge', local: false, synth: text => edgeSynthesize(text, settings.edgeVoice, settings.ttsRate) }
   }

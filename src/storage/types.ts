@@ -1,6 +1,7 @@
 /** 存储抽象层: Web 走 IndexedDB, 桌面 (Tauri) 走文件系统 + SQLite 索引 */
 import type { PackId, SegKey, SegTranslation } from '../services/bookTranslateCore'
 import type { BookTextStats } from '../services/bookInfoCore'
+import { isMasBuild } from '../services/distribution.ts'
 
 export type BookFormat =
   | 'epub' | 'mobi' | 'azw3' | 'azw' | 'fb2' | 'fbz'
@@ -216,8 +217,10 @@ export const isTauri = () =>
   typeof window !== 'undefined' && '__TAURI_INTERNALS__' in window
 
 /** 用户自定义的书库根目录 (桌面端); 空为默认应用数据目录.
- *  存储初始化早于 pinia 使用, 直接读 localStorage. */
+ *  存储初始化早于 pinia 使用, 直接读 localStorage.
+ *  Mac App Store 版的书库固定在沙盒容器里: 重启后读不到容器外的文件夹, 存着的位置 (恢复的备份等) 不用. */
 export function getLibraryRoot(): string {
+  if (isMasBuild()) return ''
   try {
     const raw = localStorage.getItem('lightread-settings')
     return raw ? (JSON.parse(raw).libraryRoot ?? '') : ''

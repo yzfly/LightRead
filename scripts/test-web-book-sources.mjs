@@ -14,6 +14,14 @@ test('website queries preserve reserved characters and cannot replace the provid
   }
 })
 
+test('Mac App Store builds leave out shadow libraries; the macOS DMG keeps them', () => {
+  const mas = webBookSourcesFor('macos', 'mas').map(s => s.id)
+  assert.ok(!mas.includes('zlibrary') && !mas.includes('annas'))
+  assert.ok(mas.includes('standardebooks'))
+  assert.equal(webBookSourcesFor('macos', '').length, ALL_WEB_BOOK_SOURCES.length)
+  assert.equal(webBookSourcesFor('linux', 'flatpak').length, ALL_WEB_BOOK_SOURCES.length)
+})
+
 test('iOS builds leave out shadow libraries; other platforms keep every source', () => {
   const ios = webBookSourcesFor('ios').map(s => s.id)
   assert.ok(!ios.includes('zlibrary') && !ios.includes('annas'))

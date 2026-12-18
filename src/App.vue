@@ -1,7 +1,8 @@
 <script setup lang="ts">
 import { pingUsage } from './services/usageStats'
 import { localVoiceOffered, refreshLocalLlm } from './services/localLlm'
-import { withoutKokoro } from './services/retiredKokoro'
+import { offeredTtsEngine } from './services/retiredKokoro'
+import { edgeTtsOffered, isMasBuild } from './services/distribution'
 import { useRoute, useRouter } from 'vue-router'
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import ToastHost from './components/ToastHost.vue'
@@ -152,12 +153,19 @@ onMounted(async () => {
 // 升级后的第一次启动会走到这里; 之后恢复旧版本导出的备份也一样。
 // 本机语音提不提供要等原生层报告状态, 报告之前朗读按同一条规则临时取值 (services/tts.ts)。
 watch(() => settings.ttsEngine, async engine => {
+  // Mac App Store 版没有 Edge 在线朗读: 恢复的备份等带来的 'edge' 换成系统语音
+  if (engine === 'edge' && !edgeTtsOffered()) {
+    settings.ttsEngine = 'system'
+    return
+  }
   if (engine !== 'local') return
   await refreshLocalLlm()
   if (settings.ttsEngine !== 'local') return
-  settings.ttsEngine = withoutKokoro('local', localVoiceOffered())
+  settings.ttsEngine = offeredTtsEngine('local', localVoiceOffered())
   if (isTauri()) toast(t(settings.ttsEngine === 'qwen' ? 'tts.kokoroRetiredQwen' : 'tts.kokoroRetiredOnline'), 'info', 12000)
 }, { immediate: true })
+// Mac App Store 版在沙盒里: 用户在对话框里选的 Calibre 书库只在这次运行期间能读, 重启后要重新选
+if (isMasBuild()) settings.calibrePath = ''
 onBeforeUnmount(() => {
   stopNativeDrop?.()
   stopExternalOpen?.()

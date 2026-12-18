@@ -102,7 +102,8 @@ import { prepareSpeech } from './speechText.ts'
 import { loadZhConverter } from './zhConvert.ts'
 import { sapiPlatform, sapiSynthesize } from './sapiTts.ts'
 import { cancelLocalSpeech, isLocalLlmCrash, localModel, localSpeak, localWarm, localVoiceModelId, localVoiceOffered, refreshLocalLlm } from './localLlm.ts'
-import { withoutKokoro } from './retiredKokoro.ts'
+import { offeredTtsEngine } from './retiredKokoro.ts'
+import { edgeTtsOffered } from './distribution.ts'
 import { offlineVoiceOf } from './offlineVoices.ts'
 import { QTTS_VOICE_MODEL, speechLang, voiceModelUsable, qwenVoiceFor } from './localVoiceCore.ts'
 
@@ -192,8 +193,8 @@ async function speakable(text: string, lang: ReturnType<typeof speechLang>): Pro
 export function neuralEngine(): NeuralEngine | null {
   const settings = useSettings()
   if (neuralFailed) return null
-  // 设置里还存着已去掉的 Kokoro 时 (App.vue 改写之前的一瞬间), 按同一条规则朗读
-  const chosen = withoutKokoro(settings.ttsEngine, localVoiceOffered())
+  // 设置里还存着已去掉的 Kokoro, 或商店版存着 Edge 时 (App.vue 改写之前的一瞬间), 按同一条规则朗读
+  const chosen = offeredTtsEngine(settings.ttsEngine, localVoiceOffered())
   if (chosen === 'edge' && edgeAvailable()) {
     return { kind: 'edge', local: false, synth: text => edgeSynthesize(text, settings.edgeVoice, settings.ttsRate) }
   }
@@ -240,6 +241,8 @@ export function neuralEngine(): NeuralEngine | null {
         },
       }
     }
+    // 商店版没有 Edge: 本机语音用不了时用系统语音
+    if (!edgeTtsOffered()) return null
     return { kind: 'edge', local: false, synth: text => edgeSynthesize(text, settings.edgeVoice, settings.ttsRate) }
   }
   return null

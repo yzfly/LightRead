@@ -14,6 +14,7 @@ import { SITE_URL } from '../../services/siteLinks'
 import { consumeCommunityFocus } from '../../services/diagnostics'
 import { isIosApp } from '../../services/iosShell'
 import DiagnosticsPanel from './DiagnosticsPanel.vue'
+import { isMasBuild } from '../../services/distribution'
 
 const PLATFORM_LABEL: Record<PlatformId, string> = {
   windows: 'Windows',
@@ -90,6 +91,7 @@ onMounted(async () => {
         void nextTick(() => document.getElementById('about-community-title')?.scrollIntoView({ block: 'start' }))
       }
     })
+  if (isMasBuild()) return
   try {
     downloads.value = (await loadPlatformDownloads()).items
     downloadsState.value = 'ready'
@@ -101,7 +103,8 @@ onMounted(async () => {
 
 <template>
   <div class="about-links-block">
-    <section class="block" aria-labelledby="about-downloads-title">
+    <!-- Mac App Store 版只经商店更新, 不引导去下载别的安装包 (审核 2.4.5) -->
+    <section v-if="!isMasBuild()" class="block" aria-labelledby="about-downloads-title">
       <h3 id="about-downloads-title" class="block-title">{{ t('settings.downloadsTitle') }}</h3>
       <div v-if="downloadsState === 'loading'" class="rows" aria-busy="true">
         <div v-for="i in 5" :key="i" class="row"><span class="skeleton sk-name" /><span class="skeleton sk-btn" /></div>

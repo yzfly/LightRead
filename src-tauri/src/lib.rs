@@ -1,12 +1,17 @@
+#[cfg(not(feature = "mas"))]
 mod agent;
+#[cfg(not(feature = "mas"))]
 mod app_update;
+#[cfg(not(feature = "mas"))]
 mod background_process;
 mod backup_zip;
 mod book_stats;
+#[cfg(not(feature = "mas"))]
 mod babeldoc;
 mod calibre;
 mod comic;
 mod cloud_tts;
+#[cfg(not(feature = "mas"))]
 mod edge_tts;
 mod sapi_tts;
 mod stealth;
@@ -218,11 +223,15 @@ pub fn run() {
   #[cfg(not(desktop))]
   let builder = tauri::Builder::default();
 
-  let app = builder
-    .manage(OpenFilesState::default())
+  // Mac App Store 版 (mas 特性) 不带调用本机程序的论文 Agent 与 BabelDOC: 沙盒里跑不起来, 审核也不接受
+  #[cfg(not(feature = "mas"))]
+  let builder = builder
     .manage(agent::ContextState::default())
     .manage(agent::AgentSupervisor::default())
-    .manage(babeldoc::BabeldocState::default())
+    .manage(babeldoc::BabeldocState::default());
+
+  let app = builder
+    .manage(OpenFilesState::default())
     .manage(stealth::StealthState::default())
     .manage(translations::TranslationsDb::default())
     .invoke_handler(tauri::generate_handler![
@@ -232,23 +241,40 @@ pub fn run() {
       diagnostics::diagnostics_system_info,
       take_open_files,
       read_open_file,
+      #[cfg(not(feature = "mas"))]
       agent::context::agent_snapshot_begin,
+      #[cfg(not(feature = "mas"))]
       agent::context::agent_snapshot_append_text,
+      #[cfg(not(feature = "mas"))]
       agent::context::agent_snapshot_finalize,
+      #[cfg(not(feature = "mas"))]
       agent::context::agent_snapshot_abort,
+      #[cfg(not(feature = "mas"))]
       agent::context::agent_cleanup_paper,
+      #[cfg(not(feature = "mas"))]
       agent::context::agent_workspace_path,
+      #[cfg(not(feature = "mas"))]
       agent::supervisor::agent_active_turn,
+      #[cfg(not(feature = "mas"))]
       agent::supervisor::agent_replay_events,
+      #[cfg(not(feature = "mas"))]
       agent::supervisor::agent_stop_turn,
+      #[cfg(not(feature = "mas"))]
       agent::supervisor::agent_respond_interaction,
+      #[cfg(not(feature = "mas"))]
       agent::engines::agent_engine_status,
+      #[cfg(not(feature = "mas"))]
       agent::engines::agent_start_turn,
+      #[cfg(not(feature = "mas"))]
       agent::engines::agent_reset_session,
+      #[cfg(not(feature = "mas"))]
       agent::worksheet::agent_worksheet_load,
+      #[cfg(not(feature = "mas"))]
       agent::worksheet::agent_worksheet_save_draft,
+      #[cfg(not(feature = "mas"))]
       agent::worksheet::agent_worksheet_commit_human,
       cloud_tts::cloud_tts_synthesize,
+      #[cfg(not(feature = "mas"))]
       edge_tts::edge_tts_synthesize,
       sapi_tts::sapi_tts_voices,
       sapi_tts::sapi_tts_synthesize,
@@ -276,7 +302,9 @@ pub fn run() {
       backup_zip::backup_verify,
       backup_zip::backup_extract,
       backup_zip::backup_read_entry,
+      #[cfg(not(feature = "mas"))]
       app_update::update_download,
+      #[cfg(not(feature = "mas"))]
       app_update::update_finish,
       calibre::calibre_list_books,
       comic::comic_cbr_cache,
@@ -295,9 +323,13 @@ pub fn run() {
       local_llm::local_llm_speak,
       local_llm::local_llm_cancel,
       local_llm::local_llm_unload,
+      #[cfg(not(feature = "mas"))]
       babeldoc::babeldoc_status,
+      #[cfg(not(feature = "mas"))]
       babeldoc::babeldoc_translate,
+      #[cfg(not(feature = "mas"))]
       babeldoc::babeldoc_cancel,
+      #[cfg(not(feature = "mas"))]
       babeldoc::babeldoc_read_output,
       translations::translations_get,
       translations::translations_put,
@@ -353,6 +385,7 @@ pub fn run() {
     .expect("error while building tauri application");
 
   app.run(|app_handle, event| {
+    #[cfg(not(feature = "mas"))]
     if matches!(&event, tauri::RunEvent::ExitRequested { .. } | tauri::RunEvent::Exit) {
       app_handle.state::<agent::AgentSupervisor>().stop_all();
     }
