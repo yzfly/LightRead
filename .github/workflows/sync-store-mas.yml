@@ -1,0 +1,92 @@
+name: Sync main into store/mas
+
+# main 发版后把发版的那个提交合并进商店版长期分支 store/mas (docs/mac-app-store.md「分支」)。
+#  - 没有冲突: 普通合并提交直接推送 (不强推), 再跑 mas-check (GITHUB_TOKEN 的推送不触发 push 事件)
+#  - 有冲突: 不动 store/mas; 把发版提交推成 sync/store-mas-<版本> 分支, 开 PR 到 store/mas 并打标签
+#    store-mas-sync, 由人在 PR 里解决冲突。仓库不允许 Actions 开 PR 时改开一个同标签的 issue, 附比较链接。
+#
+# 注意: release 和 tag 推送事件只运行被发版那个提交里的 workflow 文件, 也就是 main 上的那份。
+# 这个文件只在 store/mas 上时, 自动触发不会发生, 只能手动运行:
+#   gh workflow run sync-store-mas.yml -R yzfly/LightRead --ref store/mas -f source=v2.16.0
+on:
+  release:
+    types: [published]
+  push:
+    tags: ['v*', 'app-v*']
+  workflow_dispatch:
+    inputs:
+      source:
+        description: '合并进 store/mas 的 tag 或分支 (默认 main)'
+        type: string
+        default: main
+
+# 同一次发版 release 与 tag 推送各触发一次: 排队执行, 第二次发现已合并就什么也不做
+concurrency:
+  group: sync-store-mas
+  cancel-in-progress: false
+
+permissions:
+  contents: write
+  pull-requests: write
+  issues: write
+
+jobs:
+  sync:
+    runs-on: ubuntu-24.04
+    outputs:
+      merged: ${{ steps.merge.outputs.merged }}
+    env:
+      GH_TOKEN: ${{ github.token }}
+      SOURCE: ${{ github.event.release.tag_name || inputs.source || github.ref_name }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: store/mas
+          fetch-depth: 0
+      - id: merge
+        name: Merge into store/mas
+        run: |
+          set -euo pipefail
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git fetch --tags origin main
+          source_sha=$(git rev-parse --verify "origin/$SOURCE^{commit}" 2>/dev/null || git rev-parse --verify "$SOURCE^{commit}")
+          echo "merged=false" >> "$GITHUB_OUTPUT"
+          if git merge-base --is-ancestor "$source_sha" HEAD; then
+            echo "store/mas 已包含 $SOURCE ($source_sha)"
+            exit 0
+          fi
+          if git merge --no-ff --no-edit -m "chore(store/mas): 合并 $SOURCE" "$source_sha"; then
+            # 不强推: 期间 store/mas 有了新提交时推送失败, 重跑一次即可
+            git push origin HEAD:store/mas
+            echo "merged=true" >> "$GITHUB_OUTPUT"
+            echo "已把 $SOURCE 合并进 store/mas"
+            exit 0
+          fi
+          conflicts=$(git diff --name-only --diff-filter=U)
+          git merge --abort
+          branch="sync/store-mas-${SOURCE//\//-}"
+          git push origin "$source_sha:refs/heads/$branch"
+          gh label create store-mas-sync --color D93F0B --description 'main 合并进 store/mas 有冲突' --force
+          title="合并 $SOURCE 进 store/mas（有冲突）"
+          body=$(printf '%s\n\n%s\n\n%s\n%s\n\n%s\n' \
+            "发版后自动合并 \`$SOURCE\` 进 \`store/mas\` 时有冲突，store/mas 没有改动。" \
+            '冲突的文件：' \
+            "$(printf -- '- `%s`\n' $conflicts)" \
+            '' \
+            '解决：在本地 `git switch store/mas && git merge '"$branch"'`，解决冲突后推送 store/mas（不要强推），或直接在这个 PR 里解决。做法见 docs/mac-app-store.md「分支」。')
+          if existing=$(gh pr list --base store/mas --head "$branch" --state open --json url --jq '.[0].url') && [ -n "$existing" ]; then
+            echo "已有 PR: $existing"
+          elif ! gh pr create --base store/mas --head "$branch" --title "$title" --body "$body" --label store-mas-sync; then
+            compare="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/compare/store/mas...$branch?expand=1"
+            gh issue create --title "$title" --label store-mas-sync --body "$body"$'\n\n'"仓库不允许 Actions 开 PR，从这里开：$compare"
+          fi
+          echo "::warning::$SOURCE 合并进 store/mas 有冲突，已开 PR / issue（标签 store-mas-sync）"
+
+  mas-check:
+    needs: sync
+    if: needs.sync.outputs.merged == 'true'
+    # 按 store/mas 上的那份检查; 这个文件放在 main 上运行时也能找到它
+    uses: yzfly/LightRead/.github/workflows/mas-check.yml@store/mas
+    with:
+      ref: store/mas
