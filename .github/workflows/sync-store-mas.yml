@@ -5,9 +5,9 @@ name: Sync main into store/mas
 #  - 有冲突: 不动 store/mas; 把发版提交推成 sync/store-mas-<版本> 分支, 开 PR 到 store/mas 并打标签
 #    store-mas-sync, 由人在 PR 里解决冲突。仓库不允许 Actions 开 PR 时改开一个同标签的 issue, 附比较链接。
 #
-# 注意: release 和 tag 推送事件只运行被发版那个提交里的 workflow 文件, 也就是 main 上的那份。
-# 这个文件只在 store/mas 上时, 自动触发不会发生, 只能手动运行:
-#   gh workflow run sync-store-mas.yml -R yzfly/LightRead --ref store/mas -f source=v2.16.0
+# 这个文件在 main 和 store/mas 上各有一份, 内容保持一致: release、tag 推送和手动运行都只认默认分支 (main)
+# 上的 workflow 文件, 所以 main 上要有它 (2026-12-18 用户同意, main 上只有这一个文件, 不含商店版代码)。
+# 手动补一次同步: gh workflow run sync-store-mas.yml -R yzfly/LightRead -f source=vX.Y.Z
 on:
   release:
     types: [published]
