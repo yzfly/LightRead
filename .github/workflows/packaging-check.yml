@@ -55,6 +55,11 @@ jobs:
         run: |
           $wv = 'HKLM:\SOFTWARE\WOW6432Node\Microsoft\EdgeUpdate\Clients\{F3017226-FE2A-4295-8BDF-00C3A9A7E4C5}'
           Write-Output "WebView2: $((Get-ItemProperty $wv -ErrorAction SilentlyContinue).pv)"
+          # 安装包没有 Authenticode 签名：SmartScreen 会弹「Windows 已保护你的电脑」，无人值守时一直等着。
+          # 这里只测安装流程，所以在运行器上关掉 SmartScreen（读者那边的提示见 docs/distribution.md）
+          New-Item 'HKLM:\SOFTWARE\Policies\Microsoft\Windows\System' -Force | Out-Null
+          Set-ItemProperty 'HKLM:\SOFTWARE\Policies\Microsoft\Windows\System' EnableSmartScreen 0 -Type DWord
+          Set-ItemProperty 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Explorer' SmartScreenEnabled 'Off'
           winget settings --enable LocalManifestFiles
           $p = Start-Process winget -PassThru -NoNewWindow -ArgumentList @(
             'install', '--manifest', 'packaging/winget', '--silent', '--verbose-logs',

@@ -72,6 +72,7 @@ gh workflow run distribute.yml -R yzfly/LightRead --ref main -f tag=vX.Y.Z -f ch
 4. 合并后（通常 1–3 天），在仓库里加 secret `WINGET_TOKEN`。之后每次发版自动开 PR。
 
 注意：
+- **Windows 安装包没有 Authenticode 代码签名。** winget 下载后照样会经过 SmartScreen：新发布、下载量少的版本会弹「Windows 已保护你的电脑」，要点「更多信息 → 仍要运行」；无人值守的静默安装会一直停在这一步（本仓库 CI 测安装时关掉了 SmartScreen 才能跑完）。winget 的校验机器人一般能过，但读者体验和用浏览器下载一样。想消掉这个提示要给 exe 签名，例如开源项目可申请的 SignPath Foundation 免费证书，或 Azure Trusted Signing（按月收费）；签名是另一件事，本 PR 不涉及。
 - 包标识 `yzfly.LightRead` 一旦合并就不要改；`ProductCode: LightRead` 对应 Tauri 安装器写的卸载注册表键，winget 靠它认出已装的轻阅。
 - 如果改用全机安装（`installMode` 改成 `perMachine` 或 `both`），清单的 `Scope` 要跟着改。
 
