@@ -1,0 +1,58 @@
+id: io.github.yzfly.LightRead
+runtime: org.gnome.Platform
+runtime-version: '51'
+sdk: org.gnome.Sdk
+sdk-extensions:
+  - org.freedesktop.Sdk.Extension.node22
+  - org.freedesktop.Sdk.Extension.rust-stable
+command: lightread
+finish-args:
+  - --share=ipc
+  - --share=network
+  - --socket=wayland
+  - --socket=fallback-x11
+  - --socket=pulseaudio
+  - --device=dri
+  # Books are opened from wherever the reader keeps them. The Tauri dialog plugin
+  # uses GtkFileChooserDialog, not the file chooser portal, so it only sees what
+  # the sandbox can see.
+  - --filesystem=home
+
+modules:
+  - name: lightread
+    buildsystem: simple
+    build-options:
+      append-path: /usr/lib/sdk/node22/bin:/usr/lib/sdk/rust-stable/bin
+      env:
+        CARGO_HOME: /run/build/lightread/cargo
+        CARGO_NET_OFFLINE: 'true'
+        npm_config_cache: /run/build/lightread/flatpak-node/npm-cache
+        npm_config_offline: 'true'
+        XDG_CACHE_HOME: /run/build/lightread/flatpak-node/cache
+        TAURI_ENV_PLATFORM: linux
+        TAURI_ENV_ARCH: x86_64
+    build-commands:
+      - npm ci --offline
+      - npm run build
+      - cargo build --release --locked --offline --manifest-path src-tauri/Cargo.toml --features tauri/custom-protocol
+      - install -Dm755 src-tauri/target/release/lightread -t ${FLATPAK_DEST}/bin
+      - install -Dm644 ${FLATPAK_ID}.desktop -t ${FLATPAK_DEST}/share/applications
+      - install -Dm644 ${FLATPAK_ID}.metainfo.xml -t ${FLATPAK_DEST}/share/metainfo
+      - install -Dm644 src-tauri/icons/32x32.png ${FLATPAK_DEST}/share/icons/hicolor/32x32/apps/${FLATPAK_ID}.png
+      - install -Dm644 src-tauri/icons/128x128.png ${FLATPAK_DEST}/share/icons/hicolor/128x128/apps/${FLATPAK_ID}.png
+      - install -Dm644 src-tauri/icons/128x128@2x.png ${FLATPAK_DEST}/share/icons/hicolor/256x256/apps/${FLATPAK_ID}.png
+      - install -Dm644 src-tauri/icons/icon.png ${FLATPAK_DEST}/share/icons/hicolor/512x512/apps/${FLATPAK_ID}.png
+    sources:
+      - type: git
+        url: https://github.com/yzfly/LightRead.git
+        tag: v2.15.0
+        commit: ce5fc7d3dcdaf8e424bb3f91edd1a13b54b9075e
+        x-checker-data:
+          type: git
+          tag-pattern: ^v([\d.]+)$
+      - node-sources.json
+      - cargo-sources.json
+      - type: file
+        path: io.github.yzfly.LightRead.desktop
+      - type: file
+        path: io.github.yzfly.LightRead.metainfo.xml

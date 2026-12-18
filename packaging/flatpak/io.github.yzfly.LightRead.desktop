@@ -1,0 +1,15 @@
+[Desktop Entry]
+Type=Application
+Name=LightRead
+Name[zh_CN]=轻阅
+GenericName=Ebook Reader
+GenericName[zh_CN]=电子书阅读器
+Comment=Read ebooks and papers on your own device
+Comment[zh_CN]=开源、本地优先的电子书与论文阅读器
+Exec=lightread %F
+Icon=io.github.yzfly.LightRead
+Terminal=false
+Categories=Office;Viewer;
+Keywords=ebook;epub;pdf;mobi;azw3;fb2;djvu;reader;book;电子书;阅读;
+StartupWMClass=lightread
+MimeType=application/epub+zip;application/pdf;application/x-mobipocket-ebook;application/vnd.amazon.ebook;application/x-fictionbook+xml;application/vnd.comicbook+zip;application/vnd.comicbook-rar;image/vnd.djvu;text/plain;text/markdown;

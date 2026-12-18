@@ -1,0 +1,25 @@
+# Maintainer: yzfly <https://github.com/yzfly>
+# Repackages the official Debian package from the GitHub release.
+# Source of truth: https://github.com/yzfly/LightRead/tree/main/packaging/aur
+
+pkgname=lightread-bin
+_pkgname=lightread
+pkgver=2.15.0
+pkgrel=1
+pkgdesc="Free, open-source, local-first ebook and paper reader (EPUB, PDF, MOBI, AZW3, FB2, DjVu, TXT)"
+arch=('x86_64')
+url="https://code.jiangshu.ai/LightRead/"
+license=('AGPL-3.0-or-later')
+depends=('cairo' 'dbus' 'gdk-pixbuf2' 'glib2' 'glibc' 'gtk3' 'hicolor-icon-theme' 'libgcc' 'libsoup3' 'libstdc++' 'webkit2gtk-4.1')
+provides=("$_pkgname")
+conflicts=("$_pkgname")
+options=('!debug')
+source=("LightRead_${pkgver}_amd64.deb::https://github.com/yzfly/LightRead/releases/download/v${pkgver}/LightRead_${pkgver}_amd64.deb")
+sha256sums=('b79fea421834e8002c1337b65413d7f54865bfefcc2398e532de36b89cbeb8bf')
+noextract=("LightRead_${pkgver}_amd64.deb")
+
+package() {
+  bsdtar -xOf "LightRead_${pkgver}_amd64.deb" 'data.tar.*' | bsdtar -xf - -C "$pkgdir"
+  # The release .desktop file starts the app without the file it was asked to open.
+  sed -i 's/^Exec=lightread$/Exec=lightread %F/' "$pkgdir/usr/share/applications/LightRead.desktop"
+}

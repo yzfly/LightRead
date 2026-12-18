@@ -1,0 +1,5 @@
+node-sources.json
+cargo-sources.json
+.flatpak-builder/
+build-dir/
+repo/
