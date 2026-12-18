@@ -30,7 +30,7 @@ packaging/
 | 检查 | 做了什么 |
 | --- | --- |
 | bump | `node --test packaging/bump.test.mjs` |
-| winget（Windows） | `winget validate`，再用本地清单静默安装、核对注册表版本、卸载 |
+| winget（Windows） | `winget validate`；按清单的地址与摘要下载安装包，用 winget 会传的 `/S` 静默安装，核对卸载键（`ProductCode`）、版本与发布者，再静默卸载。不跑 `winget install`：在托管运行器上它会被 SmartScreen 拦住（见下文） |
 | homebrew（macOS） | `brew style`、`brew audit --cask --strict --online`、安装、核对版本、`--zap` 卸载 |
 | aur（Arch 容器） | `.SRCINFO` 与 PKGBUILD 一致、`makepkg`、`namcap`、安装后没有缺失的动态库 |
 | flatpak-lint | `appstreamcli validate`、`desktop-file-validate`、`flatpak-builder-lint manifest` |
@@ -72,7 +72,7 @@ gh workflow run distribute.yml -R yzfly/LightRead --ref main -f tag=vX.Y.Z -f ch
 4. 合并后（通常 1–3 天），在仓库里加 secret `WINGET_TOKEN`。之后每次发版自动开 PR。
 
 注意：
-- **Windows 安装包没有 Authenticode 代码签名。** winget 下载后照样会经过 SmartScreen：新发布、下载量少的版本会弹「Windows 已保护你的电脑」，要点「更多信息 → 仍要运行」；无人值守的静默安装会一直停在这一步（本仓库 CI 测安装时关掉了 SmartScreen 才能跑完）。winget 的校验机器人一般能过，但读者体验和用浏览器下载一样。想消掉这个提示要给 exe 签名，例如开源项目可申请的 SignPath Foundation 免费证书，或 Azure Trusted Signing（按月收费）；签名是另一件事，本 PR 不涉及。
+- **Windows 安装包没有 Authenticode 代码签名，这是 winget 上架的主要风险。** 2026-12-18 在 GitHub 的 Windows 运行器上实测：直接运行 `LightRead_2.15.0_x64-setup.exe /S` 几秒装完，注册表里是 `LightRead 2.15.0 / yzfly`，和清单一致；但 `winget install --manifest packaging/winget --silent` 在「Starting package install」之后一直不结束，安装包进程根本没起来，同时 SmartScreen 在运行（关掉 SmartScreen 策略也一样）。winget 下载的文件带「来自网络」标记，未签名、下载量少的 exe 会被 SmartScreen 拦下等人确认。读者在自己电脑上用 winget 时会看到「Windows 已保护你的电脑」，点「更多信息 → 仍要运行」即可；winget-pkgs 的校验机器人如果也卡在这里，PR 会被标成安装失败或超时。遇到时先在 PR 里说明情况请审核员看；根本解决是给 exe 签名，例如开源项目可申请的 SignPath Foundation 免费证书，或 Azure Trusted Signing（按月收费）。签名不在本 PR 范围内。
 - 包标识 `yzfly.LightRead` 一旦合并就不要改；`ProductCode: LightRead` 对应 Tauri 安装器写的卸载注册表键，winget 靠它认出已装的轻阅。
 - 如果改用全机安装（`installMode` 改成 `perMachine` 或 `both`），清单的 `Scope` 要跟着改。
 
@@ -111,6 +111,7 @@ Flathub 是审核最严的渠道。按 [Flathub 要求](https://docs.flathub.org
 - **从源码构建**：开源应用必须从源码构建，不接受重打 deb。清单检出 tag，`npm ci --offline` + `npm run build` 构建前端，`cargo build --release --offline --features tauri/custom-protocol` 编译 Rust。构建时不能联网，所以 npm 和 cargo 依赖都要预先列成 `node-sources.json`、`cargo-sources.json`（`generate-sources.sh` 用 flatpak-builder-tools 生成，固定了工具的提交）。
 - **运行时用 GNOME 51**（提交时要求最新版），扩展 node22、rust-stable。轻阅在 Linux 上只依赖 GTK 3、WebKitGTK 4.1、libsoup 3，GNOME 运行时都有。
 - **metainfo** 写了英文与中文简介、截图（指向 tag 下的 `docs/screenshots/*.png`）、发布记录；`appstreamcli validate` 通过。
+- **已实际构建过（2026-12-18）**：用 Flathub 官方构建镜像（GNOME 51）离线构建 v2.15.0 源码成功，导出包约 17 MB；装上后在 Xvfb 里启动，藏书页正常显示。`flatpak-builder-lint` 对构建结果只报截图没有镜像到 Flathub（`appstream-external-screenshot-url`），这一项由 Flathub 自己的构建流程处理，本地构建都会报。
 - 应用数据在沙箱里：`~/.var/app/io.github.yzfly.LightRead/data/com.yzfly.lightread/`。从 deb / AppImage 换到 Flatpak 的读者要先用「藏书包」导出、再导入（或用同步）。
 
 首次提交步骤：
