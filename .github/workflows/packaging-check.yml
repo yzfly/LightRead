@@ -51,18 +51,29 @@ jobs:
           exit 1
       - name: 用清单安装并卸载（静默、当前用户）
         shell: pwsh
+        timeout-minutes: 15
         run: |
+          $wv = 'HKLM:\SOFTWARE\WOW6432Node\Microsoft\EdgeUpdate\Clients\{F3017226-FE2A-4295-8BDF-00C3A9A7E4C5}'
+          Write-Output "WebView2: $((Get-ItemProperty $wv -ErrorAction SilentlyContinue).pv)"
           winget settings --enable LocalManifestFiles
-          winget install --manifest packaging/winget --silent --accept-package-agreements --accept-source-agreements --disable-interactivity
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $p = Start-Process winget -PassThru -NoNewWindow -ArgumentList @(
+            'install', '--manifest', 'packaging/winget', '--silent', '--verbose-logs',
+            '--accept-package-agreements', '--accept-source-agreements', '--disable-interactivity')
+          if (-not $p.WaitForExit(600000)) {
+            Write-Output '安装 10 分钟没有结束，当前进程：'
+            Get-CimInstance Win32_Process | Select-Object ProcessId, ParentProcessId, Name, CommandLine | Format-Table -AutoSize -Wrap | Out-String -Width 400
+            Get-ChildItem "$env:LOCALAPPDATA\Packages\Microsoft.DesktopAppInstaller_8wekyb3d8bbwe\LocalState\DiagOutputDir" -ErrorAction SilentlyContinue |
+              Sort-Object LastWriteTime | Select-Object -Last 2 | ForEach-Object { Get-Content $_.FullName -Tail 60 }
+            exit 1
+          }
+          if ($p.ExitCode -ne 0) { Write-Error "winget install 返回 $($p.ExitCode)"; exit 1 }
           $exe = Join-Path $env:LOCALAPPDATA 'LightRead\lightread.exe'
           if (-not (Test-Path $exe)) { Write-Error "没有找到 $exe"; exit 1 }
           $key = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\LightRead'
           $version = (Get-ItemProperty $key).DisplayVersion
           $expected = (Get-Content packaging/release.json | ConvertFrom-Json).version
           if ($version -ne $expected) { Write-Error "已安装 $version，清单是 $expected"; exit 1 }
-          & "$env:LOCALAPPDATA\LightRead\uninstall.exe" /S
-          Start-Sleep -Seconds 10
+          winget uninstall --manifest packaging/winget --silent --disable-interactivity
           if (Test-Path $key) { Write-Error '卸载后安装记录仍在'; exit 1 }
 
   homebrew:
