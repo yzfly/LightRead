@@ -1,4 +1,5 @@
 import { isTauri } from '../storage/types.ts'
+import { isMasBuild } from './distribution.ts'
 
 interface PaperAgentTestBridge {
   invoke<T>(command: string, args: Record<string, unknown>): Promise<T>
@@ -77,13 +78,16 @@ function testBridge(): PaperAgentTestBridge | undefined {
   return typeof window === 'undefined' ? undefined : window.__LIGHTREAD_PAPER_AGENT_TEST_BRIDGE__
 }
 
-/** Native in production; an explicit in-page bridge exists only for browser contract tests. */
+/**
+ * Native in production; an explicit in-page bridge exists only for browser contract tests.
+ * The Mac App Store build leaves the agents out: the sandbox cannot run the local CLIs (Cargo feature mas).
+ */
 export function paperAgentRuntimeAvailable(): boolean {
   if (testBridge()) return true
   const mobileHost = typeof navigator !== 'undefined'
     && (/Android|iPhone|iPad|iPod/i.test(navigator.userAgent)
       || (/Macintosh/i.test(navigator.userAgent) && navigator.maxTouchPoints > 1))
-  return isTauri() && !mobileHost
+  return isTauri() && !mobileHost && !isMasBuild()
 }
 
 async function invokeAgent<T>(command: string, args: Record<string, unknown>): Promise<T> {

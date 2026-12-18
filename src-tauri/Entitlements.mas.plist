@@ -1,0 +1,23 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!--
+  Mac App Store 版的沙盒权限 (tauri.mas.conf.json, scripts/build-macos-mas.mjs)。只开用得到的:
+  - network.client: 书源、同步、WebDAV、AI、在线语音 API、模型下载 (生产代码不监听端口, 不要 network.server)
+  - files.user-selected.read-write: 打开 / 导入文件和文件夹、导出、Calibre 书库 (每次运行在对话框里选)
+  书库固定在容器里, 不记住容器外的文件夹, 所以不要 files.bookmarks.app-scope。
+  application-identifier / team-identifier 要与描述文件一致; 没有描述文件的检查构建由打包脚本去掉这两项。
+-->
+<plist version="1.0">
+<dict>
+  <key>com.apple.security.app-sandbox</key>
+  <true/>
+  <key>com.apple.security.network.client</key>
+  <true/>
+  <key>com.apple.security.files.user-selected.read-write</key>
+  <true/>
+  <key>com.apple.application-identifier</key>
+  <string>3HNKBKJ59V.com.yzfly.lightread</string>
+  <key>com.apple.developer.team-identifier</key>
+  <string>3HNKBKJ59V</string>
+</dict>
+</plist>

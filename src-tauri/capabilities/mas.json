@@ -1,0 +1,73 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "mas",
+  "description": "Mac App Store 版主窗口权限 (tauri.mas.conf.json 只启用这一份): 与 default 相同, 去掉沙盒外的主目录、外接卷与 Windows 字体范围; 用户在对话框里选的文件由对话框插件临时放进范围。不需要 opener 打开本机路径 (只给应用内更新与论文 Agent 用, 商店版没有)",
+  "windows": [
+    "main"
+  ],
+  "permissions": [
+    "core:default",
+    "core:window:allow-is-fullscreen",
+    "core:window:allow-set-fullscreen",
+    "core:window:allow-start-dragging",
+    "core:window:allow-minimize",
+    "core:window:allow-toggle-maximize",
+    "core:window:allow-maximize",
+    "core:window:allow-unmaximize",
+    "core:window:allow-is-maximized",
+    "core:window:allow-close",
+    "core:window:allow-set-theme",
+    "sql:default",
+    "sql:allow-execute",
+    "sql:allow-select",
+    "fs:allow-appdata-read-recursive",
+    "fs:allow-appdata-write-recursive",
+    "fs:allow-appconfig-read-recursive",
+    "fs:allow-mkdir",
+    "fs:allow-exists",
+    "fs:allow-remove",
+    "fs:allow-read-file",
+    "fs:allow-write-file",
+    "fs:allow-read-dir",
+    "fs:allow-stat",
+    {
+      "identifier": "fs:scope",
+      "allow": [
+        {
+          "path": "$APPDATA/**"
+        },
+        {
+          "path": "$APPCONFIG/**"
+        },
+        {
+          "path": "/Library/Fonts/**"
+        },
+        {
+          "path": "/System/Library/Fonts/**"
+        }
+      ]
+    },
+    "dialog:default",
+    "opener:default",
+    {
+      "identifier": "http:default",
+      "allow": [
+        {
+          "url": "https://**"
+        },
+        {
+          "url": "http://**"
+        },
+        {
+          "url": "https://*:*"
+        },
+        {
+          "url": "http://*:*"
+        }
+      ]
+    }
+  ],
+  "platforms": [
+    "macOS"
+  ]
+}

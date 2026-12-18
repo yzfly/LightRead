@@ -12,6 +12,7 @@ import { BOOK_RECORDS_KEY, TRANSLATE_VIEWS, parseBookRecords, type TranslateView
 import { BASIC_MARK_DEFAULT, migrateLevel, normalizeLevel, savedBasicMark, type BasicMark, type DjLevel } from '../services/dianjing/level.ts'
 import { LOCAL_AI_PROVIDER } from '../services/localChatCore.ts'
 import { normalizeAiPrompts, type AiPrompt } from '../services/aiPrompts.ts'
+import { edgeTtsOffered } from '../services/distribution.ts'
 
 export interface ReaderPrefs {
   fontSize: number
@@ -390,7 +391,8 @@ const defaults: SettingsState = {
   },
   autoReadSeconds: 15,
   pdfReflowDefault: 'auto',
-  ttsEngine: 'edge',
+  // 商店版没有 Edge 在线朗读, 默认用系统语音 (本机语音要先下载模型)
+  ttsEngine: edgeTtsOffered() ? 'edge' : 'system',
   ttsRate: 1,
   ttsVoice: '',
   edgeVoice: 'zh-TW-HsiaoChenNeural',

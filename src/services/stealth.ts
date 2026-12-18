@@ -9,14 +9,19 @@
  * 这里是纯函数 + 原生命令的薄封装, 阅读页负责界面状态。
  */
 import type { StealthPrefs } from '../stores/settings'
+import { isMasBuild } from './distribution.ts'
 
 export const STEALTH_BG_MIN = 0.2
 export const STEALTH_TEXT_MIN = 0.4
 
-/** 只有桌面安装版有窗口控制; 网页版与 App 不提供 */
+/**
+ * 只有桌面安装版有窗口控制; 网页版与 App 不提供。
+ * Mac App Store 版也不提供: 透明窗口要用私有 API (macOSPrivateApi), 审核不收。
+ */
 export function stealthSupported(): boolean {
   // 与 storage/types 的 isTauri 相同; 这里内联, 纯函数测试不必加载存储层
   return typeof window !== 'undefined' && '__TAURI_INTERNALS__' in window && !/Android|iPhone|iPad/i.test(globalThis.navigator?.userAgent ?? '')
+    && !isMasBuild()
 }
 
 export function clampOpacity(v: unknown, min: number): number {

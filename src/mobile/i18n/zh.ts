@@ -854,6 +854,7 @@ export default {
   'update.checking': '检查中…',
   'update.latest': '当前已是最新版本',
   'update.managedByFlathub': '这个版本通过 Flathub 更新：在软件中心更新，或运行 flatpak update。',
+  'update.managedByAppStore': '这个版本通过 Mac App Store 更新。',
   'update.newVersion': '发现新版本',
   'update.action': '更新',
   'update.downloadingShort': '下载中…',

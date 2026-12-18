@@ -49,6 +49,7 @@ import LocalModelPack from '../components/LocalModelPack.vue'
 import LocalChatModels from '../components/LocalChatModels.vue'
 import { LOCAL_AI_PROVIDER } from '../services/localChatCore'
 import { localChatStatus } from '../services/localLlm'
+import { isMasBuild } from '../services/distribution'
 import {
   paperAgentRuntimeAvailable,
   paperAgentEngineStatus,
@@ -1734,7 +1735,8 @@ const APPEARANCE_OPTIONS = [
             {{ t('common.current') }}: <code>{{ settings.libraryRoot || t('settings.defaultAppData') }}</code>
           </div>
         </div>
-        <div class="row-actions">
+        <!-- Mac App Store 版的书库固定在沙盒容器里 (storage/types 的 getLibraryRoot) -->
+        <div v-if="!isMasBuild()" class="row-actions">
           <button class="btn" :disabled="!!migrating" @click="changeLibraryRoot">{{ t('settings.changeLocation') }}</button>
           <button v-if="settings.libraryRoot" class="btn" :disabled="!!migrating" @click="resetLibraryRoot">{{ t('settings.restoreDefault') }}</button>
         </div>
@@ -1836,7 +1838,7 @@ const APPEARANCE_OPTIONS = [
           </button>
         </div>
       </div>
-      <div v-if="updatesManaged === 'flatpak'" class="update-state" role="status">{{ t('update.managedByFlathub') }}</div>
+      <div v-if="updatesManaged" class="update-state" role="status">{{ t(updatesManaged === 'mas' ? 'update.managedByAppStore' : 'update.managedByFlathub') }}</div>
 
       <!-- 检查结果 -->
       <div v-if="checkError" class="update-state error" role="alert">

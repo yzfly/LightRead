@@ -44,6 +44,10 @@
 - t9 从开发机直连不通时经 MacAir 中转（`ssh macair 'ssh t9 …'`，不支持跳板转发，传文件用 tar 管道）。
 - 还没有真机验收：后台听书、大 PDF 内存、手势要靠 TestFlight 读者反馈确认。
 
+## Mac App Store（2026-12-18 起，未上架）
+
+商店版是桌面的另一种构建，只用 `node scripts/build-macos-mas.mjs` 出包（只在 Mac 上跑，做法与主人要做的事见 [Mac App Store 版](docs/mac-app-store.md)）。开关只有前端 `LIGHTREAD_DISTRIBUTION=mas`（读它用 `src/services/distribution.ts`）和 Rust 特性 `mas`。商店版不编译、不显示 Edge 在线朗读（2026-12-18 用户决定，默认系统语音），也没有应用内更新、论文 Agent 本机 CLI、BabelDOC、摸鱼模式、影子书源、自定义书库位置。新增会调用本机程序、写容器外路径或用私有 API 的功能，要同时给商店版做开关。DMG 版不受影响。
+
 ## 技术栈
 
 - 前端: Vue 3 `<script setup>` + TypeScript + Vite 8 + Pinia + vue-router (hash 路由，兼容 Tauri file 协议)

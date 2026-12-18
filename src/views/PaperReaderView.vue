@@ -113,6 +113,7 @@ import { useStealth } from '../composables/useStealth'
 import { setWindowFullscreen, windowChrome } from '../services/windowChrome'
 import { stealthBackground, stealthColors, stealthInkMatrix, stealthPdfColors } from '../services/stealth'
 import StealthStrip from '../components/StealthStrip.vue'
+import { edgeTtsOffered } from '../services/distribution'
 
 const route = useRoute()
 const router = useRouter()
@@ -5113,7 +5114,7 @@ onBeforeUnmount(() => {
       <div v-if="edgeAvailable()" class="tts-row">
         <label>{{ t('tts.engine') }}</label>
         <div class="seg" style="flex: 1">
-          <button :class="{ active: settings.ttsEngine === 'edge' }" @click="settings.ttsEngine = 'edge'; resetEdgeFailure()">{{ t('tts.engineEdge') }}</button>
+          <button v-if="edgeTtsOffered()" :class="{ active: settings.ttsEngine === 'edge' }" @click="settings.ttsEngine = 'edge'; resetEdgeFailure()">{{ t('tts.engineEdge') }}</button>
           <button v-if="localVoiceOffered()" :class="{ active: settings.ttsEngine === 'qwen' }" :title="t(localVoiceExperimental() ? 'tts.engineQwenTitleQtts' : 'tts.engineQwenTitle')" @click="settings.ttsEngine = 'qwen'; resetEdgeFailure()">{{ t('tts.engineLocal') }}</button>
           <button :class="{ active: settings.ttsEngine === 'system' }" @click="settings.ttsEngine = 'system'">{{ t('tts.engineSystem') }}</button>
           <button :class="{ active: settings.ttsEngine === 'cloud' }" :title="t('tts.engineCloudTitle')" @click="settings.ttsEngine = 'cloud'; resetEdgeFailure()">{{ t('tts.engineCloud') }}</button>
