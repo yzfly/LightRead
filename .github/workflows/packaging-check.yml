@@ -14,6 +14,15 @@ on:
         description: '完整构建一次 Flatpak（从源码编译，约 30 分钟）'
         type: boolean
         default: false
+      flatpak_source:
+        description: 'Flatpak 用哪份源码：release = release.json 记录的 tag；checkout = 本次运行的提交（发版前检查用）'
+        type: choice
+        options: [release, checkout]
+        default: release
+      linux_bundle:
+        description: '打一次 deb / rpm，检查 .desktop（AUR 重打的就是 deb）'
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -148,7 +157,12 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - name: 生成离线 npm 与 cargo 源
-        run: packaging/flatpak/generate-sources.sh "v$(jq -r .version packaging/release.json)"
+        run: |
+          if [ "${{ inputs.flatpak_source }}" = checkout ]; then
+            packaging/flatpak/generate-sources.sh .
+          else
+            packaging/flatpak/generate-sources.sh "v$(jq -r .version packaging/release.json)"
+          fi
       - uses: actions/upload-artifact@v4
         with:
           name: flatpak-sources
@@ -169,8 +183,48 @@ jobs:
         with:
           name: flatpak-sources
           path: packaging/flatpak
+      - name: 用本次提交的源码代替 tag
+        if: ${{ inputs.flatpak_source == 'checkout' }}
+        run: |
+          python3 - packaging/flatpak/io.github.yzfly.LightRead.yml <<'PY'
+          import sys
+          path = sys.argv[1]
+          text = open(path).read()
+          start = text.index('      - type: git\n')
+          end = text.index('      - node-sources.json\n')
+          open(path, 'w').write(text[:start] + '      - type: dir\n        path: ../..\n        skip: [.git, .flatpak-builder, flatpak_app, repo]\n' + text[end:])
+          PY
       - uses: flatpak/flatpak-github-actions/flatpak-builder@v6
         with:
           bundle: io.github.yzfly.LightRead.flatpak
           manifest-path: packaging/flatpak/io.github.yzfly.LightRead.yml
           cache: false
+
+  linux-bundle:
+    if: ${{ github.event_name == 'workflow_dispatch' && inputs.linux_bundle }}
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@v4
+      - name: 安装 Linux 依赖
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libwebkit2gtk-4.1-dev libappindicator3-dev librsvg2-dev patchelf libasound2-dev cmake rpm
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - uses: dtolnay/rust-toolchain@stable
+      - run: npm ci
+      - name: 打 deb / rpm 并检查 .desktop
+        run: |
+          npm run tauri -- build --bundles deb,rpm -- --locked
+          deb=$(ls src-tauri/target/release/bundle/deb/*.deb)
+          rpm=$(ls src-tauri/target/release/bundle/rpm/*.rpm)
+          dpkg-deb --fsys-tarfile "$deb" | tar -xO ./usr/share/applications/LightRead.desktop > deb.desktop
+          rpm2cpio "$rpm" | cpio -i --quiet --to-stdout ./usr/share/applications/LightRead.desktop > rpm.desktop
+          cat deb.desktop
+          for f in deb.desktop rpm.desktop; do
+            grep -qx 'Exec=lightread %F' "$f" || { echo "::error::$f 没有 Exec=lightread %F"; exit 1; }
+            grep -q '^MimeType=application/pdf;' "$f"
+            desktop-file-validate "$f" || true
+          done

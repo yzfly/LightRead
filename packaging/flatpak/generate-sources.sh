@@ -1,11 +1,13 @@
 #!/usr/bin/env bash
 # Regenerate the offline npm and cargo sources that the Flatpak manifest needs,
-# for one LightRead tag. Writes node-sources.json and cargo-sources.json next to
-# this script. Needs git, curl, python3 (with venv) and network access.
+# for one LightRead tag, or for a local checkout. Writes node-sources.json and
+# cargo-sources.json next to this script. Needs git, curl, python3 (with venv)
+# and network access.
 #
 #   packaging/flatpak/generate-sources.sh v2.15.0
+#   packaging/flatpak/generate-sources.sh .        # lockfiles of the working tree
 set -euo pipefail
-tag=${1:?usage: generate-sources.sh vX.Y.Z}
+tag=${1:?usage: generate-sources.sh vX.Y.Z | <checkout dir>}
 here=$(cd "$(dirname "$0")" && pwd)
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
@@ -17,7 +19,11 @@ git -C "$work/tools" checkout --quiet "$tools_rev"
 
 for f in package-lock.json src-tauri/Cargo.lock; do
   mkdir -p "$work/src/$(dirname "$f")"
-  curl -fsSL "https://raw.githubusercontent.com/yzfly/LightRead/$tag/$f" -o "$work/src/$f"
+  if [ -d "$tag" ]; then
+    cp "$tag/$f" "$work/src/$f"
+  else
+    curl -fsSL "https://raw.githubusercontent.com/yzfly/LightRead/$tag/$f" -o "$work/src/$f"
+  fi
 done
 
 python3 -m venv "$work/venv"
