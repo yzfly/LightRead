@@ -43,6 +43,7 @@ import { resolvedTheme } from '../services/appearance'
 import { aiServiceId, chooseAiService, providerById, chatStream } from '../services/ai'
 import { explainAiError } from '../services/aiErrorCore'
 import AiProviderPicker from '../components/settings/AiProviderPicker.vue'
+import AiPromptList from '../components/AiPromptList.vue'
 import AiExplainPromptField from '../components/AiExplainPromptField.vue'
 import LocalModelPack from '../components/LocalModelPack.vue'
 import LocalChatModels from '../components/LocalChatModels.vue'
@@ -1607,6 +1608,7 @@ const APPEARANCE_OPTIONS = [
       </div>
       <div v-if="aiTestResult" class="dav-info ai-result" :class="{ error: aiTestFailed }" role="status">{{ aiTestResult }}</div>
       <AiExplainPromptField />
+      <AiPromptList />
       <LocalModelPack />
       <LocalModelPack kind="book" />
       <LocalModelPack kind="tts" />

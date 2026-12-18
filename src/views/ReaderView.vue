@@ -51,6 +51,8 @@ import { matchesMQ, MQ } from '../composables/useMediaQuery'
 import { searchBook, type SearchHit } from '../services/bookSearch'
 import { chooseAiService, readerSystemPrompt, explainPrompt } from '../services/ai'
 import { aiServiceLine } from '../services/aiChatCore'
+import type { AiPrompt } from '../services/aiPrompts'
+import AiPromptChips from '../components/AiPromptChips.vue'
 import { useReaderChat } from '../composables/useReaderChat'
 import ChatMarkdown from '../components/ChatMarkdown.vue'
 import TocList, { type TocItem } from '../components/TocList.vue'
@@ -392,6 +394,12 @@ function sendAi() {
   if (!content || aiStreaming.value) return
   aiInput.value = ''
   aiChat.ask(content)
+}
+
+/** 点了存的提示词: 发出它的内容, 气泡里显示名字 */
+function useAiPrompt(prompt: AiPrompt) {
+  if (aiStreaming.value) return
+  aiChat.ask(prompt.content, { label: prompt.name })
 }
 
 /** 划词 → AI 解读: 气泡里只放引用的原文和一句「解读这段文字」; 正在回答时停下那个回答, 问这一段 */
@@ -3902,6 +3910,7 @@ onBeforeUnmount(() => {
               </div>
             </div>
           </div>
+          <AiPromptChips class="ai-prompt-chips" :disabled="aiStreaming" :draft="aiInput" @use="useAiPrompt" />
           <div class="ai-input-row">
             <input
               v-model="aiInput"
@@ -4911,6 +4920,9 @@ onBeforeUnmount(() => {
 .ai-cursor {
   color: var(--brand);
   animation: tts-pulse 1s ease-in-out infinite;
+}
+.ai-prompt-chips {
+  margin-top: var(--space-2);
 }
 .ai-input-row {
   display: flex;
