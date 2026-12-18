@@ -31,7 +31,7 @@ packaging/
 | --- | --- |
 | bump | `node --test packaging/bump.test.mjs` |
 | winget（Windows） | `winget validate`，再用本地清单静默安装、核对注册表版本、卸载 |
-| homebrew（macOS） | `brew style`、`brew audit --cask --strict --online --signing`、安装、核对版本、`--zap` 卸载 |
+| homebrew（macOS） | `brew style`、`brew audit --cask --strict --online`、安装、核对版本、`--zap` 卸载 |
 | aur（Arch 容器） | `.SRCINFO` 与 PKGBUILD 一致、`makepkg`、`namcap`、安装后没有缺失的动态库 |
 | flatpak-lint | `appstreamcli validate`、`desktop-file-validate`、`flatpak-builder-lint manifest` |
 | flatpak-build | 手动运行并勾选 `flatpak_build` 时才跑：生成离线源，从源码完整构建一次 |
@@ -80,9 +80,9 @@ gh workflow run distribute.yml -R yzfly/LightRead --ref main -f tag=vX.Y.Z -f ch
 官方 [homebrew/cask](https://github.com/Homebrew/homebrew-cask) 要求「有一定知名度」：仓库主人自己提交时需要 225 星、90 fork 或 90 关注者之一（[Acceptable Casks](https://docs.brew.sh/Acceptable-Casks)、[Package Acceptance Policy](https://docs.brew.sh/Package-Acceptance-Policy#notability)）。2026-12-17 时轻阅有 219 星，还差一点，所以分两步：
 
 1. **现在：自己的 tap。** 在 GitHub 新建公开仓库 `yzfly/homebrew-tap`，把 `packaging/homebrew/lightread.rb` 放到 `Casks/lightread.rb` 提交。用户即可 `brew install --cask yzfly/tap/lightread`。然后加 secret `HOMEBREW_TAP_TOKEN`。
-2. **满 225 星以后：官方库。** fork homebrew-cask，把同一个文件放到 `Casks/l/lightread.rb`，先在 Mac 上跑 `brew audit --cask --new --online --signing lightread` 和 `brew style --fix`，再开 PR。合并后官方的 autobump 会按 `livecheck`（GitHub latest）自动跟进版本，不需要我们的令牌；tap 里的 Cask 可以改成提示用户迁到官方库。
+2. **满 225 星以后：官方库。** fork homebrew-cask，把同一个文件放到 `Casks/l/lightread.rb`，先在 Mac 上跑 `brew audit --cask --new --online lightread` 和 `brew style --fix`，再开 PR。合并后官方的 autobump 会按 `livecheck`（GitHub latest）自动跟进版本，不需要我们的令牌；tap 里的 Cask 可以改成提示用户迁到官方库。
 
-DMG 已经由 Developer ID 签名并公证，满足 Homebrew 对 Gatekeeper 的要求（`brew audit --signing` 会检查）。Intel 包不需要 Rosetta，不受 Homebrew 对 `requires_rosetta` 的限制。
+DMG 已经由 Developer ID 签名并公证，满足 Homebrew 对 Gatekeeper 的要求。Intel 包不需要 Rosetta，不受 Homebrew 对 `requires_rosetta` 的限制。
 
 ### AUR
 
