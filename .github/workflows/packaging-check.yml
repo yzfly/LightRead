@@ -81,6 +81,8 @@ jobs:
     env:
       HOMEBREW_NO_AUTO_UPDATE: '1'
       HOMEBREW_NO_INSTALL_FROM_API: '1'
+      # audit --online 会查 GitHub API，匿名额度在共享运行器上很快用完
+      HOMEBREW_GITHUB_API_TOKEN: ${{ github.token }}
     steps:
       - uses: actions/checkout@v4
       - name: brew style / audit / install
