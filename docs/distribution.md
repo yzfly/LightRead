@@ -34,7 +34,8 @@ packaging/
 | homebrew（macOS） | `brew style`、`brew audit --cask --strict --online`、安装、核对版本、`--zap` 卸载 |
 | aur（Arch 容器） | `.SRCINFO` 与 PKGBUILD 一致、`makepkg`、`namcap`、安装后没有缺失的动态库 |
 | flatpak-lint | `appstreamcli validate`、`desktop-file-validate`、`flatpak-builder-lint manifest` |
-| flatpak-build | 手动运行并勾选 `flatpak_build` 时才跑：生成离线源，从源码完整构建一次 |
+| flatpak-build | 手动运行并勾选 `flatpak_build` 时才跑：生成离线源，从源码完整构建一次。`flatpak_source=checkout` 用本次运行的提交代替 tag（发版前先确认下一版能构建） |
+| linux-bundle | 手动运行并勾选 `linux_bundle` 时才跑：打 deb / rpm，确认 `.desktop` 是 `Exec=lightread %F` |
 
 ## 发版后自动更新
 
