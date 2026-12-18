@@ -18,13 +18,11 @@ Mac App Store（MAS）版是桌面版的另一种构建：同一份代码，开�
 2. 有冲突：`store/mas` 不动；发版提交推成 `sync/store-mas-<版本>` 分支，开 PR 到 `store/mas`，打标签 `store-mas-sync`。仓库没允许 Actions 开 PR 时（设置 → Actions → General →「Allow GitHub Actions to create and approve pull requests」），改开同标签的 issue，附开 PR 的链接。
 3. 解决冲突：`git switch store/mas && git pull && git merge origin/sync/store-mas-<版本>`，解决后跑 `npm run test:mas`，推送 `store/mas`（不强推），关掉 PR / issue，删掉 sync 分支。
 
-触发：GitHub 的 release 和 tag 推送事件只运行被发版那个提交（`main`）里的 workflow 文件。这个文件只在 `store/mas` 上时不会自动触发，要在发版后手动运行：
+触发：release 发布或推 `v*` / `app-v*` tag 时自动运行。GitHub 只运行默认分支上的 workflow 文件，所以 `sync-store-mas.yml` 在 `main` 上也有一份（只这一个文件，不含商店版代码，2026-12-18 用户同意），两份内容保持一致。要手动补一次：
 
 ```bash
-gh workflow run sync-store-mas.yml -R yzfly/LightRead --ref store/mas -f source=vX.Y.Z
+gh workflow run sync-store-mas.yml -R yzfly/LightRead -f source=vX.Y.Z
 ```
-
-把同一个文件也放进 `main`（只这一个文件，不含商店版代码）后，release 发布或推 `v*` / `app-v*` tag 时自动运行。
 
 ## 和 DMG 版的差别
 
