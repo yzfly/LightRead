@@ -237,8 +237,8 @@ jobs:
           npm run tauri -- build --bundles deb,rpm -- --locked
           deb=$(ls src-tauri/target/release/bundle/deb/*.deb)
           rpm=$(ls src-tauri/target/release/bundle/rpm/*.rpm)
-          dpkg-deb --fsys-tarfile "$deb" | tar -xO ./usr/share/applications/LightRead.desktop > deb.desktop
-          rpm2cpio "$rpm" | cpio -i --quiet --to-stdout ./usr/share/applications/LightRead.desktop > rpm.desktop
+          dpkg-deb --fsys-tarfile "$deb" | tar -xO --wildcards '*usr/share/applications/LightRead.desktop' > deb.desktop
+          rpm2cpio "$rpm" | cpio -i --quiet --to-stdout '*usr/share/applications/LightRead.desktop' > rpm.desktop
           cat deb.desktop
           for f in deb.desktop rpm.desktop; do
             grep -qx 'Exec=lightread %F' "$f" || { echo "::error::$f 没有 Exec=lightread %F"; exit 1; }
