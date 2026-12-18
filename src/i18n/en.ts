@@ -836,6 +836,7 @@ export default {
   'update.check': 'Check for updates',
   'update.checking': 'Checking…',
   'update.latest': 'You’re on the latest version',
+  'update.managedByFlathub': 'This version is updated through Flathub: update it in your software center or run flatpak update.',
   'update.newVersion': 'New version available',
   'update.action': 'Update',
   'update.downloadingShort': 'Downloading…',

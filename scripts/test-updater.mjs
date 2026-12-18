@@ -35,7 +35,7 @@ const hook = registerHooks({
 const {
   checkUpdate, pickRecommendedDownload, watchUpdateAvailability, canInAppInstall, openDownload, downloadInstaller,
   mirrorDownloadUrl, parseReleaseDownloadUrl, mirrorLinkFor, downloadPlan, parseSha256Sums, parseMirrorReleases,
-  githubUnreachable, SOURCE_TIMEOUTS, RELEASES_URL, MIRROR_RELEASES_URL, WEB_PROBE_MS,
+  githubUnreachable, updatesManagedBy, SOURCE_TIMEOUTS, RELEASES_URL, MIRROR_RELEASES_URL, WEB_PROBE_MS,
   openInstaller, resumePendingInstall, installPermissionGranted, installWithPrompt, downloadErrorMessage,
 } = await import(updaterUrl)
 // 更新器在下载/打开链接时才动态导入 Tauri 插件, 钩子需保留到测试结束 (只拦截 updater.ts 的导入)。
@@ -67,6 +67,7 @@ beforeEach(() => {
   state.storage.clear()
   state.native = true
   globalThis.__APP_ARCH__ = ''
+  delete globalThis.__APP_DISTRIBUTION__
   state.fetcher = async () => ({ json: async () => release() })
   Object.defineProperty(globalThis, 'navigator', { configurable: true, value: { userAgent: 'Mozilla/5.0 (Linux; Android 12)' } })
   globalThis.localStorage = {
@@ -130,6 +131,22 @@ test('complete cached releases use six hours, recompute installed version and al
   cached([apk], now - 6 * 60 * 60 * 1000 - 1)
   await checkUpdate()
   assert.equal(state.calls.length, 2)
+})
+
+test('Flatpak builds leave updates to Flathub: no checks, no in-app install', async () => {
+  assert.equal(updatesManagedBy(), '')
+  globalThis.__APP_DISTRIBUTION__ = 'flatpak'
+  Object.defineProperty(globalThis, 'navigator', { configurable: true, value: { userAgent: 'Mozilla/5.0 (X11; Linux x86_64)' } })
+  assert.equal(updatesManagedBy(), 'flatpak')
+  assert.equal(canInAppInstall(), false)
+  const updates = []
+  const stop = watchUpdateAvailability(info => updates.push(info))
+  window.dispatchEvent(new Event('focus'))
+  window.dispatchEvent(new Event('online'))
+  await settled()
+  stop()
+  assert.equal(state.calls.length, 0)
+  assert.deepEqual(updates, [])
 })
 
 test('automatic foreground checks bypass old cache and throttle duplicate lifecycle events', async t => {
