@@ -3,22 +3,20 @@ name: Mac App Store check
 # 在 GitHub 的 Mac 上打一次不签名的 Mac App Store 包 (scripts/build-macos-mas.mjs --unsigned):
 # 核对 entitlements、隐私清单、Info.plist、主程序里没有 Edge 在线朗读, 再在沙盒里启动 20 秒。
 # 签名、描述文件与上传只在 MacAir 上做 (docs/mac-app-store.md), 这里不需要任何密钥。
+# 商店版代码只在长期分支 store/mas 上 (docs/mac-app-store.md「分支」), 不进 main。
+# 同步流程 (sync-store-mas.yml) 用 GITHUB_TOKEN 推送, 那次推送不会触发 push 事件, 所以它经 workflow_call 调这里。
 on:
+  push:
+    branches: [store/mas]
   pull_request:
-    paths:
-      - '.github/workflows/mas-check.yml'
-      - 'scripts/build-macos-mas.mjs'
-      - 'scripts/mas-build-core.mjs'
-      - 'scripts/test-mas-build.mjs'
-      - 'src/services/distribution.ts'
-      - 'src-tauri/Cargo.*'
-      - 'src-tauri/src/lib.rs'
-      - 'src-tauri/tauri.conf.json'
-      - 'src-tauri/tauri.mas.conf.json'
-      - 'src-tauri/capabilities/**'
-      - 'src-tauri/*.plist'
-      - 'src-tauri/PrivacyInfo.xcprivacy'
+    branches: [store/mas]
   workflow_dispatch:
+  workflow_call:
+    inputs:
+      ref:
+        description: '要检查的提交 (默认 store/mas)'
+        type: string
+        default: store/mas
 
 permissions:
   contents: read
@@ -29,6 +27,8 @@ jobs:
     timeout-minutes: 90
     steps:
       - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.ref || github.sha }}
       - uses: actions/setup-node@v4
         with:
           node-version: 22

@@ -2,6 +2,30 @@
 
 Mac App Store（MAS）版是桌面版的另一种构建：同一份代码，开沙盒，去掉审核不收或沙盒里用不了的功能，出签名的 `.pkg` 传 App Store Connect。Developer ID 签名公证的 DMG（`scripts/build-macos-signed.sh`）照旧发，两条线互不影响。iOS 与中国大陆区这次不上（2026-12-18 用户决定）。
 
+## 分支
+
+商店版代码只在长期分支 **`store/mas`** 上，不合进 `main`（2026-12-18 用户决定）。`main` 照常开发和发版；`store/mas` = `main` + 商店版的改动，每次发版后把 `main` 合并进来。商店包只从 `store/mas` 打。
+
+- 只合并，不变基、不强推：`store/mas` 的历史一直往前走，冲突在合并提交里解决一次。
+- 商店版自己的修改直接提交到 `store/mas`（或开 PR 到 `store/mas`）。改的是两边共用的代码、普通版也该有的，先进 `main`，再随同步进来。
+- `mas-check.yml` 在 `store/mas` 的推送和指向它的 PR 上运行。
+
+### 每次发版后的同步
+
+`sync-store-mas.yml` 把发版的那个提交合并进 `store/mas`：
+
+1. 没有冲突：直接推送合并提交，再跑 `mas-check`（Actions 自己的推送不会触发推送事件，所以由它显式调用）。
+2. 有冲突：`store/mas` 不动；发版提交推成 `sync/store-mas-<版本>` 分支，开 PR 到 `store/mas`，打标签 `store-mas-sync`。仓库没允许 Actions 开 PR 时（设置 → Actions → General →「Allow GitHub Actions to create and approve pull requests」），改开同标签的 issue，附开 PR 的链接。
+3. 解决冲突：`git switch store/mas && git pull && git merge origin/sync/store-mas-<版本>`，解决后跑 `npm run test:mas`，推送 `store/mas`（不强推），关掉 PR / issue，删掉 sync 分支。
+
+触发：GitHub 的 release 和 tag 推送事件只运行被发版那个提交（`main`）里的 workflow 文件。这个文件只在 `store/mas` 上时不会自动触发，要在发版后手动运行：
+
+```bash
+gh workflow run sync-store-mas.yml -R yzfly/LightRead --ref store/mas -f source=vX.Y.Z
+```
+
+把同一个文件也放进 `main`（只这一个文件，不含商店版代码）后，release 发布或推 `v*` / `app-v*` tag 时自动运行。
+
 ## 和 DMG 版的差别
 
 构建开关只有一个：前端 `LIGHTREAD_DISTRIBUTION=mas`（常量 `__APP_DISTRIBUTION__`，读它用 `src/services/distribution.ts`），Rust `--features mas`。两者都由 `scripts/build-macos-mas.mjs` 设好，不要按运行时有没有沙盒判断。
@@ -31,14 +55,15 @@ src-tauri/Info.mas.plist          ITSAppUsesNonExemptEncryption=false
 src-tauri/PrivacyInfo.xcprivacy   隐私清单, 放进 Contents/Resources; 改联网或收集数据的功能时同步 docs/privacy.md 与 ASC 问卷
 scripts/build-macos-mas.mjs       打包入口 (只在 Mac 上跑)
 scripts/mas-build-core.mjs        打包脚本的纯函数, scripts/test-mas-build.mjs 测 (npm run test:mas)
-.github/workflows/mas-check.yml   PR 上在 GitHub 的 Mac 上打一次不签名的 MAS 包, 在沙盒里启动 20 秒
+.github/workflows/mas-check.yml   store/mas 的推送与 PR 上, 在 GitHub 的 Mac 上打一次不签名的 MAS 包, 在沙盒里启动 20 秒
+.github/workflows/sync-store-mas.yml  发版后把 main 合并进 store/mas (见「分支」)
 ```
 
 `tauri.conf.json` 的 `macOSPrivateApi` 和 Cargo.toml 里 tauri 的 `macos-private-api` 特性留给 DMG 版。tauri-build 逐字核对这两处，Cargo 特性关不掉依赖的特性，所以打包脚本在构建期间临时从 Cargo.toml 去掉它，结束后还原。
 
 ## 打包
 
-在 MacAir 上（签名钥匙串先解锁，见 jiangshu-infra `reports/macos-signing.md`）：
+在 MacAir 上，检出 `store/mas`（签名钥匙串先解锁，见 jiangshu-infra `reports/macos-signing.md`）：
 
 ```bash
 export MAS_APP_IDENTITY="Apple Distribution: …"                 # iOS 在用的那张
