@@ -1,0 +1,222 @@
+name: Distribute to package managers
+
+# 桌面版公开后，把新版本推给 winget、Homebrew tap、AUR 与 Flathub。
+# - release.yml 的 publish 成功后经 workflow_call 自动调用；也可手动补跑某个已公开的 vX.Y.Z。
+# - 每个渠道各自检查自己的 secret，没配置就跳过，互不影响；任何失败都不改动 GitHub Release。
+# - 各渠道都要先由主人手动完成首次上架（见 docs/distribution.md），之后才由这里更新。
+#
+# 需要的 secret（只写名字，值由主人在仓库 Settings → Secrets 里配置）：
+#   WINGET_TOKEN         yzfly 的 classic PAT（public_repo），用于在 yzfly/winget-pkgs fork 上开 PR 到 microsoft/winget-pkgs
+#   HOMEBREW_TAP_TOKEN   能推送 yzfly/homebrew-tap 的 fine-grained PAT（Contents: read & write）
+#   AUR_SSH_PRIVATE_KEY  已登记到 AUR 账号的 SSH 私钥（专用于本流程）
+#   FLATHUB_TOKEN        能推送 flathub/io.github.yzfly.LightRead 并开 PR 的 PAT（public_repo）
+# 可选变量：HOMEBREW_TAP_REPO（默认 yzfly/homebrew-tap）、WINGET_FORK_USER（默认 yzfly）。
+
+on:
+  workflow_call:
+    inputs:
+      tag:
+        description: '已公开的桌面版 tag (vX.Y.Z)'
+        type: string
+        required: true
+      channels:
+        description: '只更新这些渠道（空格分隔）；留空为全部'
+        type: string
+        required: false
+        default: ''
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: '已公开的桌面版 tag (vX.Y.Z)'
+        type: string
+        required: true
+      channels:
+        description: '只更新这些渠道（空格分隔：winget homebrew aur flathub）；留空为全部'
+        type: string
+        required: false
+        default: ''
+
+permissions:
+  contents: read
+
+concurrency:
+  group: distribute-${{ inputs.tag }}
+  cancel-in-progress: false
+
+jobs:
+  prepare:
+    runs-on: ubuntu-24.04
+    outputs:
+      version: ${{ steps.meta.outputs.version }}
+      winget: ${{ steps.gate.outputs.winget }}
+      homebrew: ${{ steps.gate.outputs.homebrew }}
+      aur: ${{ steps.gate.outputs.aur }}
+      flathub: ${{ steps.gate.outputs.flathub }}
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      RELEASE_TAG: ${{ inputs.tag }}
+    steps:
+      - name: 检查哪些渠道已配置
+        id: gate
+        env:
+          CHANNELS: ${{ inputs.channels || 'winget homebrew aur flathub' }}
+          WINGET_TOKEN: ${{ secrets.WINGET_TOKEN }}
+          HOMEBREW_TAP_TOKEN: ${{ secrets.HOMEBREW_TAP_TOKEN }}
+          AUR_SSH_PRIVATE_KEY: ${{ secrets.AUR_SSH_PRIVATE_KEY }}
+          FLATHUB_TOKEN: ${{ secrets.FLATHUB_TOKEN }}
+        run: |
+          gate() {
+            local name=$1 secret=$2
+            if [[ " $CHANNELS " != *" $name "* ]]; then
+              echo "$name=false" >> "$GITHUB_OUTPUT"; echo "- $name：本次未选" >> "$GITHUB_STEP_SUMMARY"
+            elif [ -z "${!secret}" ]; then
+              echo "$name=false" >> "$GITHUB_OUTPUT"; echo "- $name：未配置 $secret，跳过" >> "$GITHUB_STEP_SUMMARY"
+            else
+              echo "$name=true" >> "$GITHUB_OUTPUT"; echo "- $name：更新" >> "$GITHUB_STEP_SUMMARY"
+            fi
+          }
+          echo "### 包管理器分发 $RELEASE_TAG" >> "$GITHUB_STEP_SUMMARY"
+          gate winget WINGET_TOKEN
+          gate homebrew HOMEBREW_TAP_TOKEN
+          gate aur AUR_SSH_PRIVATE_KEY
+          gate flathub FLATHUB_TOKEN
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: 核对版本已公开，并把清单改到这个版本
+        id: meta
+        run: |
+          [[ "$RELEASE_TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "::error::只分发桌面版 tag vX.Y.Z"; exit 1; }
+          info=$(gh release view "$RELEASE_TAG" --json isDraft,isPrerelease,publishedAt)
+          [ "$(jq -r .isDraft <<<"$info")" = false ] || { echo "::error::$RELEASE_TAG 还是草稿"; exit 1; }
+          [ "$(jq -r .isPrerelease <<<"$info")" = false ] || { echo "::error::$RELEASE_TAG 是预发布"; exit 1; }
+          # 只把 latest 推给包管理器: 补跑旧版本会让各渠道回退
+          latest=$(gh api "repos/$GH_REPO/releases/latest" --jq .tag_name)
+          [ "$latest" = "$RELEASE_TAG" ] || { echo "::error::$RELEASE_TAG 不是 GitHub 上的 latest（$latest）"; exit 1; }
+          gh release download "$RELEASE_TAG" -p SHA256SUMS -D "$RUNNER_TEMP"
+          commit=$(git rev-parse --verify "refs/tags/$RELEASE_TAG^{commit}")
+          date=$(jq -r .publishedAt <<<"$info" | cut -c1-10)
+          node --test packaging/bump.test.mjs
+          node packaging/bump.mjs --version "${RELEASE_TAG#v}" --sums "$RUNNER_TEMP/SHA256SUMS" --commit "$commit" --date "$date"
+          echo "version=${RELEASE_TAG#v}" >> "$GITHUB_OUTPUT"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: packaging
+          path: packaging/
+          include-hidden-files: true
+
+  winget:
+    needs: prepare
+    if: ${{ needs.prepare.outputs.winget == 'true' }}
+    runs-on: ubuntu-24.04
+    steps:
+      # 在已上架的 yzfly.LightRead 基础上更新版本与安装包（首次上架见 docs/distribution.md）
+      - uses: vedantmgoyal9/winget-releaser@v2
+        with:
+          identifier: yzfly.LightRead
+          version: ${{ needs.prepare.outputs.version }}
+          release-tag: ${{ inputs.tag }}
+          installers-regex: '_(x64-setup|arm64-installer)\.exe$'
+          release-notes-url: https://github.com/yzfly/LightRead/releases/tag/${{ inputs.tag }}
+          fork-user: ${{ vars.WINGET_FORK_USER || 'yzfly' }}
+          token: ${{ secrets.WINGET_TOKEN }}
+
+  homebrew:
+    needs: prepare
+    if: ${{ needs.prepare.outputs.homebrew == 'true' }}
+    runs-on: ubuntu-24.04
+    env:
+      TAP_REPO: ${{ vars.HOMEBREW_TAP_REPO || 'yzfly/homebrew-tap' }}
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: packaging
+          path: packaging
+      - uses: actions/checkout@v4
+        with:
+          repository: ${{ env.TAP_REPO }}
+          token: ${{ secrets.HOMEBREW_TAP_TOKEN }}
+          path: tap
+      - name: 更新 tap 里的 Cask 并推送
+        working-directory: tap
+        run: |
+          mkdir -p Casks
+          cp ../packaging/homebrew/lightread.rb Casks/lightread.rb
+          git add Casks/lightread.rb
+          if git diff --cached --quiet; then echo "tap 已是 ${{ needs.prepare.outputs.version }}"; exit 0; fi
+          git -c user.name='github-actions[bot]' -c user.email='41898282+github-actions[bot]@users.noreply.github.com' \
+            commit -m "lightread ${{ needs.prepare.outputs.version }}"
+          git push
+
+  aur:
+    needs: prepare
+    if: ${{ needs.prepare.outputs.aur == 'true' }}
+    runs-on: ubuntu-24.04
+    container: archlinux:base-devel
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: packaging
+          path: packaging
+      - name: 校验下载并推送到 AUR
+        env:
+          AUR_SSH_PRIVATE_KEY: ${{ secrets.AUR_SSH_PRIVATE_KEY }}
+          VERSION: ${{ needs.prepare.outputs.version }}
+        run: |
+          pacman -Syu --noconfirm git openssh
+          useradd -m builder
+          cp -r packaging/aur /home/builder/aur
+          chown -R builder /home/builder/aur
+          (cd /home/builder/aur && su builder -c 'makepkg --verifysource' && su builder -c 'makepkg --printsrcinfo' > .SRCINFO.new)
+          diff -u packaging/aur/.SRCINFO /home/builder/aur/.SRCINFO.new
+          install -d -m 700 ~/.ssh
+          printf '%s\n' "$AUR_SSH_PRIVATE_KEY" > ~/.ssh/aur && chmod 600 ~/.ssh/aur
+          ssh-keyscan -t ed25519 aur.archlinux.org >> ~/.ssh/known_hosts
+          export GIT_SSH_COMMAND='ssh -i ~/.ssh/aur -o IdentitiesOnly=yes'
+          git clone ssh://aur@aur.archlinux.org/lightread-bin.git aur-repo
+          cp packaging/aur/PKGBUILD packaging/aur/.SRCINFO aur-repo/
+          cd aur-repo
+          git add PKGBUILD .SRCINFO
+          if git diff --cached --quiet; then echo "AUR 已是 $VERSION"; exit 0; fi
+          git -c user.name='yzfly' -c user.email='yzfly@users.noreply.github.com' commit -m "Update to $VERSION"
+          git push origin HEAD:master
+
+  flathub:
+    needs: prepare
+    if: ${{ needs.prepare.outputs.flathub == 'true' }}
+    runs-on: ubuntu-24.04
+    env:
+      VERSION: ${{ needs.prepare.outputs.version }}
+      GH_TOKEN: ${{ secrets.FLATHUB_TOKEN }}
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: packaging
+          path: packaging
+      - uses: actions/checkout@v4
+        with:
+          repository: flathub/io.github.yzfly.LightRead
+          token: ${{ secrets.FLATHUB_TOKEN }}
+          path: flathub
+      - name: 生成离线源，在 Flathub 仓库开更新 PR
+        run: |
+          chmod +x packaging/flatpak/generate-sources.sh
+          packaging/flatpak/generate-sources.sh "v$VERSION"
+          cp packaging/flatpak/io.github.yzfly.LightRead.{yml,desktop,metainfo.xml} \
+             packaging/flatpak/node-sources.json packaging/flatpak/cargo-sources.json flathub/
+          cd flathub
+          branch="update-$VERSION"
+          git switch -c "$branch"
+          git add -A
+          if git diff --cached --quiet; then echo "Flathub 已是 $VERSION"; exit 0; fi
+          git -c user.name='github-actions[bot]' -c user.email='41898282+github-actions[bot]@users.noreply.github.com' \
+            commit -m "Update to $VERSION"
+          git push --force origin "$branch"
+          # Flathub 的构建机器人会在 PR 上试构建，主人确认通过后合并即发布
+          gh pr create --repo flathub/io.github.yzfly.LightRead --head "$branch" \
+            --title "Update to $VERSION" \
+            --body "https://github.com/yzfly/LightRead/releases/tag/v$VERSION" || echo "PR 已存在"

@@ -87,6 +87,7 @@
     "test:ai-error": "node --experimental-strip-types --test scripts/test-ai-error.mjs",
     "test:explain-prompt": "node --experimental-strip-types --test scripts/test-explain-prompt.mjs",
     "test:chat-markdown": "node --experimental-strip-types --test scripts/test-chat-markdown.mjs",
+    "test:packaging": "node --test packaging/bump.test.mjs",
     "test:about-links": "node --experimental-strip-types --test scripts/test-about-links.mjs",
     "test:site-links": "node --test scripts/test-site-links.mjs",
     "check:style-tokens": "node scripts/check-style-tokens.mjs",

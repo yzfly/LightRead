@@ -1,0 +1,153 @@
+name: Packaging check
+
+# 校验 packaging/ 下的包管理器清单（winget、Homebrew Cask、AUR、Flathub）。
+# 只在本仓库里检查，不向任何外部仓库提交。上架与发版后更新见 docs/distribution.md。
+on:
+  pull_request:
+    paths:
+      - 'packaging/**'
+      - '.github/workflows/packaging-check.yml'
+      - '.github/workflows/distribute.yml'
+  workflow_dispatch:
+    inputs:
+      flatpak_build:
+        description: '完整构建一次 Flatpak（从源码编译，约 30 分钟）'
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+jobs:
+  bump:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: node --test packaging/bump.test.mjs
+
+  winget:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: winget validate
+        shell: pwsh
+        run: |
+          if (-not (Get-Command winget -ErrorAction SilentlyContinue)) {
+            Install-PackageProvider -Name NuGet -Force | Out-Null
+            Install-Module -Name Microsoft.WinGet.Client -Force -Repository PSGallery | Out-Null
+            Repair-WinGetPackageManager -AllUsers -Latest
+          }
+          winget --version
+          winget validate --manifest packaging/winget
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: 用清单安装并卸载（静默、当前用户）
+        shell: pwsh
+        run: |
+          winget settings --enable LocalManifestFiles
+          winget install --manifest packaging/winget --silent --accept-package-agreements --accept-source-agreements --disable-interactivity
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $exe = Join-Path $env:LOCALAPPDATA 'LightRead\lightread.exe'
+          if (-not (Test-Path $exe)) { Write-Error "没有找到 $exe"; exit 1 }
+          $key = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\LightRead'
+          $version = (Get-ItemProperty $key).DisplayVersion
+          $expected = (Get-Content packaging/release.json | ConvertFrom-Json).version
+          if ($version -ne $expected) { Write-Error "已安装 $version，清单是 $expected"; exit 1 }
+          & "$env:LOCALAPPDATA\LightRead\uninstall.exe" /S
+          Start-Sleep -Seconds 10
+          if (Test-Path $key) { Write-Error '卸载后安装记录仍在'; exit 1 }
+
+  homebrew:
+    runs-on: macos-latest
+    env:
+      HOMEBREW_NO_AUTO_UPDATE: '1'
+      HOMEBREW_NO_INSTALL_FROM_API: '1'
+    steps:
+      - uses: actions/checkout@v4
+      - name: brew style / audit / install
+        run: |
+          brew tap-new --no-git lightread/check
+          tap="$(brew --repository)/Library/Taps/lightread/homebrew-check"
+          mkdir -p "$tap/Casks"
+          cp packaging/homebrew/lightread.rb "$tap/Casks/"
+          brew style --cask lightread/check/lightread
+          brew audit --cask --strict --online --signing lightread/check/lightread
+          brew install --cask lightread/check/lightread
+          test -d /Applications/LightRead.app
+          version=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' /Applications/LightRead.app/Contents/Info.plist)
+          test "$version" = "$(jq -r .version packaging/release.json)"
+          brew uninstall --cask --zap lightread/check/lightread
+          test ! -e /Applications/LightRead.app
+
+  aur:
+    runs-on: ubuntu-24.04
+    container: archlinux:base-devel
+    steps:
+      - uses: actions/checkout@v4
+      - name: makepkg、namcap 并安装
+        run: |
+          pacman -Syu --noconfirm namcap
+          useradd -m builder
+          cp -r packaging/aur /home/builder/aur
+          chown -R builder /home/builder/aur
+          cd /home/builder/aur
+          su builder -c 'makepkg --printsrcinfo' > /tmp/SRCINFO
+          diff -u .SRCINFO /tmp/SRCINFO || { echo '::error::.SRCINFO 与 PKGBUILD 不一致：在 Arch 上运行 makepkg --printsrcinfo > .SRCINFO'; exit 1; }
+          su builder -c 'makepkg -fd --noconfirm'
+          namcap PKGBUILD
+          namcap lightread-bin-*.pkg.tar.zst
+          pacman -U --noconfirm lightread-bin-*.pkg.tar.zst
+          ! ldd /usr/bin/lightread | grep 'not found'
+          grep -qx 'Exec=lightread %F' /usr/share/applications/LightRead.desktop
+
+  flatpak-lint:
+    runs-on: ubuntu-24.04
+    container:
+      image: ghcr.io/flathub-infra/flatpak-github-actions:gnome-51
+      options: --privileged
+    steps:
+      - uses: actions/checkout@v4
+      - name: 校验 metainfo、desktop 与清单
+        working-directory: packaging/flatpak
+        run: |
+          appstreamcli validate --explain io.github.yzfly.LightRead.metainfo.xml
+          desktop-file-validate io.github.yzfly.LightRead.desktop
+          # 清单引用的生成文件不入库，这里放空占位，只检查清单本身
+          echo '[]' > node-sources.json
+          echo '[]' > cargo-sources.json
+          flatpak-builder-lint manifest io.github.yzfly.LightRead.yml
+
+  flatpak-sources:
+    if: ${{ github.event_name == 'workflow_dispatch' && inputs.flatpak_build }}
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - name: 生成离线 npm 与 cargo 源
+        run: packaging/flatpak/generate-sources.sh "v$(jq -r .version packaging/release.json)"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: flatpak-sources
+          path: |
+            packaging/flatpak/node-sources.json
+            packaging/flatpak/cargo-sources.json
+
+  flatpak-build:
+    needs: flatpak-sources
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    container:
+      image: ghcr.io/flathub-infra/flatpak-github-actions:gnome-51
+      options: --privileged
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: flatpak-sources
+          path: packaging/flatpak
+      - uses: flatpak/flatpak-github-actions/flatpak-builder@v6
+        with:
+          bundle: io.github.yzfly.LightRead.flatpak
+          manifest-path: packaging/flatpak/io.github.yzfly.LightRead.yml
+          cache: false

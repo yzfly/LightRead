@@ -1,0 +1,92 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<component type="desktop-application">
+  <id>io.github.yzfly.LightRead</id>
+  <name>LightRead</name>
+  <name xml:lang="zh-CN">轻阅</name>
+  <summary>Read ebooks and papers on your own device</summary>
+  <summary xml:lang="zh-CN">开源、本地优先的电子书与论文阅读器</summary>
+  <developer id="io.github.yzfly">
+    <name>yzfly</name>
+  </developer>
+  <metadata_license>CC0-1.0</metadata_license>
+  <project_license>AGPL-3.0-or-later</project_license>
+  <description>
+    <p>
+      LightRead is a free, open-source reader for ebooks and papers. Your library stays on your device;
+      online book sources, voices, AI features and sync are optional.
+    </p>
+    <p>Features:</p>
+    <ul>
+      <li>Opens EPUB, MOBI, AZW3, FB2, CBZ/CBR, PDF, DjVu, TXT, HTML and Markdown</li>
+      <li>Reading modes such as highlighted key words, typewriter and auto-scroll</li>
+      <li>Read aloud with online or system voices</li>
+      <li>Side-by-side PDF translation with your own AI service</li>
+      <li>Highlights and notes, exportable as Markdown or quote cards</li>
+      <li>OPDS catalogs and public-domain book sources</li>
+      <li>Optional sync through WebDAV or a LightRead account</li>
+    </ul>
+    <p xml:lang="zh-CN">
+      轻阅是免费开源的电子书与论文阅读器。藏书留在你的设备上；在线书源、语音、AI 与同步都按需开启。
+    </p>
+  </description>
+  <launchable type="desktop-id">io.github.yzfly.LightRead.desktop</launchable>
+  <url type="homepage">https://code.jiangshu.ai/LightRead/</url>
+  <url type="bugtracker">https://github.com/yzfly/LightRead/issues</url>
+  <url type="help">https://code.jiangshu.ai/LightRead/manual/</url>
+  <url type="vcs-browser">https://github.com/yzfly/LightRead</url>
+  <screenshots>
+    <screenshot type="default">
+      <caption>Library with continue reading and reading time</caption>
+      <image>https://raw.githubusercontent.com/yzfly/LightRead/v2.15.0/docs/screenshots/feature-library.png</image>
+    </screenshot>
+    <screenshot>
+      <caption>Key words highlighted while reading</caption>
+      <image>https://raw.githubusercontent.com/yzfly/LightRead/v2.15.0/docs/screenshots/feature-dianjing.png</image>
+    </screenshot>
+    <screenshot>
+      <caption>Side-by-side PDF translation</caption>
+      <image>https://raw.githubusercontent.com/yzfly/LightRead/v2.15.0/docs/screenshots/feature-pdf-translation.png</image>
+    </screenshot>
+    <screenshot>
+      <caption>Read aloud with the current sentence highlighted</caption>
+      <image>https://raw.githubusercontent.com/yzfly/LightRead/v2.15.0/docs/screenshots/feature-listen.png</image>
+    </screenshot>
+  </screenshots>
+  <categories>
+    <category>Office</category>
+    <category>Viewer</category>
+  </categories>
+  <keywords>
+    <keyword>ebook</keyword>
+    <keyword>epub</keyword>
+    <keyword>pdf</keyword>
+    <keyword>reader</keyword>
+  </keywords>
+  <provides>
+    <binary>lightread</binary>
+    <mediatype>application/epub+zip</mediatype>
+    <mediatype>application/pdf</mediatype>
+    <mediatype>application/x-mobipocket-ebook</mediatype>
+    <mediatype>application/x-fictionbook+xml</mediatype>
+    <mediatype>application/vnd.comicbook+zip</mediatype>
+    <mediatype>image/vnd.djvu</mediatype>
+  </provides>
+  <requires>
+    <display_length compare="ge">360</display_length>
+  </requires>
+  <supports>
+    <control>keyboard</control>
+    <control>pointing</control>
+    <control>touch</control>
+  </supports>
+  <content_rating type="oars-1.1"/>
+  <branding>
+    <color type="primary" scheme_preference="light">#f4efe6</color>
+    <color type="primary" scheme_preference="dark">#3a3228</color>
+  </branding>
+  <releases>
+    <release version="2.15.0" date="2026-12-12">
+      <url type="details">https://github.com/yzfly/LightRead/releases/tag/v2.15.0</url>
+    </release>
+  </releases>
+</component>
