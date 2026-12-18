@@ -8,6 +8,8 @@
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useRouter } from 'vue-router'
 import ChatMarkdown from '../../components/ChatMarkdown.vue'
+import AiPromptChips from '../../components/AiPromptChips.vue'
+import type { AiPrompt } from '../../services/aiPrompts.ts'
 import { copyChatText } from '../../components/ChatMarkdownBody.ts'
 import { chooseAiService } from '../../services/ai.ts'
 import { aiServiceLine } from '../../services/aiChatCore.ts'
@@ -73,6 +75,13 @@ function autosize() {
 function ask(text: string) {
   if (streaming.value) return
   props.chat.ask(text)
+  following.value = true
+}
+
+/** 点了存的提示词: 发出它的内容, 气泡里显示名字 */
+function usePrompt(prompt: AiPrompt) {
+  if (streaming.value) return
+  props.chat.ask(prompt.content, { label: prompt.name })
   following.value = true
 }
 
@@ -250,6 +259,7 @@ const offlineText = computed(() => {
         </div>
       </div>
 
+      <AiPromptChips class="aichat-prompts" :disabled="streaming" :draft="draft" @use="usePrompt" />
       <form class="aichat-composer" @submit.prevent="send">
         <textarea
           ref="inputEl"
@@ -557,6 +567,12 @@ const offlineText = computed(() => {
   color: var(--text-2);
   /* 浮在回答上方 */
   box-shadow: var(--shadow-md);
+}
+
+/* ---- 我的提示词 (输入框上方) ---- */
+.aichat-prompts {
+  flex-shrink: 0;
+  margin-bottom: var(--space-2);
 }
 
 /* ---- 输入框 ---- */

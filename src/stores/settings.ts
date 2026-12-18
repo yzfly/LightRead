@@ -11,6 +11,7 @@ import type { TranslateTarget } from '../services/translateCore.ts'
 import { BOOK_RECORDS_KEY, TRANSLATE_VIEWS, parseBookRecords, type TranslateView } from '../services/bookTranslateCore.ts'
 import { BASIC_MARK_DEFAULT, migrateLevel, normalizeLevel, savedBasicMark, type BasicMark, type DjLevel } from '../services/dianjing/level.ts'
 import { LOCAL_AI_PROVIDER } from '../services/localChatCore.ts'
+import { normalizeAiPrompts, type AiPrompt } from '../services/aiPrompts.ts'
 
 export interface ReaderPrefs {
   fontSize: number
@@ -304,6 +305,8 @@ export interface SettingsState {
   aiModel: string
   /** 划词「AI 解读」的自定义提示词; 空白用默认 (services/ai.ts 的 explainPrompt) */
   aiExplainPrompt: string
+  /** 读者存的提示词, 在 AI 对话里点一下就发出 (services/aiPrompts.ts, issue #34) */
+  aiPrompts: AiPrompt[]
   /**
    * 这台设备的 AI 助手用离线 AI (本机模型, 不联网)。只属于这台设备、不随同步:
    * 选它不改 aiProvider 等联网服务的设置, 别的设备照旧用自己的 AI 服务 (services/ai.ts 的 chooseAiService)
@@ -419,6 +422,7 @@ const defaults: SettingsState = {
   aiApiKey: '',
   aiModel: 'deepseek-ai/DeepSeek-V4-Flash',
   aiExplainPrompt: '',
+  aiPrompts: [],
   aiOffline: false,
   aiLocalModel: '',
   translateTarget: 'auto',
@@ -575,6 +579,7 @@ function load(): SettingsState {
     }
     if (!['codex', 'claude', 'pi'].includes(merged.paperAgentEngine)) merged.paperAgentEngine = 'pi'
     if (!['system', 'light', 'dark'].includes(merged.appearance)) merged.appearance = 'system'
+    merged.aiPrompts = normalizeAiPrompts(merged.aiPrompts)
     for (const engine of ['codex', 'claude', 'pi'] as const) {
       if (typeof merged.paperAgentExecutables[engine] !== 'string') merged.paperAgentExecutables[engine] = ''
     }

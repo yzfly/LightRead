@@ -99,6 +99,8 @@ npm run test:terminology     # 术语来源完整性 / 22 类路由 / 原文跨�
 npm run test:concept-recognition # 生产完整概念边界 / 智能碎片扩展 / 失败回退
 npm run test:auto-scroll     # 多刷新率速度 / 卡帧与调速 / 亚像素累计
 npm run test:local-chat      # 本机对话模型 (Qwen3.5): 用哪一档 / 消息裁进上下文 / 去思考块 (src/services/localChatCore.ts)
+npm run test:ai-prompts      # 存的提示词 (issue #34): 保存前检查 / 新建·修改·排序·删除 / 存档与同步来的值整理 / 整组随设置同步 (src/services/aiPrompts.ts)
+E2E_BASE=http://localhost:<端口> npm run e2e:ai-prompts   # 设置「AI 服务」新建提示词 → 阅读页 AI 对话点它发出 → 「＋」带入输入框的字 → 「管理」修改·排序·删除 → 重新载入还在; E2E_MOBILE=1 测 App
 npm run test:translate       # 划词翻译 (目标语言 / 校验 / relay /v1/translate 按账号每日 100 次 / 账号校验缓存) + 正文简繁转换 (OpenCC 等长替换, CFI 不变) + 本机翻译模型 (提示词 / 逐段拆分 / 用不用本机的规则)
 npm run test:bilingual        # 正文翻译的段落规则 (原双语对照, issue #23): 哪些段落要翻 / 目标语言 / 段落指纹 / 其他遍历正文的模块跳过译文 (src/services/bilingualCore.ts)
 npm run test:book-translate   # 整本翻译: 占位符协议 (校验 / 重试 / 退化) / 段落 ↔ 原文往返 / 缓存键稳定 / 排队与整本进度 (接着翻) / 电源暂停 / 正文显示 (双语 · 仅译文) / 旧双语缓存迁移 / 译文库契约; 原生译文库 cargo test translations

@@ -37,6 +37,7 @@
     "test:booklists": "node --experimental-strip-types --test scripts/test-booklists.mjs",
     "test:sync-merge": "node --experimental-strip-types --test scripts/test-sync-merge.mjs",
     "test:sync-engine": "node --experimental-strip-types --test scripts/test-sync-engine.mjs",
+    "test:ai-prompts": "node --experimental-strip-types --test scripts/test-ai-prompts.mjs",
     "test:sync-settings": "node --experimental-strip-types --test scripts/test-sync-settings.mjs",
     "test:sync-account": "node --experimental-strip-types --test scripts/test-sync-account.mjs",
     "test:sync-large-files": "node --experimental-strip-types --test scripts/test-sync-large-files.mjs",
@@ -125,6 +126,7 @@
     "e2e:book-translate": "node scripts/e2e-book-translate.mjs",
     "e2e:translate": "node scripts/e2e-translate.mjs",
     "e2e:chat": "node scripts/e2e-chat.mjs",
+    "e2e:ai-prompts": "node scripts/e2e-ai-prompts.mjs",
     "e2e:voice-picker": "node scripts/e2e-voice-picker.mjs"
   },
   "dependencies": {

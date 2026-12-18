@@ -113,6 +113,8 @@ export const SETTINGS_SYNC_SPEC: SettingsSpec = {
   aiOffline: LOCAL,
   aiLocalModel: LOCAL,
   aiExplainPrompt: SYNC,
+  /** 存的提示词整组同步 (按最后一次修改) */
+  aiPrompts: SYNC,
   translateTarget: SYNC,
   /** 模型按设备下载, 用不用也按设备 */
   localTranslate: LOCAL,
