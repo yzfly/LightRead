@@ -35,11 +35,10 @@ jobs:
       - name: winget validate
         shell: pwsh
         run: |
-          if (-not (Get-Command winget -ErrorAction SilentlyContinue)) {
-            Install-PackageProvider -Name NuGet -Force | Out-Null
-            Install-Module -Name Microsoft.WinGet.Client -Force -Repository PSGallery | Out-Null
-            Repair-WinGetPackageManager -AllUsers -Latest
-          }
+          # 运行器自带的 winget 较旧，不认识新 schema 的清单头；先升到最新版
+          Install-PackageProvider -Name NuGet -Force | Out-Null
+          Install-Module -Name Microsoft.WinGet.Client -Force -Repository PSGallery | Out-Null
+          Repair-WinGetPackageManager -AllUsers -Latest -Force
           winget --version
           winget validate --manifest packaging/winget
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
@@ -114,9 +113,10 @@ jobs:
         run: |
           appstreamcli validate --explain io.github.yzfly.LightRead.metainfo.xml
           desktop-file-validate io.github.yzfly.LightRead.desktop
-          # 清单引用的生成文件不入库，这里放空占位，只检查清单本身
-          echo '[]' > node-sources.json
-          echo '[]' > cargo-sources.json
+          # 清单引用的生成文件不入库，这里放一个最小占位（空数组会被当成格式错误），只检查清单本身
+          for f in node-sources.json cargo-sources.json; do
+            echo '[{"type": "inline", "contents": "", "dest-filename": "placeholder"}]' > "$f"
+          done
           flatpak-builder-lint manifest io.github.yzfly.LightRead.yml
 
   flatpak-sources:
