@@ -13,9 +13,13 @@ name = "lightread_lib"
 crate-type = ["staticlib", "cdylib", "rlib"]
 
 [features]
-default = ["local-llm"]
+default = ["local-llm", "gtk-dialog"]
+# Linux 上的文件对话框: 默认 GTK 自带的; Flatpak 包用 portal-dialog 走 xdg-desktop-portal,
+# 沙箱不用申请整个主目录也能选到任意位置的文件 (两者二选一, Flatpak 构建带 --no-default-features)
+gtk-dialog = ["tauri-plugin-dialog/gtk3"]
+portal-dialog = ["tauri-plugin-dialog/xdg-portal"]
 # 本机模型 (llama.cpp, src/local_llm): 离线翻译、本机对话与本机语音。构建需要 cmake 与 libclang;
-# 只对 macOS / Windows / Android 生效 (见下方依赖表); 关掉它 (--no-default-features) 得到不带引擎的包。
+# 只对 macOS / Windows / Android 生效 (见下方依赖表); 关掉它 (--no-default-features --features gtk-dialog) 得到不带引擎的包。
 local-llm = ["dep:llama-cpp-2", "dep:llama-cpp-sys-2"]
 # Windows 用显卡 (Vulkan); 构建机要装 Vulkan SDK, 默认不开。macOS (Apple 芯片) 自带 Metal, 不需要它。
 local-llm-vulkan = ["local-llm", "llama-cpp-2/vulkan"]
@@ -37,7 +41,7 @@ tauri-plugin-http = { version = "2", features = ["socks"] }
 reqwest = { version = "0.12", default-features = false, features = ["rustls-tls", "http2", "socks", "stream"] }
 # 上传时从磁盘流式读书 (http_upload.rs), 内存与文件大小无关
 tokio-util = { version = "0.7", features = ["io"] }
-tauri-plugin-dialog = "2"
+tauri-plugin-dialog = { version = "2", default-features = false }
 tauri-plugin-opener = "2"
 tokio-tungstenite = { version = "0.29.0", features = ["rustls-tls-webpki-roots"] }
 futures-util = "0.3.32"

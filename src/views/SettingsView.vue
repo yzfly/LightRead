@@ -30,7 +30,7 @@ import { formatBytes } from '../services/bookInfoCore'
 import { errorText, redactUrls } from '../services/errorText'
 import {
   CURRENT_VERSION, RELEASES_URL, REPO_URL, ISSUES_URL,
-  checkUpdate, pickDownloads, openDownload, canInAppInstall,
+  checkUpdate, pickDownloads, openDownload, canInAppInstall, updatesManagedBy,
   downloadInstaller, installWithPrompt, downloadErrorMessage, openInstallPermission, installPermissionGranted, copyLink,
   type UpdateInfo, type DownloadOption,
 } from '../services/updater'
@@ -769,8 +769,11 @@ const checkError = ref('')
 const checkedManually = ref(false)
 const downloads = computed(() => updateInfo.value ? pickDownloads(updateInfo.value.assets) : [])
 
+// Flatpak 等由包管理器更新的构建: 不检查更新, 关于页说明从哪里更新
+const updatesManaged = updatesManagedBy()
+
 async function doCheckUpdate(manual = true) {
-  if (checking.value) return
+  if (checking.value || updatesManaged) return
   checking.value = true
   checkError.value = ''
   if (manual) checkedManually.value = true
@@ -1111,7 +1114,7 @@ const APPEARANCE_OPTIONS = [
           <img class="pl-app-icon" src="/icon-192.png" alt="" />
           <span class="pl-text"><span class="pl-title">LightRead 轻阅</span><span class="pl-desc">{{ !isTauri() ? t('settings.webVersion') : isAndroid ? t('settings.androidVersion') : t('settings.desktopVersion') }} · v{{ CURRENT_VERSION }}</span></span>
           <span v-if="updateInfo?.hasUpdate" class="pl-badge">{{ t('update.newVersion') }}</span>
-          <span v-else class="pl-value">{{ t('update.check') }}</span><svg class="pl-chev" viewBox="0 0 24 24" width="16" height="16" aria-hidden="true"><path fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" d="m9 6 6 6-6 6"/></svg>
+          <span v-else-if="!updatesManaged" class="pl-value">{{ t('update.check') }}</span><svg class="pl-chev" viewBox="0 0 24 24" width="16" height="16" aria-hidden="true"><path fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" d="m9 6 6 6-6 6"/></svg>
         </button>
         <button type="button" class="pl-row" @click="$router.push('/manual')">
           <span class="pl-ico tone-success" aria-hidden="true"><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 6.5C10.5 5 8 4.5 4 4.5v13c4 0 6.5.5 8 2 1.5-1.5 4-2 8-2v-13c-4 0-6.5.5-8 2zM12 6.5v13"/></svg></span>
@@ -1826,11 +1829,12 @@ const APPEARANCE_OPTIONS = [
         </div>
         <div class="about-actions">
           <button class="btn" @click="$router.push('/manual')">{{ t('manual.title') }}</button>
-          <button class="btn" :disabled="checking" @click="doCheckUpdate()">
+          <button v-if="!updatesManaged" class="btn" :disabled="checking" @click="doCheckUpdate()">
             {{ checking ? t('update.checking') : t('update.check') }}
           </button>
         </div>
       </div>
+      <div v-if="updatesManaged === 'flatpak'" class="update-state" role="status">{{ t('update.managedByFlathub') }}</div>
 
       <!-- 检查结果 -->
       <div v-if="checkError" class="update-state error" role="alert">
