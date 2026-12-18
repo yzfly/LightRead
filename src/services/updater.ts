@@ -42,6 +42,10 @@ export const SOURCE_TIMEOUTS = {
 
 export const CURRENT_VERSION = __APP_VERSION__
 
+/** 由包管理器负责更新的构建 (目前只有 'flatpak'), 应用里不检查也不下载更新; 其余构建为空串 */
+export const updatesManagedBy = (): string =>
+  typeof __APP_DISTRIBUTION__ !== 'undefined' ? __APP_DISTRIBUTION__ : ''
+
 export type ReleaseSource = 'github' | 'gitcode'
 
 export interface ReleaseAsset {
@@ -305,6 +309,7 @@ export function githubUnreachable(): boolean {
 
 /** 冷启动使用缓存；恢复前台/联网后刷新，并合并同一次恢复触发的多个事件。 */
 export function watchUpdateAvailability(onUpdate: (info: UpdateInfo) => void): () => void {
+  if (updatesManagedBy()) return () => {}
   let stopped = false
   let checking = false
   let lastAttempt = -Infinity
@@ -439,7 +444,7 @@ function androidUpdater(): AndroidUpdaterBridge | null {
 }
 
 /** 支持应用内下载安装: 桌面端, 以及带安装桥的安卓应用 */
-export const canInAppInstall = () => isTauri() && (!isAndroid() || androidUpdater() !== null)
+export const canInAppInstall = () => isTauri() && !updatesManagedBy() && (!isAndroid() || androidUpdater() !== null)
 
 export interface DownloadProgress {
   /** 0-1, 无 content-length 时为 null */

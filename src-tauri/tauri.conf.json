@@ -145,6 +145,10 @@
       "icons/icon.icns",
       "icons/icon.ico"
     ],
+    "linux": {
+      "deb": { "desktopTemplate": "linux/lightread.desktop" },
+      "rpm": { "desktopTemplate": "linux/lightread.desktop" }
+    },
     "macOS": {
       "minimumSystemVersion": "10.15",
       "signingIdentity": "-"

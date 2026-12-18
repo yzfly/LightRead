@@ -13,10 +13,6 @@ finish-args:
   - --socket=fallback-x11
   - --socket=pulseaudio
   - --device=dri
-  # Books are opened from wherever the reader keeps them. The Tauri dialog plugin
-  # uses GtkFileChooserDialog, not the file chooser portal, so it only sees what
-  # the sandbox can see.
-  - --filesystem=home
 
 modules:
   - name: lightread
@@ -31,10 +27,14 @@ modules:
         XDG_CACHE_HOME: /run/build/lightread/flatpak-node/cache
         TAURI_ENV_PLATFORM: linux
         TAURI_ENV_ARCH: x86_64
+        # Updates come from Flathub: the app does not check for or download updates.
+        LIGHTREAD_DISTRIBUTION: flatpak
     build-commands:
       - npm ci --offline
       - npm run build
-      - cargo build --release --locked --offline --manifest-path src-tauri/Cargo.toml --features tauri/custom-protocol
+      # portal-dialog: file dialogs go through xdg-desktop-portal, so no filesystem permission is needed
+      - cargo build --release --locked --offline --manifest-path src-tauri/Cargo.toml --no-default-features
+        --features tauri/custom-protocol,portal-dialog
       - install -Dm755 src-tauri/target/release/lightread -t ${FLATPAK_DEST}/bin
       - install -Dm644 ${FLATPAK_ID}.desktop -t ${FLATPAK_DEST}/share/applications
       - install -Dm644 ${FLATPAK_ID}.metainfo.xml -t ${FLATPAK_DEST}/share/metainfo

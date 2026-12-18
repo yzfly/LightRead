@@ -34,7 +34,8 @@ packaging/
 | homebrew（macOS） | `brew style`、`brew audit --cask --strict --online`、安装、核对版本、`--zap` 卸载 |
 | aur（Arch 容器） | `.SRCINFO` 与 PKGBUILD 一致、`makepkg`、`namcap`、安装后没有缺失的动态库 |
 | flatpak-lint | `appstreamcli validate`、`desktop-file-validate`、`flatpak-builder-lint manifest` |
-| flatpak-build | 手动运行并勾选 `flatpak_build` 时才跑：生成离线源，从源码完整构建一次 |
+| flatpak-build | 手动运行并勾选 `flatpak_build` 时才跑：生成离线源，从源码完整构建一次。`flatpak_source=checkout` 用本次运行的提交代替 tag（发版前先确认下一版能构建） |
+| linux-bundle | 手动运行并勾选 `linux_bundle` 时才跑：打 deb / rpm，确认 `.desktop` 是 `Exec=lightread %F` |
 
 ## 发版后自动更新
 
@@ -100,7 +101,7 @@ DMG 已经由 Developer ID 签名并公证，满足 Homebrew 对 Gatekeeper 的�
 
 说明：
 - 包名 `lightread-bin` 表示重打官方二进制；2026-12-17 查过 AUR 上没有同名或 `lightread` 包。
-- PKGBUILD 只做了一处改动：Release 里的 `.desktop` 写的是 `Exec=lightread`，没带 `%F`，从文件管理器「用轻阅打开」时文件不会传进来；AUR 包补上了 `%F`。deb / rpm / AppImage 也有这个问题，应在 `tauri.conf.json` 里修（见「已知问题」）。
+- PKGBUILD 只做了一处改动：Release 里的 `.desktop` 写的是 `Exec=lightread`，没带 `%F`，从文件管理器「用轻阅打开」时文件不会传进来；AUR 包补上了 `%F`。v2.15.0 之后的版本已在 `src-tauri/linux/lightread.desktop` 模板里修好，届时这行 `sed` 不再起作用，可以删掉。
 - 现在只有 x86_64；Release 里有 aarch64 Linux 包以后再加 `arch`。
 
 ### Flathub
@@ -108,24 +109,25 @@ DMG 已经由 Developer ID 签名并公证，满足 Homebrew 对 Gatekeeper 的�
 Flathub 是审核最严的渠道。按 [Flathub 要求](https://docs.flathub.org/docs/for-app-authors/requirements)，这份清单做了这些选择：
 
 - **应用 ID `io.github.yzfly.LightRead`**：Flathub 要求 ID 对应你能证明控制的域名或代码托管账号。`com.yzfly.lightread`（Tauri 的 identifier）需要控制 yzfly.com，`ai.jiangshu.*` 需要在 jiangshu.ai 放验证文件；`io.github.yzfly` 用 GitHub 登录就能验证，最省事。ID 上架后不能随便改。
-- **从源码构建**：开源应用必须从源码构建，不接受重打 deb。清单检出 tag，`npm ci --offline` + `npm run build` 构建前端，`cargo build --release --offline --features tauri/custom-protocol` 编译 Rust。构建时不能联网，所以 npm 和 cargo 依赖都要预先列成 `node-sources.json`、`cargo-sources.json`（`generate-sources.sh` 用 flatpak-builder-tools 生成，固定了工具的提交）。
+- **从源码构建**：开源应用必须从源码构建，不接受重打 deb。清单检出 tag，`npm ci --offline` + `npm run build` 构建前端，`cargo build --release --offline --no-default-features --features tauri/custom-protocol,portal-dialog` 编译 Rust。构建时不能联网，所以 npm 和 cargo 依赖都要预先列成 `node-sources.json`、`cargo-sources.json`（`generate-sources.sh` 用 flatpak-builder-tools 生成，固定了工具的提交）。
 - **运行时用 GNOME 51**（提交时要求最新版），扩展 node22、rust-stable。轻阅在 Linux 上只依赖 GTK 3、WebKitGTK 4.1、libsoup 3，GNOME 运行时都有。
 - **metainfo** 写了英文与中文简介、截图（指向 tag 下的 `docs/screenshots/*.png`）、发布记录；`appstreamcli validate` 通过。
 - **已实际构建过（2026-12-18）**：用 Flathub 官方构建镜像（GNOME 51）离线构建 v2.15.0 源码成功，导出包约 17 MB；装上后在 Xvfb 里启动，藏书页正常显示。`flatpak-builder-lint` 对构建结果只报截图没有镜像到 Flathub（`appstream-external-screenshot-url`），这一项由 Flathub 自己的构建流程处理，本地构建都会报。
 - 应用数据在沙箱里：`~/.var/app/io.github.yzfly.LightRead/data/com.yzfly.lightread/`。从 deb / AppImage 换到 Flatpak 的读者要先用「藏书包」导出、再导入（或用同步）。
 
-首次提交步骤：
+**沙箱里的行为**（Flathub 审核的两个硬要求，代码已就绪）：
 
-1. **提交前先处理下面「提交前要解决」的两项**，否则审核基本会被打回。
-2. 按 [Submission](https://docs.flathub.org/docs/for-app-authors/submission) 流程：fork [flathub/flathub](https://github.com/flathub/flathub)，从 `new-pr` 分支建新分支，放入 `packaging/flatpak/` 的 `io.github.yzfly.LightRead.yml`、`.desktop`、`.metainfo.xml`，以及运行 `packaging/flatpak/generate-sources.sh v2.15.0` 生成的两个 json，开 PR 到 `new-pr` 分支，标题 `Add io.github.yzfly.LightRead`。
-3. PR 里评论 `bot, build` 触发试构建。审核员会看权限、截图、文案、ID 验证，来回几轮很常见，常见需要一到几周。
-4. 合并后 Flathub 新建 `flathub/io.github.yzfly.LightRead` 仓库并邀请 yzfly 为维护者。接受邀请，然后在 [Flathub 开发者页](https://flathub.org/developer-portal) 用 GitHub 登录完成 ID 验证（得到「已验证」标记）。
-5. 加 secret `FLATHUB_TOKEN`。之后每次发版自动开更新 PR，主人看构建结果后合并。
+1. **不自己更新。** 构建时设 `LIGHTREAD_DISTRIBUTION=flatpak`（清单的 `build-options.env`），前端的 `__APP_DISTRIBUTION__` 为 `flatpak`：不检查更新、不显示更新提示，关于页写「通过 Flathub 更新」（`services/updater.ts` 的 `updatesManagedBy`）。
+2. **不申请文件系统权限。** Cargo 特性 `portal-dialog` 让 Tauri 的对话框插件走 xdg-desktop-portal（`tauri-plugin-dialog` 的 `xdg-portal`），选文件、选文件夹、另存为都经文件选择门户，选中的文件经文档门户交给应用；清单因此没有任何 `--filesystem`。拖放和「用轻阅打开」（`.desktop` 的 `%F`，flatpak 会改写成 `--file-forwarding`）同样经文档门户。deb / rpm / AppImage 仍默认用 GTK 对话框（`gtk-dialog` 特性），行为不变。
 
-**提交前要解决（需要改应用本身，本 PR 没改）：**
+**这两项从 v2.15.0 之后的第一个桌面版开始才有**，v2.15.0 的源码里没有 `portal-dialog` 特性，按现在的清单构建会失败。所以首次提交要等下一个桌面版发布：发版后 `distribute.yml` 的 prepare 会用 `bump.mjs` 把 `packaging/` 换到新版本（也可以手动 `node packaging/bump.mjs --version X.Y.Z --sums SHA256SUMS --commit <tag 提交> --date <日期>`），再用新 tag 运行 `generate-sources.sh`。
 
-1. **关掉 Flatpak 里的应用内更新。** 现在 Linux 版的「检查更新」会下载 deb / AppImage 让用户自己装，在 Flatpak 里装不上，还会让人以为要离开 Flathub。Flathub 审核要求更新由 Flathub 负责。做法：原生层检查 `FLATPAK_ID` 环境变量（或 `/.flatpak-info`），前端据此不检查更新、在关于页说明「通过 Flathub 更新」。AUR 包也适合同样处理（可由 PKGBUILD 设一个环境变量，或检测可执行文件在 `/usr/bin`）。
-2. **文件权限。** 清单现在申请了 `--filesystem=home`，因为 Tauri 的 dialog 插件在 Linux 上用 `GtkFileChooserDialog`，不走文件选择门户（portal），沙箱外的文件选不到。审核员多半会要求改用门户、去掉 `home`。可行的改法：桌面 Linux 上换用走 xdg-desktop-portal 的文件选择（如 `ashpd`，或 rfd 的 `xdg-portal` 后端），书库仍放在应用自己的数据目录；拖放和「用轻阅打开」经文档门户已经能拿到文件。改完后把 `--filesystem=home` 去掉，或者缩小到 `xdg-documents` / `xdg-download`。
+首次提交步骤（在上面说的新版本发布之后）：
+
+1. 按 [Submission](https://docs.flathub.org/docs/for-app-authors/submission) 流程：fork [flathub/flathub](https://github.com/flathub/flathub)，从 `new-pr` 分支建新分支，放入 `packaging/flatpak/` 的 `io.github.yzfly.LightRead.yml`、`.desktop`、`.metainfo.xml`（都已换到新版本），以及运行 `packaging/flatpak/generate-sources.sh vX.Y.Z` 生成的两个 json，开 PR 到 `new-pr` 分支，标题 `Add io.github.yzfly.LightRead`。
+2. PR 里评论 `bot, build` 触发试构建。审核员会看权限、截图、文案、ID 验证，来回几轮很常见，常见需要一到几周。
+3. 合并后 Flathub 新建 `flathub/io.github.yzfly.LightRead` 仓库并邀请 yzfly 为维护者。接受邀请，然后在 [Flathub 开发者页](https://flathub.org/developer-portal) 用 GitHub 登录完成 ID 验证（得到「已验证」标记）。
+4. 加 secret `FLATHUB_TOKEN`。之后每次发版自动开更新 PR，主人看构建结果后合并。
 
 其他审核时可能被问到的：
 - 截图界面是中文。Flathub 的质量指引希望截图是英文界面；可以补几张英文界面的截图（轻阅有英文界面）。
@@ -148,5 +150,5 @@ Flathub 是审核最严的渠道。按 [Flathub 要求](https://docs.flathub.org
 
 ## 已知问题
 
-- Release 里 Linux 包（deb / rpm / AppImage）的 `.desktop` 没有 `%F`：在 `tauri.conf.json` 的 `bundle.linux.deb.desktopTemplate`（及 rpm）里补上即可，补好后可以删掉 PKGBUILD 里那行 `sed`。
-- 用包管理器装的轻阅仍会在应用内提示更新。winget 下无害：装的是同一个安装包，winget 从注册表读到新版本。Homebrew 下也能用，只是 brew 仍记着旧版本，下次 `brew upgrade` 会把同一版本再装一遍。Flatpak 和 AUR 见上文。
+- v2.15.0 及更早的 Linux 包（deb / rpm / AppImage）的 `.desktop` 没有 `%F`，之后的版本由 `src-tauri/linux/lightread.desktop` 模板补上。
+- 用包管理器装的轻阅仍会在应用内提示更新。winget 下无害：装的是同一个安装包，winget 从注册表读到新版本。Homebrew 下也能用，只是 brew 仍记着旧版本，下次 `brew upgrade` 会把同一版本再装一遍。Flatpak 版不检查更新（见上文）。AUR 包装的是 deb，应用内仍会提示下载 deb / AppImage，读者应改用 `yay -Syu` 升级；需要时可再给 AUR 构建设同样的 `LIGHTREAD_DISTRIBUTION`，但那要从源码构建（另起 `lightread` 包），重打的 `-bin` 包做不到。
