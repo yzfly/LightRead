@@ -325,3 +325,15 @@ jobs:
     with:
       tag: ${{ inputs.tag || github.ref_name }}
     secrets: inherit
+
+  # 包管理器（winget、Homebrew tap、AUR、Flathub）：仅在 publish 成功后运行，每个渠道没配 secret 就跳过。
+  # 失败不影响 GitHub Release，可在 Actions → Distribute to package managers 手动补跑。见 docs/distribution.md。
+  distribute:
+    needs: publish
+    if: ${{ !cancelled() && needs.publish.result == 'success' }}
+    permissions:
+      contents: read
+    uses: ./.github/workflows/distribute.yml
+    with:
+      tag: ${{ inputs.tag || github.ref_name }}
+    secrets: inherit
