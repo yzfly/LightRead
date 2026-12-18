@@ -38,6 +38,7 @@ import { t } from '../../i18n/index.ts'
 import { aiServiceId, chooseAiService, providerById, chatStream } from '../../services/ai.ts'
 import { explainAiError } from '../../services/aiErrorCore.ts'
 import AiProviderPicker from '../../components/settings/AiProviderPicker.vue'
+import AiPromptList from '../../components/AiPromptList.vue'
 import AiExplainPromptField from '../../components/AiExplainPromptField.vue'
 import LocalModelPack from '../../components/LocalModelPack.vue'
 import LocalChatModels from '../../components/LocalChatModels.vue'
@@ -1424,6 +1425,7 @@ const APPEARANCE_OPTIONS = [
       </div>
       <div v-if="aiTestResult" class="dav-info ai-result" :class="{ error: aiTestFailed }" role="status">{{ aiTestResult }}</div>
       <AiExplainPromptField />
+      <AiPromptList />
       <LocalModelPack />
       <LocalModelPack kind="book" />
       <!-- 离线语音的下载 / 删除与朗读缓存 (与电脑设置页一致; 听书面板的「离线」页也能管) -->
