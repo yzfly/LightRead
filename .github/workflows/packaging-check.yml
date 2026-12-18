@@ -78,6 +78,8 @@ jobs:
           tap="$(brew --repository)/Library/Taps/lightread/homebrew-check"
           mkdir -p "$tap/Casks"
           cp packaging/homebrew/lightread.rb "$tap/Casks/"
+          # 非官方 tap 要显式信任才能加载（读者用 brew install --cask yzfly/tap/lightread 时会自动信任这一个 Cask）
+          brew trust --cask lightread/check/lightread
           brew style --cask lightread/check/lightread
           brew audit --cask --strict --online lightread/check/lightread
           brew install --cask lightread/check/lightread
