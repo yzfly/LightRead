@@ -15,8 +15,7 @@
 //   MAS_APP_IDENTITY        应用签名身份, 如 "Apple Distribution: <姓名> (<团队>)"
 //   MAS_INSTALLER_IDENTITY  安装包签名身份, 如 "3rd Party Mac Developer Installer: <姓名> (<团队>)"
 //   MAS_PROVISION_PROFILE   macOS「Mac App Store Connect」描述文件的路径 (.provisionprofile)
-// --upload 另外要 App Store Connect API 密钥: APPLE_API_KEY、APPLE_API_ISSUER、APPLE_API_KEY_PATH
-// (altool 按 API_PRIVATE_KEYS_DIR 找 AuthKey_<APPLE_API_KEY>.p8, 由 APPLE_API_KEY_PATH 所在目录给出)。
+// --upload 另外要 App Store Connect API 密钥: APPLE_API_KEY、APPLE_API_ISSUER、APPLE_API_KEY_PATH (.p8 文件的路径)。
 import { execFileSync, spawn, spawnSync } from 'node:child_process'
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { homedir, tmpdir } from 'node:os'
@@ -116,11 +115,10 @@ if (!unsigned) {
 }
 if (flag('--launch-check')) await launchCheck(app)
 if (upload) {
-  const auth = ['--apiKey', uploadKey.key, '--apiIssuer', uploadKey.issuer]
-  const altoolEnv = { ...env, API_PRIVATE_KEYS_DIR: dirname(uploadKey.path) }
-  if (basename(uploadKey.path) !== `AuthKey_${uploadKey.key}.p8`) throw new Error(`altool 要求密钥文件名是 AuthKey_${uploadKey.key}.p8`)
-  run('xcrun', ['altool', '--validate-app', '-f', pkg, '-t', 'macos', ...auth], { env: altoolEnv })
-  run('xcrun', ['altool', '--upload-app', '-f', pkg, '-t', 'macos', ...auth], { env: altoolEnv })
+  // 密钥文件直接给路径 (--p8-file-path), 不要求放在 altool 默认找的目录、也不要求叫 AuthKey_<id>.p8
+  const auth = ['--api-key', uploadKey.key, '--api-issuer', uploadKey.issuer, '--p8-file-path', uploadKey.path]
+  run('xcrun', ['altool', '--validate-app', '-f', pkg, '-t', 'macos', ...auth])
+  run('xcrun', ['altool', '--upload-app', '-f', pkg, '-t', 'macos', ...auth])
 }
 rmSync(work, { recursive: true, force: true })
 console.log(`MAS_DONE ${VERSION} (${BUILD}) ${pkg}`)
