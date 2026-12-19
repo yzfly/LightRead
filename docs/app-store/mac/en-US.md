@@ -35,7 +35,7 @@ KEY IDEAS AT A GLANCE
 The basic mode marks words and key terms on your Mac, offline. The smart mode, after you agree, uses AI to point out key sentences, concepts and notes. Typewriter, lyric, bionic reading, auto page turn and smooth auto-scroll modes are included too.
 
 TRANSLATION
-Translate a selected passage (requires a LightRead account). After downloading the on-device translation model, you can translate a whole book on your Mac and read it bilingual or translation-only.
+Translate PDFs page by page: original on the left, translation on the right, or read the translation paragraph by paragraph. Translate a selected passage (requires a LightRead account). After downloading the on-device translation model, you can translate a whole book on your Mac and read it bilingual or translation-only.
 
 AI ASSISTANT
 Ask about a passage, get an explanation or a chapter summary. The built-in AI works out of the box with a daily free allowance; you can also use your own model service, or download an on-device model and work offline.
