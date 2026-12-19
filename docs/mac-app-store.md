@@ -88,6 +88,7 @@ node scripts/build-macos-mas.mjs --out ~/out --upload   # 另要 APPLE_API_KEY /
 | 构建 | 日期 | 结果 |
 | --- | --- | --- |
 | 2.15.0 (29960685)，universal，`store/mas` @ 564c243 | 2026-12-18 | `altool --validate-app` 通过（只有 arm64 的 `libqtts.dylib` 也接受）；上传成功，ASC 里状态 VALID；没有提交审核 |
+| 2.15.0 (29961052)，universal，`store/mas` @ c619b26 | 2026-12-19 | 带 PDF 取文字的修复 (#40)；校验与上传成功，ASC 里状态 VALID，已换到 2.15.0 版本上；没有提交审核 |
 
 ## 沙盒验收（2026-12-18，MacAir）
 
