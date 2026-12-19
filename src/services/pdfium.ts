@@ -90,7 +90,7 @@ export interface TextModel {
   codes: Uint32Array
   /** 每字符盒 [x, y, w, h] × n */
   boxes: Float32Array
-  /** 每字符字号 (PDF 单位) */
+  /** 每字符字号 (PDF 单位, 已算上文字矩阵的缩放, 见 scaledFontSize) */
   sizes: Float32Array
   lines: TextLine[]
 }
@@ -303,7 +303,13 @@ export class PdfiumDoc {
     const dbl = m.pdfium.wasmExports.malloc(32)
     for (let i = 0; i < count; i++) {
       codes[i] = m.FPDFText_GetUnicode(tp, i)
-      sizes[i] = m.FPDFText_GetFontSize(tp, i)
+      // FS_MATRIX {a, b, c, d, e, f} 六个 float; 先读它, 下面取字符盒时同一块内存会被覆盖
+      const scaled = m.FPDFText_GetMatrix(tp, i, dbl)
+      sizes[i] = scaledFontSize(
+        m.FPDFText_GetFontSize(tp, i),
+        scaled ? this.rt.getValue(dbl + 8, 'float') : 0,
+        scaled ? this.rt.getValue(dbl + 12, 'float') : 0,
+      )
       if (m.FPDFText_GetCharBox(tp, i, dbl, dbl + 8, dbl + 16, dbl + 24)) {
         const left = this.rt.getValue(dbl, 'double')
         const right = this.rt.getValue(dbl + 8, 'double')
@@ -503,6 +509,16 @@ export class PdfiumDoc {
 }
 
 /* ================= 几何文本模型: 行切分 / 命中 / 选区 ================= */
+
+/**
+ * 字符实际的字号: 名义字号 × 文字矩阵的竖向缩放 (c, d 是矩阵第二行)。
+ * LaTeX / Ghostscript 出的 PDF 常写「字号 1 + 矩阵放大 12 倍」, 只看名义字号会把每个字母当成一段
+ * (断 run、分行、聚段的容差都按字号算), 段落文字变成乱序。取不到矩阵时用名义字号。
+ */
+export function scaledFontSize(nominal: number, c: number, d: number): number {
+  const scale = Math.hypot(c, d)
+  return scale > 0 ? nominal * scale : nominal
+}
 
 /**
  * 按内容序切行: 遇换行符断行, 否则要求与当前行竖向带重叠。
