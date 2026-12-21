@@ -4,7 +4,7 @@
  */
 import { useSettings } from '../../stores/settings'
 import { t } from '../../i18n'
-import { formatReadingTime } from '../../composables/useReadingTimer'
+import { formatReadingTime, readingMinutes } from '../../composables/useReadingTimer'
 
 export function parseDay(day: string): Date {
   const [y, m, d] = day.split('-').map(Number)
@@ -37,8 +37,7 @@ export function fmtDuration(seconds: number): string {
 
 /** 大号数字排版: [{n:'1',u:'小时'},{n:'12',u:'分钟'}] */
 export function durationParts(seconds: number): Array<{ n: string; u: string }> {
-  // 与 fmtDuration (formatReadingTime) 同样四舍五入, 同一时长各处显示一致
-  const mins = Math.round(Math.max(0, seconds) / 60)
+  const mins = readingMinutes(Math.max(0, seconds))
   if (mins < 60) return [{ n: String(mins), u: t('stats.unitMinutes') }]
   const h = Math.floor(mins / 60)
   const m = mins % 60
@@ -49,7 +48,7 @@ export function durationParts(seconds: number): Array<{ n: string; u: string }> 
 
 /** 坐标轴等紧凑场景: 30分 / 1时 / 1.5时 */
 export function fmtAxis(seconds: number): string {
-  const mins = Math.round(seconds / 60)
+  const mins = readingMinutes(seconds)
   if (mins < 60) return t('stats.axisMinutes', { m: mins })
   const h = Math.round((mins / 60) * 10) / 10
   return t('stats.axisHours', { h })

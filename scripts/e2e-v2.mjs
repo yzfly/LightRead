@@ -45,7 +45,7 @@ try {
  await page.goto(base+'/#/library');await page.waitForTimeout(500);await shot('11-continue')
  for(const width of [320,375,414,768]){
   await page.setViewportSize({width,height:850})
-  for(const route of ['library','papers','catalogs','stats','settings']){
+  for(const route of ['library','papers','ai','catalogs','stats','settings']){
    await page.goto(base+'/#/'+route);await page.waitForTimeout(300)
    assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1),`${route} overflow ${width}`)
    await shot(`${width}-${route}`)
