@@ -54,9 +54,13 @@ export function useReadingTimer(
   return { ping, pingAuto }
 }
 
+export function readingMinutes(seconds: number): number {
+  return Math.round(seconds / 60)
+}
+
 /** 秒 → "X 小时 Y 分钟" (随界面语言) */
 export function formatReadingTime(seconds: number): string {
-  const mins = Math.round(seconds / 60)
+  const mins = readingMinutes(seconds)
   if (mins < 1) return t('time.lessThanMinute')
   const h = Math.floor(mins / 60)
   const m = mins % 60
