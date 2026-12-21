@@ -14,9 +14,10 @@ const clickHighlight = async () => {
   await page.locator('.anno-pop').waitFor()
 }
 try {
-  await page.goto((process.env.E2E_BASE || 'http://127.0.0.1:4194') + '/#/library')
+  // Text PDFs in Books default to reflow. Papers open the original PDF panels.
+  await page.goto((process.env.E2E_BASE || 'http://127.0.0.1:4194') + '/#/papers')
   await page.locator('input[type=file][multiple]').setInputFiles(fixture)
-  await page.locator('.book-card').click()
+  await page.locator('.paper-row').click()
   await page.waitForFunction(() => [...document.querySelectorAll('.paper canvas')].some(c => c.width > 100))
   await page.getByRole('button', { name: /书内搜索/ }).click()
   await page.locator('.pdf-search-input').fill(process.env.PDF_SEARCH || 'learning')
@@ -33,9 +34,13 @@ try {
     assert.ok(search.controls.every(r => r.width >= 44 && r.height >= 44), `PDF search touch targets at ${width}px`)
   }
   await page.setViewportSize({ width: 392, height: 872 })
-  await match.scrollIntoViewIfNeeded()
+  await match.evaluate(el => el.scrollIntoView({ block: 'center' }))
   const r = await match.boundingBox()
-  await page.mouse.dblclick(r.x + r.width / 2, r.y + r.height / 2)
+  // Double-tap opens the toolbar in one-handed mode. Select the matched word by dragging.
+  await page.mouse.move(r.x + 1, r.y + r.height / 2)
+  await page.mouse.down()
+  await page.mouse.move(r.x + r.width - 1, r.y + r.height / 2, { steps: 8 })
+  await page.mouse.up()
   await page.locator('.sel-act').filter({ hasText: '写想法' }).click()
   await page.getByRole('dialog', { name: '写想法' }).waitFor()
   await page.locator('.note-input').fill('QA PDF note')
@@ -47,10 +52,14 @@ try {
     storage.updateAnnotation = (id, patch) => { window.__pdfNotePatches.push({ ...patch }); return update(id, patch) }
   })
   await page.locator('.anno-pop').getByRole('button', { name: '保存想法', exact: true }).click()
+  await page.locator('.anno-pop').waitFor({ state: 'hidden' })
   await page.locator('.pdf-search button[title^="关闭搜索"]').click()
   await clickHighlight()
+  assert.equal(await page.locator('.note-input').inputValue(), 'QA PDF note')
   await page.locator('.note-input').fill('')
   await page.locator('.anno-pop').getByRole('button', { name: '保存想法', exact: true }).click()
+  // The popover closes after the storage transaction completes.
+  await page.locator('.anno-pop').waitFor({ state: 'hidden' })
   assert.deepEqual(await page.evaluate(() => window.__pdfNotePatches), [{ note: 'QA PDF note' }, { note: '' }])
   await page.reload()
   await clickHighlight()

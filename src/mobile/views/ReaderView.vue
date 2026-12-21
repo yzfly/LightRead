@@ -100,6 +100,8 @@ const bookId = String(route.params.id)
 
 const container = ref<HTMLElement>()
 const meta = ref<BookMeta>()
+const backTarget = computed(() => meta.value?.kind === 'paper' ? '/papers' : '/library')
+const backLabel = computed(() => t(meta.value?.kind === 'paper' ? 'paper.backToPapers' : 'reader.backToLibrary'))
 const loading = ref(true)
 const error = ref('')
 const toc = ref<TocItem[]>([])
@@ -3565,7 +3567,7 @@ onBeforeUnmount(() => {
 
     <!-- 顶栏 -->
     <header class="bar top" :class="{ hidden: !barsVisible }" @mouseenter="cancelBarsTimer">
-      <button class="icon-btn" :title="t('reader.backToLibrary')" @click="router.push('/library')">
+      <button class="icon-btn" :title="backLabel" @click="router.push(backTarget)">
         <svg viewBox="0 0 24 24" width="18" height="18"><path fill="currentColor" d="M14.7 5.3a1 1 0 0 1 0 1.4L9.42 12l5.3 5.3a1 1 0 0 1-1.42 1.4l-6-6a1 1 0 0 1 0-1.4l6-6a1 1 0 0 1 1.42 0z"/></svg>
       </button>
       <div class="book-title">
@@ -3659,7 +3661,7 @@ onBeforeUnmount(() => {
     </div>
     <div v-if="error" class="state">
       <p>{{ error }}</p>
-      <button class="btn" @click="router.push('/library')">{{ t('reader.backToLibrary') }}</button>
+      <button class="btn" @click="router.push(backTarget)">{{ backLabel }}</button>
     </div>
 
     <!-- 翻页按钮 -->

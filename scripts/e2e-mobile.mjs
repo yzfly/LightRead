@@ -261,7 +261,7 @@ for (const device of devices) {
   await page.waitForFunction(n => document.querySelectorAll('.book-card').length >= n, Object.keys(files).length, { timeout: 30000 })
   await page.waitForTimeout(2500) // 等导入提示消失
   await check('library')
-  for (const path of ['/papers', '/catalogs', '/stats', '/transfer', '/settings', '/manual']) {
+  for (const path of ['/papers', '/ai', '/catalogs', '/stats', '/transfer', '/settings', '/manual']) {
     await go(path)
     await check(path.slice(1))
     if (path === '/settings') {
