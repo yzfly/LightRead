@@ -805,7 +805,10 @@ async function batchClearTags() {
   >
     <header v-show="!(phone && manageMode)" class="toolbar">
       <div class="heading">
-        <h1>{{ paperMode ? t('nav.papers') : t('library.title') }}</h1>
+        <h1 class="library-tabs" :aria-label="t('library.title')">
+          <router-link to="/library" replace>{{ t('library.books') }}</router-link>
+          <router-link to="/papers" replace>{{ t('nav.papers') }}</router-link>
+        </h1>
         <span v-if="library.loaded" class="count">
           {{ t(paperMode ? 'library.paperCount' : 'library.bookCount', { count: kindBooks.length }) }}<template v-if="totalReadingTime && !phone"> · {{ t('library.totalReading', { time: totalReadingTime }) }}</template>
         </span>
@@ -1606,6 +1609,20 @@ async function batchClearTags() {
   gap: 10px;
   min-width: 0;
 }
+.library-tabs {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+}
+.library-tabs a {
+  display: inline-flex;
+  min-height: 44px;
+  min-width: 44px;
+  align-items: center;
+  color: var(--text-3);
+  text-decoration: none;
+}
+.library-tabs a.router-link-active { color: var(--text); }
 .toolbar h1 {
   font-size: var(--page-title);
   font-weight: 650;
@@ -2941,10 +2958,18 @@ async function batchClearTags() {
 @media (max-width: 720px) {
   .toolbar { padding-top: 24px; top: -92px; }
   .heading { display: grid; grid-template-columns: minmax(0,1fr) auto; height: auto; min-height: 70px; gap: 4px 8px; }
-  .heading h1 { grid-area: 1/1; }
+  .heading h1 { grid-area: 1/1; font-size: clamp(21px, 6.5vw, 26px); }
   .count { grid-area: 2/1; padding: 0; align-self: start; font-size: 13px; }
   .today-link { grid-area: 1/2/3/3; margin: 0; font-size: 12px; }
   .list-text-btn, .list-sort { min-height: 44px; }
+}
+@media (max-width: 390px) {
+  .library-tabs { gap: 12px; }
+  .today-link, .today-link.done { padding-inline: 2px; gap: 4px; }
+}
+@media (max-width: 350px) {
+  .today-link svg { display: none; }
+  .heading h1 { font-size: 20px; }
 }
 
 

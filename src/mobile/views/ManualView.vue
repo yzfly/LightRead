@@ -8,6 +8,7 @@ import { computed, nextTick, onMounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { marked, type Tokens } from 'marked'
 import { t } from '../../i18n'
+import { manualSlug } from '../services/manualExcerpts'
 import { siteUrlForRepoPath } from '../../services/siteLinks'
 
 const route = useRoute()
@@ -29,20 +30,12 @@ const html = ref('')
 const loading = ref(false)
 const article = ref<HTMLElement>()
 
-/** 与 GitHub 一致的标题锚点: 小写, 去掉标点, 空白换成 - */
-function slug(text: string) {
-  return text.trim().toLowerCase()
-    .replace(/<[^>]+>/g, '')
-    .replace(/[^\p{L}\p{N}\s-]/gu, '')
-    .replace(/\s+/g, '-')
-}
-
 function render(md: string) {
   const used = new Map<string, number>()
   const renderer = new marked.Renderer()
   renderer.heading = function (this: any, token: Tokens.Heading) {
     const text = this.parser.parseInline(token.tokens)
-    let id = slug(token.text)
+    let id = manualSlug(token.text)
     const n = used.get(id) ?? 0
     used.set(id, n + 1)
     if (n) id = `${id}-${n}`

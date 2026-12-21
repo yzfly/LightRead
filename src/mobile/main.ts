@@ -24,6 +24,7 @@ if (isTauri()) {
 }
 
 installAndroidSafeArea()
+router.addRoute({ path: '/ai', component: () => import('./views/AiHelpView.vue') })
 createApp(App).use(createPinia()).use(router).mount('#app')
 
 // 模拟器验收的遥控通道: 正式构建里常量为空串, 这一行连同模块都被摇掉

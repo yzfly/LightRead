@@ -1,6 +1,6 @@
 <script setup lang="ts">
 /**
- * App 阅读页的 AI 对话 (对话状态在 composables/useReaderChat.ts, 与桌面共用)。
+ * App 阅读页和使用帮助的 AI 对话 (对话状态在 composables/useReaderChat.ts, 与桌面共用)。
  * 回答铺满宽度、不套气泡, 提问是右侧的小气泡; 输入框固定在底部, 回答中发送键变成停止键;
  * 跟着回答滚动, 往上翻就停住, 用「回到最新」跳回。标题下写着由谁回答、联不联网。
  * 离线 AI 没准备好时给出对应的办法 (去下载 / 再试一次 / 临时用内置 AI), 问题先存着, 准备好了再发。
@@ -18,7 +18,7 @@ import { askConfirm } from '../../services/confirm.ts'
 import { t } from '../../i18n/index.ts'
 import type { ReaderChat } from '../../composables/useReaderChat.ts'
 
-const props = defineProps<{ chat: ReaderChat }>()
+const props = defineProps<{ chat: ReaderChat; help?: boolean; agent?: boolean; choosing?: boolean }>()
 
 const router = useRouter()
 const turns = computed(() => props.chat.turns.value)
@@ -29,7 +29,12 @@ const lastId = computed(() => turns.value[turns.value.length - 1]?.id)
 /** 标题下的一行: 由谁回答、联不联网 */
 const serviceLine = computed(() => aiServiceLine(state.value, t))
 
-const SUGGESTIONS = ['ai.suggestChapter', 'ai.suggestIdeas', 'ai.suggestBackground', 'ai.suggestAuthor']
+const placeholder = computed(() => t(props.agent ? 'agent.placeholder' : props.help ? 'ai.helpPlaceholder' : 'ai.composerPlaceholder'))
+const suggestions = computed(() => props.agent
+  ? ['agent.recent', 'agent.notesPrompt', 'agent.bookPrompt', 'ai.helpPapers']
+  : props.help
+  ? ['ai.helpPapers', 'ai.helpImport', 'ai.helpListen', 'ai.helpSync']
+  : ['ai.suggestChapter', 'ai.suggestIdeas', 'ai.suggestBackground', 'ai.suggestAuthor'])
 
 // ---- 滚动: 贴着底部时跟随回答, 往上翻就停 ----
 const listEl = ref<HTMLElement>()
@@ -156,12 +161,13 @@ const offlineText = computed(() => {
 </script>
 
 <template>
-  <section class="aichat" :aria-label="t('ai.title')">
+  <section class="aichat" :class="{ help }" :aria-label="t('ai.title')">
     <header class="aichat-head">
       <div class="aichat-head-text">
         <h3>{{ t('ai.title') }}</h3>
         <p v-if="serviceLine" class="aichat-via">{{ serviceLine }}</p>
       </div>
+      <router-link v-if="help" class="manual-link" to="/manual">{{ t('manual.title') }}</router-link>
       <button v-if="turns.length" type="button" class="aichat-icon" :title="t('ai.clear')" :aria-label="t('ai.clear')" @click="clear">
         <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 7h16M10 11v6M14 11v6M6 7l1 12a2 2 0 0 0 2 2h6a2 2 0 0 0 2-2l1-12M9 7V4h6v3"/></svg>
       </button>
@@ -200,14 +206,16 @@ const offlineText = computed(() => {
       </div>
     </div>
 
+    <slot v-else-if="choosing" name="access" />
     <template v-else>
+      <slot name="scope" />
       <div class="aichat-body">
         <div ref="listEl" class="aichat-list" @scroll.passive="onScroll">
           <div v-if="!turns.length" class="aichat-welcome">
-            <p class="aichat-welcome-title">{{ t('ai.welcomeTitle') }}</p>
-            <p class="aichat-welcome-hint">{{ t('ai.intro') }}</p>
+            <p class="aichat-welcome-title">{{ t(agent ? 'agent.welcome' : help ? 'ai.helpWelcome' : 'ai.welcomeTitle') }}</p>
+            <p class="aichat-welcome-hint">{{ t(agent ? 'agent.intro' : help ? 'ai.helpIntro' : 'ai.intro') }}</p>
             <div class="aichat-suggest">
-              <button v-for="key in SUGGESTIONS" :key="key" type="button" @click="ask(t(key))">{{ t(key) }}</button>
+              <button v-for="key in suggestions" :key="key" type="button" @click="ask(t(key))">{{ t(key) }}</button>
             </div>
           </div>
 
@@ -247,6 +255,8 @@ const offlineText = computed(() => {
                 </button>
                 <span v-if="turn.status === 'stopped'" class="aichat-note">{{ t('ai.stopped') }}</span>
               </div>
+              <slot name="evidence" :turn="turn" />
+              <slot v-if="turn.id === lastId && (turn.status === 'error' || turn.status === 'done')" name="reference" />
             </div>
           </template>
         </div>
@@ -266,8 +276,8 @@ const offlineText = computed(() => {
           v-model="draft"
           rows="1"
           enterkeyhint="send"
-          :placeholder="t('ai.composerPlaceholder')"
-          :aria-label="t('ai.composerPlaceholder')"
+          :placeholder="placeholder"
+          :aria-label="placeholder"
           @input="autosize"
           @keydown="onKeydown"
         />
@@ -298,6 +308,15 @@ const offlineText = computed(() => {
   /* 右上角留给面板的关闭键 */
   padding-right: 48px;
   flex-shrink: 0;
+}
+.help .aichat-head { padding-right: 0; }
+.help .aichat-head h3 { font-size: 22px; }
+.manual-link {
+  display: inline-flex;
+  align-items: center;
+  min-height: 44px;
+  color: var(--brand);
+  font-size: 14px;
 }
 .aichat-head-text {
   flex: 1;

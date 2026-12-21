@@ -55,9 +55,11 @@ interface BookChat {
 const HISTORY_TURNS = 16
 /** 记着最近几本书的对话 */
 const KEEP_BOOKS = 8
-const chats = new Map<string, BookChat>()
+// 非书籍对话用 symbol 隔离，避免和导入的书籍 ID 相撞。
+type ChatId = string | symbol
+const chats = new Map<ChatId, BookChat>()
 
-function bookChat(bookId: string): BookChat {
+function bookChat(bookId: ChatId): BookChat {
   const chat = chats.get(bookId) ?? reactive<BookChat>({ turns: [], pending: null, nextId: 1 })
   // 最近打开的排到最后, 超出的从最早的丢
   chats.delete(bookId)
@@ -69,7 +71,7 @@ function bookChat(bookId: string): BookChat {
   return chat
 }
 
-export function useReaderChat(bookId: string, systemPrompt: () => string) {
+export function useReaderChat(bookId: ChatId, systemPrompt: () => string, respond: typeof chatStream = chatStream) {
   const settings = useSettings()
   const chat = bookChat(bookId)
   const turns = toRef(chat, 'turns')
@@ -114,7 +116,7 @@ export function useReaderChat(bookId: string, systemPrompt: () => string) {
     const own = (controller = new AbortController())
     let truncated = false
     try {
-      for await (const delta of chatStream(messages, own.signal, { onDone: info => { truncated = info.truncated } })) {
+      for await (const delta of respond(messages, own.signal, { onDone: info => { truncated = info.truncated } })) {
         if (own.signal.aborted) return
         reply.loading = false
         reply.content += delta
