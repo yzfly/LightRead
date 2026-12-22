@@ -4,6 +4,7 @@
  * 请求走全局 fetch (服务端 CORS 为 `*`); 出错抛出已本地化的 Error (AccountApiError, 限流时带 retryAfter).
  */
 import { reactive } from 'vue'
+import { ACCOUNT_ORIGIN, SYNC_EDGE } from './sync/accountTransport.ts'
 import { t } from '../i18n/index.ts'
 import { accountRequest, isAccountUnauthorized, type AccountRequest } from './sync/accountRemote.ts'
 import { deviceName, waitForSync } from './sync/shared.ts'
@@ -16,7 +17,6 @@ export interface AccountInfo {
 
 const STORAGE_KEY = 'lightread-account'
 const API_OVERRIDE_KEY = 'lightread-sync-api'
-const DEFAULT_API = 'https://sync.jiangshu.ai'
 
 function parseAccount(v: unknown): AccountInfo | null {
   if (!v || typeof v !== 'object') return null
@@ -61,14 +61,14 @@ export function clearLocalLogin(token?: string): void {
 }
 
 /** 同步服务地址 (VITE_SYNC_API / localStorage `lightread-sync-api` 可覆盖) */
-export function accountApiBase(): string {
+export function accountApiBase(purpose: 'account' | 'sync' = 'account'): string {
   let override = ''
   try {
     override = localStorage.getItem(API_OVERRIDE_KEY)?.trim() ?? ''
   } catch { /* 存储不可用 */ }
   const env = (import.meta as { env?: Record<string, unknown> }).env?.VITE_SYNC_API
   const fromEnv = typeof env === 'string' ? env.trim() : ''
-  return (override || fromEnv || DEFAULT_API).replace(/\/+$/, '')
+  return (override || fromEnv || (purpose === 'sync' ? SYNC_EDGE : ACCOUNT_ORIGIN)).replace(/\/+$/, '')
 }
 
 export function isLoggedIn(): boolean {

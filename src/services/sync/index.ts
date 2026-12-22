@@ -89,7 +89,7 @@ function accountTarget(): SyncTarget | null {
   if (!isLoggedIn()) return null
   const token = accountState.token
   return {
-    remote: createAccountRemote({ base: accountApiBase(), token, accountId: accountState.account!.id }, undefined, t),
+    remote: createAccountRemote({ base: accountApiBase('sync'), token, accountId: accountState.account!.id }, undefined, t),
     syncFiles: false,
     token,
   }

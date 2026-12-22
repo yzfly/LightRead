@@ -1,0 +1,39 @@
+(lightread_sync_origin) {
+	header Cache-Control "no-store"
+	reverse_proxy https://sync.jiangshu.ai {
+		header_up Host sync.jiangshu.ai
+		header_up -Cookie
+		header_up -Proxy-Authorization
+		header_up -X-Forwarded-For
+		header_up -Forwarded
+		transport http {
+			dial_timeout 5s
+			tls_timeout 5s
+			response_header_timeout 100s
+		}
+	}
+}
+
+# Only the idempotent account sync endpoints. No access log, storage or cache.
+sync-edge.jiangshu.ai {
+	log {
+		output discard
+	}
+	@read {
+		method GET OPTIONS
+		path /health /v1/me /v1/docs
+	}
+	@write {
+		method PUT OPTIONS
+		path_regexp doc ^/v1/docs/[a-zA-Z0-9_-]{1,64}$
+	}
+	route {
+		handle @read {
+			import lightread_sync_origin
+		}
+		handle @write {
+			import lightread_sync_origin
+		}
+		respond 404
+	}
+}

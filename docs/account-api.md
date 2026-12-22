@@ -25,6 +25,15 @@
 
 `deviceId` 限 `[A-Za-z0-9_-]{1,64}`。邮箱统一 trim + 小写。
 
+### 账号同步线路
+
+正式版读写同步文档优先访问 `https://sync-edge.jiangshu.ai`，由 HTTPS 反向代理转发至原 Worker。两条线路共用 D1 会话、R2 文档和本机同步基线。旧版仍可直连。部署配置见 [Caddy 配置](../sync-server/edge/lightread-sync.caddy)。
+
+- 只对 `GET /v1/docs` 和 `PUT /v1/docs/:deviceId` 自动换线。验证码、登录、注销、互传和 WebDAV 中转沿用直连。自定义服务地址不会回退到官方服务。
+- 首选线路读取等响应头最多 6 秒，上传和读取完整响应各次请求最多 120 秒。网络失败、408、5xx、成功响应格式不符时，在另一条线路重试一次。写入重用同一设备 ID 和完全相同的文档。401、413、429 等明确拒绝直接返回。
+- 主线路故障后当前页面在 60 秒内优先直连，直连失败仍可尝试主线路。冷却结束后自动恢复主线路优先。设置本机覆盖地址为原 Worker 域名可固定直连。
+- 验证用 `npm run test:sync-account` 和 `SYNC_FAILOVER=1 npm run e2e:account`。后者在浏览器内将两个域名都指向本地测试 Worker，分别模拟写入回执丢失和读取断网。
+
 ### WebDAV 中转（仅网页版）
 
 坚果云、Koofr 的 WebDAV 不支持浏览器跨域（CORS 预检直接 401），网页版经 `/v1/webdav/<provider>/<路径>` 转发：`jianguoyun → https://dav.jianguoyun.com/dav/`，`koofr → https://app.koofr.net/dav/Koofr/`。只转发到这两个固定地址（不是开放代理），不存储、不记录账号密码与内容；去掉上游的 `WWW-Authenticate`，避免浏览器弹出原生登录框。客户端在 `src/services/net.ts` 里按地址改写（`webdavRelayUrl`），桌面 / 安卓走原生请求直连。
@@ -189,4 +198,4 @@ drops     (id TEXT PK, code TEXT UNIQUE, account_id TEXT NULL, owner_hash TEXT, 
 - 登录成功后自动打开「自动同步」
 - 设置随同步：文档里的可选字段 `settings`（见 `docs/sync.md`「设置同步」）。服务端不解析、原样存储；登录后先同步账号，账号带来的 WebDAV 配置在同一次同步里就能用上。开启「同步密码与密钥」时 WebDAV 密码、AI API Key 也在文档里，以明文存在 R2（只有本账号的 Bearer token 能读）
 - 私人书库 / 自定义书源随同步：文档的 `sources` 字段（见 `docs/sync.md`「私人书库（自定义书源）」），**始终**包含 OPDS 账号密码（不受「同步密码与密钥」开关控制），同样以明文存在 R2、只有本账号能读。服务端只校验 `sources` 是对象，不解析内容，键的规范化与修改时间都在客户端，后端与 D1 无需改动
-- API 地址默认 `https://sync.jiangshu.ai`，可用构建变量 `VITE_SYNC_API` 或 localStorage `lightread-sync-api` 覆盖（仅用于本地测试）
+- 账号 API 默认直连 `https://sync.jiangshu.ai`，同步文档优先走上述转发入口，可用构建变量 `VITE_SYNC_API` 或 localStorage `lightread-sync-api` 覆盖（仅用于本地测试）
