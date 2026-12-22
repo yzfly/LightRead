@@ -28,6 +28,7 @@ import BookCard from '../components/BookCard.vue'
 import LibraryUploadDialog from '../components/LibraryUploadDialog.vue'
 import ImportFailuresDialog from '../components/ImportFailuresDialog.vue'
 import BulkImportDialog from '../components/BulkImportDialog.vue'
+import ImportSourceIcon from '../components/ImportSourceIcon.vue'
 import FolderPickDialog from '../components/FolderPickDialog.vue'
 import { addFolderBooklists } from '../services/folderBooklists'
 import BooklistWantedPanel from '../components/BooklistWantedPanel.vue'
@@ -931,7 +932,7 @@ async function batchClearTags() {
             {{ t('library.importLocal') }}
           </button>
           <button role="menuitem" :disabled="importing" class="import-bulk" @click="importMenu = false; bulkOpen = true">
-            <span class="sheet-ico"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 17a5 5 0 0 1-.6-9.96A7 7 0 0 1 19 9a4 4 0 0 1 0 8M12 10v11m-4-4 4 4 4-4"/></svg></span>
+            <ImportSourceIcon name="cloud" :size="16" />
             {{ t('bulk.title') }}
           </button>
           <button v-if="folderSupported" role="menuitem" class="import-folder" @click="chooseFolder()">
@@ -1350,7 +1351,7 @@ async function batchClearTags() {
           <span class="sheet-text"><span class="sheet-label">{{ t('library.importLocal') }}</span><span class="sheet-desc">{{ t('library.addLocalDesc') }}</span></span>
         </button>
         <button class="sheet-row import-bulk" @click="addAction(() => (bulkOpen = true))">
-          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 17a5 5 0 0 1-.6-9.96A7 7 0 0 1 19 9a4 4 0 0 1 0 8M12 10v11m-4-4 4 4 4-4"/></svg>
+          <span class="sheet-ico"><ImportSourceIcon name="cloud" /></span>
           <span class="sheet-text"><span class="sheet-label">{{ t('bulk.title') }}</span><span class="sheet-desc">{{ t('bulk.subtitle') }}</span></span>
         </button>
         <button v-if="folderSupported" class="sheet-row" @click="addAction(chooseFolder)">

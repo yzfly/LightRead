@@ -8,8 +8,9 @@ import { webdavBooks, type DavItem } from '../services/webdavBooks'
 import { detectFormat } from '../services/format'
 import type { FolderScan } from '../services/folderSource'
 import AppModal from './AppModal.vue'
+import ImportSourceIcon from './ImportSourceIcon.vue'
 
-defineProps<{ folderSupported: boolean }>()
+const props = defineProps<{ folderSupported: boolean }>()
 const emit = defineEmits<{ close: []; scan: [scan: FolderScan]; folder: []; settings: [] }>()
 const settings = useSettings()
 const connected = computed(() => !!settings.webdavUrl.trim() && (!settings.webdavUser || !!settings.webdavPass))
@@ -25,6 +26,11 @@ const directory = ref<string[] | null>(null)
 const items = ref<DavItem[]>([])
 const selected = ref<string[]>([])
 const all = computed(() => items.value.length > 0 && selected.value.length === items.value.length)
+const sources = computed(() => [
+  { icon: 'files' as const, title: t('bulk.files'), hint: t('bulk.zipHint', { mb: ZIP_BOOK_LIMIT_MB }), open: () => input.value?.click() },
+  { icon: 'folder' as const, title: t('bulk.folder'), hint: t('library.addFolderDesc'), open: () => emit('folder') },
+  { icon: 'cloud' as const, title: t(connected.value ? 'bulk.browse' : 'bulk.setup'), hint: t('bulk.davHint'), open: () => connected.value ? browse([]) : emit('settings') },
+].filter(source => source.icon !== 'folder' || props.folderSupported))
 
 async function run(task: () => Promise<void>) {
   if (busy.value) return
@@ -99,12 +105,19 @@ function preview() {
       </template>
       <template v-else>
         <input ref="input" type="file" multiple hidden @change="pick">
-        <p>{{ t('bulk.guide') }}</p>
-        <button class="btn btn-primary source" @click="input?.click()">{{ t('bulk.files') }}</button>
-        <p class="note">{{ t('bulk.zipHint', { mb: ZIP_BOOK_LIMIT_MB }) }}</p>
-        <button v-if="folderSupported" class="btn source" @click="emit('folder')">{{ t('bulk.folder') }}</button>
-        <button class="btn source" @click="connected ? browse([]) : emit('settings')">{{ t(connected ? 'bulk.browse' : 'bulk.setup') }}</button>
-        <p class="note">{{ t('bulk.davHint') }}</p>
+        <p class="guide">{{ t('bulk.guide') }}</p>
+        <button v-for="source in sources" :key="source.icon" type="button" class="source"
+          :aria-label="source.title" :aria-describedby="'bulk-hint-' + source.icon" @click="source.open()">
+          <span class="source-icon" :class="{ primary: source.icon === 'files' }">
+            <ImportSourceIcon :name="source.icon" />
+          </span>
+          <span class="source-text">
+            <span class="source-title">{{ source.title }}</span>
+            <span :id="'bulk-hint-' + source.icon" class="note">{{ source.hint }}</span>
+          </span>
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+            stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m9 6 6 6-6 6" /></svg>
+        </button>
       </template>
       <p v-if="error" role="alert">{{ error }}</p>
     </div>
@@ -122,8 +135,28 @@ function preview() {
 p { margin: 0; }
 .actions { display: flex; flex-wrap: wrap; gap: 10px; justify-content: flex-end; }
 .btn { min-height: 44px; }
-.source { margin-top: 14px; width: 100%; }
-.note { color: var(--text-2); margin-top: 6px; font-size: var(--fs-small); }
+.guide { color: var(--text-2); margin-bottom: 6px; }
+.source {
+  display: grid;
+  grid-template-columns: 38px minmax(0, 1fr) 16px;
+  gap: 12px;
+  align-items: center;
+  width: 100%;
+  padding: 14px 0;
+  background: none;
+  border: 0;
+  color: var(--text);
+  text-align: start;
+}
+.source + .source { border-top: 1px solid var(--border); }
+.source-icon { display: grid; place-items: center; height: 38px; border-radius: 10px; color: var(--text-2); background: var(--surface-2); }
+.source-icon.primary { color: var(--brand); background: var(--brand-soft); }
+.source > svg { color: var(--text-3); }
+.source-text { display: grid; gap: 3px; line-height: 1.5; }
+.source-title { font-size: 15px; font-weight: 500; }
+.note { font-size: var(--fs-small); color: var(--text-2); }
+.source:is(:hover, :focus-visible, :active) :is(.source-title, .source-icon, svg) { color: var(--brand); }
+.source:focus-visible { outline-offset: 4px; }
 [role=alert] { color: var(--danger); margin-top: 10px; }
 .location, .item { display: flex; align-items: center; gap: 12px; min-height: 44px; }
 .location { margin-bottom: 10px; }
