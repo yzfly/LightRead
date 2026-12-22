@@ -107,8 +107,14 @@ function verifyScenes(app) {
   ], { encoding: 'utf8' }))
   const window = manifest.UISceneConfigurations?.UIWindowSceneSessionRoleApplication?.[0]
   if (manifest.UIApplicationSupportsMultipleScenes !== true ||
-      window?.UISceneConfigurationName !== 'TaoScene' || window?.UISceneDelegateClassName !== 'TaoSceneDelegate') {
+      window?.UISceneConfigurationName !== 'TaoScene' || window?.UISceneClassName !== 'LightReadWindowScene' ||
+      window?.UISceneDelegateClassName !== 'TaoSceneDelegate') {
     throw new Error(`${plist} 缺少 Tao 的 UIScene 窗口配置`)
+  }
+  // Swift 静态库可能来自增量构建缓存。清单里的 ObjC 类名必须也存在于实际可执行文件。
+  const binary = readFileSync(join(app, 'LightRead'))
+  for (const name of [window.UISceneClassName, window.UISceneDelegateClassName]) {
+    if (!binary.includes(name)) throw new Error(`${app} 未链接 ${name}，请检查 iOS 原生库构建缓存`)
   }
   console.log('已核对 iOS 场景配置和窗口代理')
 }

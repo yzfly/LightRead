@@ -11,7 +11,7 @@
 - 首次构建要从 GitHub 拉 Swift 依赖，连不上时给构建命令设 `https_proxy`。
 - 模拟器包不需要签名和开发者账号。
 
-当前环境在 MacAir：Xcode 27.2，iOS 26.5 运行时，源码副本 `~/workspace/lightread-ios-build`（从开发机 rsync，不含 `.git`）。
+在 MacAir 的 `~/Agents/work/` 下使用独立构建目录。用 `xcrun --sdk iphonesimulator --show-sdk-version` 与 `xcrun simctl list runtimes` 对照 SDK 和可用运行时。更新 Xcode 后，如果 Tauri 报 Simulator SDK 未安装，用 `xcodebuild -downloadPlatform iOS` 安装匹配的运行时。
 
 ## 构建
 
@@ -30,6 +30,20 @@ npm run ios:ipa                                   # 未签名真机包 (release)
 | `src-tauri/tauri.ios.conf.json` | 版本、最低系统版本（iOS 15）、文档类型（「用轻阅打开」，iOS 只认类型标识，不能沿用桌面按扩展名写的那份） |
 | `src-tauri/Info.ios.plist` | 后台音频、相册「添加」权限说明、外部文件先拷进 `Documents/Inbox` 再交给应用 |
 | `src-tauri/plugins/ios-shell/` | Swift 原生壳：状态栏深浅、沉浸、常亮、划词菜单、分享、存相册、触感 |
+
+## iOS 27 启动回归
+
+2026-12-21，App Review 和 TestFlight 反馈打开即闪退。iOS 27 的 UIKit 在创建首个场景时终止了旧版，崩溃栈顶为 `UIApplicationEvaluateRuntimeIssueForNoSceneLifecycleAdoption`。只验证 iOS 26 无法发现该问题。Tao 0.35.3 读取 `UIApplicationSupportsMultipleScenes` 决定是否注册代理。`LightReadWindowScene` 在首次激活时将连接参数中的文件交给该代理。升级 Tao 后需要检查它是否已自行转发首个场景的文件，避免重复导入。
+
+在 Mac 上用普通模拟器包测试，无需遥控通道。脚本创建临时模拟器，检查启动进程、书库初始化、冷启动打开 EPUB、运行中打开 TXT 和重启后的书库，退出时删除本次创建的设备。运行时标识与机型可从 `xcrun simctl list` 选择。
+
+```bash
+npm run corpus:fetch
+npm run ios:sim -- --fresh
+bash scripts/ios-sim/check-launch.sh com.apple.CoreSimulator.SimRuntime.iOS-27-3
+```
+
+提交审核前还需在最新系统的实体设备上验证 TestFlight 构建，覆盖全新安装、覆盖升级和从“文件”打开书籍。
 
 ## 运行与遥控
 
