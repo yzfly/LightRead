@@ -59,6 +59,7 @@
   /* 圆角 */
   --radius-sm: 6px;
   --radius: 8px;
+  --radius-icon: 10px;
   --radius-lg: 14px;
   --radius-xl: 20px;
   --radius-pill: 999px;

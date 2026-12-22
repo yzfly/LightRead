@@ -2222,6 +2222,8 @@ async function batchClearTags() {
   min-width: var(--control-h);
 }
 .import-menu {
+  width: max-content;
+  max-width: calc(100vw - 40px);
   position: absolute;
   top: calc(100% + 6px);
   right: 0;
@@ -3029,7 +3031,7 @@ async function batchClearTags() {
   flex-shrink: 0;
   width: 38px;
   height: 38px;
-  border-radius: 10px;
+  border-radius: var(--radius-icon);
   display: grid;
   place-items: center;
   background: var(--surface-2);
@@ -3047,7 +3049,7 @@ async function batchClearTags() {
   gap: 2px;
 }
 .sheet-label {
-  font-size: 15px;
+  font-size: var(--fs-md);
 }
 .sheet-desc {
   font-size: 12px;
