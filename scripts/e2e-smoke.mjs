@@ -63,6 +63,15 @@ const errors = []
 page.on('pageerror', e => errors.push('PAGE_ERROR: ' + (e.stack || e.message)))
 page.on('console', m => { if (m.type() === 'error') errors.push('CONSOLE: ' + m.text()) })
 await page.addInitScript(() => {
+  // 「关于」面板也会随设置页挂载。其独立下载列表缓存与下方更新样本保持一致，
+  // 避免不相关的 GitHub / GitCode 匿名限流中断阅读器验收。
+  localStorage.setItem('lightread-about-downloads', JSON.stringify({
+    at: Date.now(),
+    value: { source: 'github', items: [{
+      platform: 'windows', version: '99.0.0',
+      packages: [{ kind: 'installer', name: 'LightRead_99.0.0_x64-setup.exe', url: 'about:blank#lightread-setup.exe', size: 1024 }],
+    }] },
+  }))
   // 固定一个缓存中的新版，避免 UI 回归测试依赖 GitHub 网络。
   localStorage.setItem('lightread-update-check', JSON.stringify({
     at: Date.now(),
