@@ -2441,7 +2441,7 @@ dependencies = [
 
 [[package]]
 name = "lightread"
-version = "2.16.0"
+version = "2.16.1"
 dependencies = [
  "base64 0.22.1",
  "crc32fast",
