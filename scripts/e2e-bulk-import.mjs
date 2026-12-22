@@ -43,7 +43,20 @@ const bulk = page.locator('.bulk')
 const result = page.locator('.folder-dialog')
 const open = async () => {
   await page.locator(mobile ? '.add-fab' : '.import-caret').click()
-  await page.locator('.import-bulk').click()
+  const entry = page.locator('.import-bulk')
+  await entry.waitFor()
+  const layout = await entry.evaluate(button => {
+    const measure = row => {
+      const icon = row.querySelector('svg').getBoundingClientRect()
+      const label = row.querySelector('.sheet-label') ?? row.lastChild
+      const range = document.createRange()
+      range.selectNodeContents(label)
+      return [icon.width, icon.x, range.getBoundingClientRect().x]
+    }
+    return [measure(button), measure(button.previousElementSibling)]
+  })
+  assert.deepEqual(layout[0], layout[1], '网盘图标尺寸、图标和文字起点应与本地文件一致')
+  await entry.click()
   await bulk.waitFor()
   assert.ok(await bulk.evaluate(el => el.scrollWidth <= el.clientWidth + 1))
 }
