@@ -9,10 +9,12 @@ export function manualSlug(text: string) {
 // 手册是中文。常见口语和英文问法优先匹配功能所在的小节。
 const topics: [RegExp, string][] = [
   [/论文|papers?|arxiv/i, '藏书与论文'], [/导入|import|add books?/i, '怎么导入'],
+  [/网盘|云盘|批量导入|导入文件夹|批量添加|baidu|aliyun|alipan|bulk import|zip|import.*(?:folder|drive|webdav)/i, '从百度网盘、阿里云盘或电脑批量导入'],
+  [/仅删除|本地文件|腾.*空间|移除下载|free up space|remove download|delete local/i, '书架'],
   [/听书|朗读|listen|read aloud|audio/i, '开始听书'], [/sleep timer|定时/i, '定时关闭'],
   [/同步|sync/i, '多端同步'], [/同步|账号|sync|account/i, '轻阅账号'],
   [/font|text size|字体|字号|行距/i, '排版面板'], [/夜间|深色|night|dark mode/i, '夜读'],
-  [/点睛|分色/, '开启与选版本'], [/笔记|标注|notes?|highlight|bookmarks?/i, '划线、想法与书签'],
+  [/点睛|分色/, '开启与选版本'], [/笔记|标注|划线|高亮|notes?|highlight|bookmarks?/i, '划线、想法与书签'],
   [/backup/i, '备份'], [/translat/i, '翻译'], [/search books?/i, '统一搜书'],
 ]
 
