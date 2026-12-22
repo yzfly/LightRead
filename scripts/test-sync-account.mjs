@@ -5,6 +5,7 @@ import { runSync, sha256Hex } from '../src/services/sync/engine.ts'
 import {
   baselineUsableFor, createMemorySyncStore, nextBaselineRemotes,
 } from '../src/services/sync/baseline.ts'
+import { ACCOUNT_ORIGIN, SYNC_EDGE, createAccountTransport } from '../src/services/sync/accountTransport.ts'
 import { AccountApiError, createAccountRemote, isAccountUnauthorized } from '../src/services/sync/accountRemote.ts'
 import { createFakeAccountServer, createFakeDav, createFakeStorage, enc, tr } from './sync-test-fakes.mjs'
 
@@ -345,6 +346,113 @@ test('私人书库随账号同步: 账号文档里带账号密码, 另一台设�
   assert.equal(dav.readJson('devices/dev-A.json').sources[LIB].value.title, '书房')
 })
 
+test('同步入口只用于官方账号同步，自定义地址对全部操作生效', async () => {
+  const acc = await import('../src/services/account.ts')
+  assert.equal(acc.accountApiBase(), ACCOUNT_ORIGIN)
+  assert.equal(acc.accountApiBase('sync'), SYNC_EDGE)
+})
+
+const response = (status, json) => ({ status, text: async () => JSON.stringify(json) })
+const getDocs = { method: 'GET', headers: { authorization: 'Bearer test' } }
+
+test('主线路超时、网络中断、响应不完整或网关错误，按原凭据换线一次', async () => {
+  for (const failure of [
+    async () => { throw new TypeError('failed to fetch') },
+    async () => ({ status: 200, text: async () => { throw new Error('reset') } }),
+    async () => ({ status: 200, text: async () => '<html>Gateway</html>' }),
+    async () => response(200, { docs: null }),
+    ...[408, 500, 502, 503, 504, 522].map(status => async () => response(status, {})),
+  ]) {
+    const urls = []
+    const result = await createAccountTransport()(SYNC_EDGE, '/v1/docs', getDocs, 1000, async (url, init) => {
+      urls.push(url)
+      assert.deepEqual(init.headers, getDocs.headers)
+      return urls.length === 1 ? failure() : response(200, { docs: [] })
+    })
+    assert.deepEqual(urls, [SYNC_EDGE + '/v1/docs', ACCOUNT_ORIGIN + '/v1/docs'])
+    assert.deepEqual(result.json, { docs: [] })
+  }
+})
+
+test('主线路迟迟没有响应头会中止；备用线路的响应体仍可慢速下载', async t => {
+  t.mock.timers.enable({ apis: ['setTimeout'] })
+  let first, second
+  const pending = createAccountTransport()(SYNC_EDGE, '/v1/docs', getDocs, 120000, async (url, { signal }) => {
+    if (url.startsWith(SYNC_EDGE)) {
+      first = signal
+      return new Promise((_, reject) => signal.addEventListener('abort', () => reject(new Error('timeout'))))
+    }
+    second = signal
+    return { status: 200, text: () => new Promise(resolve => setTimeout(() => resolve('{"docs":[]}'), 8000)) }
+  })
+  t.mock.timers.tick(6000)
+  await new Promise(resolve => setImmediate(resolve))
+  assert.equal(first.aborted, true)
+  assert.equal(second.aborted, false)
+  t.mock.timers.tick(8000)
+  assert.equal((await pending).status, 200)
+  assert.equal(second.aborted, false)
+})
+
+test('PUT 响应丢失重传同一份快照，故障后暂用直连，恢复后重新优先走主线路', async () => {
+  let now = 0
+  const send = createAccountTransport(() => now)
+  const urls = []
+  const path = '/v1/docs/dev_1'
+  const body = JSON.stringify(emptyDoc('dev_1'))
+  const put = () => send(SYNC_EDGE, path, { ...getDocs, method: 'PUT', body }, 120000, async (url, init) => {
+    urls.push(url)
+    assert.equal(init.body, body)
+    assert.equal(init.method, 'PUT')
+    if (urls.length === 1) throw new Error('lost result')
+    return response(204)
+  })
+  assert.equal((await put()).status, 204)
+  now = 57000
+  await put()
+  now = 61000
+  await put()
+  assert.deepEqual(urls, [SYNC_EDGE, ACCOUNT_ORIGIN, ACCOUNT_ORIGIN, SYNC_EDGE].map(h => h + path))
+})
+
+test('两路都异常时有界失败；冷却期间直连失败仍尝试主线路', async () => {
+  const send = createAccountTransport()
+  const urls = []
+  const run = () => send(SYNC_EDGE, '/v1/docs', getDocs, 1000, async url => {
+    urls.push(url)
+    if (urls.length < 4) throw new Error('offline')
+    return response(200, { docs: [] })
+  })
+  await assert.rejects(run(), /offline/)
+  await run()
+  await run()
+  assert.deepEqual(urls, [SYNC_EDGE, ACCOUNT_ORIGIN, ACCOUNT_ORIGIN, SYNC_EDGE, SYNC_EDGE].map(h => h + '/v1/docs'))
+})
+
+test('鉴权失败、限流、超出大小等明确拒绝不换线；自定义服务器和一次性操作不重放', async () => {
+  for (const status of [400, 401, 403, 413, 429]) {
+    let calls = 0
+    const result = await createAccountTransport()(SYNC_EDGE, '/v1/docs', getDocs, 1000, async () => {
+      calls++
+      return response(status, { error: 'denied' })
+    })
+    assert.equal(result.status, status)
+    assert.equal(calls, 1)
+  }
+  for (const [base, method, path] of [
+    ['https://self-hosted.test', 'GET', '/v1/docs'], [ACCOUNT_ORIGIN, 'GET', '/v1/docs'],
+    [ACCOUNT_ORIGIN, 'POST', '/v1/auth/code'], [SYNC_EDGE, 'POST', '/v1/auth/verify'],
+    [SYNC_EDGE, 'DELETE', '/v1/me'], [SYNC_EDGE, 'PUT', '/v1/docs/not/valid'],
+  ]) {
+    const urls = []
+    await assert.rejects(createAccountTransport()(base, path, { method }, 1000, async url => {
+      urls.push(url)
+      throw new Error('unreachable')
+    }))
+    assert.deepEqual(urls, [base + path])
+  }
+})
+
 test('account.ts: 登录 / 错误文案 / 401 清除登录 / 注销 / 退出', async () => {
   const mem = new Map()
   globalThis.localStorage = {
@@ -360,6 +468,7 @@ test('account.ts: 登录 / 错误文案 / 401 清除登录 / 注销 / 退出', a
     const acc = await import('../src/services/account.ts')
     const { t } = await import('../src/i18n/index.ts')
     assert.equal(acc.accountApiBase(), 'https://sync.test')
+    assert.equal(acc.accountApiBase('sync'), 'https://sync.test')
     assert.equal(acc.isLoggedIn(), false)
 
     await assert.rejects(acc.requestLoginCode('nope'), { message: t('account.err.invalidEmail') })
