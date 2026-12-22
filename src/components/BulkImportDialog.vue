@@ -149,11 +149,11 @@ p { margin: 0; }
   text-align: start;
 }
 .source + .source { border-top: 1px solid var(--border); }
-.source-icon { display: grid; place-items: center; height: 38px; border-radius: 10px; color: var(--text-2); background: var(--surface-2); }
+.source-icon { display: grid; place-items: center; height: 38px; border-radius: var(--radius-icon); color: var(--text-2); background: var(--surface-2); }
 .source-icon.primary { color: var(--brand); background: var(--brand-soft); }
 .source > svg { color: var(--text-3); }
 .source-text { display: grid; gap: 3px; line-height: 1.5; }
-.source-title { font-size: 15px; font-weight: 500; }
+.source-title { font-size: var(--fs-md); font-weight: var(--fw-medium); }
 .note { font-size: var(--fs-small); color: var(--text-2); }
 .source:is(:hover, :focus-visible, :active) :is(.source-title, .source-icon, svg) { color: var(--brand); }
 .source:focus-visible { outline-offset: 4px; }
