@@ -1,3 +1,4 @@
+import { restoreBookFile } from './importName'
 import { getStorage, type BookMeta, type LocalFileRef, type NewBookMeta } from '../storage'
 import { t } from '../i18n'
 import { detectFormat, isFoliateNative, isTextLike } from './format'
@@ -123,6 +124,7 @@ export async function importFile(
   overrides?: MetaOverrides,
   staged?: LocalFileRef,
 ): Promise<ImportResult> {
+  file = await restoreBookFile(file)
   let format = detectReadableFormat(file.name)
   // 书籍格式以外的文本 (含认不出扩展名的): 看内容确实是文本才按 txt 收, 二进制照旧拒绝
   if (!detectFormat(file.name)) {

@@ -14,7 +14,7 @@ import { shortAuthor, shortTitle } from '../../services/displayTitle.ts'
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { useLibrary } from '../../stores/library.ts'
-import { importFiles, type LazyImportFile } from '../../services/importer.ts'
+import { importFiles, type ImportResult, type LazyImportFile } from '../../services/importer.ts'
 import { IMPORT_FORMATS, planFolderPick, type FolderPlan } from '../../services/folderPick.ts'
 import { canPickFolder, loadFolderFile, scanFromFileList, scanNativeFolder, useNativeFolderPicker, type FolderFile, type FolderScan } from '../../services/folderSource.ts'
 import { importFromUrl } from '../../services/urlImport.ts'
@@ -29,6 +29,8 @@ import { paperState, type PaperState } from '../../services/paperState.ts'
 import { loadDaily, localDay, onReadingLogChange } from '../../services/readingLog.ts'
 import BookCard from '../components/BookCard.vue'
 import LibraryUploadDialog from '../../components/LibraryUploadDialog.vue'
+import ImportFailuresDialog from '../../components/ImportFailuresDialog.vue'
+import BulkImportDialog from '../../components/BulkImportDialog.vue'
 import FolderPickDialog from '../../components/FolderPickDialog.vue'
 import { addFolderBooklists } from '../../services/folderBooklists'
 import BooklistWantedPanel from '../../components/BooklistWantedPanel.vue'
@@ -277,13 +279,17 @@ const filtered = computed(() => {
   ]
 })
 
+const importFailures = ref<{ failures: ImportResult[]; retry: () => void } | null>(null)
+
 async function handleFiles(files: FileList | Array<File | LazyImportFile>, folder?: { name: string; entries: FolderFile[] }) {
   if (!files.length || importing.value) return
+  // 文件输入框清空时 FileList 会跟着清空，保留本批用于重试。
+  const batch = [...files]
   const kind = pageKind.value
   const booklistId = kind === 'book' ? activeBooklistId.value : ''
   importing.value = true
   try {
-    const results = await importFiles(files, '本地导入', (done, total, current) => {
+    const results = await importFiles(batch, '本地导入', (done, total, current) => {
       importState.value = { done, total, current }
     }, { kind })
     await library.refresh()
@@ -291,7 +297,18 @@ async function handleFiles(files: FileList | Array<File | LazyImportFile>, folde
     if (booklistId && ids.length) await library.addBooksToBooklist(booklistId, ids)
     if (kind === 'book' && folder) await addFolderBooklists(library, folder.name, folder.entries, results)
     if (ids.length) toast(t(kind === 'paper' ? 'library.importPapersSuccess' : 'library.importSuccess', { count: ids.length }), 'success')
-    for (const f of results.filter(r => !r.ok)) toast(`${f.fileName}: ${f.error}`, 'error', 5000)
+    const failures = results.filter(r => !r.ok)
+    if (failures.length && results.length > 1) {
+      const failed = (_: unknown, i: number) => !results[i].ok
+      const retryFiles = batch.filter(failed)
+      const retryFolder = folder && { name: folder.name, entries: folder.entries.filter(failed) }
+      importFailures.value = { failures, retry: () => {
+        importFailures.value = null
+        void handleFiles(retryFiles, retryFolder)
+      } }
+    } else if (failures.length) {
+      toast(`${failures[0].fileName}: ${failures[0].error}`, 'error', 5000)
+    }
   } catch (e: any) {
     toast(e?.message ?? t('common.unknownError'), 'error', 6000)
   } finally {
@@ -306,6 +323,7 @@ function onPick(e: Event) {
 }
 
 // 选择文件夹: 递归找出书, 同一本书多种格式只留最推荐的, 先确认再导入
+const bulkOpen = ref(false)
 const folderInput = ref<HTMLInputElement>()
 /** 以触屏为主的设备: 文案不提「拖入」 */
 const touchPrimary = useMediaQuery(MQ.touch)
@@ -871,6 +889,10 @@ async function batchClearTags() {
             <svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true"><path fill="currentColor" d="M4 6a3 3 0 0 1 3-3h3.6a3 3 0 0 1 2.1.9L14.4 5.6a1 1 0 0 0 .7.3H17a3 3 0 0 1 3 3v9a3 3 0 0 1-3 3H7a3 3 0 0 1-3-3V6zm3-1a1 1 0 0 0-1 1v12a1 1 0 0 0 1 1h10a1 1 0 0 0 1-1V8.9a1 1 0 0 0-1-1h-1.9a3 3 0 0 1-2.1-.9L11.3 5.3a1 1 0 0 0-.7-.3H7z"/></svg>
             {{ t('library.importLocal') }}
           </button>
+          <button role="menuitem" :disabled="importing" class="import-bulk" @click="importMenu = false; bulkOpen = true">
+            <span class="sheet-ico"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 17a5 5 0 0 1-.6-9.96A7 7 0 0 1 19 9a4 4 0 0 1 0 8M12 10v11m-4-4 4 4 4-4"/></svg></span>
+            {{ t('bulk.title') }}
+          </button>
           <button v-if="folderSupported" role="menuitem" class="import-folder" @click="chooseFolder()">
             <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/><path d="M8 11h8M8 15h5"/></svg>
             {{ t('folder.choose') }}
@@ -1225,6 +1247,10 @@ async function batchClearTags() {
           <span class="sheet-ico brand"><svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8zM14 3v5h5"/></svg></span>
           <span class="sheet-text"><span class="sheet-label">{{ t('library.importLocal') }}</span><span class="sheet-desc">{{ t('library.addLocalDesc') }}</span></span>
         </button>
+        <button class="sheet-row import-bulk" @click="addAction(() => (bulkOpen = true))">
+          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 17a5 5 0 0 1-.6-9.96A7 7 0 0 1 19 9a4 4 0 0 1 0 8M12 10v11m-4-4 4 4 4-4"/></svg>
+          <span class="sheet-text"><span class="sheet-label">{{ t('bulk.title') }}</span><span class="sheet-desc">{{ t('bulk.subtitle') }}</span></span>
+        </button>
         <button v-if="folderSupported" class="sheet-row" @click="addAction(chooseFolder)">
           <span class="sheet-ico"><svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" aria-hidden="true"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></svg></span>
           <span class="sheet-text"><span class="sheet-label">{{ t('folder.choose') }}</span><span class="sheet-desc">{{ t('library.addFolderDesc') }}</span></span>
@@ -1361,6 +1387,14 @@ async function batchClearTags() {
     <BooklistImportDialog v-if="showBooklistImport" @close="showBooklistImport = false" @imported="openBooklist" />
 
     <LibraryUploadDialog v-if="showCloudUpload" :book-ids="cloudBookIds" @close="showCloudUpload = false" />
+    <ImportFailuresDialog v-if="importFailures" :failures="importFailures.failures"
+      @close="importFailures = null" @retry="importFailures.retry()" />
+    <BulkImportDialog v-if="bulkOpen" :folder-supported="folderSupported"
+      @close="bulkOpen = false"
+      @scan="scan => { bulkOpen = false; showFolderPlan(scan) }"
+      @folder="bulkOpen = false; chooseFolder()"
+      @settings="bulkOpen = false; nextTick(() => router.push('/settings?section=sync'))"
+    />
     <FolderPickDialog
       v-if="folderPick"
       action="import"
@@ -1556,7 +1590,7 @@ async function batchClearTags() {
 </template>
 
 <style scoped>
-.add-books-hint { margin: -4px 0 16px; color: var(--text-3); font-size: 12px; line-height: 1.6; }
+.add-books-hint { margin: -4px 0 16px; color: var(--text-3); font-size: var(--fs-caption); line-height: 1.6; }
 .library {
   min-height: 100%;
   padding: 0 var(--page-x) calc(var(--page-bottom) + var(--lr-safe-bottom));

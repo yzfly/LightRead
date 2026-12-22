@@ -59,6 +59,10 @@ onBeforeUnmount(() => previousFocus?.focus?.())
         <p v-if="scanning || !plan" class="folder-muted" role="status">{{ t('folder.scanning') }}</p>
         <template v-else>
           <p class="folder-summary" role="status" aria-live="polite">{{ summary }}</p>
+          <details v-if="scan?.unreadable?.length" class="folder-list">
+            <summary class="folder-warn">{{ t('bulk.skipped') }} ({{ scan.unreadable.length }})</summary>
+            <ul><li v-for="(name, i) in scan.unreadable" :key="i" class="folder-path">{{ name }}</li></ul>
+          </details>
           <p v-if="scan?.truncated" class="folder-warn">{{ t('folder.truncated', { n: FOLDER_MAX_FILES }) }}</p>
           <p v-if="scan?.depthLimited" class="folder-warn">{{ t('folder.depthLimited') }}</p>
           <p v-if="!count" class="folder-muted">{{ t('folder.empty') }}</p>
@@ -105,20 +109,20 @@ onBeforeUnmount(() => previousFocus?.focus?.())
 /* 上传弹窗 z-index 1100, 确认框要叠在它上面 */
 .folder-mask { z-index: 1200; }
 .folder-dialog { width: min(560px, 100%); outline: none; display: flex; flex-direction: column; }
-.folder-name { display: block; margin-top: 4px; font-size: 13px; font-weight: 400; color: var(--text-2); overflow-wrap: anywhere; }
+.folder-name { display: block; margin-top: 4px; font-size: var(--fs-small); font-weight: 400; color: var(--text-2); overflow-wrap: anywhere; }
 .folder-summary { font-size: 15px; line-height: 1.6; color: var(--text); margin: 0 0 8px; }
-.folder-muted { font-size: 13px; line-height: 1.6; color: var(--text-2); margin: 0 0 8px; }
-.folder-warn { font-size: 13px; line-height: 1.6; color: var(--danger); margin: 0 0 8px; }
+.folder-muted { font-size: var(--fs-small); line-height: 1.6; color: var(--text-2); margin: 0 0 8px; }
+.folder-warn { font-size: var(--fs-small); line-height: 1.6; color: var(--danger); margin: 0 0 8px; }
 .folder-list { border: 1px solid var(--border); border-radius: var(--radius); margin-top: 10px; }
-.folder-list summary { cursor: pointer; padding: 10px 12px; font-size: 14px; font-weight: 500; color: var(--text); min-height: 44px; display: flex; align-items: center; gap: 6px; list-style: none; }
+.folder-list summary { cursor: pointer; padding: 10px 12px; font-size: var(--fs-body); font-weight: 500; color: var(--text); min-height: 44px; display: flex; align-items: center; gap: 6px; list-style: none; }
 .folder-list summary::-webkit-details-marker { display: none; }
 .folder-chevron { flex-shrink: 0; color: var(--text-3); transition: transform var(--dur, 0.15s) var(--ease, ease); }
 .folder-list[open] .folder-chevron { transform: rotate(90deg); }
 .folder-list ul { list-style: none; margin: 0; padding: 0 12px 6px; max-height: 220px; overflow: auto; }
-.folder-list li { display: flex; align-items: center; gap: 8px; padding: 8px 0; border-top: 1px solid var(--border); font-size: 13px; }
+.folder-list li { display: flex; align-items: center; gap: 8px; padding: 8px 0; border-top: 1px solid var(--border); font-size: var(--fs-small); }
 .folder-path { flex: 1; min-width: 0; overflow-wrap: anywhere; color: var(--text); }
 .folder-path strong { display: block; font-weight: 500; }
-.folder-path small, .folder-list li > small { display: block; margin-top: 2px; color: var(--text-3); font-size: 12px; }
+.folder-path small, .folder-list li > small { display: block; margin-top: 2px; color: var(--text-3); font-size: var(--fs-caption); }
 .folder-list li > small { margin: 0; flex-shrink: 0; }
 .folder-booklists { display: flex; align-items: flex-start; gap: var(--space-2); color: var(--text); cursor: pointer; }
 .folder-booklists small { display: block; color: var(--text-2); }
