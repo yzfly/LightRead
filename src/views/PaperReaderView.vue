@@ -2317,12 +2317,16 @@ function finishPdmSelection(page: number, a: number, b: number) {
     liveSel.value = null
     return
   }
+  liveSel.value = { page, a, b }
+  selection.value = selectionInfo(page, rects, text)
+}
+
+function selectionInfo(page: number, rects: HlRect[], text: string): SelInfo {
   const holder = holderOf(page)
   const hb = holder?.getBoundingClientRect()
   const display = displaySizeOf(page)
   const last = rects[rects.length - 1]
-  liveSel.value = { page, a, b }
-  selection.value = {
+  return {
     text,
     page,
     rects,
@@ -2393,8 +2397,8 @@ async function addHighlight(color: string, withNote = false) {
 
 function clampPop(x: number, y: number) {
   return {
-    x: Math.max(12, Math.min(x, window.innerWidth - 340)),
-    y: Math.max(12, Math.min(y, window.innerHeight - 240)),
+    x: Math.max(12, Math.min(x, window.innerWidth - 372)),
+    y: Math.max(12, Math.min(y, window.innerHeight - 296)),
   }
 }
 
@@ -2502,9 +2506,14 @@ function selectionBounds(s: SelInfo): { top: number; bottom: number } {
   }
 }
 
-async function translateSelection() {
-  const s = selection.value
-  if (!s) return
+function translateHighlight(annotation: AnnotationRec) {
+  const loc = decodeLoc(annotation.cfi)
+  if (!loc?.rects.length) return
+  activeAnnotation.value = null
+  translateSelection(selectionInfo(loc.page, loc.rects, annotation.text))
+}
+
+function translateSelection(s: SelInfo) {
   if (!aiReady.value) {
     // 直接打开 AI 设置那一页 (以前停在设置首页, 还要自己找)
     toast(isPaper.value ? t('paper.setupHint') : aiNotReadyText(), 'error', 5000)
@@ -5009,7 +5018,7 @@ onBeforeUnmount(() => {
         <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M4.25 3.75h11.5v9H9l-3.25 2.7v-2.7h-1.5z" /><path d="M10 6.25v4M8 8.25h4" /></svg>
         <span>{{ t('reader.writeNote') }}</span>
       </button>
-      <button type="button" class="sel-act sel-act-ai" @click="translateSelection">
+      <button type="button" class="sel-act sel-act-ai" @click="translateSelection(selection)">
         <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M10.2 2.75c.45 3.2 1.85 4.6 5.05 5.05-3.2.45-4.6 1.85-5.05 5.05-.45-3.2-1.85-4.6-5.05-5.05 3.2-.45 4.6-1.85 5.05-5.05Z" /><path d="M15.15 12.65c.2 1.45.85 2.1 2.3 2.3-1.45.2-2.1.85-2.3 2.3-.2-1.45-.85-2.1-2.3-2.3 1.45-.2 2.1-.85 2.3-2.3Z" /></svg>
         <span>{{ isPaper ? t('paper.selTranslateBtn') : t('ai.explain') }}</span>
       </button>
@@ -5063,6 +5072,12 @@ onBeforeUnmount(() => {
       />
       <div class="pop-actions">
         <button class="btn btn-sm btn-danger" @click="removeAnnotation(activeAnnotation)">{{ t('reader.deleteHighlight') }}</button>
+        <button
+          v-if="activeAnnotation.text?.trim()"
+          class="btn btn-sm"
+          :disabled="noteDraft !== (activeAnnotation.note ?? '')"
+          @click="translateHighlight(activeAnnotation)"
+        >{{ isPaper ? t('paper.selTranslateBtn') : t('ai.explain') }}</button>
         <button class="btn btn-sm" @click="notes.copyOne(activeAnnotation)">{{ t('notes.copyOne') }}</button>
         <button class="btn btn-sm" @click="notes.cardFromAnnotation(activeAnnotation); activeAnnotation = null">{{ t('notes.makeCard') }}</button>
         <span style="flex: 1" />
@@ -6912,6 +6927,8 @@ onBeforeUnmount(() => {
   position: fixed;
   z-index: 72;
   width: min(360px, calc(100vw - 32px));
+  max-height: calc(100vh - 24px);
+  overflow: auto;
   border-radius: 10px;
   padding: 12px;
   display: flex;
@@ -6937,6 +6954,7 @@ onBeforeUnmount(() => {
 }
 .pop-actions {
   display: flex;
+  flex-wrap: wrap;
   gap: 8px;
   align-items: center;
 }

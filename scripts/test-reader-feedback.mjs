@@ -369,3 +369,16 @@ test('Windows 安装器: 选了写不进去的文件夹时先说明原因, 不�
   for (const lang of ['2052', '1028']) assert.match(pre, new RegExp(`\\$LANGUAGE = ${lang}`), `缺少语言 ${lang} 的提示`)
   assert.match(pre, /Delete "\$INSTDIR\\[^"]+"/, '试写的文件要删掉')
 })
+
+// 2026-12-21 #42：安卓点已有划线，没有 AI 解读入口。完整交互见 e2e-saved-highlight-ai.mjs。
+test('已有划线可直接用保存的原文调用 AI', () => {
+  const mobile = read('src/mobile/views/ReaderView.vue')
+  assert.match(mobile, /<button[^>]*hlMenu\.anno\.text[^>]*@click="aiExplainSelection"/)
+  assert.match(mobile, /function aiExplainSelection\(\)[^}]*hlMenu\.value\.anno\.text/)
+  assert.match(read('src/views/ReaderView.vue'), /@click="aiExplainSelection\(activeAnnotation\.text\)"/)
+  for (const dir of ['src/mobile/views', 'src/views']) {
+    const pdf = read(`${dir}/PaperReaderView.vue`)
+    assert.match(pdf, /@click="translateHighlight\(activeAnnotation\)"/)
+    assert.match(pdf, /function translateHighlight\([^}]*annotation\.text/)
+  }
+})
