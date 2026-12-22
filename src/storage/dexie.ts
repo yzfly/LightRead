@@ -5,6 +5,7 @@ import type {
 } from './types'
 import { BUILTIN_SOURCES, isLocalFileRef, newId } from './types'
 import { isUsableCoverBytes } from '../services/coverRepair'
+import { sha256Blob } from '../services/sync/hash'
 import type { PackId, SegKey, SegTranslation } from '../services/bookTranslateCore'
 import { DexieTranslationStore } from './translationsDexie'
 import { t } from '../i18n'
@@ -122,8 +123,20 @@ export class DexieStorage implements LibraryStorage {
     await this.db.transaction('rw', this.db.books, async () => {
       const row = await this.db.books.get(id)
       if (!row) throw new Error('书籍不存在')
-      const { cloudHash: _, ...rest } = row
+      const { cloudHash: _, localFileRemoved: _removed, ...rest } = row
       await this.db.books.put({ ...rest, file: data })
+    })
+  }
+
+  async detachBookFile(id: string, hash: string, canCommit?: () => boolean) {
+    await this.db.transaction('rw', this.db.books, async () => {
+      const row = await this.db.books.get(id)
+      if (!row?.file || row.cloudHash || row.noSync ||
+        await Dexie.waitFor(sha256Blob(toBlob(row.file))) !== hash || (canCommit && !canCommit())) {
+        throw new Error(t('library.removeLocalChanged'))
+      }
+      const { file: _, ...rest } = row
+      await this.db.books.put({ ...rest, cloudHash: hash, localFileRemoved: true })
     })
   }
 

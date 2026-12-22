@@ -5,7 +5,7 @@
 import { reactive } from 'vue'
 import type { SyncRemote, SyncResult } from './types'
 import { BookFileError, isUnreachableError } from './types.ts'
-import { downloadCloudBook, runSync } from './engine.ts'
+import { downloadCloudBook, removeLocalBookFile, runSync } from './engine.ts'
 import { createDexieSyncStore, type SyncStore } from './baseline.ts'
 import { createWebdavRemote } from './webdavRemote.ts'
 import { createAccountRemote, isAccountUnauthorized } from './accountRemote.ts'
@@ -130,6 +130,7 @@ export async function syncNow(): Promise<SyncResult> {
     syncState.message = ''
     // 打开时下载的书和同步共用暂存文件与书目: 等正在下载的书下完再同步
     const downloading = [...fileJobs.values()].map(job => job.done)
+    if (removing) downloading.push(removing)
     try {
       await Promise.allSettled(downloading)
       if (!syncConfigured()) throw new Error(t('sync.err.notConfigured'))
@@ -194,6 +195,38 @@ interface FileJob {
 }
 /** 正在下载的云端书 (书目 id → 下载); 同一本书同时打开多次只下载一次 */
 const fileJobs = new Map<string, FileJob>()
+let removing: Promise<void> | null = null
+
+/** 和同步、打开时下载串行，避免争用同一份暂存文件。 */
+export async function removeLocalFile(id: string, onProgress: (fraction: number) => void, signal: AbortSignal) {
+  if (removing || fileJobs.size || inflight) throw new Error(t('library.removeLocalBusy'))
+  const target = webdavTarget()
+  if (!target?.syncFiles) throw new Error(t('library.removeLocalSetup'))
+  const remote = target.remote
+  removing = (async () => {
+    const storage = await getStorage()
+    const hash = await removeLocalBookFile(storage, remote, id, {
+      t, onProgress,
+      canCommit: () => {
+        const current = webdavTarget()
+        return !signal.aborted && !!current?.syncFiles && current.remote.id === remote.id
+      },
+    })
+    const book = useLibrary().books.find(b => b.id === id)
+    if (book) {
+      book.cloudHash = hash
+      book.localFileRemoved = true
+      if (book.format === 'pdf') {
+        void import('../pdfReflow/cache').then(m => m.dropReflowCache(id)).catch(() => {})
+      }
+    }
+  })()
+  try {
+    await removing
+  } finally {
+    removing = null
+  }
+}
 
 /**
  * 打开前确保书籍文件在本机 (issue #31): 云端书目 (BookMeta.cloudHash) 从 WebDAV 下载、校验后收进原书目,
@@ -201,6 +234,7 @@ const fileJobs = new Map<string, FileJob>()
  * 已翻译的 WebDAV 错误; 书目保留, 可以重试. 与 syncNow 互相排队.
  */
 export function ensureBookFile(id: string, onProgress?: (fraction: number) => void): Promise<void> {
+  if (removing) return removing.catch(() => {}).then(() => ensureBookFile(id, onProgress))
   let job = fileJobs.get(id)
   if (!job) {
     const listeners = new Set<(fraction: number) => void>()
@@ -230,7 +264,10 @@ async function downloadToLibrary(id: string, onProgress: (fraction: number) => v
     throw err
   }
   const shelf = useLibrary().books.find(b => b.id === id)
-  if (shelf) delete shelf.cloudHash
+  if (shelf) {
+    delete shelf.cloudHash
+    delete shelf.localFileRemoved
+  }
 }
 
 const AUTO_DEBOUNCE_MS = 3000

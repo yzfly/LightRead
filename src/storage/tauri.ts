@@ -18,7 +18,7 @@ import type { BookTextStats } from '../services/bookInfoCore'
 const NATIVE_STATS_FORMATS = new Set(['epub', 'txt', 'md', 'html', 'cbz'])
 
 type SqlDatabase = {
-  execute(sql: string, values?: unknown[]): Promise<unknown>
+  execute(sql: string, values?: unknown[]): Promise<{ rowsAffected: number }>
   select<T>(sql: string, values?: unknown[]): Promise<T>
 }
 
@@ -42,6 +42,7 @@ interface BookRow {
   kind: string | null
   no_sync: number | null
   cloud_hash: string | null
+  local_file_removed: number
 }
 
 const rowToMeta = (r: BookRow): BookMeta => ({
@@ -64,6 +65,7 @@ const rowToMeta = (r: BookRow): BookMeta => ({
   kind: r.kind === 'paper' ? 'paper' : 'book',
   ...(r.no_sync ? { noSync: true } : {}),
   ...(r.cloud_hash ? { cloudHash: r.cloud_hash } : {}),
+  ...(r.cloud_hash && r.local_file_removed ? { localFileRemoved: true } : {}),
 })
 
 const META_COLUMNS: Record<string, string> = {
@@ -196,6 +198,7 @@ export class TauriStorage implements LibraryStorage {
       "ALTER TABLE books ADD COLUMN kind TEXT NOT NULL DEFAULT 'book'",
       'ALTER TABLE books ADD COLUMN no_sync INTEGER NOT NULL DEFAULT 0',
       'ALTER TABLE books ADD COLUMN cloud_hash TEXT',
+      'ALTER TABLE books ADD COLUMN local_file_removed INTEGER NOT NULL DEFAULT 0',
     ]) {
       await this.db.execute(ddl).catch(() => { /* 列已存在 */ })
     }
@@ -333,7 +336,29 @@ export class TauriStorage implements LibraryStorage {
     const rel = this.bookPath(id, meta.fileName)
     if (isLocalFileRef(file)) await this.libraryFile('library_file_rename', { from: file.rel, to: rel })
     else await this.writeBookFile(rel, file)
-    await this.db.execute('UPDATE books SET cloud_hash = NULL WHERE id = $1', [id])
+    await this.db.execute('UPDATE books SET cloud_hash = NULL, local_file_removed = 0 WHERE id = $1', [id])
+  }
+
+  async detachBookFile(id: string, hash: string, canCommit?: () => boolean) {
+    const meta = await this.getBook(id)
+    if (!meta || meta.cloudHash || meta.noSync) throw new Error(t('library.removeLocalChanged'))
+    const rel = this.bookPath(id, meta.fileName)
+    const current = await this.libraryFile<string>('library_file_sha256', { rel })
+    if (current !== hash || (canCommit && !canCommit())) throw new Error(t('library.removeLocalChanged'))
+    // 先持久化恢复所需的指纹。文件移除失败时，只撤销本次更新。
+    const { rowsAffected } = await this.db.execute(
+      `UPDATE books SET cloud_hash = $1, local_file_removed = 1
+       WHERE id = $2 AND file_name = $3 AND no_sync = 0 AND cloud_hash IS NULL`, [hash, id, meta.fileName])
+    if (rowsAffected !== 1) throw new Error(t('library.removeLocalChanged'))
+    try {
+      await this.libraryFile('library_file_remove', { rel })
+    } catch (err) {
+      await this.db.execute(
+        `UPDATE books SET cloud_hash = NULL, local_file_removed = 0
+         WHERE id = $1 AND cloud_hash = $2 AND local_file_removed = 1`, [id, hash])
+      throw err
+    }
+    await this.libraryFile('library_file_remove_derived', { rel }).catch(() => { /* 尽力清理 */ })
   }
 
   async discardStaged(staged: LocalFileRef) {

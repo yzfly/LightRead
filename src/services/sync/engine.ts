@@ -67,6 +67,7 @@ interface LocalScan {
   privateIds: Set<string>
   /** 规范书目是云端书目 (文件还没下载) 的 hash */
   cloudHashes: Set<string>
+  localFilesRemoved: Set<string>
   /**
    * 本机刚导入了与云端书目同内容的文件: 由导入的这本接替云端书目. 这些 hash 不算「上次在本地」,
    * 合并时按新落地的书处理 (采纳已同步的进度、标注、书单, 标注沿用 id 移到导入的这本上),
@@ -134,6 +135,7 @@ async function scanLocal(
   }
   const idsByHash = new Map<string, string[]>()
   const cloudHashes = new Set<string>()
+  const localFilesRemoved = new Set<string>()
   const collapsedHashes = new Set<string>()
   const replacedCloudIds: string[] = []
   for (const [hash, all] of byHash) {
@@ -141,14 +143,16 @@ async function scanLocal(
     let replaced: BookMeta[] = []
     const withFile = list.filter(b => !b.cloudHash)
     if (withFile.length && withFile.length < list.length) {
-      replaced = list.filter(b => b.cloudHash)
+      // 手动移除文件的书仍有自己的进度和批注，不能被同内容的另一条书目替换。
+      replaced = list.filter(b => b.cloudHash && !b.localFileRemoved)
       replacedCloudIds.push(...replaced.map(b => b.id))
-      list = withFile
-      collapsedHashes.add(hash)
+      list = list.filter(b => !b.cloudHash || b.localFileRemoved)
+      if (replaced.length) collapsedHashes.add(hash)
     }
     list.sort((a, b) => a.addedAt - b.addedAt || a.id.localeCompare(b.id))
     const b = list[0]
     if (b.cloudHash) cloudHashes.add(hash)
+    if (b.localFileRemoved) localFilesRemoved.add(b.id)
     // 被接替的云端书目排在最后: 不是规范的那本, 删书时一起删
     idsByHash.set(hash, [...list, ...replaced].map(x => x.id))
     state.books[hash] = {
@@ -215,7 +219,7 @@ async function scanLocal(
 
   return {
     state, idsByHash, booklistIds, sourceIdsByKey, allSourceKeys, privateHashes, privateIds,
-    cloudHashes, collapsedHashes, replacedCloudIds,
+    cloudHashes, localFilesRemoved, collapsedHashes, replacedCloudIds,
   }
 }
 
@@ -294,6 +298,26 @@ export async function downloadBookFile(
   if (!file) throw fail('missing')
   if (await sha256Blob(file) !== hash) throw fail('mismatch')
   return file
+}
+
+/** 先验证远端文件可完整读回。只有书目或同名文件不足以证明副本可用。 */
+export async function removeLocalBookFile(
+  storage: LibraryStorage,
+  remote: SyncRemote,
+  id: string,
+  opts: { t: TranslateFn; onProgress?: (fraction: number) => void; canCommit?: () => boolean },
+): Promise<string> {
+  const book = await storage.getBook(id)
+  const changed = () => new Error(opts.t('library.removeLocalChanged'))
+  if (!book || book.noSync || book.cloudHash || remote.kind !== 'webdav' || !remote.supportsFiles) throw changed()
+  const hash = storage.hashBookFile
+    ? await storage.hashBookFile(id)
+    : await sha256Blob(await storage.getBookFile(id))
+  const copy = await downloadBookFile(remote, storage, hash, opts)
+  if (isLocalFileRef(copy)) await storage.discardStaged?.(copy)
+  if (opts.canCommit && !opts.canCommit()) throw changed()
+  await storage.detachBookFile(id, hash, opts.canCommit)
+  return hash
 }
 
 /**
@@ -548,7 +572,7 @@ export async function runSync(deps: SyncDeps): Promise<SyncResult> {
   if (canFiles && !downloadOnOpen) {
     for (const hash of [...scan.cloudHashes]) {
       const id = idOf(hash)
-      if (!id || !remoteFiles.has(hash)) continue
+      if (!id || !remoteFiles.has(hash) || scan.localFilesRemoved.has(id)) continue
       progress(tr('sync.phase.download', { title: merged.books[hash]?.meta.value?.title ?? hash }))
       try {
         await downloadCloudBook(storage, remote, id, { t: tr })
