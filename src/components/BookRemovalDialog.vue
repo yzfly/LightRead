@@ -99,5 +99,5 @@ async function remove(mode: 'local' | 'library') {
 section + section { margin-top: 18px; padding-top: 18px; border-top: 1px solid var(--border); }
 .btn { min-height: 44px; }
 section .btn { width: 100%; }
-p { margin: 8px 0 0; color: var(--text-2); font-size: 14px; line-height: 1.6; overflow-wrap: anywhere; white-space: pre-wrap; }
+p { margin: 8px 0 0; color: var(--text-2); font-size: var(--fs-body); line-height: 1.6; overflow-wrap: anywhere; white-space: pre-wrap; }
 </style>
