@@ -100,11 +100,13 @@ gh workflow run distribute.yml -R yzfly/LightRead --ref main -f tag=vX.Y.Z -f ch
 
 维护者本人需按[提交指南](https://docs.flathub.org/docs/for-app-authors/submission)和[最新模板](https://github.com/flathub/flathub/blob/master/.github/pull_request_template.md) 向 `new-pr` 提交，附 Linux 上运行 Flatpak 的演示视频，披露应用和打包材料中已知或合理怀疑由 AI 生成的部分及大致范围。提交、提交信息、说明和审查互动均不得交给 AI。上架后还需接受维护邀请，并重新核对更新流程和权限。
 
+提交前还需核对桌面版 CBR 解包依赖 `unrar` 的许可与分发说明，以及中文界面截图是否符合当时的[元数据指引](https://docs.flathub.org/docs/for-app-authors/metainfo-guidelines)。
+
 以下是本仓库的测试配置。
 
 - **应用 ID `io.github.yzfly.LightRead`**：Flathub 要求 ID 对应你能证明控制的域名或代码托管账号。`com.yzfly.lightread`（Tauri 的 identifier）需要控制 yzfly.com，`ai.jiangshu.*` 需要在 jiangshu.ai 放验证文件；`io.github.yzfly` 用 GitHub 登录就能验证，最省事。ID 上架后不能随便改。
 - **从源码构建**：开源应用必须从源码构建，不接受重打 deb。清单检出 tag，`npm ci --offline` + `npm run build` 构建前端，`cargo build --release --offline --no-default-features --features tauri/custom-protocol,portal-dialog` 编译 Rust。构建时不能联网，所以 npm 和 cargo 依赖都要预先列成 `node-sources.json`、`cargo-sources.json`（`generate-sources.sh` 用 flatpak-builder-tools 生成，固定了工具的提交）。
-- **运行时用 GNOME 51**（提交时要求最新版），扩展 node22、rust-stable。轻阅在 Linux 上只依赖 GTK 3、WebKitGTK 4.1、libsoup 3，GNOME 运行时都有。
+- **运行时用 GNOME 51**，扩展 node22、rust-stable。GNOME 运行时提供 GTK 3、WebKitGTK 4.1 和 libsoup 3 等依赖。
 - **metainfo** 写了英文与中文简介、截图（指向 tag 下的 `docs/screenshots/*.png`）、发布记录；`appstreamcli validate` 通过。
 - **已实际构建过（2026-12-18）**：用 Flathub 官方构建镜像（GNOME 51）离线构建 v2.15.0 源码成功，导出包约 17 MB；装上后在 Xvfb 里启动，藏书页正常显示。`flatpak-builder-lint` 对构建结果只报截图没有镜像到 Flathub（`appstream-external-screenshot-url`），这一项由 Flathub 自己的构建流程处理，本地构建都会报。
 - 应用数据在沙箱里：`~/.var/app/io.github.yzfly.LightRead/data/com.yzfly.lightread/`。从 deb / AppImage 换到 Flatpak 的读者要先用「藏书包」导出、再导入（或用同步）。
@@ -115,7 +117,7 @@ gh workflow run distribute.yml -R yzfly/LightRead --ref main -f tag=vX.Y.Z -f ch
 2. **不申请文件系统权限。** Cargo 特性 `portal-dialog` 让 Tauri 的对话框插件走 xdg-desktop-portal（`tauri-plugin-dialog` 的 `xdg-portal`），选文件、选文件夹、另存为都经文件选择门户，选中的文件经文档门户交给应用；清单因此没有任何 `--filesystem`。拖放和「用轻阅打开」（`.desktop` 的 `%F`，flatpak 会改写成 `--file-forwarding`）同样经文档门户。deb / rpm / AppImage 仍默认用 GTK 对话框（`gtk-dialog` 特性），行为不变。
 3. **其余权限。** 网络用于书源、语音、AI 和同步，PulseAudio 用于朗读，Wayland、回退 X11、IPC 和 DRI 用于图形显示。
 
-v2.16.2 已包含以上改动。用 `packaging-check.yml` 验证该版本时选 `flatpak_build=true` 和 `flatpak_source=checkout`，并核对运行提交与版本标签一致。`release` 选项读取模板基准版本，v2.15.0 尚无 `portal-dialog` 特性。
+[v2.16.2](https://github.com/yzfly/LightRead/releases/tag/v2.16.2) 已包含以上改动。用 `packaging-check.yml` 验证该版本时选 `flatpak_build=true` 和 `flatpak_source=checkout`，并核对运行提交与版本标签一致。`release` 选项读取模板基准版本，v2.15.0 尚无 `portal-dialog` 特性。
 
 ## 新渠道上线后
 
