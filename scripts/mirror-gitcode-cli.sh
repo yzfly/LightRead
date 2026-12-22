@@ -6,7 +6,7 @@
 #
 # 流程: 下载 GitHub Release 并按 SHA256SUMS 校验 → GitCode 上没有该 Release 就创建 (说明末尾附各文件大小,
 # 应用内更新靠它显示大小) → 小文件先传, 已存在且校验一致的跳过 → 每个文件从公开地址下载回来比对 SHA-256
-# → 最后上传 SHA256SUMS (应用只认带 SHA256SUMS 的镜像版本) → 删除 GitCode 上的其他版本 (只留最新版)。
+# → 最后上传 SHA256SUMS (应用只认带 SHA256SUMS 的镜像版本) → 列出同一发版线的旧版，供 MacAir 上的 Ego 清理。
 # CLI 自带的 upload 有 30 秒超时, 大文件传不完: 这里用 CLI 取预签名上传地址, 再用 curl 直传。
 set -euo pipefail
 
@@ -111,7 +111,7 @@ else
   upload "$WORK/assets/SHA256SUMS"
 fi
 # GitCode 上每条发版线只留最新版: 桌面 vX.Y.Z 与 App app-vX.Y.Z 分开计算 (2026-10-25 起两条线分开发版)。
-# 本版本完整镜像并校验后, 只删除同一条线上比它旧的 Release; 离线语音包 tts-models 不是版本号, 保留。KEEP_OLD=1 时跳过。
+# 本版本完整镜像并校验后, 只列出较旧的安装包发行版。KEEP_OLD=1 跳过提示。
 if [[ ${KEEP_OLD:-0} != 1 && $TAG =~ ^(app-)?v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
   old=$("$GC" api "repos/$GC_REPO/releases?per_page=100" --no-interactive | python3 -c 'import sys,json,re
 cur = sys.argv[1]
@@ -120,13 +120,8 @@ v = lambda x: tuple(int(n) for n in x[len(prefix):].split("."))
 for r in json.load(sys.stdin):
     t = r.get("tag_name", "")
     if re.fullmatch(re.escape(prefix) + r"\d+\.\d+\.\d+", t) and v(t) < v(cur): print(t)' "$TAG")
-  # GitCode API 不支持删除 Release (HTTP 405, 2026-10-05 实测), 删不掉时只提醒去网页删除, 不让镜像失败。
   for t in $old; do
-    if "$GC" release delete "$t" -R "$GC_REPO" --yes --no-interactive >/dev/null 2>&1; then
-      echo "  - 已删除旧版本 $t"
-    else
-      echo "  ! 旧版本 $t 需在网页手动删除: https://gitcode.com/$GC_REPO/releases"
-    fi
+    echo "  ! 请通过 MacAir 上的 Ego 核对并清理旧发行版 $t，保留 Git 标签。"
   done
 fi
 echo "完成: https://gitcode.com/$GC_REPO/releases"
