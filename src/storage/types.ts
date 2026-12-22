@@ -37,6 +37,8 @@ export interface BookMeta {
    * 缺省表示文件在本机. 打开这本书时由 sync.ensureBookFile 下载并清掉此标记.
    */
   cloudHash?: string
+  /** 用户在本机主动移除了文件。仅云端书目有此标记，重新打开并下载后清除。 */
+  localFileRemoved?: boolean
 }
 
 export type NewBookMeta = Omit<BookMeta, 'id' | 'hasCover'>
@@ -164,6 +166,8 @@ export interface LibraryStorage {
    * 书目已不存在时抛错, 暂存文件由调用方丢弃.
    */
   attachBookFile(id: string, file: Blob | LocalFileRef): Promise<void>
+  /** 已核验远端副本后，仅移除与 hash 一致的本地文件，保留书目和全部阅读数据。 */
+  detachBookFile(id: string, hash: string, canCommit?: () => boolean): Promise<void>
   discardStaged?(staged: LocalFileRef): Promise<void>
   /** 返回可直接用于 <img src> 的 URL (Object URL), 由调用方缓存; 无封面或封面不是可显示的图片 (空文件等) 返回 undefined */
   getCoverUrl(id: string): Promise<string | undefined>

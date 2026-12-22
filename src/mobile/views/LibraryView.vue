@@ -8,6 +8,7 @@ import RecommendedBooklists from '../components/RecommendedBooklists.vue'
 import { askConfirm, deleteConfirmOptions } from '../../services/confirm.ts'
 import AppSelect from '../../components/AppSelect.vue'
 import AppModal from '../../components/AppModal.vue'
+import BookRemovalDialog from '../../components/BookRemovalDialog.vue'
 import BookInfoDialog from '../../components/BookInfoDialog.vue'
 import { shortAuthor, shortTitle } from '../../services/displayTitle.ts'
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
@@ -355,19 +356,9 @@ function openBook(book: BookMeta) {
   router.push(readerPath(book))
 }
 
-async function removeBook(book: BookMeta) {
-  const confirmation = paperMode.value
-    ? 'library.deletePaperConfirm'
-    : book.format === 'pdf'
-      ? 'library.deletePdfConfirm'
-      : 'library.deleteConfirm'
-  if (!(await askConfirm(t(confirmation, { title: book.title }), deleteConfirmOptions()))) return
-  try {
-    await library.removeBook(book.id)
-    toast(t('library.deleted'), 'success')
-  } catch (error: any) {
-    toast(t('library.deleteFailed', { msg: error?.message ?? error }), 'error', 6000)
-  }
+const pendingRemoval = ref<BookMeta[]>([])
+function removeBook(book: BookMeta) {
+  pendingRemoval.value = [book]
 }
 
 // ---- URL 导入 ----
@@ -426,27 +417,8 @@ function selectAll() {
     : new Set(filtered.value.map(b => b.id))
 }
 
-async function batchDelete() {
-  const count = selectedIds.value.size
-  const includesPdf = [...selectedIds.value].some(id => library.books.some(book => book.id === id && book.format === 'pdf'))
-  const confirmation = paperMode.value
-    ? 'library.batchDeletePapersConfirm'
-    : includesPdf
-      ? 'library.batchDeleteWithAgentConfirm'
-      : 'library.batchDeleteConfirm'
-  if (!count || !(await askConfirm(t(confirmation, { count }), deleteConfirmOptions(t('library.batchDeleteTitle', { count }))))) return
-  let deleted = 0
-  try {
-    for (const id of selectedIds.value) {
-      await library.removeBook(id)
-      deleted += 1
-    }
-    selectedIds.value = new Set()
-    toast(t('library.batchDeleted', { count }), 'success')
-  } catch (error: any) {
-    selectedIds.value = new Set([...selectedIds.value].filter(id => library.books.some(book => book.id === id)))
-    toast(t('library.batchDeleteFailed', { deleted, msg: error?.message ?? error }), 'error', 7000)
-  }
+function batchDelete() {
+  pendingRemoval.value = library.books.filter(book => selectedIds.value.has(book.id))
 }
 
 async function batchTag() {
@@ -1136,7 +1108,8 @@ async function batchClearTags() {
           </span>
           <span class="paper-author">{{ book.author || t('common.anonymous') }}</span>
           <span class="paper-meta">
-            <template v-if="paperState(book) === 'done'"><span class="paper-done">{{ t('library.paperDone') }}</span></template>
+            <span v-if="book.cloudHash">{{ t('library.cloudBadge') }}</span>
+            <template v-else-if="paperState(book) === 'done'"><span class="paper-done">{{ t('library.paperDone') }}</span></template>
             <template v-else-if="book.progress">
               <span class="paper-track"><span :style="{ width: `${Math.max(2, Math.round(book.progress * 100))}%` }" /></span>
               <span>{{ paperProgressText(book) }}</span>
@@ -1332,6 +1305,8 @@ async function batchClearTags() {
       </div>
     </AppModal>
 
+    <BookRemovalDialog v-if="pendingRemoval.length" :books="pendingRemoval" :paper="paperMode"
+      @removed="selectedIds.delete($event)" @close="pendingRemoval = []" />
     <BookInfoDialog v-if="infoBookId" :book-id="infoBookId" @close="infoBookId = ''" />
 
     <!-- 手机: 批量「更多」 -->
