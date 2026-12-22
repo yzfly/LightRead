@@ -4595,7 +4595,7 @@ onBeforeUnmount(() => {
   }
 }
 .sel-act {
-  flex: 1 0 64px;
+  flex: 1 0 56px;
   min-height: 60px;
   display: flex;
   flex-direction: column;
