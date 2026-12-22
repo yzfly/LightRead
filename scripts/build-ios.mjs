@@ -99,6 +99,20 @@ for (const file of readdirSync(iconSet).filter(file => file.endsWith('.png'))) {
     throw new Error(`应用图标 ${file} 与 ${iconSource} 不一致 (Tauri 默认图标?)`)
   }
 }
+// 检查 Xcode 实际打进包的清单。生成工程时丢失配置会让 iOS 27 在第一帧之前终止应用。
+function verifyScenes(app) {
+  const plist = join(app, 'Info.plist')
+  const manifest = JSON.parse(execFileSync('plutil', [
+    '-extract', 'UIApplicationSceneManifest', 'json', '-o', '-', plist,
+  ], { encoding: 'utf8' }))
+  const window = manifest.UISceneConfigurations?.UIWindowSceneSessionRoleApplication?.[0]
+  if (manifest.UIApplicationSupportsMultipleScenes !== true ||
+      window?.UISceneConfigurationName !== 'TaoScene' || window?.UISceneDelegateClassName !== 'TaoSceneDelegate') {
+    throw new Error(`${plist} 缺少 Tao 的 UIScene 窗口配置`)
+  }
+  console.log('已核对 iOS 场景配置和窗口代理')
+}
+
 console.log(`${icons.length} 个应用图标与 ${iconSource} 一致`)
 if (appStore) {
   // Tauri 的导出一步按自动签名生成 ExportOptions, 与手动签名对不上; 只借它构建与归档, 导出自己做。
@@ -111,6 +125,7 @@ if (appStore) {
     console.log('\n(Tauri 的导出失败不影响: 归档已生成, 下面用手动签名的导出选项重新导出)')
   }
   const version = JSON.parse(readFileSync('src-tauri/tauri.ios.conf.json', 'utf8')).version
+  verifyScenes(join(archive, 'Products/Applications/LightRead.app'))
   const options = (destination) => `<?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0"><dict>
@@ -157,6 +172,7 @@ if (ipa) {
     console.log('\n(签名导出失败属预期: 没有证书。继续打未签名 IPA)')
   }
   const version = JSON.parse(readFileSync('src-tauri/tauri.ios.conf.json', 'utf8')).version
+  verifyScenes(join(archive, 'Products/Applications/LightRead.app'))
   const stage = join(tmpdir(), 'lightread-ios-ipa')
   rmSync(stage, { recursive: true, force: true })
   mkdirSync(join(stage, 'Payload'), { recursive: true })
@@ -171,4 +187,5 @@ if (ipa) {
 // Tauri 把产物改名到 build/arm64-sim, 目标已存在时会报 "Directory not empty"
 rmSync(join(project, 'build/arm64-sim'), { recursive: true, force: true })
 run('npx', ['tauri', 'ios', 'build', '--debug', '--target', 'aarch64-sim', '--ci'])
+verifyScenes(join(project, 'build/arm64-sim/LightRead.app'))
 console.log(`\n${project}/build/arm64-sim/LightRead.app${driver ? `  (含遥控通道 ${driver}, 仅供验收)` : ''}`)
