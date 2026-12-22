@@ -31,9 +31,32 @@ const EMAIL = `e2e-${Date.now()}@example.com`
 
 const browser = await chromium.launch()
 const errors = []
+// SYNC_FAILOVER=1 时保留正式地址选择逻辑，两条线路都由本地 Worker 应答。
+const failover = process.env.SYNC_FAILOVER === '1'
+const attempts = []
 async function device(name) {
-  const context = await browser.newContext({ viewport: { width: 1280, height: 800 } })
-  await context.addInitScript(api => localStorage.setItem('lightread-sync-api', api), API)
+  const context = await browser.newContext({ viewport: { width: 1280, height: 800 }, serviceWorkers: 'block' })
+  if (failover) {
+    await context.route(/^https:\/\/sync(-edge)?\.jiangshu\.ai\//, async route => {
+      const request = route.request()
+      const { hostname, pathname } = new URL(request.url())
+      const edge = hostname === 'sync-edge.jiangshu.ai'
+      const method = request.method()
+      if (pathname.startsWith('/v1/docs')) {
+        attempts.push([name, method, edge ? 'edge' : 'direct'].join(' '))
+        if (edge && name === 'B' && method === 'GET') return route.abort('connectionfailed')
+      } else if (edge) {
+        errors.push('非同步请求进入了同步转发线路')
+        return route.abort()
+      }
+      const response = await route.fetch({ url: API + pathname })
+      // A 的写入已落库，模拟仅响应丢失，检验重传不会多出一台设备。
+      if (edge && name === 'A' && method === 'PUT' && response.status() === 204) return route.abort('connectionreset')
+      return route.fulfill({ response })
+    })
+  } else {
+    await context.addInitScript(api => localStorage.setItem('lightread-sync-api', api), API)
+  }
   const page = await context.newPage()
   page.on('pageerror', e => errors.push(`[${name}] ${e.message}`))
   await page.goto(APP + '#/library', { waitUntil: 'networkidle' })
@@ -121,6 +144,13 @@ try {
   }).then(r => r.json())
   assert(devices.docs.length === 2, `服务端应有 2 台设备的文档, 实为 ${devices.docs.length}`)
   ok('服务端保存了两台设备的同步文档')
+  if (failover) {
+    for (const [device, method] of [['A', 'PUT'], ['B', 'GET']]) {
+      const pair = attempts.filter(entry => entry.startsWith(device + ' ' + method))
+      assert(pair[0]?.endsWith(' edge') && pair[1]?.endsWith(' direct'), attempts.join(', '))
+    }
+    ok('主线路写入响应丢失、读取连接失败后自动直连，进度一致且未重复创建设备')
+  }
 
   await B.goto(APP + '#/settings', { waitUntil: 'networkidle' })
   await B.getByRole('button', { name: '退出登录' }).click()

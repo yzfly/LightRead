@@ -4,6 +4,7 @@
  * 这里也放账号接口共用的请求与错误映射 (account.ts 复用), 本模块不依赖 vue / pinia, 可在 node 里测试.
  * 走全局 fetch: 服务端 CORS 为 `*`, 不能走 net.ts 的 fetchRemote (网页版会绕到用户的 CORS 代理).
  */
+import { createAccountTransport } from './accountTransport.ts'
 import { SYNC_FORMAT } from './types.ts'
 import type { SyncDoc, SyncRemote } from './types'
 
@@ -51,7 +52,8 @@ export function isAccountUnauthorized(err: unknown): boolean {
   return err instanceof AccountApiError && err.unauthorized
 }
 
-const defaultFetch: FetchFn = (url, init) => fetch(url, init)
+const defaultFetch: FetchFn = (url, init) => fetch(url, { ...init, redirect: 'error' })
+const transport = createAccountTransport()
 
 async function defaultTranslate(key: string, params?: Record<string, string | number>) {
   const { t } = await import('../../i18n/index.ts')
@@ -95,27 +97,16 @@ export async function accountRequest<T = unknown>(base: string, req: AccountRequ
     headers['content-type'] = 'application/json'
     body = typeof req.body === 'string' ? req.body : JSON.stringify(req.body)
   }
-  const signal = typeof AbortSignal !== 'undefined' && 'timeout' in AbortSignal
-    ? AbortSignal.timeout(req.timeoutMs ?? 30_000)
-    : undefined
-
-  let status: number
-  let text: string
+  let response
   try {
-    const res = await (req.fetchFn ?? defaultFetch)(base.replace(/\/+$/, '') + req.path, {
-      method: req.method, headers, body, signal,
-    })
-    status = res.status
-    text = await res.text()
+    response = await transport(base.replace(/\/+$/, ''), req.path, {
+      method: req.method, headers, body,
+    }, req.timeoutMs ?? 30_000, req.fetchFn ?? defaultFetch)
   } catch (err) {
     console.warn('[account] request failed', req.method, req.path, err)
     throw new AccountApiError(await tr('account.err.network'), 0)
   }
-
-  let json: unknown = null
-  if (text) {
-    try { json = JSON.parse(text) } catch { /* 非 JSON (如网关错误页) */ }
-  }
+  const { status, json } = response
   if (status >= 200 && status < 300) return json as T | null
 
   const errBody = (json && typeof json === 'object' ? json : {}) as { error?: unknown; retryAfter?: unknown }
