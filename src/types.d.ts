@@ -66,3 +66,18 @@ declare module 'foliate-js/epubcfi.js' {
   export function collapse(cfi: string, toEnd?: boolean): string
   export const isCFI: RegExp
 }
+
+declare module 'foliate-js/vendor/zip.js' {
+  export class BlobReader { constructor(blob: Blob) }
+  export class ZipReader {
+    constructor(reader: BlobReader, options: { useWebWorkers: boolean })
+    getEntriesGenerator(): AsyncGenerator<{
+      filename: string
+      directory: boolean
+      encrypted: boolean
+      uncompressedSize: number
+      getData(writer: WritableStream<Uint8Array>, options: { checkSignature: boolean }): Promise<unknown>
+    }>
+    close(): Promise<void>
+  }
+}

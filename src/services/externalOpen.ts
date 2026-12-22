@@ -48,7 +48,7 @@ async function drainOpenFiles(router: Router) {
           )
           if (!result.ok) throw new Error(result.error)
           lastBookId = result.bookId
-          lastFormat = detectFormat(name)
+          lastFormat = detectFormat(result.fileName)
         } catch (error: any) {
           toast(`${name}: ${error?.message ?? error}`, 'error', 6000)
         }

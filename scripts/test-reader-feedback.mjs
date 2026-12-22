@@ -369,3 +369,80 @@ test('Windows 安装器: 选了写不进去的文件夹时先说明原因, 不�
   for (const lang of ['2052', '1028']) assert.match(pre, new RegExp(`\\$LANGUAGE = ${lang}`), `缺少语言 ${lang} 的提示`)
   assert.match(pre, /Delete "\$INSTDIR\\[^"]+"/, '试写的文件要删掉')
 })
+
+// 2026-12-21 #43：只释放当前设备空间，不能把删书操作同步给其他设备。
+test('仅删除本地文件：校验 WebDAV 副本，保留书目和批注，打开时恢复', async () => {
+  const { runSync, downloadCloudBook, removeLocalBookFile } = await import('../src/services/sync/engine.ts')
+  const { createMemorySyncStore } = await import('../src/services/sync/baseline.ts')
+  const { createFakeDav, createFakeStorage, tr } = await import('./sync-test-fakes.mjs')
+  const dav = createFakeDav()
+  const remote = dav.remote()
+  const device = name => ({ storage: createFakeStorage(), store: createMemorySyncStore(name), remote, syncFiles: true, fileDownload: 'all', t: tr })
+  const phone = device('phone')
+  const desktop = device('desktop')
+  const db = phone.storage
+  const id = await db.addBook({
+    title: '书', format: 'epub', fileName: 'a.epub', author: '', tags: ['重读'], addedAt: 1,
+    location: 'cfi', progress: 0.42, readingSeconds: 230, lastReadAt: 1000,
+  }, new Blob(['complete']), new Blob(['cover']))
+  const list = await db.createBooklist('待读')
+  await db.addBooksToBooklist(list, [id])
+  await db.addAnnotation({ bookId: id, text: '原文', note: '想法', cfi: 'cfi', color: 'yellow', createdAt: 123 })
+  const remove = () => removeLocalBookFile(db, remote, id, { t: tr })
+  await assert.rejects(remove, { code: 'missing' })
+  await runSync(phone)
+  await runSync(desktop)
+  const [other] = await desktop.storage.listBooks()
+  const path = [...dav.files.keys()].find(k => /\/files\/[a-f0-9]{64}$/.test(k))
+  assert.ok(path)
+  const intact = dav.files.get(path)
+  dav.files.set(path, new Uint8Array([0]))
+  await assert.rejects(remove, { code: 'mismatch' })
+  dav.files.set(path, intact)
+  await db.updateBook(id, { noSync: true })
+  const before = dav.log.length
+  await assert.rejects(remove)
+  assert.equal(dav.log.length, before)
+  await db.updateBook(id, { noSync: false })
+  await assert.rejects(removeLocalBookFile(db, remote, id, { t: tr, canCommit: () => false }))
+  const failed = { ...db, detachBookFile: async () => { throw new Error('disk busy') } }
+  await assert.rejects(removeLocalBookFile(failed, remote, id, { t: tr }), /disk busy/)
+  assert.equal(await (await db.getBookFile(id)).text(), 'complete')
+  assert.equal((await db.getBook(id)).cloudHash, undefined)
+  const cover = await db.getCoverUrl(id)
+  const annotations = await db.listAnnotations(id)
+  await remove()
+  await assert.rejects(db.getBookFile(id))
+  assert.equal((await db.getBook(id)).cloudHash, path.split('/').pop())
+  await runSync(phone)
+  await runSync(desktop)
+  await assert.rejects(db.getBookFile(id))
+  assert.equal(await (await desktop.storage.getBookFile(other.id)).text(), 'complete')
+  assert.deepEqual(dav.files.get(path), intact)
+  assert.equal(await db.getCoverUrl(id), cover)
+  assert.deepEqual(await db.listBooklistBookIds(list), [id])
+  assert.deepEqual(await db.listAnnotations(id), annotations)
+  dav.authFail = true
+  await assert.rejects(downloadCloudBook(db, remote, id, { t: tr }))
+  assert.ok((await db.getBook(id)).cloudHash)
+  dav.authFail = false
+  await downloadCloudBook(db, remote, id, { t: tr })
+  assert.equal(await (await db.getBookFile(id)).text(), 'complete')
+  const book = await db.getBook(id)
+  assert.equal(book.cloudHash, undefined)
+  assert.equal(book.localFileRemoved, undefined)
+  assert.deepEqual([book.location, book.progress, book.readingSeconds], ['cfi', 0.42, 230])
+})
+
+// 2026-12-21 #42：安卓点已有划线，没有 AI 解读入口。完整交互见 e2e-saved-highlight-ai.mjs。
+test('已有划线可直接用保存的原文调用 AI', () => {
+  const mobile = read('src/mobile/views/ReaderView.vue')
+  assert.match(mobile, /<button[^>]*hlMenu\.anno\.text[^>]*@click="aiExplainSelection"/)
+  assert.match(mobile, /function aiExplainSelection\(\)[^}]*hlMenu\.value\.anno\.text/)
+  assert.match(read('src/views/ReaderView.vue'), /@click="aiExplainSelection\(activeAnnotation\.text\)"/)
+  for (const dir of ['src/mobile/views', 'src/views']) {
+    const pdf = read(`${dir}/PaperReaderView.vue`)
+    assert.match(pdf, /@click="translateHighlight\(activeAnnotation\)"/)
+    assert.match(pdf, /function translateHighlight\([^}]*annotation\.text/)
+  }
+})

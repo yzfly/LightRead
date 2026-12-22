@@ -11,6 +11,8 @@ export const FOLDER_MAX_FILES = 5000
 export const FOLDER_MAX_DEPTH = 8
 
 export interface FolderFile extends FolderEntry {
+  /** 网盘和 ZIP 只在确认导入后逐本读入 */
+  load?: () => Promise<File>
   /** 网页: 浏览器给的 File */
   file?: File
   /** 桌面: 绝对路径, 导入 / 上传时再读 */
@@ -26,6 +28,7 @@ export interface FolderScan {
   depthLimited?: boolean
   hasDirectories?: boolean
   errors?: string[]
+  unreadable?: string[]
 }
 
 const isMobile = () => typeof navigator !== 'undefined' && /Android|iPhone|iPad|iPod/i.test(navigator.userAgent)
@@ -74,6 +77,7 @@ export async function scanNativePaths(paths: string[]): Promise<FolderScan> {
 /** 取得条目的 File (桌面端此时才从磁盘读出) */
 export async function loadFolderFile(entry: FolderFile): Promise<File> {
   if (entry.file) return entry.file
+  if (entry.load) return entry.load()
   const { readFile } = await import('@tauri-apps/plugin-fs')
   const bytes = await readFile(entry.absPath!)
   return new File([bytes as Uint8Array<ArrayBuffer>], entry.name, { lastModified: entry.lastModified })

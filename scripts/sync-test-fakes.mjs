@@ -50,6 +50,14 @@ export function createFakeStorage() {
       if (!b) throw new Error('书籍不存在')
       b.file = file.kind === 'local-file' ? await file.blob() : file
       delete b.meta.cloudHash
+      delete b.meta.localFileRemoved
+    },
+    async detachBookFile(bid, hash) {
+      const b = books.get(bid)
+      if (!b?.file || b.meta.noSync) throw new Error('not available')
+      delete b.file
+      b.meta.cloudHash = hash
+      b.meta.localFileRemoved = true
     },
     async updateBook(bid, patch) {
       const b = books.get(bid)
