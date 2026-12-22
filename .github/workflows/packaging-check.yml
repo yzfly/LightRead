@@ -90,11 +90,26 @@ jobs:
     runs-on: macos-latest
     env:
       HOMEBREW_NO_AUTO_UPDATE: '1'
-      HOMEBREW_NO_INSTALL_FROM_API: '1'
       # audit --online 会查 GitHub API，匿名额度在共享运行器上很快用完
       HOMEBREW_GITHUB_API_TOKEN: ${{ github.token }}
     steps:
       - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      # 仓库里保存的是基准模板，livecheck 比对的是 GitHub 最新稳定版。
+      # 在这个 job 的临时副本里走与 distribute.yml 相同的版本和摘要替换。
+      - name: 用最新桌面版生成待检查的 Cask
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          release=$(gh api repos/yzfly/LightRead/releases/latest)
+          tag=$(jq -er '.tag_name' <<<"$release")
+          [[ "$tag" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]] || exit 1
+          date=$(jq -er '.published_at[:10]' <<<"$release")
+          commit=$(gh api "repos/yzfly/LightRead/commits/$tag" --jq .sha)
+          gh release download "$tag" -R yzfly/LightRead -p SHA256SUMS -D "$RUNNER_TEMP"
+          node packaging/bump.mjs --version "$tag" --sums "$RUNNER_TEMP/SHA256SUMS" --commit "$commit" --date "$date"
       - name: brew style / audit / install
         run: |
           brew tap-new --no-git lightread/check
