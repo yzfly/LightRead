@@ -18,6 +18,7 @@
   --fs-caption: 12px;
   --fs-small: 13px;
   --fs-body: 14px;
+  --fs-md: 15px;
   --fs-subtitle: 16px;
   --fs-title: 20px;
   --fs-display: 28px;
@@ -76,6 +77,7 @@
   /* 圆角 */
   --radius-sm: 6px;
   --radius: 8px;
+  --radius-icon: 10px;
   --radius-lg: 14px;
   --radius-xl: 22px;
   --radius-pill: 999px;
