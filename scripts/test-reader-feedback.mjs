@@ -30,6 +30,12 @@ const { EXTRA_OPEN_MIME_TYPES, patchManifest } = await import('./patch-android-p
 
 const read = path => readFileSync(new URL(`../${path}`, import.meta.url), 'utf8')
 
+// 2026-12-21 TestFlight / App Review：iOS 27 启动时因未采用 UIScene 被 UIKit 终止。
+test('iOS 启用 Tao 的场景生命周期，让系统能创建首个窗口', () => {
+  const plist = read('src-tauri/Info.ios.plist').replace(/<!--[\s\S]*?-->/g, '')
+  assert.match(plist, /<key>UIApplicationSceneManifest<\/key>\s*<dict>\s*<key>UIApplicationSupportsMultipleScenes<\/key>\s*<true\s*\/>/)
+})
+
 // 2026-11-23 Android: 很多 MD 文件在书架上不显示文件名, 只显示正文第一个标题 (「概述」「Day 1」…)
 test('Markdown 书名取文件名, 不取正文第一个标题', () => {
   assert.equal(textBookTitle('读书笔记.md', 'md'), '读书笔记')
