@@ -595,7 +595,7 @@ export function planApply(merged: SyncDoc, local: LocalState): ApplyOp[] {
     const v = merged.booklistItems[key].value
     const li = local.booklistItems[key]
     if (v) {
-      if (!li && listAlive(v.booklistId) && bookAlive(v.bookHash)) {
+      if ((!li || li.addedAt !== v.addedAt) && listAlive(v.booklistId) && bookAlive(v.bookHash)) {
         addItems.push({ op: 'addBooklistItem', booklistId: v.booklistId, hash: v.bookHash })
       }
     } else if (li && listAlive(li.booklistId) && bookAlive(li.bookHash)) {

@@ -1,4 +1,6 @@
 <script setup lang="ts">
+import ReaderOptions from '../components/ReaderOptions.vue'
+import { bookLayout } from '../services/bookTypography'
 import AppSelect from './AppSelect.vue'
 /**
  * 「排版」面板 (docs/reader-panels.md §3.1): 书页长什么样 —— 字和颜色的值只在这里调。
@@ -192,6 +194,10 @@ let systemFontsLoading = false
       </button>
     </header>
 
+    <div v-if="!fixedLayout" class="book-layout">
+      <span>{{ t('layout.own') }}<small>{{ t(bookLayout() ? 'layout.ownHint' : 'layout.globalHint') }}</small></span>
+      <button type="button" class="tp-switch" role="switch" :aria-checked="!!bookLayout()" :aria-label="t('layout.own')" @click="settings.toggleBookLayout()"><span aria-hidden="true" /></button>
+    </div>
     <p v-if="reader.portraitScroll" class="set-note tp-adaptive" role="note">{{ t(settings.screenPreset.orientation === 'portrait' ? 'reader.portraitPreset' : 'reader.landscapePreset') }} · {{ t('reader.manualFirst') }}</p>
 
     <!-- 开着的场景: 关闭后恢复原来的排版 -->
@@ -235,6 +241,7 @@ let systemFontsLoading = false
         <div class="seg" role="group" :aria-label="t('reader.writingMode')">
           <button type="button" :class="{ active: reader.writingMode === 'original' }" :aria-pressed="reader.writingMode === 'original'" @click="reader.writingMode = 'original'">{{ t('reader.writingOriginal') }}</button>
           <button type="button" :class="{ active: reader.writingMode === 'horizontal' }" :aria-pressed="reader.writingMode === 'horizontal'" @click="reader.writingMode = 'horizontal'">{{ t('reader.writingHorizontal') }}</button>
+          <button type="button" :class="{ active: reader.writingMode === 'vertical' }" :aria-pressed="reader.writingMode === 'vertical'" @click="reader.writingMode = 'vertical'">{{ t('layout.vertical') }}</button>
         </div>
       </div>
       <div class="set-row">
@@ -283,6 +290,7 @@ let systemFontsLoading = false
           </div>
         </div>
       </details>
+      <ReaderOptions v-if="!fixedLayout" section="text" :paged="effectiveFlow === 'paginated'" />
     </section>
 
     <!-- 配色 -->
@@ -320,6 +328,7 @@ let systemFontsLoading = false
         <span class="tp-value">{{ settings.readingMode.eyeCare.dim }}%</span>
       </div>
       <p v-if="modes.einkActive.value" class="set-note" role="note">{{ t('reader.einkColorNote') }}</p>
+      <ReaderOptions v-if="!fixedLayout" section="color" :paged="effectiveFlow === 'paginated'" />
     </section>
 
     <!-- 页面: 版式设置只在这里修改 -->
@@ -367,6 +376,7 @@ let systemFontsLoading = false
           <button type="button" :class="{ active: reader.progressDisplay === 'percent' }" :aria-pressed="reader.progressDisplay === 'percent'" @click="reader.progressDisplay = 'percent'">{{ t('reader.progressPercent') }}</button>
         </div>
       </div>
+      <ReaderOptions v-if="!fixedLayout" section="page" :paged="effectiveFlow === 'paginated'" />
       <div class="set-row">
         <span class="tp-label">{{ t('reader.zhConvert') }}</span>
         <div class="seg" role="group" :aria-label="t('reader.zhConvert')">
@@ -620,14 +630,14 @@ let systemFontsLoading = false
   opacity: .45;
   cursor: default;
 }
-.tp-portrait {
+.book-layout, .tp-portrait {
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: 12px;
   font-size: 13px;
 }
-.tp-portrait small {
+.book-layout small, .tp-portrait small {
   display: block;
   font-size: 12px;
   color: var(--text-3);

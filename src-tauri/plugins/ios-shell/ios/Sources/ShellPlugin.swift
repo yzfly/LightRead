@@ -238,3 +238,25 @@ class ShellPlugin: Plugin {
 public func initPlugin() -> Plugin {
   return ShellPlugin()
 }
+
+// Tao 0.35.3 只把已连接场景收到的文件交给 Opened，首个场景的 URL 在连接参数里。
+// 等窗口激活后转交给同一个代理，沿用已有的授权、排队和收件箱清理逻辑。
+@objc(LightReadWindowScene)
+final class LightReadWindowScene: UIWindowScene {
+  private var initialFiles: Set<UIOpenURLContext> = []
+
+  override init(session: UISceneSession, connectionOptions: UIScene.ConnectionOptions) {
+    super.init(session: session, connectionOptions: connectionOptions)
+    initialFiles = connectionOptions.urlContexts.filter { $0.url.isFileURL }
+    if !initialFiles.isEmpty {
+      NotificationCenter.default.addObserver(self, selector: #selector(openInitialFiles),
+        name: UIScene.didActivateNotification, object: self)
+    }
+  }
+
+  @objc private func openInitialFiles() {
+    NotificationCenter.default.removeObserver(self, name: UIScene.didActivateNotification, object: self)
+    delegate?.scene?(self, openURLContexts: initialFiles)
+    initialFiles.removeAll()
+  }
+}

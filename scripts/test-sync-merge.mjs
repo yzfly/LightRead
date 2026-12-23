@@ -61,7 +61,7 @@ function patchBook(lb, patch) {
 }
 
 /** 模拟 engine 应用操作 (删除级联, 找不到书时跳过) */
-function apply(dev, ops) {
+function apply(dev, ops, merged) {
   const L = dev.local
   for (const o of ops) {
     switch (o.op) {
@@ -118,7 +118,7 @@ function apply(dev, ops) {
         break
       case 'addBooklistItem':
         if (L.books[o.hash] && L.booklists[o.booklistId]) {
-          L.booklistItems[`${o.booklistId}|${o.hash}`] = { booklistId: o.booklistId, bookHash: o.hash, addedAt: 1 }
+          L.booklistItems[`${o.booklistId}|${o.hash}`] = structuredClone(merged.booklistItems[`${o.booklistId}|${o.hash}`].value)
         }
         break
       case 'removeBooklistItem':
@@ -155,7 +155,7 @@ function sync(dev, remote, now) {
   const mine = buildLocalDoc(dev.local, dev.base, dev.present, remoteMerged, ctx)
   const merged = mergeDocs([mine, ...remoteDocs], ctx)
   const ops = planApply(merged, dev.local)
-  apply(dev, ops)
+  apply(dev, ops, merged)
   remote.set(dev.id, merged)
   dev.base = merged
   dev.present = new Set(Object.keys(dev.local.books))
@@ -1180,4 +1180,23 @@ test('highlight style (issue #21) syncs as an in-place update; back to marker cl
   sync(B, remote, 700)
   sync(A, remote, 800)
   assert.equal(A.local.annotations.a2.style, 'underline')
+})
+
+test('series order propagates to a device that already has both volumes', () => {
+  const remote = new Map()
+  const a = new Device('A')
+  const b = new Device('B')
+  a.local.booklists.list = { name: 'Series', createdAt: 1 }
+  for (const [hash, addedAt] of [['one', 1], ['two', 2]]) {
+    a.local.books[hash] = book(hash)
+    a.local.booklistItems['list|' + hash] = { booklistId: 'list', bookHash: hash, addedAt }
+  }
+  sync(a, remote, 100)
+  sync(b, remote, 200)
+  a.local.booklistItems['list|one'].addedAt = 4
+  a.local.booklistItems['list|two'].addedAt = 3
+  sync(a, remote, 300)
+  sync(b, remote, 400)
+  assert.deepEqual(b.local.booklistItems, a.local.booklistItems)
+  assert.deepEqual(sync(a, remote, 500), [])
 })

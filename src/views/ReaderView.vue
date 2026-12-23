@@ -1,4 +1,8 @@
 <script setup lang="ts">
+import { enterBookLayout, gridAction, drawMargins, localCSS } from '../services/bookTypography'
+import { useWallpaper } from '../services/readerWallpaper'
+import { useReaderMedia } from '../services/readerMedia'
+import ReaderMedia from '../components/ReaderMedia.vue'
 import AppSelect from '../components/AppSelect.vue'
 import { pingUsage } from '../services/usageStats'
 import { noteDjReading } from '../services/usageCounters'
@@ -97,6 +101,9 @@ const router = useRouter()
 const settings = useSettings()
 const library = useLibrary()
 const bookId = String(route.params.id)
+enterBookLayout(bookId, settings.reader)
+const wallpaper = useWallpaper(() => settings.readerPrefs.wallpaper, () => settings.reader.wallpaper)
+const { media, close: closeMedia, zoom, link: openNote } = useReaderMedia()
 
 const container = ref<HTMLElement>()
 const meta = ref<BookMeta>()
@@ -523,11 +530,14 @@ function applyPrefs() {
   const prefs = settings.readerPrefs
   try {
     // 墨水屏: 去掉翻页动画 (残影)
-    if (modes.einkActive.value) view.renderer.removeAttribute('animated')
+    if (modes.einkActive.value || prefs.pageTurn === 'off') view.renderer.removeAttribute('animated')
     else view.renderer.setAttribute('animated', '')
     const layout = readerLayout.value
     // 先设置书写方向与跨章偏好，渲染器在切换 flow 时按章节方向选择滚动方式。
     const r = view.renderer
+    r.toggleAttribute('paper-turn', prefs.pageTurn === 'paper')
+    r.toggleAttribute('no-follow', !prefs.followFinger)
+    r.style.setProperty('--lr-paper', themeColors.value.bg)
     if (!view.isFixedLayout) setRendererAttr(r, 'writing-mode', prefs.writingMode)
     const wantContinuous = layout.flow === 'scrolled' && prefs.continuousScroll && !view.isFixedLayout
     if (r.hasAttribute('continuous') !== wantContinuous) r.toggleAttribute('continuous', wantContinuous)
@@ -544,7 +554,8 @@ function applyPrefs() {
     // 摸鱼时可另选字色 (正文与链接同色, 融进窗口后面的网页)
     const stealthFg = stealth.value ? stealthColor(settings.stealth.textColor) : ''
     const style = stealthFg ? { ...modes.readerStyle.value, textColor: stealthFg } : modes.readerStyle.value
-    view.renderer.setStyles?.(getReaderCSS({ ...prefs, ...modes.typographyOverride.value, fontFamily: resolveFontFamily(effectiveFontFamily()) }, appDark.value, style))
+    view.renderer.setStyles?.(getReaderCSS({ ...prefs, ...modes.typographyOverride.value, fontFamily: resolveFontFamily(effectiveFontFamily()) }, appDark.value, style) + (localCSS(prefs.customCSS) ? '\n' + prefs.customCSS : ''))
+    updateMarginals()
     const custom = selectedCustomFont()
     if (custom) {
       for (const content of view.renderer.getContents?.() ?? []) {
@@ -621,28 +632,14 @@ function updateMarginals() {
   // 沉浸等模式可要求页眉 / 页脚留白
   // 摸鱼模式: 页眉 (书名 / 章节) 与页脚都留白
   const policy = stealth.value ? { ...modes.marginalsPolicy.value, head: false, footLeft: false, footRight: false } : modes.marginalsPolicy.value
-  r.heads.forEach((el: HTMLElement, i: number) => {
-    el.textContent = i === 0 && policy.head ? (chapterLabel.value || meta.value?.title || '') : ''
-  })
-  // 左下: 本章剩余; 右下: 页码 / 百分比。双栏时分居左右两栏, 单栏时同一行两端对齐
-  const feet: HTMLElement[] = r.feet
-  // 打字机 / 歌词运行时, 页脚留白给阅读模式的状态条用
-  const guiding = modes.progressActive.value
-  const left = policy.footLeft && !guiding ? chapterLeftText.value : ''
-  const right = policy.footRight && !guiding ? progressText.value : ''
-  feet.forEach(el => {
-    el.replaceChildren()
-    el.style.display = 'flex'
-    el.style.gap = '1em'
-  })
-  const put = (el: HTMLElement, text: string, end: boolean) => {
-    const span = document.createElement('span')
-    span.textContent = text
-    span.style.cssText = end ? 'margin-inline-start:auto;flex-shrink:0' : 'min-width:0;overflow:hidden;text-overflow:ellipsis'
-    el.append(span)
+  const { margins, marginSize, marginOpacity } = settings.readerPrefs
+  const labels = {
+    none: '', chapter: chapterLabel.value || meta.value?.title || '', title: meta.value?.title || '',
+    author: meta.value?.author || '', progress: progressText.value, percent: percentText.value, remaining: chapterLeftText.value,
   }
-  if (left) put(feet[0], left, false)
-  if (right) put(feet[feet.length - 1], right, true)
+  const guiding = modes.progressActive.value
+  drawMargins(r.heads, policy.head ? margins.slice(0, 2) : [], labels, marginSize, marginOpacity)
+  drawMargins(r.feet, guiding ? [] : [policy.footLeft ? margins[2] : 'none', policy.footRight ? margins[3] : 'none'], labels, marginSize, marginOpacity)
 }
 
 // ---- 页码 ----
@@ -708,7 +705,7 @@ function layoutSignature(per: number, scrolled: boolean) {
   const p = settings.readerPrefs
   const rect = container.value?.getBoundingClientRect()
   const q = (n = 0) => Math.round(n / 8)
-  return [p.fontSize, p.lineHeight, p.gap, p.fontFamily, p.writingMode, p.justify ? 1 : 0, scrolled ? 's' : 'p', per, q(rect?.width), q(rect?.height)].join('|')
+  return [p.fontSize, p.lineHeight, p.gap, p.fontFamily, p.writingMode, p.letterSpacing, p.customCSS, p.justify ? 1 : 0, scrolled ? 's' : 'p', per, q(rect?.width), q(rect?.height)].join('|')
 }
 
 async function buildTocAnchors() {
@@ -1014,7 +1011,7 @@ function turnPage(dir: TurnInput) {
   interruptTTSForReposition()
   hideBars()
   if (!view) return
-  const bookRtl = view.book?.dir === 'rtl'
+  const bookRtl = settings.readerPrefs.writingMode === 'vertical' || view.book?.dir === 'rtl'
   // 固定版式 (漫画等) 的渲染器不报版面方向: 左右跟着书的翻页方向
   const layout = { ...(view.renderer?.layoutDirection ?? { vertical: false, rtl: bookRtl }), bookRtl }
   void (turnDirection(dir, layout) === 'next' ? view.next() : view.prev())
@@ -2448,7 +2445,7 @@ function onSectionLoad(e: CustomEvent) {
     // 翻页模式下明显的上下滑动也翻页 (上滑下一页 / 下滑上一页), 单手竖向阅读更顺手;
     // 正在选字 (长按后拖动) 不算。foliate 对竖向滑动本无动作, 但其 touchend 会做
     // 吸附动画, 与翻页动画抢滚动位置, 先拦掉
-    if (effectiveFlow.value === 'paginated' && Math.abs(dy) >= 60 && Math.abs(dy) >= Math.abs(dx) * 1.5) {
+    if (effectiveFlow.value === 'paginated' && !view?.renderer?.layoutDirection?.vertical && Math.abs(dy) >= 60 && Math.abs(dy) >= Math.abs(dx) * 1.5) {
       const sel = doc.getSelection()
       if (sel && !sel.isCollapsed) return
       e.stopImmediatePropagation()
@@ -2603,6 +2600,7 @@ function onContentClick(clientX: number, doc: Document, target?: Element | null,
   const sel = doc.getSelection()
   if (sel && !sel.isCollapsed) return
   if (target?.closest?.('a[href]')) return
+  if (zoom(target)) return
   // 点到划线: 只弹划线工具条 (foliate 随后的 click 派发 show-annotation), 不翻页也不切换工具栏
   if (hitsAnnotation(view, doc, clientX, clientY)) return
   // 点睛: 点到概念 / 注释时弹出解释卡, 不翻页
@@ -2636,6 +2634,12 @@ function handleTapZone(x: number, y: number, rect: DOMRect) {
       pauseAutoRead()
       showBars()
     }
+    return
+  }
+  const action = gridAction(settings.readerPrefs.tapGrid, x, y, rect.width, rect.height)
+  if (action) {
+    if (action === 'menu') barsVisible.value ? hideBars() : showBars()
+    else if (action !== 'ignore') turnPage(action)
     return
   }
   if (zone !== 'menu') turnPage(zoneTurn(zone, portraitView.value))
@@ -3200,6 +3204,7 @@ onMounted(async () => {
     view.style.height = '100%'
     container.value!.append(view)
 
+    view.addEventListener('link', openNote)
     view.addEventListener('relocate', onRelocate)
     view.addEventListener('click', onMarginClick)
     view.addEventListener('touchstart', onMarginTouchStart, { passive: true })
@@ -3399,6 +3404,8 @@ onBeforeUnmount(() => {
     <!-- 正文 -->
     <!-- 正文 iframe 的配色方案与外层不一致时, 浏览器给 iframe 画不透明底 (夜读摸鱼时正文后一整块黑, 2026-11-08 Win10 第 2 轮);
          外层跟随正文主题, 两边一致才保持透明 -->
+    <ReaderMedia v-if="media" v-bind="media" @close="closeMedia" />
+    <div v-if="wallpaper && !modes.einkActive.value && !stealth" class="reader-wallpaper" :style="{ backgroundImage: 'url(' + wallpaper + ')', opacity: settings.readerPrefs.wallpaperOpacity / 100 }" />
     <div ref="container" class="content" :style="{ colorScheme: readerDark ? 'dark' : 'light' }" />
 
     <div v-if="loading" class="state">{{ t('reader.opening') }}</div>
@@ -3977,6 +3984,7 @@ onBeforeUnmount(() => {
 </template>
 
 <style scoped>
+.reader-wallpaper { position: absolute; inset: 0; background: center / cover no-repeat; pointer-events: none; }
 .listen-ahead { display: flex; align-items: center; gap: var(--space-3); }
 .listen-ahead p { flex: 1; min-width: 0; margin: 0; color: var(--text-2); font-size: var(--fs-small); line-height: 1.5; }
 .listen-ahead .btn { flex-shrink: 0; }
