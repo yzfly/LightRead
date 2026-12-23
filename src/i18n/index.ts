@@ -1,4 +1,4 @@
-import { zhWishes, enWishes } from './wishes'
+import { zhWishes, enWishes } from './wishes.ts'
 /**
  * 轻量 i18n: 无外部依赖的纯函数翻译。
  * - 按 settings.language 选字典, en 缺失回退 zh, 再回退 key 本身

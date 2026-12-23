@@ -127,7 +127,22 @@ jobs:
           cargo test --locked --manifest-path src-tauri/Cargo.toml --lib inbox
 
       - name: 验证论文 Agent 前端契约
-        run: npm run test:paper-agent
+        shell: bash
+        run: |
+          # v2.20.0 的词典导入省略了扩展名。只在 Node 测试中按 Vite 的规则解析，构建仍用原始 tag。
+          if [[ "$(git rev-parse HEAD)" == c94640932718afa2a6d1b469ee6f5fec41e817f8 ]]; then
+            cat > "$RUNNER_TEMP/resolve-wishes.mjs" <<'JS'
+          import { registerHooks } from 'node:module'
+          registerHooks({
+            resolve(id, context, next) {
+              if (id === './wishes' && context.parentURL?.endsWith('/src/i18n/index.ts')) id += '.ts'
+              return next(id, context)
+            },
+          })
+          JS
+            export NODE_OPTIONS="--import=$(node -p 'require("url").pathToFileURL(process.env.RUNNER_TEMP + "/resolve-wishes.mjs").href')"
+          fi
+          npm run test:paper-agent
 
       - name: 验证论文 Agent 原生契约
         run: cargo test --locked --manifest-path src-tauri/Cargo.toml agent
