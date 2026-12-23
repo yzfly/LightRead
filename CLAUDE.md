@@ -26,13 +26,19 @@
 - 为什么必须这样分：已安装的桌面更新器只读 GitHub latest（`vX.Y.Z`）；已安装的 App 更新器取版本最高、带 `_android_arm64.apk` 与 `SHA256SUMS` 的 `vX.Y.Z` / `app-vX.Y.Z`。桌面 Release 混入 APK 会被推给 App 用户，App Release 设为 latest 会被推给桌面用户。`scripts/check-release.mjs` 与 `scripts/test-platform-boundary.mjs` 强制桌面只用 `v`、App 只用 `app-v`。v2.2.0–v2.2.5 是当时统一发版的全平台 Release；`app-v2.0.0` 的 tag 与资产保留（该 APK 只识别 `app-v2.x`）。
 - Release 标题只用版本号。App 默认在线语音；K30 已将旧离线选择改为在线，测试恢复设置时不要改回离线。
 
+## 每次功能交付前的真机验证（2026-12-22 用户要求）
+
+每次新增功能或修复问题后都要主动做真机验证，不等到发版时才测。桌面和安卓共用的功能在 Windows 和 Android 真机上分别验证，平台专属功能在对应真机验证。使用实际客户端走通用户操作路径，检查相关功能及数据保留情况。发现问题后修复并用新构建复测，验证通过后再报完成或按授权发版。
+
+记录设备、版本、操作、实际结果及未覆盖项。自动化测试、网页预览和模拟器可辅助排查。缺少真机或连接受阻时，标明待真机验证，不得据此宣称通过。
+
 ## K30 真机验收（2026-10-18 用户要求）
 
 完整验收先设计测试计划与能力清单，再自顶向下逐项点击每个栏目、窗口、功能和按钮。阅读样本用《理想国》和 K30 已有书籍，不以短合成文本代替长文验收；不为节省耗时省略检查。逐项记录实际结果、证据、缺陷和受阻条件，遵循 [K30 验收约定](docs/testing/k30-ui-acceptance.md)。
 
 ## iOS（2026-11-11 起，实验中，未发版）
 
-没有 iPhone 真机：在 MacAir（Xcode 27.2 + iOS 模拟器，源码副本 `~/workspace/lightread-ios-build`）用模拟器验收，做法见 [iOS 模拟器验收](docs/testing/ios-simulator.md)，设计与分阶段计划见 `docs/plans/ios-app.md`。
+没有 iPhone 真机时，可在 MacAir（Xcode 27.2 + iOS 模拟器，源码副本 `~/workspace/lightread-ios-build`）用模拟器预检，仍需在 iPhone 真机完成验收。做法见 [iOS 模拟器验收](docs/testing/ios-simulator.md)，设计与分阶段计划见 `docs/plans/ios-app.md`。
 - 只用 `npm run ios:sim` 出模拟器包、`npm run ios:ipa` 出未签名真机包、`npm run ios:appstore -- --upload` 出 App Store 签名包并传 TestFlight（都是 `scripts/build-ios.mjs`）；`gen/apple` 不入库。
 - **分发走 TestFlight（2026-11-14 用户决定），不发未签名 IPA**：App Store Connect 的 App 是「轻阅 LightRead」（`com.yzfly.lightread`）。签名在 MacAir：Apple Distribution 证书在签名钥匙串，描述文件「LightRead App Store」，跑之前先解锁钥匙串并载入 `~/.config/apple-signing/env`（见 jiangshu-infra `reports/macos-signing.md`）。外部测试组「公开测试」的公开链接写在 `aboutLinks.ts` 的 `IOS_TESTFLIGHT_URL`（关于页、官网下载区、`/download/ios` 都用它）；新构建加进这个组并提交 Beta 审核后才对测试者生效。App Store Connect API 密钥只能上传构建、写「测试内容」，加测试组、提交 Beta 审核、过期旧构建都返回 403：这些网页步骤**在 MacAir 的 Ego Lite 里操作**（用户 2026-11-23 要求，ego-browser，未登录时 `handOff()` 交给用户登录）。同一 `CFBundleVersion` 只能传一次；TestFlight 构建 90 天过期，随 App 发版上传。隐私政策 `docs/privacy.md`（官网 `privacy.html`），新增联网功能要同步更新。
 - iOS 构建不提供影子图书馆书源（Z-Library、Anna's Archive，`webBookSources.ts` 的 `shadowLibrary`），免得审核以版权为由拒绝；其他平台不变。
