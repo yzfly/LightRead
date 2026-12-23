@@ -17,7 +17,7 @@ const overrides = new Set(JSON.parse(readFileSync(join(src, 'mobile/overrides.js
 // 字典条目: 'a.b': … 或 "a.b": … (一行可有多条)
 const keysIn = text => [...text.matchAll(/(?:^|[{,])\s*(['"])([a-zA-Z][\w-]*\.[\w.-]+)\1\s*:/gm)].map(m => m[2])
 const dictKeys = file => new Set(keysIn(readFileSync(join(src, file), 'utf8')))
-const shared = ['i18n/libraryUpload.ts', 'i18n/reading.ts'].map(file => readFileSync(join(src, file), 'utf8'))
+const shared = ['i18n/libraryUpload.ts', 'i18n/reading.ts', 'i18n/wishes.ts'].map(file => readFileSync(join(src, file), 'utf8'))
 const dicts = {
   desktop: { zh: dictKeys('i18n/zh.ts'), en: dictKeys('i18n/en.ts') },
   mobile: { zh: dictKeys('mobile/i18n/zh.ts'), en: dictKeys('mobile/i18n/en.ts') },

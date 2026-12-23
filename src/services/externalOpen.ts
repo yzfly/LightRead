@@ -1,11 +1,14 @@
+import { shallowRef } from 'vue'
 import type { Router } from 'vue-router'
 import { invoke } from '@tauri-apps/api/core'
 import { listen, type UnlistenFn } from '@tauri-apps/api/event'
 import { importFile } from './importer'
 import { detectFormat } from './format'
 import { useLibrary } from '../stores/library'
+import { t } from '../i18n'
 import { toast } from './toast'
 
+export const sharedWish = shallowRef<File[]>([])
 let draining = false
 let rerun = false
 
@@ -37,11 +40,22 @@ async function drainOpenFiles(router: Router) {
       const paths = await takeOpenFiles()
       let lastBookId: string | undefined
       let lastFormat: ReturnType<typeof detectFormat> = null
-      for (const path of paths) {
+      const attachments: File[] = []
+      for (const raw of paths) {
+        if (raw === 'wish:error') {
+          toast(t('wish.limit'), 'error')
+          continue
+        }
+        const wish = raw.startsWith('wish:')
+        const path = wish ? raw.slice(5) : raw
         const name = path.split(/[\\/]/).pop() || 'document'
         try {
           // 由 Rust 读取系统交付的路径，避免外置磁盘等位置被前端 fs scope 拦截。
           const bytes = await invoke<ArrayBuffer>('read_open_file', { path })
+          if (wish) {
+            attachments.push(new File([bytes], name))
+            continue
+          }
           const result = await importFile(
             new File([bytes], name),
             '系统打开',
@@ -53,6 +67,7 @@ async function drainOpenFiles(router: Router) {
           toast(`${name}: ${error?.message ?? error}`, 'error', 6000)
         }
       }
+      if (attachments.length) sharedWish.value = attachments
       if (lastBookId) {
         await useLibrary().refresh()
         // 同一路由组件的 :id 变化不会自动重建 setup；先离开阅读页再打开新文件。

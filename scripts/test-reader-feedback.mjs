@@ -470,3 +470,30 @@ test('系列配色绑定系列自身，保留封面预览和深浅主题配色',
   assert.match(source, /saturate\(0?\.\d+\)/)
   assert.doesNotMatch(source, /\[i\s*%\s*\d+\]/)
 })
+
+// 2026-12-23 书架选中系列后应能直接编辑和删除，删除时保留藏书。
+test('桌面和 App 的系列都有独立的编辑、删除入口，删除要先确认', () => {
+  const shelf = read('src/components/SeriesShelf.vue')
+  assert.match(shelf, /class="edit-series"[^>]*@click="edit\(active\)"/)
+  assert.match(shelf, /class="delete-series"[^>]*@click="emit\('delete', active\)"/)
+  for (const view of ['src/views/LibraryView.vue', 'src/mobile/views/LibraryView.vue']) {
+    assert.match(read(view), /<SeriesShelf\b.*@delete="deleteBooklist"/)
+  }
+  const deletion = read('src/composables/useBooklistDeletion.ts')
+  assert.match(deletion, /await askConfirm\([\s\S]*?await library\.deleteBooklist\(id\)/)
+  assert.doesNotMatch(deletion, /library\.deleteBooks?\(/)
+})
+
+// 2026-12-23 自动提示仍显示上一版，点击更新后直接下载了旧包。
+test('桌面和 App 的自动提示与设置页共用更新检查，点击后重新选包', () => {
+  for (const root of ['src', 'src/mobile']) {
+    const app = read(`${root}/App.vue`)
+    assert.match(app, /stopUpdateChecks = startUpdateChecks\(\)/)
+    assert.match(app, /@click="handleSidebarUpdate"/)
+    assert.match(app, /handleSidebarUpdate,?\s*\} = useAppUpdate\(\)/)
+    assert.match(read(`${root}/views/SettingsView.vue`), /\} = useAppUpdate\(\)/)
+  }
+  const update = read('src/composables/useAppUpdate.ts')
+  assert.match(update, /handleSidebarUpdate: \(\) => runUpdate\(\)/)
+  assert.match(update, /await refresh\(true\)[\s\S]*?await downloadInstaller\(/)
+})

@@ -54,7 +54,10 @@ export const EXTRA_OPEN_MIME_TYPES = [
 const OPEN_FILTER_MARK = '<!-- lightread-open-with -->'
 
 function patchOpenWith(xml) {
-  if (xml.includes(OPEN_FILTER_MARK)) return xml
+  if (xml.includes(OPEN_FILTER_MARK)) {
+    if (xml.includes('android:mimeType="image/webp"')) return xml
+    xml = xml.replace(/<!-- lightread-open-with -->[\s\S]*?<\/intent-filter>/, '')
+  }
   const activity = xml.match(/<activity\b[^>]*android:name="\.MainActivity"[\s\S]*?<\/activity>/)
   if (!activity) throw new Error('AndroidManifest.xml 缺少 .MainActivity')
   const indent = '            '
@@ -66,6 +69,12 @@ function patchOpenWith(xml) {
     '    <action android:name="android.intent.action.SEND_MULTIPLE" />',
     '    <category android:name="android.intent.category.DEFAULT" />',
     ...EXTRA_OPEN_MIME_TYPES.map(type => `    <data android:mimeType="${type}" />`),
+    '</intent-filter>',
+    '<intent-filter>',
+    '    <action android:name="android.intent.action.SEND" />',
+    '    <action android:name="android.intent.action.SEND_MULTIPLE" />',
+    '    <category android:name="android.intent.category.DEFAULT" />',
+    ...['image/png','image/jpeg','image/webp','application/zip'].map(type => `    <data android:mimeType="${type}" />`),
     '</intent-filter>',
   ].map(line => indent + line).join('\n')
   const at = activity.index + activity[0].lastIndexOf('</activity>')

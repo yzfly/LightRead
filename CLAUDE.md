@@ -11,12 +11,12 @@
 - 查看报告：`~/.local/state/lightread-issue-iteration/issue-<编号>.md`；同目录下的 `issue-<编号>/` 保存 checkout 和本地分支，`issue-<编号>.log` 保存运行日志。查看调度：`systemctl --user list-timers lightread-issue-iteration.timer`。
 - 收到补充后可手动重新投递：`gh workflow run issue-iteration.yml -R yzfly/LightRead --ref main -f issue=<编号>`。相同 run 自动去重，已关闭的 issue 跳过。应用内反馈与旧 issue 仍由原三天巡检处理。
 
-## 分支与版本（2026-10-25 用户确认：桌面与 App 分开发版）
+## 分支与版本（2026-12-23 全端统一版本号，保留两个发布渠道）
 
 - **`main` 是唯一开发主干**，桌面与 App 共用。共享层（存储、同步、阅读引擎、全部 Rust）一处修改两端生效。App 专属界面在 `src/mobile/`，由构建平台选择（`vite.platform.ts`），不按窗口宽度切换产品；桌面借鉴 App 设计时改桌面自己的文件，不直接引用 `src/mobile/`（见 `src/mobile/README.md`）。PDF 重排等 App 功能的入口留在 `src/mobile/`，引擎可放共享服务。
 - 只有在给已发布版本打补丁、而 `main` 已有未发布改动时，才从对应 tag 拉 `release/desktop-X.Y` 或 `release/app-X.Y`；修复先进 `main` 再 cherry-pick。
 - 只读历史分支：`archive/main-1.x`（1.x 桌面旧主干）、`release/1.20.0`（1.x 全平台最终版）。原 `Dev` 已并入 `main`。
-- 两条版本线各自递增，互不等待：
+- **全端交付（2026-12-23 用户要求）**。许愿箱、系列管理、更新检查等共同功能和修复，默认同批更新 Windows、macOS、Linux、网页版、Android 和 iOS。从 2.20.0 起，全端使用相同的 X.Y.Z 版本号和同一份已验收源码。发布前先核对功能覆盖，再同步更新下表中的所有版本文件。同一提交分别打桌面和 App 标签。iOS 通过 TestFlight 更新，Flatpak 由包管理器更新。
 
 | | tag | 版本来源 | GitHub Release |
 |---|---|---|---|
@@ -223,6 +223,12 @@ sync-server/           轻阅账号后端 (Cloudflare Worker + D1 + R2, sync.jia
 - `DEV_EXPOSE_CODE` 只用于本地测试，**生产绝不能设**（否则任何人都能拿到任意邮箱的验证码）。
 
 ## 发版流程
+
+### 全端共同更新
+
+1. 开始前核对官方 `https://code.jiangshu.ai/LightRead/download/latest.json`、网页版和 TestFlight 公开测试组。按上表同步修改仓库里的桌面和 App 版本。每个端列出本次功能的验证结果，受平台限制的项目写明原因。
+2. 用同一批源码准备候选目录。桌面七个安装包放在 `desktop/`，Android 正式签名 APK 与 iOS App Store 签名 IPA 放在 `app/`。单独构建网页 PWA（不设置 `TAURI_ENV_PLATFORM`），将 `dist/` 的静态文件放到 `web/`，排除本机部署配置 `wrangler.json`。在首次公开前运行 `npm run check:release:all -- <候选目录>`。它检查版本递增、各端包名、文件存在和网页版本。签名、校验和、真机验收及发布授权仍按下文执行。
+3. 获得发布授权后分别完成桌面 Release、Android Release、网页版部署及 iOS TestFlight 分发。发布后核对下载清单中全部七个桌面包和 APK，检查已部署网页入口的 `meta[name="lightread-version"]` 与实际“关于”版本，核实 TestFlight 公开测试组已包含目标版本且对外可测。分别报告各端用户可获得的版本和待办，不能用 APK 或上传成功代替 iOS 上线结果。
 
 通用规则：
 - 提交信息用 `release: vX.Y.Z`（桌面）或 `release: app-vX.Y.Z`（App），正文写用户可见变化、修复、验证与已知限制，作为 Release 说明。

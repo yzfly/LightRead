@@ -2,10 +2,11 @@
 
 Cloudflare Worker（`https://sync.jiangshu.ai`）：邮箱验证码登录 + 按设备存取同步文档（`SyncDoc`）+ 互传。同步只存同步记录，不长期存书籍文件；互传的文件临时存（账号 7 天、取件码 ≤ 1 小时）。接口约定见 [`docs/account-api.md`](../docs/account-api.md)，文档格式见 [`docs/sync.md`](../docs/sync.md)。
 
+- [许愿箱](../docs/wish-box.md) 使用 D1 表 `wishes` 和 R2 前缀 `u/<owner>/wishes/`。已有库部署前依次执行 `migrations/0004_wishes.sql` 和 `migrations/0005_author_sessions.sql`，配置 `AUTHOR_EMAIL` 和 `WISH_IMPORT_TOKEN` 两项独立 secret。作者后台只接受指定作者邮箱验证码。
 - D1 `lightread-sync`：账号、验证码、会话、按 UTC 日的限流计数（`schema.sql`）
 - R2 `lightread-sync`：每台设备的文档，键 `u/<userId>/devices/<deviceId>.json`
 - 发信：Resend REST API，发件人见 `wrangler.jsonc` 的 `MAIL_FROM`
-- 匿名使用统计：`POST /v1/ping` 心跳、`GET /v1/admin/stats` 与 `/admin` 统计页（secret `ADMIN_TOKEN` 保护，本机备份 `~/.config/lightread/stats-admin-token`），见 `src/stats.ts` 与 account-api.md「匿名使用统计」
+- 匿名使用统计：`POST /v1/ping` 心跳、`GET /v1/admin/stats` 可用作者会话或自动化凭据（secret `ADMIN_TOKEN` 保护，本机备份 `~/.config/lightread/stats-admin-token`），见 `src/stats.ts` 与 account-api.md「匿名使用统计」
 - 互传（`src/transfer.ts`，设计见 [`docs/device-transfer.md`](../docs/device-transfer.md)）：账号内设备间 `/v1/devices`、`/v1/transfers`（D1 `transfers` / `devices`，文件 R2 `transfer/<userId>/<id>`）；匿名取件码 `/v1/drops`、分享链接 `/d/<code>`（D1 `drops`，文件 R2 `drop/<id>`）。可选变量 `WEB_APP_URL`（网页版地址，`/d/<code>` 据此 302；不写进 `wrangler.jsonc`）
 - 每天 UTC 03:17 的 Cron 清理过期验证码与两天前的计数，把 90 天前的统计心跳聚合进 `ping_daily`，并删除过期的互传 / 取件（连同 R2 文件）与 90 天没见过的设备登记
 - 调用日志（invocation logs）已关闭，Cloudflare 不留请求头 / IP；`console.error` 等自定义日志照常

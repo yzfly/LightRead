@@ -1,5 +1,7 @@
 # 轻阅账号 API（sync.jiangshu.ai）
 
+许愿箱的账号权限、单次 Agent 授权、附件与回复见 [许愿箱接口](wish-box.md)。
+
 可选账号，用于多端同步与互传。同步只存同步记录（`SyncDoc`，见 `docs/sync.md`），**不长期存书籍文件**；书文件仍走用户自己的 WebDAV，或在各设备导入同一本书时按内容指纹自动匹配。例外是「互传」（见下文与 `docs/device-transfer.md`）：用户主动发送的文件临时存在 R2，账号通道保留 7 天、取件码至多 1 小时，到期由 Cron 删除。
 
 - 服务：Cloudflare Worker，源码 `sync-server/`，域名 `https://sync.jiangshu.ai`
@@ -129,7 +131,7 @@ drops     (id TEXT PK, code TEXT UNIQUE, account_id TEXT NULL, owner_hash TEXT, 
 | 方法 路径 | 请求 | 成功 | 失败 |
 |-----------|------|------|------|
 | `POST /v1/ping` | `{ id, platform, version, lang, reader }`（见下） | `204` | `400 invalid_ping`；`429 rate_limited`（`retryAfter` 为到北京时间零点的秒数） |
-| `GET /v1/admin/stats?days=30` | `Authorization: Bearer <ADMIN_TOKEN>`；`days` 1–365，默认 30 | `200` 统计 JSON（`cache-control: no-store`） | `401 unauthorized`（无 / 错令牌，或服务端未设 `ADMIN_TOKEN`）；`400 invalid_days` |
+| `GET /v1/admin/stats?days=30` | 作者会话或 `Authorization: Bearer <ADMIN_TOKEN>`；`days` 1–365，默认 30 | `200` 统计 JSON（`cache-control: no-store`） | `401 unauthorized`（无 / 错令牌，或服务端未设 `ADMIN_TOKEN`）；`400 invalid_days` |
 | `GET /admin` | — | 自包含的统计页（HTML，无外部脚本，CSP `default-src 'none'`） | — |
 
 心跳请求体（≤1 KB，严格校验，多余字段忽略不存，CORS 对所有来源开放）：
@@ -171,7 +173,7 @@ drops     (id TEXT PK, code TEXT UNIQUE, account_id TEXT NULL, owner_hash TEXT, 
 - 每日序列 90 天内来自 `pings`，更早的来自 `ping_daily`；新增来自 `installs`
 - 上线前已有的用户会在第一次上报那天计为新增
 
-管理员令牌是 Worker secret `ADMIN_TOKEN`，本机备份在 `~/.config/lightread/stats-admin-token`（600）。轮换：生成新值写入该文件，再 `tr -d '\n' < ~/.config/lightread/stats-admin-token | npx wrangler secret put ADMIN_TOKEN -c wrangler.jsonc`。查看：浏览器打开 <https://sync.jiangshu.ai/admin>（首次输入令牌，只存在该浏览器的 localStorage），或在仓库里 `npm run stats`（`-- --days 90`、`-- --json`）。
+管理员令牌是 Worker secret `ADMIN_TOKEN`，本机备份在 `~/.config/lightread/stats-admin-token`（600）。轮换：生成新值写入该文件，再 `tr -d '\n' < ~/.config/lightread/stats-admin-token | npx wrangler secret put ADMIN_TOKEN -c wrangler.jsonc`。查看：浏览器打开 <https://sync.jiangshu.ai/admin>（仅限指定作者邮箱收码登录，会话 8 小时有效），或在仓库里 `npm run stats`（`-- --days 90`、`-- --json`）。
 
 ## 读者反馈
 

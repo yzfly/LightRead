@@ -3,7 +3,7 @@ import { pingUsage } from '../services/usageStats.ts'
 import { localVoiceOffered, refreshLocalLlm } from '../services/localLlm.ts'
 import { withoutKokoro } from '../services/retiredKokoro.ts'
 import { useRoute, useRouter } from 'vue-router'
-import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { computed, onBeforeUnmount, onMounted, watch } from 'vue'
 import ToastHost from '../components/ToastHost.vue'
 import ConfirmHost from '../components/ConfirmHost.vue'
 import BookDownloadHost from '../components/BookDownloadHost.vue'
@@ -14,21 +14,13 @@ import { watchReadingViewport } from '../services/readingViewport.ts'
 import { useAppearance } from './services/appearance.ts'
 import { t } from '../i18n/index.ts'
 import { isTauri } from '../storage/index.ts'
-import { startExternalOpen } from '../services/externalOpen.ts'
+import WishBox from '../components/WishBox.vue'
+import { isLoggedIn as canSendWish } from '../services/account'
+import { sharedWish, startExternalOpen } from '../services/externalOpen.ts'
 import { toast } from '../services/toast.ts'
 import { requestAutoSync, startAutoSync } from '../services/sync/index.ts'
 import { startTransferPolling, transferState } from '../services/transfer/index.ts'
-import {
-  canInAppInstall,
-  downloadErrorMessage,
-  downloadInstaller,
-  installWithPrompt,
-  openDownload,
-  pickRecommendedDownload,
-  watchPendingInstall,
-  watchUpdateAvailability,
-  type UpdateInfo,
-} from '../services/updater.ts'
+import { startUpdateChecks, useAppUpdate } from '../composables/useAppUpdate'
 
 const settings = useSettings()
 onBeforeUnmount(watchReadingViewport())
@@ -60,22 +52,24 @@ onBeforeUnmount(() => {
 useAppearance()
 const route = useRoute()
 const router = useRouter()
+watch(sharedWish, files => {
+  if (files.length && !canSendWish()) {
+    toast(t('wish.login'), 'info')
+    void router.push({ path: '/settings', query: { page: 'sync' } })
+  }
+})
 let stopExternalOpen: (() => void) | undefined
 let stopSync: (() => void) | undefined
 let stopTransfer: (() => void) | undefined
 let stopTransferWatch: (() => void) | undefined
 let stopUpdateChecks: (() => void) | undefined
-let stopPendingInstall: (() => void) | undefined
 
-const updateInfo = ref<UpdateInfo | null>(null)
-const updateBusy = ref(false)
-const updateProgress = ref<number | null>(null)
-const downloadedInstaller = ref('')
-const sidebarDownload = computed(() => {
-  return updateInfo.value ? pickRecommendedDownload(updateInfo.value.assets) : null
-})
+const {
+  updateInfo, checking, updateBusy, updateProgress, downloadedInstaller, sidebarDownload, handleSidebarUpdate,
+} = useAppUpdate()
 const showSidebarUpdate = computed(() => Boolean(updateInfo.value?.hasUpdate))
 const sidebarUpdateLabel = computed(() => {
+  if (checking.value) return t('update.checking')
   if (updateBusy.value) {
     return updateProgress.value == null
       ? t('update.downloadingShort')
@@ -87,55 +81,8 @@ const sidebarUpdateTitle = computed(() => t(sidebarDownload.value ? 'update.side
   version: updateInfo.value?.version ?? '',
 }))
 
-async function handleSidebarUpdate() {
-  if (updateBusy.value || !updateInfo.value) return
-
-  const download = sidebarDownload.value
-  if (!downloadedInstaller.value && (!download || !canInAppInstall())) {
-    try {
-      await openDownload(download?.url ?? updateInfo.value.pageUrl)
-      toast(t(download ? 'update.browserDownloadStarted' : 'update.platformPending'), download ? 'success' : 'info', 6000)
-    } catch {
-      toast(t('update.cannotOpenLink'), 'error')
-    }
-    return
-  }
-
-  if (!downloadedInstaller.value && download) {
-    updateBusy.value = true
-    updateProgress.value = null
-    try {
-      const encodedName = download.url.split('?')[0].split('/').pop() ?? 'LightRead-installer'
-      const fileName = decodeURIComponent(encodedName)
-      downloadedInstaller.value = await downloadInstaller(download.url, fileName, progress => {
-        updateProgress.value = progress.fraction
-      })
-    } catch (e) {
-      toast(downloadErrorMessage(e), 'error', 10_000, { label: t('update.retry'), run: () => { void handleSidebarUpdate() } })
-      return
-    } finally {
-      updateBusy.value = false
-      updateProgress.value = null
-    }
-  }
-
-  try {
-    await installWithPrompt(downloadedInstaller.value)
-  } catch (e: any) {
-    // 安装包不见了等: 下次点击重新下载
-    downloadedInstaller.value = ''
-    toast(e?.message || t('update.openFailed'), 'error', 6000)
-  }
-}
-
 onMounted(async () => {
-  stopUpdateChecks = watchUpdateAvailability(info => {
-    if (updateBusy.value) return
-    if (info.version !== updateInfo.value?.version) downloadedInstaller.value = ''
-    updateInfo.value = info
-  })
-  // 安卓: 去开「安装未知应用」回来后接着安装
-  stopPendingInstall = watchPendingInstall()
+  stopUpdateChecks = startUpdateChecks()
   if (isTauri()) stopExternalOpen = await startExternalOpen(router)
   // 多端同步: 启动一次、切到后台、每 5 分钟 (未开启自动同步时引擎自己跳过)
   stopSync = startAutoSync()
@@ -164,7 +111,6 @@ onBeforeUnmount(() => {
   stopTransferWatch?.()
   stopTransfer?.()
   stopUpdateChecks?.()
-  stopPendingInstall?.()
 })
 // 阅读页全屏沉浸, 隐藏侧栏
 const immersive = computed(() => String(route.path).startsWith('/read'))
@@ -274,6 +220,7 @@ const settingsNav = { path: '/settings', labelKey: 'nav.settings', icon: 'M9 3h6
       </div>
     </aside>
     <main class="main">
+      <WishBox v-if="sharedWish.length && canSendWish()" :shared="sharedWish" @close="sharedWish = []" />
       <router-view :key="route.fullPath" />
     </main>
     <BabeldocTaskStatus />

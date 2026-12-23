@@ -23,16 +23,17 @@ import { accountState, isLoggedIn } from '../services/account'
 import AccountCard from '../components/settings/AccountCard.vue'
 import AboutLinks from '../components/settings/AboutLinks.vue'
 import FeedbackDialog from '../components/FeedbackDialog.vue'
+import WishBox from '../components/WishBox.vue'
 import { fetchRemote } from '../services/net'
 import { toast } from '../services/toast'
 import { useSavedTranslations } from '../composables/useBookTranslate'
 import { formatBytes } from '../services/bookInfoCore'
 import { errorText, redactUrls } from '../services/errorText'
+import { useAppUpdate } from '../composables/useAppUpdate'
 import {
   CURRENT_VERSION, RELEASES_URL, REPO_URL, ISSUES_URL,
-  checkUpdate, pickDownloads, openDownload, canInAppInstall, updatesManagedBy,
-  downloadInstaller, installWithPrompt, downloadErrorMessage, openInstallPermission, installPermissionGranted, copyLink,
-  type UpdateInfo, type DownloadOption,
+  openDownload, canInAppInstall, updatesManagedBy,
+  openInstallPermission,
 } from '../services/updater'
 import { t } from '../i18n'
 import { bossKeyLabel, shortcutFromEvent, stealthSupported, STEALTH_BG_MIN, STEALTH_TEXT_MIN } from '../services/stealth'
@@ -57,6 +58,7 @@ import {
 } from '../services/paperAgent.ts'
 
 /** 设置首页「反馈问题或建议」 */
+const wishOpen = ref(false)
 const feedbackOpen = ref(false)
 const settings = useSettings()
 
@@ -620,7 +622,6 @@ async function testProxy() {
 
 onMounted(async () => {
   parseProxyUrl(settings.httpProxy)
-  doCheckUpdate(false)
   const storage = await getStorage()
   storageKind.value = storage.kind
   await refreshPaperAgentStatuses()
@@ -763,30 +764,12 @@ async function testAi() {
 }
 
 // ---- 版本与更新 ----
-const updateInfo = ref<UpdateInfo | null>(null)
-const checking = ref(false)
-const checkError = ref('')
-/** 手动检查过才显示"已是最新", 静默检查只在有新版时提示 */
-const checkedManually = ref(false)
-const downloads = computed(() => updateInfo.value ? pickDownloads(updateInfo.value.assets) : [])
-
-// Flatpak 等由包管理器更新的构建: 不检查更新, 关于页说明从哪里更新
+const {
+  updateInfo, checking, checkError, checkedManually, downloads, doCheckUpdate,
+  installing, installedPath, needsInstallPermission, downloadOption, installDownloaded, doCopyLink,
+} = useAppUpdate()
+const isAndroidApp = isTauri() && isAndroid
 const updatesManaged = updatesManagedBy()
-
-async function doCheckUpdate(manual = true) {
-  if (checking.value || updatesManaged) return
-  checking.value = true
-  checkError.value = ''
-  if (manual) checkedManually.value = true
-  try {
-    updateInfo.value = await checkUpdate(manual)
-  } catch (e: any) {
-    if (manual) checkError.value = errorText(e, t('update.checkFailed'))
-  } finally {
-    checking.value = false
-  }
-}
-
 const fmtSize = (bytes: number) => `${(bytes / 1048576).toFixed(0)} MB`
 
 async function download(url: string) {
@@ -797,64 +780,6 @@ async function download(url: string) {
     toast(t('update.cannotOpenLink'), 'error')
     return false
   }
-}
-
-// ---- 应用内下载安装 (桌面端与安卓应用, 走已配置的网络代理) ----
-const installing = ref('')
-const installedPath = ref('')
-/** 安卓应用: 安装包存在应用缓存里, 不展示路径, 只给「安装」按钮 */
-const isAndroidApp = isTauri() && isAndroid
-/** 安卓: 等用户允许轻阅安装应用 (从设置页回来时重新判断) */
-const needsInstallPermission = ref(false)
-const refreshInstallPermission = () => {
-  if (needsInstallPermission.value && document.visibilityState !== 'hidden') {
-    needsInstallPermission.value = !installPermissionGranted()
-  }
-}
-document.addEventListener('visibilitychange', refreshInstallPermission)
-onBeforeUnmount(() => document.removeEventListener('visibilitychange', refreshInstallPermission))
-
-async function downloadOption(d: DownloadOption) {
-  if (!canInAppInstall()) {
-    if (await download(d.url)) toast(t('update.browserDownloadStarted'), 'success')
-    return
-  }
-  if (installing.value) return
-  installing.value = t('common.connecting')
-  installedPath.value = ''
-  needsInstallPermission.value = false
-  try {
-    const fileName = decodeURIComponent(d.url.split('/').pop() ?? 'LightRead-installer')
-    installedPath.value = await downloadInstaller(d.url, fileName, p => {
-      installing.value = p.fraction != null
-        ? t('update.downloadingPct', { pct: (p.fraction * 100).toFixed(0), received: p.receivedMB, total: p.totalMB })
-        : t('update.downloadingMB', { received: p.receivedMB })
-    })
-  } catch (e) {
-    toast(downloadErrorMessage(e), 'error', 10_000, { label: t('update.retry'), run: () => { void downloadOption(d) } })
-    return
-  } finally {
-    installing.value = ''
-  }
-  await installDownloaded()
-}
-
-async function installDownloaded() {
-  if (!installedPath.value) return
-  try {
-    await installWithPrompt(installedPath.value)
-    // 已打开安装 (或回到前台后由 App 自动接着装); 没开权限时卡片上留一个「去开启」
-    needsInstallPermission.value = !installPermissionGranted()
-  } catch (e: any) {
-    installedPath.value = ''
-    needsInstallPermission.value = false
-    toast(errorText(e, t('update.openFailed')), 'error', 6000)
-  }
-}
-
-async function doCopyLink(url: string) {
-  const ok = await copyLink(url)
-  toast(ok ? t('update.linkCopied') : t('common.copyFailed'), ok ? 'success' : 'error')
 }
 
 // ---- 正文翻译存的译文 (数据): 统计与一次清除 ----
@@ -965,7 +890,10 @@ const APPEARANCE_OPTIONS = [
 <template>
   <div ref="rootEl" class="settings" :class="{ 'phone-sub': !!phonePage }">
     <template v-if="!phone">
-      <h1>{{ t('settings.title') }}</h1>
+      <div class="settings-heading">
+        <h1>{{ t('settings.title') }}</h1>
+        <button class="btn btn-sm wish-row" :title="t(loggedIn ? 'wish.desc':'wish.login')" @click="loggedIn ? wishOpen = true : jumpTo('sync')">{{ t('wish.title') }}</button>
+      </div>
 
       <nav ref="navEl" class="settings-nav" :aria-label="t('settings.navLabel')">
         <button
@@ -1121,6 +1049,10 @@ const APPEARANCE_OPTIONS = [
           <span class="pl-ico tone-success" aria-hidden="true"><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 6.5C10.5 5 8 4.5 4 4.5v13c4 0 6.5.5 8 2 1.5-1.5 4-2 8-2v-13c-4 0-6.5.5-8 2zM12 6.5v13"/></svg></span>
           <span class="pl-text"><span class="pl-title">{{ t('manual.title') }}</span></span><svg class="pl-chev" viewBox="0 0 24 24" width="16" height="16" aria-hidden="true"><path fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" d="m9 6 6 6-6 6"/></svg>
         </button>
+        <button type="button" class="pl-row wish-row" @click="loggedIn ? wishOpen = true : openPhonePage('sync')">
+          <span class="pl-ico tone-brand" aria-hidden="true"><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 5h18v14H3z"/><path d="m3 5 9 8 9-8"/></svg></span>
+          <span class="pl-text"><span class="pl-title">{{ t('wish.title') }}</span><span class="pl-desc">{{ t(loggedIn ? 'wish.desc' : 'wish.login') }}</span></span><svg class="pl-chev" viewBox="0 0 24 24" width="16" height="16" aria-hidden="true"><path fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" d="m9 6 6 6-6 6"/></svg>
+        </button>
         <button type="button" class="pl-row feedback-row" @click="feedbackOpen = true">
           <span class="pl-ico tone-brand" aria-hidden="true"><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 5.5h16v10H9l-4 3.5v-3.5H4z"/><path d="M8 9.5h8M8 12.5h5"/></svg></span>
           <span class="pl-text"><span class="pl-title">{{ t('feedback.entry') }}</span><span class="pl-desc">{{ t('feedback.entryDesc') }}</span></span><svg class="pl-chev" viewBox="0 0 24 24" width="16" height="16" aria-hidden="true"><path fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" d="m9 6 6 6-6 6"/></svg>
@@ -1130,6 +1062,7 @@ const APPEARANCE_OPTIONS = [
       <FeedbackDialog v-if="feedbackOpen" @close="feedbackOpen = false" />
     </div>
 
+    <WishBox v-if="wishOpen" @close="wishOpen = false" />
     <!-- 账号与同步 -->
     <section v-show="showSection('sync')" id="settings-sync" class="card section sync-section" :class="{ 'account-first': loggedIn }" aria-labelledby="settings-sync-heading">
       <h2 id="settings-sync-heading" tabindex="-1">{{ t('settings.syncSection') }}</h2>
@@ -1831,7 +1764,7 @@ const APPEARANCE_OPTIONS = [
         </div>
         <div class="about-actions">
           <button class="btn" @click="$router.push('/manual')">{{ t('manual.title') }}</button>
-          <button v-if="!updatesManaged" class="btn" :disabled="checking" @click="doCheckUpdate()">
+          <button v-if="!updatesManaged" class="btn" :disabled="checking || !!installing" @click="doCheckUpdate()">
             {{ checking ? t('update.checking') : t('update.check') }}
           </button>
         </div>
@@ -1861,13 +1794,13 @@ const APPEARANCE_OPTIONS = [
             <button
               class="btn btn-sm"
               :class="{ 'btn-primary': i === 0 }"
-              :disabled="!!installing"
+              :disabled="checking || !!installing"
               @click="downloadOption(d)"
             >
               <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3v11m0 0 4-4m-4 4-4-4M5 17v2a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2v-2"/></svg>
               {{ d.label }} · {{ fmtSize(d.size) }}
             </button>
-            <button class="copy-link-btn" :title="t('update.copyLinkTitle')" :aria-label="t('update.copyLinkTitle')" @click="doCopyLink(d.url)">
+            <button class="copy-link-btn" :disabled="checking || !!installing" :title="t('update.copyLinkTitle')" :aria-label="t('update.copyLinkTitle')" @click="doCopyLink(d)">
               <svg viewBox="0 0 24 24" width="14" height="14" aria-hidden="true"><path fill="currentColor" d="M8 5a3 3 0 0 1 3-3h8a3 3 0 0 1 3 3v8a3 3 0 0 1-3 3h-2v-2h2a1 1 0 0 0 1-1V5a1 1 0 0 0-1-1h-8a1 1 0 0 0-1 1v2H8V5zM2 11a3 3 0 0 1 3-3h8a3 3 0 0 1 3 3v8a3 3 0 0 1-3 3H5a3 3 0 0 1-3-3v-8zm3-1a1 1 0 0 0-1 1v8a1 1 0 0 0 1 1h8a1 1 0 0 0 1-1v-8a1 1 0 0 0-1-1H5z"/></svg>
             </button>
           </template>
@@ -2093,6 +2026,15 @@ h1 {
   letter-spacing: -0.01em;
   margin-bottom: 6px;
 }
+
+.settings-heading {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 12px;
+  padding-inline-end: var(--chrome-inset-right);
+}
+.settings-heading h1 { margin-bottom: 0; }
 
 /* 分区导航: 在 .main 这个滚动容器里吸顶 */
 .settings-nav {

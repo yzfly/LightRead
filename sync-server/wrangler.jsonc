@@ -19,6 +19,7 @@
   ],
   "r2_buckets": [{ "binding": "DOCS", "bucket_name": "lightread-sync" }],
   "vars": {
+    "WISH_MAIL_READY": "1",
     "MAIL_FROM": "轻阅 LightRead <noreply@jiangshu.ai>"
   },
   // 每天清理过期的验证码与旧计数, 聚合 90 天前的统计心跳 (UTC 03:17)

@@ -1,3 +1,4 @@
+import { zhWishes, enWishes } from './wishes'
 /**
  * 轻量 i18n: 无外部依赖的纯函数翻译。
  * - 按 settings.language 选字典, en 缺失回退 zh, 再回退 key 本身
@@ -11,7 +12,7 @@ import en from './en.ts'
 import { zhUpload, enUpload } from './libraryUpload.ts'
 
 const dicts: Record<'zh' | 'en', Record<string, string>> = {
-  zh: { ...zh, ...zhUpload, ...zhReading }, en: { ...en, ...enUpload, ...enReading },
+  zh: { ...zh, ...zhUpload, ...zhReading, ...zhWishes }, en: { ...en, ...enUpload, ...enReading, ...enWishes },
 }
 
 let settings: ReturnType<typeof useSettings> | null = null
