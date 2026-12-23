@@ -194,7 +194,7 @@ let systemFontsLoading = false
       </button>
     </header>
 
-    <div v-if="!fixedLayout" class="tp-portrait book-layout">
+    <div v-if="!fixedLayout" class="book-layout">
       <span>{{ t('layout.own') }}<small>{{ t(bookLayout() ? 'layout.ownHint' : 'layout.globalHint') }}</small></span>
       <button type="button" class="tp-switch" role="switch" :aria-checked="!!bookLayout()" :aria-label="t('layout.own')" @click="settings.toggleBookLayout()"><span aria-hidden="true" /></button>
     </div>
@@ -630,14 +630,14 @@ let systemFontsLoading = false
   opacity: .45;
   cursor: default;
 }
-.tp-portrait {
+.book-layout, .tp-portrait {
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: 12px;
   font-size: 13px;
 }
-.tp-portrait small {
+.book-layout small, .tp-portrait small {
   display: block;
   font-size: 12px;
   color: var(--text-3);

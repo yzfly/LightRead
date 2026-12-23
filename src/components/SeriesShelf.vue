@@ -17,6 +17,13 @@ const members = (id: string) => (library.booklistBookIds[id] ?? []).filter(key =
 const series = computed(() => library.booklists.filter(list => settings.seriesIds.includes(list.id)).map(list => ({
   ...list, ids: members(list.id),
 })))
+// Keep the accent stable when a list moves, changes its name or gains volumes.
+const tones = ['pine', 'slate', 'clay', 'iris', 'bronze', 'ocean'] as const
+function seriesTone(id: string) {
+  let hash = 0
+  for (const ch of id) hash = (Math.imul(hash, 31) + ch.charCodeAt(0)) >>> 0
+  return tones[hash % tones.length]
+}
 const editor = ref(false)
 const editing = ref('')
 const title = ref('')
@@ -88,9 +95,9 @@ async function save() {
       </button>
     </div>
     <div v-if="series.length" class="folders">
-      <button v-for="(list, i) in series" :key="list.id" class="folder" :title="list.name"
+      <button v-for="list in series" :key="list.id" class="folder" :data-tone="seriesTone(list.id)" :title="list.name"
         :aria-pressed="active === list.id" @click="emit('open', active === list.id ? '' : list.id)">
-        <span class="art" aria-hidden="true" :style="{ '--tone': ['#77989d','#b18d6b','#9897ae','#b37568','#769581'][i%5] }">
+        <span class="art" aria-hidden="true">
           <span class="inside">
             <span v-for="key in list.ids.slice(0,3)" :key="key" class="volume">
               <img v-if="library.coverUrls[key]" :src="library.coverUrls[key]" loading="lazy" alt="" />
@@ -151,28 +158,53 @@ async function save() {
 .tools strong { margin-inline-end: auto; font-weight: var(--fw-medium); }
 .tools button { color: var(--brand); min-height: 38px; font-size: var(--fs-small); }
 .folders { display: flex; gap: var(--space-3); overflow-x: auto; padding: 4px; scrollbar-width: thin; }
-.folder { width: clamp(106px, 18vw, 142px); flex: none; padding: 8px; border-radius: var(--radius); border: 1px solid transparent; }
+.folder {
+  --tone: #54796e;
+  --rim: color-mix(in srgb, var(--tone) 78%, white);
+  --edge: color-mix(in srgb, var(--tone) 80%, #202630);
+  --tint: color-mix(in srgb, var(--tone) 10%, var(--card));
+  width: clamp(106px, 18vw, 142px); flex: none; padding: 8px;
+  border-radius: var(--radius); border: 1px solid transparent;
+}
+.folder[data-tone=slate] { --tone: #647995; }
+.folder[data-tone=clay] { --tone: #a06959; }
+.folder[data-tone=iris] { --tone: #80728b; }
+.folder[data-tone=bronze] { --tone: #98784f; }
+.folder[data-tone=ocean] { --tone: #49787e; }
+:is([data-theme='dark']) .folder {
+  --rim: color-mix(in srgb, var(--tone) 92%, white);
+  --edge: color-mix(in srgb, var(--tone) 68%, #171b23);
+  --tint: color-mix(in srgb, var(--tone) 22%, var(--card));
+}
 .folder:hover { background: var(--surface-2); }
-.folder[aria-pressed=true] { background: var(--brand-light); border-color: var(--brand); }
-.art { display: block; position: relative; aspect-ratio: 1.32; filter: drop-shadow(0 3px 3px #0002); }
-.inside { position: absolute; inset: 0; display: flex; gap: 3%; padding: 11% 6% 0; border-radius: 8px; background: linear-gradient(155deg, color-mix(in srgb,var(--tone) 70%,white),var(--tone)); clip-path: polygon(0 11%,40% 11%,48% 0,100% 0,100% 100%,0 100%); overflow: hidden; }
-.volume { flex: 1; min-width: 0; height: 110%; background: linear-gradient(105deg,#fff4,transparent 20%,#fff3),color-mix(in srgb,var(--tone) 66%,var(--card)); border-radius: 4px; overflow: hidden; box-shadow: var(--shadow-1); }
-.volume:nth-child(2) { background: color-mix(in srgb,#c89471 66%,var(--card)); }
-.volume:nth-child(3) { background: color-mix(in srgb,#95a887 66%,var(--card)); }
-.volume img { width: 100%; height: 100%; object-fit: cover; object-position: top; }
+.folder[aria-pressed=true] { background: var(--tint); border-color: var(--rim); }
+.folder[aria-pressed=true] small { color: var(--text); }
+.art { display: block; position: relative; aspect-ratio: 1.32; filter: drop-shadow(0 3px 3px #19242d26); }
+.inside {
+  position: absolute; inset: 0; display: flex; gap: 3%; padding: 11% 6% 0;
+  border-radius: var(--radius); background: linear-gradient(155deg,var(--rim),var(--edge));
+  clip-path: polygon(0 11%,40% 11%,48% 0,100% 0,100% 100%,0 100%); overflow: hidden;
+}
+.volume {
+  flex: 1; min-width: 0; height: 110%; border-radius: var(--radius-xs); overflow: hidden;
+  background: linear-gradient(105deg,#fff3,transparent 24%), color-mix(in srgb,var(--tone) 24%,var(--card));
+  box-shadow: var(--shadow-1);
+}
+.volume:nth-child(2) { background: color-mix(in srgb, var(--tone) 12%, var(--card)); }
+.volume:nth-child(3) { background: color-mix(in srgb, var(--tone) 32%, var(--card)); }
+.volume img { width: 100%; height: 100%; object-fit: cover; object-position: top; filter: saturate(.72); }
 .volume b { display: block; padding: 2px; font-family: serif; font-size: var(--fs-caption); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .glass {
-  position: absolute; inset: 40% 0 0; border-radius: 7px; overflow: hidden;
-  background: color-mix(in srgb,var(--tone) 40%,transparent);
-  border-top: 1px solid #fffa; box-shadow: 0 -2px 6px #0001;
-  backdrop-filter: blur(6px); -webkit-backdrop-filter: blur(6px);
+  position: absolute; inset: 40% 0 0; border-radius: var(--radius); overflow: hidden;
+  background: linear-gradient(150deg, var(--rim), var(--tone) 55%, var(--edge));
+  border-top: 1px solid #ffffff91; box-shadow: var(--shadow-1);
 }
 .glass::after {
   content: ''; position: absolute; inset: 0;
-  background: linear-gradient(118deg,#fff6,#fff1 34%,#fff4 70%,#fff1);
-  box-shadow: inset 0 1px 3px #fff5;
+  background: linear-gradient(122deg,#ffffff30,transparent 40%,#ffffff12 72%,transparent);
+  border: 1px solid #ffffff1a; border-radius: inherit;
 }
-.frost { display: flex; position: absolute; inset: -16%; filter: blur(7px); opacity: .92; }
+.frost { display: flex; position: absolute; inset: -16%; filter: blur(8px) saturate(.42); opacity: .29; }
 .frost img { object-fit: cover; object-position: bottom; width: 0; flex: 1; min-width: 0; }
 .caption { margin-top: var(--space-2); font-size: var(--fs-small); }
 .caption strong, .organize span { flex: 1; text-align: left; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: var(--fw-medium); }

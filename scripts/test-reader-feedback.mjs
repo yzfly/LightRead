@@ -452,3 +452,21 @@ test('已有划线可直接用保存的原文调用 AI', () => {
     assert.match(pdf, /function translateHighlight\([^}]*annotation\.text/)
   }
 })
+
+// 2026-12-22 Windows 阅读时连续拖动窗口不应逐帧重排整章。
+test('分页器合并连续的窗口变化，忽略最小化尺寸，销毁时取消待执行的排版', () => {
+  const source = read('src/vendor/foliate/paginator.js')
+  assert.doesNotMatch(source, /new ResizeObserver\(\(\) => this\.render\(\)\)/)
+  assert.match(source, /clearTimeout\(this\.#resizeTimer\)\s*if \(!entry\.contentRect\.width/)
+  assert.match(source, /this\.#resizeTimer = setTimeout\(\(\) => this\.render\(\), \d+\)/)
+  assert.match(source, /destroy\(\) \{\s*clearTimeout\(this\.#resizeTimer\)/)
+})
+
+// 2026-12-22 新增系列不能让已有文件夹变色，亮色封面不应染满整个文件夹。
+test('系列配色绑定系列自身，保留封面预览和深浅主题配色', () => {
+  const source = read('src/components/SeriesShelf.vue')
+  assert.match(source, /seriesTone\(list\.id\)/)
+  assert.match(source, /data-theme=['"]dark['"]/)
+  assert.match(source, /saturate\(0?\.\d+\)/)
+  assert.doesNotMatch(source, /\[i\s*%\s*\d+\]/)
+})
