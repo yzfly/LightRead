@@ -604,8 +604,9 @@ export class TauriStorage implements LibraryStorage {
     const start = opts.addedAt ?? now
     for (const [index, bookId] of uniqueIds.entries()) {
       await this.db.execute(
-        `INSERT OR IGNORE INTO booklist_items (booklist_id, book_id, added_at)
-         VALUES ($1, $2, $3)`,
+        `INSERT INTO booklist_items (booklist_id, book_id, added_at)
+         VALUES ($1, $2, $3) ON CONFLICT(booklist_id, book_id)
+         ${opts.addedAt == null ? 'DO NOTHING' : 'DO UPDATE SET added_at = excluded.added_at'}`,
         [booklistId, bookId, start + index])
     }
     await this.db.execute(

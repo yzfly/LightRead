@@ -46,6 +46,15 @@ export const SETTINGS_SYNC_SPEC: SettingsSpec = {
     /** 字体名: 别的设备没有这个字体时按 CSS 回退, 照样同步 */
     fontFamily: SYNC,
     writingMode: SYNC,
+    pageTurn: SYNC,
+    followFinger: SYNC,
+    tapGrid: SYNC,
+    margins: SYNC,
+    marginSize: SYNC,
+    marginOpacity: SYNC,
+    wallpaper: LOCAL,
+    wallpaperOpacity: LOCAL,
+    customCSS: LOCAL,
     justify: SYNC,
     letterSpacing: SYNC,
     progressDisplay: SYNC,
@@ -64,6 +73,7 @@ export const SETTINGS_SYNC_SPEC: SettingsSpec = {
   /** 导入的字体文件只在本机 */
   customFonts: LOCAL,
   githubBookRepos: SYNC,
+  seriesIds: SYNC,
   autoReadSeconds: SYNC,
   volumeKeyTurn: SYNC,
   oneHandTurn: SYNC,

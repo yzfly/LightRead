@@ -385,16 +385,18 @@ class View {
                 // 浏览器优先用 srcset 就成了坏图 (Standard Ebooks 等精排书的书名页、徽标)。
                 // 去掉 srcset, 浏览器改用已换好的 src
                 for (const el of doc.querySelectorAll('img[srcset], source[srcset]')) el.removeAttribute('srcset')
-                if (this.container.getAttribute('writing-mode') === 'horizontal') {
+                const mode = this.container.getAttribute('writing-mode')
+                if (mode === 'horizontal' || mode === 'vertical') {
+                    const axis = mode === 'vertical' ? 'vertical-rl' : 'horizontal-tb'
                     const style = doc.createElement('style')
-                    const rule = ':root, body, body * { writing-mode: horizontal-tb !important; }'
+                    const rule = `:root, body, body * { writing-mode: ${axis} !important; }`
                     // Layered important rules take precedence over publisher styles, including IDs.
                     // Keep a plain rule for WebViews without cascade layers.
                     style.textContent = `${rule} @layer lightread-writing { ${rule} }`
                     doc.head.prepend(style)
                     for (const el of doc.querySelectorAll('[style]')) {
                         if (el.style?.getPropertyPriority('writing-mode') === 'important')
-                            el.style.setProperty('writing-mode', 'horizontal-tb', 'important')
+                            el.style.setProperty('writing-mode', axis, 'important')
                     }
                 }
                 afterLoad?.(doc)
@@ -577,7 +579,23 @@ export class Paginator extends HTMLElement {
     // LightRead: marker so the build can be checked for the fork (scripts / grep dist)
     static lightreadFork = 'lightread-continuous-paginator/1'
     #root = this.attachShadow({ mode: 'closed' })
-    #observer = new ResizeObserver(() => this.render())
+    // WebView2 delivers a resize per frame while dragging a window border.
+    // Keep the old text layout until the drag settles, then restore the text anchor once.
+    #resizeTimer
+    #renderQueued = false
+    #observer = new ResizeObserver(([entry]) => {
+        clearTimeout(this.#resizeTimer)
+        if (!entry.contentRect.width || !entry.contentRect.height || !this.#view) return
+        this.#resizeTimer = setTimeout(() => this.render(), 110)
+    })
+    #queueRender() {
+        if (!this.#view || this.#renderQueued) return
+        this.#renderQueued = true
+        queueMicrotask(() => {
+            this.#renderQueued = false
+            if (this.#view) this.render()
+        })
+    }
     #top
     #background
     #container
@@ -756,10 +774,12 @@ export class Paginator extends HTMLElement {
         this.addEventListener('touchstart', this.#onTouchStart.bind(this), opts)
         this.addEventListener('touchmove', this.#onTouchMove.bind(this), opts)
         this.addEventListener('touchend', this.#onTouchEnd.bind(this))
+        this.addEventListener('touchcancel', this.#onTouchEnd.bind(this))
         this.addEventListener('load', ({ detail: { doc } }) => {
             doc.addEventListener('touchstart', this.#onTouchStart.bind(this), opts)
             doc.addEventListener('touchmove', this.#onTouchMove.bind(this), opts)
             doc.addEventListener('touchend', this.#onTouchEnd.bind(this))
+            doc.addEventListener('touchcancel', this.#onTouchEnd.bind(this))
         })
         // LightRead: continuous mode needs to know whether a finger is down
         const trackTouch = e => {
@@ -853,19 +873,19 @@ export class Paginator extends HTMLElement {
             case 'column-count':
                 // Fixed columns also apply in portrait when portrait scrolling is off.
                 this.#top.style.setProperty('--_max-column-count-portrait', value === '2' ? '2' : '1')
-                this.render()
+                this.#queueRender()
                 break
             case 'gap':
             case 'margin':
             case 'max-block-size':
             case 'max-column-count':
                 this.#top.style.setProperty('--_' + name, value)
-                this.render()
+                this.#queueRender()
                 break
             case 'max-inline-size':
                 // needs explicit `render()` as it doesn't necessarily resize
                 this.#top.style.setProperty('--_' + name, value)
-                this.render()
+                this.#queueRender()
                 break
         }
     }
@@ -1017,6 +1037,7 @@ export class Paginator extends HTMLElement {
         return { height, width, margin, gap, columnWidth }
     }
     render() {
+        clearTimeout(this.#resizeTimer)
         if (this.#mode === 'cont') return this.#contRender()
         if (!this.#view) return
         this.#view.render(this.#beforeRender({
@@ -1196,15 +1217,16 @@ export class Paginator extends HTMLElement {
         this.#touchState = {
             x: touch?.screenX, y: touch?.screenY,
             t: e.timeStamp,
-            vx: 0, xy: 0,
+            vx: 0, vy: 0, travel: 0,
         }
     }
     #onTouchMove(e) {
         const state = this.#touchState
-        if (state.pinched) return
+        if (!state || state.pinched || !this.#scrollBounds) return
         state.pinched = globalThis.visualViewport.scale > 1
         if (this.scrolled || state.pinched) return
         if (e.touches.length > 1) {
+            state.pinched = true
             if (this.#touchScrolled) e.preventDefault()
             return
         }
@@ -1217,30 +1239,96 @@ export class Paginator extends HTMLElement {
         const touch = e.changedTouches[0]
         const x = touch.screenX, y = touch.screenY
         const dx = state.x - x, dy = state.y - y
+        // The outer reader consumes short taps before snap. Do not move for tap jitter.
+        if (!this.#touchScrolled && Math.max(Math.abs(dx), Math.abs(dy)) <= 10) return
         const dt = e.timeStamp - state.t
         state.x = x
         state.y = y
         state.t = e.timeStamp
-        state.vx = dx / dt
-        state.vy = dy / dt
+        state.vx = dx / Math.max(1, dt)
+        state.vy = dy / Math.max(1, dt)
+        const delta = this.#vertical ? dy : dx
+        if (Math.abs(delta) < Math.abs(this.#vertical ? dx : dy)) return
+        state.travel += delta
         this.#touchScrolled = true
-        if (Math.abs(dx) >= Math.abs(dy)) {
-            this.scrollBy(dx, 0)
-        } else if (Math.abs(dy) > Math.abs(dx)) {
-            this.scrollBy(0, dy)
+        if (this.hasAttribute('no-follow')) return
+        this.scrollBy(dx, dy)
+        const offset = this.containerPosition - this.#scrollBounds[0]
+        if (this.#paper && offset) {
+            const extent = this.size
+            this.#foldAt(offset, Math.min(1, Math.abs(offset / extent)), extent)
         }
+        else this.#clearFold()
     }
-    #onTouchEnd() {
+    #onTouchEnd(e) {
+        const state = this.#touchState
         this.#touchScrolled = false
-        if (this.scrolled) return
-
-        // XXX: Firefox seems to report scale as 1... sometimes...?
-        // at this point I'm basically throwing `requestAnimationFrame` at
-        // anything that doesn't work
+        if (this.scrolled || !state || !this.#scrollBounds || e.touches.length) return
+        this.#touchState = null
+        const cancel = e.type === 'touchcancel' || state.pinched
+        if (cancel) {
+            this.#clearFold()
+            this.#scrollTo(this.#scrollBounds[0], 'snap')
+            return
+        }
+        if (this.hasAttribute('no-follow')) {
+            if (Math.abs(state.travel) >= 36) this.snap(Math.sign(state.travel), Math.sign(state.travel))
+            return
+        }
         requestAnimationFrame(() => {
-            if (globalThis.visualViewport.scale === 1)
-                this.snap(this.#touchState.vx, this.#touchState.vy)
+            if (this.#view && !this.#touchState && globalThis.visualViewport.scale === 1) {
+                const stale = e.timeStamp - state.t > 100
+                this.snap(stale ? 0 : state.vx, stale ? 0 : state.vy)
+            }
         })
+    }
+    // A curved, shaded reverse side travels along the actual seam between pages.
+    // Keep this layer outside the iframe so text selection and the book DOM stay intact.
+    #fold
+    get #paper() {
+        return this.hasAttribute('paper-turn') && this.hasAttribute('animated') && !this.scrolled
+    }
+    #clearFold() {
+        this.#fold?.remove()
+        this.#fold = null
+    }
+    #foldAt(delta, progress, extent) {
+        const vertical = this.#vertical
+        const axis = vertical ? 'Y' : 'X'
+        const direction = Math.sign(delta)
+        const depth = Math.sin(Math.PI * progress)
+        const seam = (direction === 1 ? 1 - progress : progress) * extent
+        if (!this.#fold) {
+            const el = this.#fold = document.createElement('div')
+            el.setAttribute('part', 'paper-fold')
+            el.setAttribute('aria-hidden', 'true')
+            // Keep the paper at a constant size. Only its transform and opacity change
+            // during the turn, so the compositor doesn't need to lay out text per frame.
+            const width = Math.min(extent * .52, 420) + 'px'
+            el.style.cssText = `grid-area:2 / 2 / 3 / 5;pointer-events:none;z-index:1;
+                justify-self:start;align-self:start;transform-origin:0 0;
+                width:${vertical ? '100%' : width};height:${vertical ? width : '100%'};
+                filter:drop-shadow(3px 2px 8px #0004)`
+            const paper = document.createElement('div')
+            const shape = vertical
+                ? '0 0,100% 0,100% 58%,96% 66%,15% 99%,8% 100%,0 92%'
+                : '0 0,58% 0,66% 4%,99% 85%,100% 92%,92% 100%,0 100%'
+            paper.style.cssText = `position:absolute;inset:0;overflow:hidden;clip-path:polygon(${shape});
+                background:linear-gradient(${vertical ? 191 : 101}deg,#0004,transparent 22%,#fff2 55%,#0001 71%,#0004 77%,#fff5 81%),var(--lr-paper,white)`
+            const ink = document.createElement('div')
+            ink.style.cssText = `width:${vertical ? '100%' : extent+'px'};height:${vertical ? extent+'px' : '100%'};
+                transform:scale${axis}(-1);opacity:.09;line-height:1.8;overflow-wrap:anywhere;white-space:pre-wrap`
+            ink.textContent = this.#lastVisibleRange?.toString().slice(0, 2500) ?? ''
+            paper.append(ink)
+            el.append(paper)
+            this.#top.append(el)
+        }
+        const frame = {
+            transform: `translate${axis}(${seam}px) scale${axis}(${direction * depth}) skew${axis}(-3deg)`,
+            opacity: Math.min(1,depth * 6),
+        }
+        Object.assign(this.#fold.style, frame)
+        return frame
     }
     // allows one to process rects as if they were LTR and horizontal
     #getRectMapper() {
@@ -1272,6 +1360,7 @@ export class Paginator extends HTMLElement {
         this.#stopSlide(true)
         const { size } = this
         if (this.containerPosition === offset) {
+            this.#clearFold()
             this.#scrollBounds = [offset, this.atStart ? 0 : size, this.atEnd ? 0 : size]
             this.#afterScroll(reason)
             return
@@ -1321,6 +1410,15 @@ export class Paginator extends HTMLElement {
         // scrollLeft / scrollTop growing by d shows the content d px further left / up
         const to = this.scrollProp === 'scrollTop' ? `translateY(${-delta}px)` : `translateX(${-delta}px)`
         // cubic-bezier(.5, 1, .89, 1) is easeOutQuad, the curve of the old turn
+        if (this.#paper) {
+            const travel = from - (this.#scrollBounds?.[0] ?? from)
+            const extent = this.size
+            const start = Math.min(1, Math.abs(travel / extent))
+            const finish = travel * delta < 0 ? 0 : 1
+            const frames = Array.from({ length: 15 }, (_, i) =>
+                this.#foldAt(travel || delta, start + (finish - start) * i / 14, extent))
+            this.#fold.animate(frames, { duration: 300, easing: 'cubic-bezier(.5, 1, .89, 1)', fill: 'forwards' })
+        }
         const anim = el.animate([{ transform: 'none' }, { transform: to }],
             { duration: 300, easing: 'cubic-bezier(.5, 1, .89, 1)', fill: 'forwards' })
         return new Promise(resolve => {
@@ -1338,6 +1436,7 @@ export class Paginator extends HTMLElement {
         const slide = this.#slide
         if (!slide) return
         this.#slide = null
+        this.#clearFold()
         let position = slide.target
         if (!commit) {
             const { m41, m42 } = new DOMMatrixReadOnly(getComputedStyle(slide.el).transform)
@@ -1672,7 +1771,10 @@ export class Paginator extends HTMLElement {
             const [beforeStyle, style] = styles
             $beforeStyle.textContent = beforeStyle
             $style.textContent = style
-        } else $style.textContent = styles
+        } else {
+            if ($style.textContent === styles) return
+            $style.textContent = styles
+        }
 
         // NOTE: needs `requestAnimationFrame` in Chromium
         requestAnimationFrame(() => {
@@ -1681,12 +1783,15 @@ export class Paginator extends HTMLElement {
         })
 
         // needed because the resize observer doesn't work in Firefox
-        this.#view?.document?.fonts?.ready?.then(() => this.#view.expand())
+        this.#view?.document?.fonts?.ready?.then(() => this.#view?.expand())
     }
     focusView() {
         this.#view.document.defaultView.focus()
     }
     destroy() {
+        clearTimeout(this.#resizeTimer)
+        this.#stopSlide(true)
+        this.#clearFold()
         this.#observer.unobserve(this)
         this.#observer.disconnect() // LightRead: it observes #container, not `this`
         clearTimeout(this.#driftRelocTimer)
@@ -2609,7 +2714,10 @@ export class Paginator extends HTMLElement {
             const [beforeStyle, style] = styles
             $beforeStyle.textContent = beforeStyle
             $style.textContent = style
-        } else $style.textContent = styles
+        } else {
+            if ($style.textContent === styles) return
+            $style.textContent = styles
+        }
         if (expand) doc.fonts?.ready?.then(() => {
             if (!slot.dead) slot.view.expand()
         })

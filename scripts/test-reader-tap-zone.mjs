@@ -4,6 +4,7 @@
  *
  *   npm run test:reader-tap-zone
  */
+import { gridAction, localCSS } from '../src/services/bookTypography.ts'
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { tapZone, createDoubleTap, DOUBLE_TAP_MS } from '../src/services/readerTapZone.ts'
@@ -129,4 +130,22 @@ test('turn direction: left / right follow the page, prev / next follow reading o
   assert.equal(turnDirection(zoneTurn('next', false), japaneseVertical), 'prev')
   assert.equal(turnDirection(zoneTurn('prev', false), japaneseVertical), 'next')
   assert.equal(turnDirection(zoneTurn('next', false), japaneseAsHorizontal), 'next')
+})
+
+test('custom grid uses both axes, clamps outer edges, and always leaves a menu', () => {
+  const grid = ['ignore', 'menu', 'next', 'next', 'prev', 'menu', 'prev', 'ignore', 'next']
+  for (let i = 0; i < 9; i++) {
+    assert.equal(gridAction(grid, i % 3 * 100 + 40, Math.floor(i / 3) * 200 + 50, 300, 600), grid[i])
+  }
+  assert.equal(gridAction(grid, 300, 600, 300, 600), 'next')
+  assert.equal(gridAction(grid, -1, 100, 300, 600), 'ignore')
+  assert.equal(gridAction([], 1, 2, 3, 4), undefined)
+  assert.equal(gridAction(Array(9).fill('next'), 1, 2, 3, 4), undefined)
+})
+
+test('book CSS accepts text styles but rejects external resource references', () => {
+  assert.ok(localCSS('p { text-indent: 2em; /* 正文 */ line-height: 2 !important; }'))
+  for (const value of ['@import "remote"', 'p {background: URL(//remote)}', 'a{background:image-set("x" 1x)}', 'p{background:u/**/rl("x")}']) {
+    assert.equal(localCSS(value), false)
+  }
 })
