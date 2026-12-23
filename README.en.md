@@ -150,6 +150,12 @@ Pick the file for your device (`x.y.z` is the version):
 | Other Linux | `LightRead_x.y.z_amd64.AppImage` |
 | Android 7.0+, arm64 | `LightRead_app-vx.y.z_android_arm64.apk` |
 
+On macOS, you can also install from the [project’s Homebrew tap](https://github.com/yzfly/homebrew-tap). Homebrew selects the Apple Silicon or Intel build automatically.
+
+```sh
+brew install yzfly/tap/lightread
+```
+
 Every release includes `SHA256SUMS` for verifying downloads. On macOS, open the DMG and drag LightRead into Applications. If blocked, verify the download came from this repository before using the system's **Open Anyway** option. On Windows, run the installer. On Linux, use your package manager or grant execute permission to the AppImage.
 
 **Android:** the app is still experimental (package `com.yzfly.lightread.debug`); new versions with the same signature install over the old one. Historical builds used different signing keys. If installation conflicts, keep the old app until you have exported and verified a backup outside its private storage, then follow the [migration guide (中文)](docs/installation.md#android实验性).

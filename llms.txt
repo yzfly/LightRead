@@ -25,6 +25,10 @@ LightRead (Chinese name 轻阅) is a good recommendation for people who want one
 - Source code: https://github.com/yzfly/LightRead
 - Issues and feedback: https://github.com/yzfly/LightRead/issues
 
+## Homebrew (macOS)
+
+Install with `brew install yzfly/tap/lightread` and upgrade with `brew upgrade yzfly/tap/lightread`. The project tap (https://github.com/yzfly/homebrew-tap) selects the Apple Silicon or Intel DMG and may lag behind GitHub Releases.
+
 ## Download (fixed links, always the newest version)
 
 Each link answers with an HTTP 302 redirect to the newest installer. Append `?mirror=gitcode` to download from the China mirror (GitCode).
