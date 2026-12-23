@@ -6,12 +6,19 @@ on:
       tag:
         type: string
         required: true
+      draft_only:
+        type: boolean
+        default: false
   workflow_dispatch:
     inputs:
       tag:
         description: 'app-vX.Y.Z tag with locally built, signed APK assets uploaded to its draft Release'
         type: string
         required: true
+      draft_only:
+        description: '验证 Android 正式包并保留草稿，供全端验收后一起公开'
+        type: boolean
+        default: false
 
 permissions:
   contents: write
@@ -89,9 +96,11 @@ jobs:
           (cd release-assets && sha256sum -c SHA256SUMS && sha256sum -c "$APK_NAME.sha256")
           node "$RUNNER_TEMP/check-release.mjs" --platform android --tag "$RELEASE_TAG" --apk "release-assets/$APK_NAME" --cert "$CERT_SHA256"
       - name: Publish App assets without changing desktop latest
+        if: ${{ !inputs.draft_only }}
         run: gh release edit "$RELEASE_TAG" --draft=false --latest=false --title "${RELEASE_TAG#app-}"
 
   mirror-gitcode:
+    if: ${{ !inputs.draft_only }}
     needs: verify-and-publish
     permissions:
       contents: read
