@@ -17,12 +17,18 @@ const overrides = new Set(JSON.parse(readFileSync(join(src, 'mobile/overrides.js
 // 字典条目: 'a.b': … 或 "a.b": … (一行可有多条)
 const keysIn = text => [...text.matchAll(/(?:^|[{,])\s*(['"])([a-zA-Z][\w-]*\.[\w.-]+)\1\s*:/gm)].map(m => m[2])
 const dictKeys = file => new Set(keysIn(readFileSync(join(src, file), 'utf8')))
-const extra = keysIn(readFileSync(join(src, 'i18n/libraryUpload.ts'), 'utf8'))
+const shared = ['i18n/libraryUpload.ts', 'i18n/reading.ts'].map(file => readFileSync(join(src, file), 'utf8'))
 const dicts = {
   desktop: { zh: dictKeys('i18n/zh.ts'), en: dictKeys('i18n/en.ts') },
   mobile: { zh: dictKeys('mobile/i18n/zh.ts'), en: dictKeys('mobile/i18n/en.ts') },
 }
-for (const d of Object.values(dicts)) for (const k of extra) { d.zh.add(k); d.en.add(k) }
+for (const source of shared) {
+  const [zh, en] = source.split(/export const en[A-Z]/)
+  for (const dictionary of Object.values(dicts)) {
+    for (const key of keysIn(zh)) dictionary.zh.add(key)
+    for (const key of keysIn(en)) dictionary.en.add(key)
+  }
+}
 
 function* files(dir) {
   for (const name of readdirSync(dir)) {
