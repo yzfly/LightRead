@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import { apkAllowsWebviewDebug, verifyApkIcons, verifyApkLayout, verifyLlamaLibraries, verifyNativeLibraries } from './apk-layout.mjs'
 import { createHash } from 'node:crypto'
 import { execFileSync } from 'node:child_process'
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { basename, join } from 'node:path'
 import { parseArgs } from 'node:util'
@@ -41,11 +41,13 @@ function repositoryVersion(tag, platform = 'desktop') {
     'src-tauri/Cargo.toml': tomlVersion(cargo),
     'src-tauri/Cargo.lock lightread': tomlVersion(cargoLock),
     'src-tauri/tauri.conf.json': config.version,
+    'src-tauri/tauri.android.conf.json': json('src-tauri/tauri.android.conf.json').version,
+    'src-tauri/tauri.ios.conf.json': json('src-tauri/tauri.ios.conf.json').version,
   }, platform === 'desktop' ? tag : undefined)
   assert.ok(['desktop', 'android', 'ios'].includes(platform), 'unknown release platform')
   assert.ok(!process.env.LIGHTREAD_E2E_DRIVER, 'LIGHTREAD_E2E_DRIVER must not be set for a release build (it bundles the simulator remote-control channel)')
   let version = desktopVersion
-  if (platform !== 'desktop' && existsSync(`src-tauri/tauri.${platform}.conf.json`)) {
+  if (platform !== 'desktop') {
     const mobile = json(`src-tauri/tauri.${platform}.conf.json`)
     // iOS 只许声明最低系统版本 (前端构建目标是 iOS 15, Tauri 默认 14) 和文档类型 (iOS 只认类型标识, 桌面那份按扩展名写的不生效);
     // 其余 bundle 字段会改应用身份
@@ -65,6 +67,49 @@ function repositoryVersion(tag, platform = 'desktop') {
   const versionCode = config.bundle?.android?.versionCode ?? major * 1_000_000 + minor * 1_000 + patch
   assert.ok(Number.isSafeInteger(versionCode) && versionCode > 0 && versionCode <= 2_100_000_000, 'invalid Android versionCode')
   return { version, versionCode }
+}
+
+// 同一版本分别与各渠道上一次公开的版本比较。
+function checkAdvance(platform, previous, next) {
+  assert.match(previous ?? '', /^\d+\.\d+\.\d+$/, `缺少 ${platform} 线上版本`)
+  const old = previous.split('.').map(Number)
+  const current = next.split('.').map(Number)
+  const first = current.findIndex((value, i) => value !== old[i])
+  assert.ok(first >= 0 && current[first] > old[first], `${platform} 候选版本 ${next} 未超过线上 ${previous}`)
+}
+
+async function checkAllCandidates(dir) {
+  const desktop = repositoryVersion(undefined, 'desktop').version
+  const app = repositoryVersion(undefined, 'android').version
+  repositoryVersion(`app-v${app}`, 'ios')
+  const files = [
+    ...['aarch64.dmg', 'x64.dmg', 'x64-setup.exe', 'arm64-installer.exe', 'amd64.AppImage', 'amd64.deb']
+      .map(suffix => `desktop/LightRead_${desktop}_${suffix}`),
+    `desktop/LightRead-${desktop}-1.x86_64.rpm`,
+    `app/LightRead_app-v${app}_android_arm64.apk`,
+    `app/LightRead_app-v${app}_ios_appstore.ipa`,
+    'web/index.html', 'web/sw.js', 'web/manifest.webmanifest',
+  ]
+  for (const file of files) {
+    const stat = statSync(join(dir, file), { throwIfNoEntry: false })
+    assert.ok(stat?.isFile() && stat.size, `缺少候选文件或文件为空 ${file}`)
+  }
+  const html = readFileSync(join(dir, 'web/index.html'), 'utf8')
+  assert.equal(html.match(/<meta name="lightread-version" content="([^"]+)"/)?.[1], desktop, '网页版候选版本与桌面不一致')
+
+  const res = await fetch('https://code.jiangshu.ai/LightRead/download/latest.json', {
+    cache: 'no-store', signal: AbortSignal.timeout(15000),
+  })
+  assert.ok(res.ok, `读取线上下载清单失败 HTTP ${res.status}`)
+  const feed = await res.json()
+  assert.equal(feed.source, 'github', '无法从主源确认线上版本')
+  for (const platform of ['windows', 'mac', 'linux', 'android']) {
+    const previous = feed.platforms.find(item => item.platform === platform)?.version
+    const next = platform === 'android' ? app : desktop
+    checkAdvance(platform, previous, next)
+    console.log(`${platform} ${previous} → ${next}`)
+  }
+  console.log(`候选文件齐全，网页版 ${desktop}，iOS ${app}。发布后需另查网页版线上版本和 TestFlight 公开测试组。`)
 }
 
 function verifyApkMetadata(badging, certificates, expected) {
@@ -126,6 +171,10 @@ function iconSelfTest() {
 }
 
 function selfTest() {
+  checkAdvance('desktop', '2.9.9', '2.10.0')
+  assert.throws(() => checkAdvance('desktop', '2.17.0', '2.17.0'))
+  assert.throws(() => checkAdvance('android', '2.19.0', '2.18.0'))
+  assert.throws(() => checkAdvance('linux', undefined, '2.18.0'))
   assert.equal(validateVersions({ 'package.json': '1.3.0', cargo: '1.3.0' }, 'v1.3.0'), '1.3.0')
   assert.throws(() => validateVersions({ 'package.json': '1.3.0', cargo: '1.2.0' }, 'v1.3.0'))
   assert.throws(() => validateVersions({ 'package.json': '1.3.0' }, 'v1.2.0'))
@@ -149,15 +198,19 @@ function selfTest() {
   assert.equal(apkAllowsWebviewDebug(manifest(Buffer.from('com.yzfly.lightread', 'utf16le'))), false)
   assert.equal(apkAllowsWebviewDebug(manifest(Buffer.from('lightread.webview_debug', 'utf16le'))), true)
   assert.equal(apkAllowsWebviewDebug(manifest(Buffer.from('lightread.webview_debug', 'utf8'))), true)
-  console.log('Release checks: 17 assertions passed (versions, tag, Android identity, APIs, ABI, release build, acceptance mark, certificate, launcher icons).')
+  console.log('Release checks passed (version advancement, tags, Android identity, APIs, ABI, release build, acceptance mark, certificate, launcher icons).')
 }
 
 try {
   const { values } = parseArgs({ options: {
+    all: { type: 'string' },
     platform: { type: 'string' }, tag: { type: 'string' }, apk: { type: 'string' }, cert: { type: 'string' }, 'self-test': { type: 'boolean' },
   } })
   if (values['self-test']) {
     selfTest()
+  } else if (values.all) {
+    assert.equal(Object.keys(values).length, 1, '--all 只接收本轮候选目录')
+    await checkAllCandidates(values.all)
   } else {
     const expected = repositoryVersion(values.tag, values.platform ?? (values.apk ? 'android' : 'desktop'))
     console.log(`Version checks passed: ${expected.version}`)

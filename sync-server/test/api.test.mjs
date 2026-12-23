@@ -10,11 +10,13 @@ import { createTestHarness } from 'wrangler'
 import { addDays, beijingDay } from '../src/stats.ts'
 
 const ADMIN_TOKEN = 'test-admin-token-0123456789abcdef'
+const AUTHOR_EMAIL = 'author@example.com'
+const WISH_IMPORT_TOKEN = randomUUID()
 const root = fileURLToPath(new URL('..', import.meta.url))
 const server = createTestHarness({
   root,
   // DEV_EXPOSE_CODE 只在测试里打开: /v1/auth/code 直接返回验证码
-  workers: [{ configPath: './wrangler.jsonc', vars: { DEV_EXPOSE_CODE: '1', ADMIN_TOKEN } }],
+  workers: [{ configPath: './wrangler.jsonc', vars: { DEV_EXPOSE_CODE: '1', ADMIN_TOKEN, AUTHOR_EMAIL, WISH_IMPORT_TOKEN } }],
 })
 
 const BASE = 'http://sync.test'
@@ -1327,4 +1329,214 @@ test('反馈限流: 每个 IP 每天 10 条 → 429 + retryAfter', async () => {
   const res = await call('POST', '/v1/feedback', { headers, body: { kind: 'other', text: '超了' } })
   assert.equal(res.status, 429)
   assert.ok((await jsonOf(res)).retryAfter > 0)
+})
+
+async function authorLogin() {
+  const email = AUTHOR_EMAIL
+  const issued = await call('POST', '/v1/admin/auth/code', {body: { email }})
+  assert.equal(issued.status, 200)
+  const { devCode: code } = await jsonOf(issued)
+  const verify = () => call('POST', '/v1/admin/auth/verify', {body: { email, code }})
+  const res = await verify()
+  assert.equal(res.status, 200)
+  assert.equal((await verify()).status, 400)
+  return jsonOf(res)
+}
+
+test('作者收件只接受专用邮箱验证码会话，拒绝读者会话、旧令牌和导入令牌', async () => {
+  const path = '/v1/admin/wishes'
+  const email = 'other@example.com'
+  const reader = await login(AUTHOR_EMAIL)
+  const normal = await login(email)
+  for (const token of [ADMIN_TOKEN, WISH_IMPORT_TOKEN, reader.token, normal.token, undefined]) {
+    for (const suffix of ['', '/' + randomUUID(), '/' + randomUUID() + '/file/' + randomUUID()]) {
+      assert.equal((await call('GET', path + suffix, { token })).status, 401)
+    }
+    assert.equal((await call('POST', path + '/' + randomUUID() + '/reply', { token })).status, 401)
+  }
+  for (const action of ['code','verify']) {
+    assert.equal((await call('POST', '/v1/admin/auth/' + action, { body: { email, code: '000000' } })).status, 403)
+  }
+  const { token, expires } = await authorLogin()
+  assert.ok(expires > Date.now() && expires <= Date.now() + 8 * 3600000)
+  assert.equal((await call('GET', path, { token })).status, 200)
+  assert.equal((await call('GET', '/v1/me', { token })).status, 401)
+  assert.equal((await call('POST', '/v1/admin/auth/logout', { token })).status, 204)
+  assert.equal((await call('GET', path, { token })).status, 401)
+  const active = await authorLogin()
+  const env = await server.getWorker().getEnv()
+  await env.DB.prepare('UPDATE author_sessions SET expires_at=0').run()
+  assert.equal((await call('GET', path, {token: active.token})).status, 401)
+})
+
+test('许愿箱：单次授权、不可见草稿、确认、私有附件、作者追问、读者补充和注销', async () => {
+  const { token } = await login('wish-one@example.com')
+  const author = await authorLogin()
+  const stranger = (await login('wish-two@example.com')).token
+  const path = '/v1/wishes',
+    admin = '/v1/admin/wishes'
+  assert.equal((await call('GET', path)).status, 401)
+  const invite = await jsonOf(await call('POST', path + '/invite', { token }))
+  assert.ok(invite.secret)
+  const id = '/' + invite.id
+  const form = new FormData()
+  form.set('text', '代理起草')
+  form.append('file', new Blob([new Uint8Array([80, 75, 5, 6, ...new Array(18).fill(0)])]), 'sample.zip')
+  const encoded = new Response(form)
+  const bytes = new Uint8Array(await encoded.arrayBuffer())
+  const draft = () =>
+    call('POST', path + '/draft', {
+      token: invite.secret,
+      raw: true,
+      body: bytes,
+      headers: { 'content-type': encoded.headers.get('content-type') },
+    })
+  const created = await draft()
+  assert.equal(created.status, 201, await created.text())
+  assert.equal((await draft()).status, 401)
+  assert.equal((await call('GET', path + id, { token: invite.secret })).status, 401)
+  const view = async () => jsonOf(await call('GET', path + id, { token }))
+  const thread = await view()
+  assert.equal(thread.state, 'draft')
+  const file = id + '/file/' + thread.messages[0].files[0].id
+  assert.equal((await call('GET', path + file, { token: stranger })).status, 404)
+  assert.equal((await call('GET', admin + file, { token: author.token })).status, 404)
+  assert.ok(!(await jsonOf(await call('GET', admin, { token: author.token }))).items.some(it => it.id === invite.id))
+  const confirm = () => call('POST', path + id + '/confirm', { token, body: { revision: 2, text: '已改好' } })
+  assert.equal((await confirm()).status, 201)
+  assert.equal((await confirm()).status, 409)
+  assert.equal((await call('DELETE', path + id, { token })).status, 409)
+  assert.equal((await call('GET', admin + file, { token: author.token })).status, 200)
+  assert.equal((await call('GET', path + id, { token: stranger })).status, 404)
+  assert.equal(
+    (
+      await call('POST', admin + id + '/reply', {
+        token: author.token,
+        body: { text: '版本？', revision: 3, status: 'more' },
+      })
+    ).status,
+    201,
+  )
+  assert.equal((await view()).state, 'more')
+  assert.equal((await call('POST', path + id + '/reply', { token, body: { text: '版本二', revision: 4 } })).status, 201)
+  assert.deepEqual(
+    (await view()).messages.map(m => m.text),
+    ['已改好', '版本？', '版本二'],
+  )
+  assert.equal((await call('DELETE', '/v1/me', { token })).status, 204)
+  assert.equal((await call('GET', admin + file, { token: author.token })).status, 404)
+})
+
+test('许愿箱：A2A、直接发送、撤销、网页与外部来源去重', async () => {
+  const { token } = await login('wish-a2a@example.com')
+  const p = '/v1/wishes'
+  const invite = async () => jsonOf(await call('POST', p + '/invite', { token }))
+  const i = await invite()
+  const body = {
+    jsonrpc: '2.0',
+    id: 1,
+    method: 'message/send',
+    params: { message: { kind: 'message', role: 'user', messageId: '1', parts: [{ kind: 'text', text: '内容' }] } },
+  }
+  const card = await jsonOf(await call('GET', '/.well-known/agent-card.json'))
+  const response = await jsonOf(await call('POST', new URL(card.url).pathname, { token: i.secret, body }))
+  assert.equal(response.result.contextId, i.id)
+  assert.equal((await call('DELETE', p + '/' + i.id, { token })).status, 204)
+  const revoked = await invite()
+  assert.equal((await call('DELETE', p + '/' + revoked.id, { token })).status, 204)
+  assert.equal((await call('POST', p + '/draft', { token: revoked.secret, body: { text: 'too late' } })).status, 401)
+  assert.equal((await call('POST', p, { token, body: { text: 'app' } })).status, 201)
+  assert.equal((await call('POST', p + '/web', { body: { text: 'web' } })).status, 201)
+  assert.equal((await call('POST', '/v1/admin/wishes/import', {
+    token: WISH_IMPORT_TOKEN, body: { source: 'email', externalId: '1234', text: 'wrong source' }
+  })).status, 400)
+  for (const source of ['github', 'wechat']) {
+    const send = token =>
+      call('POST', '/v1/admin/wishes/import', { token, body: { text: 'feedback', source, externalId: '1234' } })
+    assert.equal((await send(token)).status, 401)
+    assert.equal((await send(ADMIN_TOKEN)).status, 401)
+    assert.equal((await send(WISH_IMPORT_TOKEN)).status, 201)
+    assert.equal((await jsonOf(await send(WISH_IMPORT_TOKEN))).duplicate, true)
+  }
+  assert.equal((await jsonOf(await call('GET', p, { token }))).items.length, 1)
+})
+
+test('许愿箱：单会话追问只能读授权文字，确认后合入原会话', async () => {
+  const { token } = await login('wish-reply@example.com')
+  const p = '/v1/wishes'
+  const parent = (await jsonOf(await call('POST', p, { token, body: { text: 'first' } }))).id
+  const other = (await login('wish-other@example.com')).token
+  assert.equal((await call('POST', p + '/invite', { token: other, body: { parent } })).status, 404)
+  const i = await jsonOf(await call('POST', p + '/invite', { token, body: { parent } }))
+  const context = await jsonOf(await call('GET', p + '/draft', { token: i.secret }))
+  assert.equal(context.messages[0].text, 'first')
+  assert.equal(context.messages[0].files, undefined)
+  await call('POST', p + '/draft', { token: i.secret, body: { text: 'next' } })
+  assert.equal((await call('GET', p + '/draft', { token: i.secret })).status, 401)
+  const ok = await call('POST', p + '/' + i.id + '/confirm', { token, body: { text: 'edited', revision: 2 } })
+  assert.equal((await jsonOf(ok)).id, parent)
+  assert.equal((await call('GET', p + '/' + i.id, { token })).status, 404)
+  const view = await jsonOf(await call('GET', p + '/' + parent, { token }))
+  assert.deepEqual(
+    view.messages.map(m => m.text),
+    ['first', 'edited'],
+  )
+})
+
+test('许愿箱：同一授权并发提交恰好一份，过期草稿及其附件由 Cron 回收', async () => {
+  const env = await server.getWorker().getEnv()
+  const { token, account } = await login('wish-expiry@example.com')
+  const base = '/v1/wishes'
+  const invite = await jsonOf(await call('POST', base + '/invite', { token }))
+  const form = new FormData()
+  form.set('text', '待过期草稿')
+  form.append('file', new Blob([new Uint8Array([80, 75, 5, 6, ...new Array(18).fill(0)])]), 'test.zip')
+  const packet = new Response(form)
+  const data = new Uint8Array(await packet.arrayBuffer())
+  const submit = () =>
+    call('POST', base + '/draft', {
+      token: invite.secret,
+      raw: true,
+      body: data.slice(),
+      headers: { 'content-type': packet.headers.get('content-type') },
+    })
+  const results = await Promise.all([submit(), submit()])
+  assert.equal(results.filter(r => r.status === 201).length, 1)
+  assert.ok(results.some(r => r.status === 409 || r.status === 401))
+  const path = base + '/' + invite.id
+  const draft = await jsonOf(await call('GET', path, { token }))
+  const prefix = 'u/' + account.id + '/wishes/'
+  const key = prefix + draft.messages[0].files[0].id
+  assert.deepEqual(
+    (await env.DOCS.list({ prefix })).objects.map(obj => obj.key),
+    [key],
+  )
+  await env.DB.prepare('UPDATE wishes SET expires=? WHERE id=?')
+    .bind(Date.now() - 1, invite.id)
+    .run()
+  assert.equal((await call('GET', path, { token })).status, 404)
+  assert.equal((await call('POST', path + '/confirm', { token, body: { text: '确认', revision: 2 } })).status, 404)
+  const cron = await server.getWorker().scheduled({ cron: '17 3 * * *', scheduledTime: new Date() })
+  assert.equal(cron.outcome, 'ok')
+  assert.equal(await env.DB.prepare('SELECT id FROM wishes WHERE id=?').bind(invite.id).first(), null)
+  assert.equal(await env.DOCS.get(key), null)
+})
+
+test('许愿箱：匿名入口仅收文字，附件、超长内容和超过日限额的请求被拒绝', async () => {
+  const path = '/v1/wishes/web'
+  const headers = { 'cf-connecting-ip': '203.0.113.177' }
+  const submit = text => call('POST', path, { headers, body: { text } })
+  assert.equal((await submit('x'.repeat(4001))).status, 400)
+  const form = new FormData()
+  form.set('text', '匿名')
+  form.append('file', new Blob([new Uint8Array([255, 216, 255])]), 'photo.jpg')
+  const packet = new Response(form)
+  const r = await call('POST', path, {
+    raw: true,
+    body: new Uint8Array(await packet.arrayBuffer()),
+    headers: { ...headers, 'content-type': packet.headers.get('content-type') },
+  })
+  assert.equal(r.status, 400)
+  for (let i = 0; i < 3; i++) assert.equal((await submit('匿名')).status, 201)
+  assert.equal((await submit('重复')).status, 429)
 })

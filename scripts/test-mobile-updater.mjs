@@ -81,3 +81,32 @@ test('App still reads legacy unified v2.2.x Android releases from both sources',
     assert.ok(info.assets[0].url.includes('/v2.0.1/'))
   }
 })
+
+test('cached Android hint is refreshed on launch and the install check bypasses even a fresh hint', async () => {
+  globalThis.document = Object.assign(new EventTarget(), { visibilityState: 'visible' })
+  globalThis.window = new EventTarget()
+  globalThis.__mobileReleases = [release('app-v2.1.0')]
+  await mobile.checkUpdate(true)
+  globalThis.__mobileReleases = [release('app-v2.2.0')]
+  const seen = []
+  const stop = mobile.watchUpdateAvailability(info => seen.push(info.version))
+  await new Promise(resolve => setImmediate(resolve))
+  stop()
+  assert.deepEqual(seen, ['2.1.0', '2.2.0'])
+  globalThis.__mobileReleases.unshift(release('app-v2.3.0'))
+  const latest = await mobile.checkUpdate(true, true)
+  assert.match(mobile.pickRecommendedDownload(latest.assets, 'Android').url, /\/app-v2\.3\.0\//)
+})
+
+test('unconfirmed Android mirror cannot authorize installation or replace a newer cached release', async t => {
+  globalThis.__mobileReleases = [release('app-v2.4.0')]
+  await mobile.checkUpdate(true)
+  t.mock.method(globalThis, '__mobileUpdateFetch', async url => {
+    if (url.includes('api.gitcode.com')) return { json: () => [release('app-v2.1.0')] }
+    throw new Error('offline')
+  })
+  await assert.rejects(mobile.checkUpdate(true, true), /offline/)
+  assert.equal((await mobile.checkUpdate()).version, '2.4.0')
+  store.clear()
+  await assert.rejects(mobile.checkUpdate(true, true), /offline/)
+})

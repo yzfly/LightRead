@@ -3,7 +3,7 @@
  *  - 通过 GitHub Releases API 获取最新版本, 与当前版本比较
  *  - GitHub 不通或超时时自动改用 GitCode 国内镜像 (docs/gitcode-mirror.md); 镜像未开通时行为与以前一致
  *  - 桌面端经 Rust HTTP (支持代理), Web 端直接 fetch (GitHub / GitCode API 均允许 CORS)
- *  - 结果缓存 6 小时, 避免每次打开设置页都请求
+ *  - 缓存仅用于快速显示提示，启动和点击更新时均重新查询
  *  - 应用内下载安装: 桌面在内存里下载后写入「下载」文件夹; 安卓由 Rust 流式写入应用缓存
  *    (src-tauri/src/app_update.rs), 校验后经 MainActivity 的 window.LightReadUpdater 拉起系统安装器
  *  - 网页版下载安装包前快速探测 GitHub, 慢或不通就打开 GitCode 镜像
@@ -12,6 +12,8 @@ import { isTauri } from '../storage/types'
 import { fetchRemote, remoteProxy } from './net'
 import { t } from '../i18n'
 import { toast } from './toast'
+import { createUpdateCheck, UPDATE_CACHE_TTL, clearPendingInstall, PENDING_KEY, pendingInstaller } from './updateCheck.ts'
+export { clearPendingInstall }
 
 const REPO = 'yzfly/LightRead'
 export const RELEASES_URL = `https://github.com/${REPO}/releases`
@@ -79,35 +81,41 @@ export function compareVersions(a: string, b: string): number {
   return 0
 }
 
-const CACHE_KEY = 'lightread-update-check'
-const CACHE_TTL = 6 * 60 * 60 * 1000
-const INCOMPLETE_CACHE_TTL = 60_000
-const FOREGROUND_CHECK_INTERVAL = 60_000
+const checker = createUpdateCheck({
+  key: 'lightread-update-check', mobile: false, current: CURRENT_VERSION,
+  enabled: () => !updatesManagedBy(), compare: compareVersions,
+  complete: info => !!pickRecommendedDownload(info.assets),
+  github: fetchGithubRelease, mirror: fetchMirrorRelease, manifest: fetchJson,
+  timeouts: SOURCE_TIMEOUTS, remember: rememberSource, failed: () => new Error(t('update.checkFailed')),
+})
+// Tauri stamps the same Linux binary with its package format at bundling time.
+type LinuxPackage = 'appimage' | 'deb' | 'rpm'
+let linuxPackage: LinuxPackage | undefined
+let detectingPackage: Promise<void> | undefined
 
-export async function checkUpdate(force = false): Promise<UpdateInfo> {
-  if (!force) {
-    try {
-      const cached = JSON.parse(localStorage.getItem(CACHE_KEY) ?? '')
-      const ttl = cached.info && pickRecommendedDownload(cached.info.assets)
-        ? CACHE_TTL : INCOMPLETE_CACHE_TTL
-      if (cached.at > Date.now() - ttl && cached.info) {
-        // hasUpdate 与当前版本相关, 不能沿用缓存时刻的结论 (升级后读旧缓存会失真)
-        return { ...cached.info, hasUpdate: compareVersions(cached.info.version, CURRENT_VERSION) > 0 }
-      }
-    } catch { /* 无缓存或已损坏 */ }
-  }
+function detectLinuxPackage() {
+  if (!isTauri() || updatesManagedBy() || !/Linux|X11/i.test(navigator.userAgent) || isAndroid()) return
+  return detectingPackage ??= import('@tauri-apps/api/app')
+    .then(async ({ getBundleType }) => {
+      const kind = await getBundleType()
+      if (kind === 'appimage' || kind === 'deb' || kind === 'rpm') linuxPackage = kind
+    })
+    .catch(() => { /* Unbundled builds use the portable AppImage. */ })
+}
 
-  const { primary, mirror, patient } = SOURCE_TIMEOUTS
-  const info = await firstSuccess<UpdateInfo>([
-    () => fetchGithubRelease(primary.connect),
-    () => fetchMirrorRelease(mirror.connect),
-    () => fetchGithubRelease(patient.connect),
-  ])
-  rememberSource(info.source ?? 'github')
-  try {
-    localStorage.setItem(CACHE_KEY, JSON.stringify({ at: Date.now(), info }))
-  } catch { /* 缓存不可写不应隐藏已获取的新版本。 */ }
-  return info
+export function watchUpdateAvailability(onUpdate: (info: UpdateInfo) => void): () => void {
+  const pending = detectLinuxPackage()
+  if (!pending) return checker.watchUpdateAvailability(onUpdate)
+  let stopped = false
+  let stop: (() => void) | undefined
+  void pending.then(() => { if (!stopped) stop = checker.watchUpdateAvailability(onUpdate) })
+  return () => { stopped = true; stop?.() }
+}
+
+export async function checkUpdate(force = false, forInstall = false) {
+  const pending = detectLinuxPackage()
+  if (pending) await pending
+  return checker.checkUpdate(force, forInstall)
 }
 
 // ---- 下载源与镜像回退 ----
@@ -153,8 +161,8 @@ async function fetchJson(url: string, accept: string, ms: number): Promise<any> 
 
 async function fetchGithubRelease(ms: number): Promise<UpdateInfo> {
   const data = await fetchJson(`https://api.github.com/repos/${REPO}/releases/latest`, 'application/vnd.github+json', ms)
-  const version = String(data?.tag_name ?? '').replace(/^v/, '')
-  if (!version) throw new Error(t('update.fetchFailed'))
+  if (!RELEASE_TAG.test(data?.tag_name) || data.draft || data.prerelease) throw new Error(t('update.fetchFailed'))
+  const version = data.tag_name.slice(1)
   return {
     version,
     hasUpdate: compareVersions(version, CURRENT_VERSION) > 0,
@@ -260,7 +268,7 @@ export function parseMirrorReleases(list: unknown): UpdateInfo | null {
   let best: any = null
   for (const release of list) {
     const tag = String(release?.tag_name ?? '')
-    if (!RELEASE_TAG.test(tag) || release.prerelease === true || release.release_status === 'pre') continue
+    if (!RELEASE_TAG.test(tag) || release.draft === true || release.prerelease === true || release.release_status === 'pre') continue
     const names = (Array.isArray(release.assets) ? release.assets : [])
       .filter((a: any) => a?.type !== 'source' && typeof a?.name === 'string' && SAFE_NAME.test(a.name))
       .map((a: any) => a.name as string)
@@ -301,43 +309,14 @@ function rememberSource(source: ReleaseSource) {
 export function githubUnreachable(): boolean {
   try {
     const record = JSON.parse(localStorage.getItem(SOURCE_KEY) ?? '')
-    return record.source === 'gitcode' && record.at > Date.now() - CACHE_TTL
+    return record.source === 'gitcode' && record.at > Date.now() - UPDATE_CACHE_TTL
   } catch {
     return false
   }
 }
 
-/** 冷启动使用缓存；恢复前台/联网后刷新，并合并同一次恢复触发的多个事件。 */
-export function watchUpdateAvailability(onUpdate: (info: UpdateInfo) => void): () => void {
-  if (updatesManagedBy()) return () => {}
-  let stopped = false
-  let checking = false
-  let lastAttempt = -Infinity
-  async function refresh(force: boolean) {
-    if (stopped || checking || document.visibilityState === 'hidden'
-      || Date.now() - lastAttempt < FOREGROUND_CHECK_INTERVAL) return
-    checking = true
-    lastAttempt = Date.now()
-    try {
-      const info = await checkUpdate(force)
-      if (!stopped) onUpdate(info)
-    } catch { /* 自动检查失败时保留现有提示，不打断阅读。 */ }
-    finally { checking = false }
-  }
-  const onForeground = () => { void refresh(true) }
-  document.addEventListener('visibilitychange', onForeground)
-  window.addEventListener('focus', onForeground)
-  window.addEventListener('online', onForeground)
-  void refresh(false)
-  return () => {
-    stopped = true
-    document.removeEventListener('visibilitychange', onForeground)
-    window.removeEventListener('focus', onForeground)
-    window.removeEventListener('online', onForeground)
-  }
-}
-
 export interface DownloadOption {
+  kind: string
   label: string
   url: string
   size: number
@@ -347,30 +326,30 @@ export interface DownloadOption {
 
 /** 按运行平台挑出对应的安装包, 推荐项排在前面 */
 export function pickDownloads(assets: ReleaseAsset[], ua = navigator.userAgent): DownloadOption[] {
-  // Windows WebView2 can report x64 on Arm. Native updates follow the build target.
+  // WebView2 and WKWebView can report Intel even when running on Arm.
   const windowsArm = __APP_ARCH__ ? __APP_ARCH__ === 'aarch64' : /arm64|aarch64/i.test(ua)
   const platform =
     /Android/i.test(ua) ? 'android'
-    : /Mac/i.test(ua) ? 'mac'
+    : /Mac/i.test(ua) ? (__APP_ARCH__ === 'x86_64' ? 'mac-x64' : 'mac-arm64')
     : /Win/i.test(ua) ? (windowsArm ? 'windows-arm64' : 'windows-x64')
-    : 'linux'
+    : linuxPackage ?? 'appimage'
 
-  const rules: Array<{ match: RegExp; label: string; on: string }> = [
-    { match: /aarch64\.dmg$/, label: 'macOS (Apple Silicon)', on: 'mac' },
-    { match: /x64\.dmg$/, label: 'macOS (Intel)', on: 'mac' },
-    { match: /_arm64-installer\.exe$/i, label: `${t('update.windowsInstaller')} (ARM64)`, on: 'windows-arm64' },
-    { match: /^(?!.*(?:arm64|aarch64)).*setup\.exe$/i, label: `${t('update.windowsInstaller')} (x64)`, on: 'windows-x64' },
-    { match: /^(?!.*(?:arm64|aarch64)).*\.msi$/i, label: 'Windows (MSI)', on: 'windows-x64' },
-    { match: /\.AppImage$/, label: 'Linux (AppImage)', on: 'linux' },
-    { match: /\.deb$/, label: 'Linux (deb)', on: 'linux' },
-    { match: /\.rpm$/, label: 'Linux (rpm)', on: 'linux' },
-    { match: /\.apk$/, label: 'Android (arm64)', on: 'android' },
+  const rules: Array<{ kind: string; match: RegExp; label: string; on: string }> = [
+    { kind: 'mac-arm64', match: /aarch64\.dmg$/, label: 'macOS (Apple Silicon)', on: 'mac-arm64' },
+    { kind: 'mac-x64', match: /x64\.dmg$/, label: 'macOS (Intel)', on: 'mac-x64' },
+    { kind: 'windows-arm64', match: /_arm64-installer\.exe$/i, label: `${t('update.windowsInstaller')} (ARM64)`, on: 'windows-arm64' },
+    { kind: 'windows-x64', match: /^(?!.*(?:arm64|aarch64)).*setup\.exe$/i, label: `${t('update.windowsInstaller')} (x64)`, on: 'windows-x64' },
+    { kind: 'msi', match: /^(?!.*(?:arm64|aarch64)).*\.msi$/i, label: 'Windows (MSI)', on: 'windows-x64' },
+    { kind: 'appimage', match: /\.AppImage$/, label: 'Linux (AppImage)', on: 'appimage' },
+    { kind: 'deb', match: /\.deb$/, label: 'Linux (deb)', on: 'deb' },
+    { kind: 'rpm', match: /\.rpm$/, label: 'Linux (rpm)', on: 'rpm' },
+    { kind: 'apk', match: /\.apk$/, label: 'Android (arm64)', on: 'android' },
   ]
 
   const options: DownloadOption[] = []
   for (const rule of rules) {
     const asset = assets.find(a => rule.match.test(a.name))
-    if (asset) options.push({ label: rule.label, url: asset.url, size: asset.size, recommended: rule.on === platform })
+    if (asset) options.push({ kind: rule.kind, label: rule.label, url: asset.url, size: asset.size, recommended: rule.on === platform })
   }
   return [...options.filter(o => o.recommended), ...options.filter(o => !o.recommended)]
 }
@@ -639,10 +618,6 @@ export async function openInstaller(path: string): Promise<InstallResult> {
   return 'opened'
 }
 
-const PENDING_KEY = 'lightread-update-pending-install'
-/** 去设置页开权限后多久内回来仍自动接着安装 */
-const PENDING_TTL = 30 * 60_000
-
 function installApk(bridge: AndroidUpdaterBridge, path: string): InstallResult {
   const name = path.split(/[\\/]/).pop() ?? ''
   const status = bridge.install(name)
@@ -653,10 +628,6 @@ function installApk(bridge: AndroidUpdaterBridge, path: string): InstallResult {
   clearPendingInstall()
   if (status === 'ok') return 'opened'
   throw new Error(t(status === 'missing' ? 'update.installerMissing' : 'update.openFailed'))
-}
-
-function clearPendingInstall() {
-  try { localStorage.removeItem(PENDING_KEY) } catch { /* ignore */ }
 }
 
 /** 是否已允许本应用安装应用 (非安卓恒为 true) */
@@ -671,28 +642,20 @@ export function openInstallPermission() {
 }
 
 /** 有待安装的包且已允许安装时打开安装器; 返回是否已打开 */
-export function resumePendingInstall(): boolean {
-  const bridge = androidUpdater()
-  if (!bridge) return false
-  let pending: { path?: string; at?: number } | null = null
-  try { pending = JSON.parse(localStorage.getItem(PENDING_KEY) ?? 'null') } catch { /* 损坏 */ }
-  if (!pending?.path || !(Number(pending.at) > Date.now() - PENDING_TTL)) {
-    if (pending) clearPendingInstall()
-    return false
-  }
-  if (!bridge.canInstall()) return false
-  try {
-    return installApk(bridge, pending.path) === 'opened'
-  } catch {
-    return false
-  }
-}
+export const resumePendingInstall = pendingInstaller(
+  () => androidUpdater()?.canInstall() ?? false,
+  () => checkUpdate(true, true),
+  path => {
+    const bridge = androidUpdater()
+    return !!bridge && installApk(bridge, path) === 'opened'
+  },
+)
 
 /** 安卓: 用户从设置页开完权限回到轻阅 (或被系统重启) 后, 自动接着打开安装 */
 export function watchPendingInstall(): () => void {
   if (!androidUpdater()) return () => {}
-  const check = () => {
-    if (document.visibilityState !== 'hidden' && resumePendingInstall()) {
+  const check = async () => {
+    if (document.visibilityState !== 'hidden' && await resumePendingInstall()) {
       toast(t('update.downloadDoneOpening'), 'success')
     }
   }

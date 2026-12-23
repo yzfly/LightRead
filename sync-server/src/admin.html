@@ -115,7 +115,7 @@ td small { color: var(--text-3); margin-left: 4px; }
 footer { margin-top: 24px; color: var(--text-3); font-size: 12px; text-align: center; }
 .gate { max-width: 420px; margin: 12vh auto 0; }
 .gate p { color: var(--text-2); font-size: 13px; margin: 0 0 12px; }
-.gate form { display: flex; gap: 8px; }
+.gate form { display: flex; flex-wrap: wrap; gap: 8px; margin: 12px 0; }
 .gate input { flex: 1; min-width: 0; border: 1px solid var(--border); background: var(--bg); color: var(--text); border-radius: 8px; padding: 6px 10px; font: inherit; }
 .gate input:focus { outline: 2px solid var(--brand); outline-offset: -1px; }
 .err { color: var(--danger); font-size: 13px; margin-top: 8px; min-height: 1.5em; }
@@ -141,12 +141,17 @@ footer { margin-top: 24px; color: var(--text-3); font-size: 12px; text-align: ce
 <body>
 <div class="wrap">
   <section id="gate" class="gate card" hidden>
-    <h2>轻阅使用统计</h2>
-    <p>请输入管理员令牌。令牌只保存在这个浏览器里（localStorage），可随时点「退出」清除。</p>
-    <form id="gate-form" autocomplete="off">
-      <input id="gate-token" type="password" placeholder="管理员令牌" aria-label="管理员令牌" required>
-      <button class="btn primary" type="submit">进入</button>
+    <h2>轻阅作者收件箱</h2>
+    <p>仅限作者邮箱登录。验证码 10 分钟内有效。</p>
+    <form id="email-form">
+      <input id="gate-email" type="email" autocomplete="email" placeholder="作者邮箱" aria-label="作者邮箱" required>
+      <button class="btn" id="send-code" type="submit">发送验证码</button>
     </form>
+    <form id="gate-form" hidden>
+      <input id="gate-code" inputmode="numeric" autocomplete="one-time-code" pattern="[0-9]{6}" maxlength="6" placeholder="6 位验证码" aria-label="验证码" required>
+      <button class="btn primary" id="sign-in" type="submit">登录</button>
+    </form>
+    <p id="gate-hint" role="status"></p>
     <div class="err" id="gate-err" role="alert"></div>
   </section>
 
@@ -202,6 +207,12 @@ footer { margin-top: 24px; color: var(--text-3); font-size: 12px; text-align: ce
       </section>
 
       <section class="card" style="margin-top:12px">
+        <h2>许愿箱 <small>只显示已投递的会话 · 附件请隔离查看</small></h2>
+        <div id="wish-list" class="fb-list"></div>
+        <button class="btn" id="wish-prev" hidden>上一页</button>
+        <button class="btn" id="wish-next" hidden>下一页</button>
+      </section>
+      <section class="card" style="margin-top:12px">
         <h2>读者反馈 <small id="fb-counts"></small></h2>
         <div class="seg" role="group" aria-label="反馈状态" id="fb-filter">
           <button type="button" data-status="new" aria-pressed="true">新的</button>
@@ -218,7 +229,24 @@ footer { margin-top: 24px; color: var(--text-3); font-size: 12px; text-align: ce
 <script>
 (function () {
   'use strict'
-  var KEY = 'lightread-stats-admin-token'
+  var KEY = 'lightread-author-session'
+  try { localStorage.removeItem('lightread-stats-admin-token') } catch {}
+  var session = null
+  try { session = JSON.parse(sessionStorage.getItem(KEY)) } catch {}
+  var expiryTimer
+  function setSession(value) {
+    session = value
+    clearTimeout(expiryTimer)
+    try {
+      if (value) sessionStorage.setItem(KEY, JSON.stringify(value))
+      else sessionStorage.removeItem(KEY)
+    } catch {}
+    if (value) expiryTimer = setTimeout(expired, Math.max(0, value.expires - Date.now()))
+  }
+  function expired() {
+    setSession(null)
+    showGate('登录已过期，请重新收码。')
+  }
   var SERIES = [
     { key: 'actives', name: '日活', cls: 's1' },
     { key: 'readers', name: '打开阅读器', cls: 's2' },
@@ -229,12 +257,7 @@ footer { margin-top: 24px; color: var(--text-3); font-size: 12px; text-align: ce
   var data = null
 
   function $(id) { return document.getElementById(id) }
-  function getToken() { try { return localStorage.getItem(KEY) || '' } catch (e) { return memToken } }
-  var memToken = ''
-  function setToken(v) {
-    memToken = v
-    try { if (v) localStorage.setItem(KEY, v); else localStorage.removeItem(KEY) } catch (e) {}
-  }
+  function getToken() { return session && session.expires > Date.now() ? session.token : '' }
   function esc(s) {
     return String(s).replace(/[&<>"']/g, function (c) { return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c] })
   }
@@ -246,18 +269,60 @@ footer { margin-top: 24px; color: var(--text-3); font-size: 12px; text-align: ce
     $('app').hidden = true
     $('gate').hidden = false
     $('gate-err').textContent = msg || ''
-    $('gate-token').value = ''
-    $('gate-token').focus()
+    $('gate-hint').textContent = ''
+    $('gate-code').value = ''
+    $('gate-form').hidden = true
+    $('content').hidden = true
+    $('wish-list').replaceChildren()
+    $('fb-list').replaceChildren()
+    $('gate-email').focus()
   }
 
-  $('gate-form').addEventListener('submit', function (e) {
-    e.preventDefault()
-    var v = $('gate-token').value.trim()
-    if (!v) return
-    setToken(v)
-    load()
-  })
-  $('logout').addEventListener('click', function () { setToken(''); showGate('') })
+  async function auth(action) {
+    const send = action === 'code'
+    const body = { email: $('gate-email').value.trim() }
+    if (!send) body.code = $('gate-code').value
+    $('gate-err').textContent = ''
+    $('sign-in').disabled = $('send-code').disabled = true
+    try {
+      const res = await fetch('/v1/admin/auth/' + action, {
+        method: 'POST', headers: {'content-type':'application/json'}, body: JSON.stringify(body), redirect: 'error'
+      })
+      if (!res.ok) {
+        const detail = await res.json().catch(() => ({}))
+        $('gate-err').textContent = res.status === 429
+          ? (detail.retryAfter ? '请在 ' + detail.retryAfter + ' 秒后再试。' : '尝试次数过多，请重新收码。')
+          : res.status === 403 ? '仅限作者邮箱登录。' : send ? '发送失败，请稍后重试。' : '验证码错误或已失效。'
+        return
+      }
+      if (send) {
+        $('gate-form').hidden = false
+        $('gate-hint').textContent = '验证码已发送，请查收作者邮箱。'
+        $('send-code').textContent = '重新发送'
+        $('gate-code').value = ''
+        $('gate-code').focus()
+      } else {
+        setSession(await res.json())
+        $('gate-code').value = ''
+        load()
+      }
+    } catch {
+      $('gate-err').textContent = '网络错误，请稍后重试。'
+    } finally {
+      $('sign-in').disabled = $('send-code').disabled = false
+    }
+  }
+  $('email-form').onsubmit = function (e) { e.preventDefault(); auth('code') }
+  $('gate-form').onsubmit = function (e) { e.preventDefault(); auth('verify') }
+  $('logout').onclick = async function () {
+    const token = getToken()
+    setSession(null)
+    showGate('')
+    try {
+      const res = await fetch('/v1/admin/auth/logout', { method:'POST', headers:{authorization:'Bearer ' + token}, redirect:'error' })
+      if (!res.ok && res.status !== 401) throw Error()
+    } catch { $('gate-err').textContent = '已退出此页，服务器未确认撤销登录。' }
+  }
   $('refresh').addEventListener('click', function () { load() })
   Array.prototype.forEach.call(document.querySelectorAll('header .seg button'), function (b) {
     b.addEventListener('click', function () {
@@ -278,7 +343,7 @@ footer { margin-top: 24px; color: var(--text-3); font-size: 12px; text-align: ce
     $('status').textContent = '加载中…'
     fetch('/v1/admin/stats?days=' + days, { headers: { authorization: 'Bearer ' + token }, cache: 'no-store' })
       .then(function (res) {
-        if (res.status === 401) { setToken(''); showGate('令牌不正确，请重新输入。'); return null }
+        if (res.status === 401) { expired(); return null }
         if (!res.ok) throw new Error('HTTP ' + res.status)
         return res.json()
       })
@@ -289,6 +354,7 @@ footer { margin-top: 24px; color: var(--text-3); font-size: 12px; text-align: ce
         $('content').hidden = false
         render()
         loadFeedback()
+        loadWishes()
       })
       .catch(function (err) {
         $('content').hidden = true
@@ -463,6 +529,83 @@ footer { margin-top: 24px; color: var(--text-3); font-size: 12px; text-align: ce
     resizeTimer = setTimeout(function () { if (data && !$('content').hidden) drawChart() }, 150)
   })
 
+  const wishBase = '/v1/admin/wishes'
+  const wishStatus = { sent:'待处理', more:'待补充', planned:'已采纳', done:'已处理' }
+  const wishSource = { app:'轻阅', agent:'Agent 代拟', web:'官网', github:'GitHub', email:'邮件', wechat:'微信' }
+  let wishOffset = 0
+  async function wishFetch(path, init) {
+    const res = await authed(wishBase + path, init)
+    if (!res.ok) throw Error(res.status === 409 ? '会话有更新，请刷新后重试' : 'HTTP ' + res.status)
+    return res
+  }
+  async function loadWishes(offset = 0) {
+    const list = $('wish-list')
+    try {
+      const { items, more } = await (await wishFetch('?offset=' + offset)).json()
+      wishOffset = offset
+      list.innerHTML = items.map(w => '<details class="fb-item" data-id="' + esc(w.id) + '">' +
+        '<summary>' + esc(wishSource[w.source]) + ' · ' + esc(wishStatus[w.state]) + ' · ' +
+        esc(new Date(w.updated).toLocaleString()) + '　' + esc(w.title) + '</summary><div></div></details>').join('') || '暂无愿望'
+      $('wish-prev').hidden = !offset
+      $('wish-next').hidden = !more
+      for (const el of list.querySelectorAll('details')) {
+        el.ontoggle = () => { if (el.open && !el.querySelector('div').childElementCount) showWish(el) }
+      }
+    } catch (err) { list.textContent = '许愿箱加载失败 ' + err.message }
+  }
+  $('wish-prev').onclick = () => loadWishes(Math.max(0,wishOffset-50))
+  $('wish-next').onclick = () => loadWishes(wishOffset+50)
+  async function showWish(el) {
+    const path = '/' + el.dataset.id
+    const box = el.querySelector('div')
+    try {
+      const w = await (await wishFetch(path)).json()
+      box.replaceChildren()
+      for (const m of w.messages) {
+        const body = document.createElement('p')
+        body.className = 'fb-text'
+        body.textContent = (m.author === 'admin' ? '作者' : '读者') + ' · ' + new Date(m.at).toLocaleString() + '\n' + m.text
+        box.append(body)
+        for (const f of m.files) {
+          const btn = document.createElement('button')
+          btn.className = 'btn link'
+          btn.textContent = '下载 ' + f.name + ' (' + Math.ceil(f.size/1024) + ' KB)'
+          btn.onclick = async () => {
+            try {
+              const a = document.createElement('a')
+              a.href = URL.createObjectURL(await (await wishFetch(path+'/file/'+f.id)).blob())
+              a.download = f.name
+              a.click()
+              setTimeout(() => URL.revokeObjectURL(a.href),5000)
+            } catch (err) { alert(err.message) }
+          }
+          box.append(btn)
+        }
+      }
+      const form = document.createElement('div')
+      form.className = 'fb-actions'
+      form.innerHTML = '<select aria-label="处理结果"><option value="more">待补充</option><option value="planned">已采纳</option><option value="done">已处理</option></select>' +
+        '<textarea maxlength="4000" rows="3" style="flex:1;min-width:180px" placeholder="给读者的回复"></textarea><button class="btn">发送回复</button>'
+      const external = !['agent','app'].includes(w.source)
+      const send = form.querySelector('button')
+      const area = form.querySelector('textarea')
+      if (external) {
+        area.placeholder = '内部处理记录，回复请走原渠道'
+        send.textContent = '记录处理结果'
+      }
+      send.onclick = async () => {
+        if (!area.value.trim()) return
+        send.disabled = true
+        try {
+          const body = JSON.stringify({revision:w.revision,text:area.value,status:form.querySelector('select').value})
+          await wishFetch(path+'/reply',{method:'POST',headers:{'content-type':'application/json'},body})
+          await loadWishes(wishOffset)
+        } catch (err) { alert(err.message); send.disabled = false }
+      }
+      box.append(form)
+    } catch (err) { box.textContent = err.message }
+  }
+
   // ---- 读者反馈 ----
   var FB_KIND = { bug: '问题', feature: '建议', other: '其他' }
   var FB_STATUS = { new: '新的', seen: '已看', planned: '要做', done: '已做', wontfix: '不做' }
@@ -480,7 +623,11 @@ footer { margin-top: 24px; color: var(--text-3); font-size: 12px; text-align: ce
     init = init || {}
     init.headers = Object.assign({ authorization: 'Bearer ' + getToken() }, init.headers || {})
     init.cache = 'no-store'
-    return fetch(path, init)
+    init.redirect = 'error'
+    return fetch(path, init).then(res => {
+      if (res.status === 401) expired()
+      return res
+    })
   }
   function loadFeedback() {
     $('fb-list').textContent = '加载中…'
@@ -540,6 +687,7 @@ footer { margin-top: 24px; color: var(--text-3); font-size: 12px; text-align: ce
       .then(function () { btn.disabled = false })
   })
 
+  setSession(getToken() ? session : null)
   load()
 })()
 </script>

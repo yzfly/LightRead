@@ -1,7 +1,7 @@
 name: Release (desktop)
 
 # 桌面版 (Windows / macOS / Linux) 发版: tag vX.Y.Z, 版本取 package.json / tauri.conf.json / Cargo。
-# App (Android / iOS) 走 app-vX.Y.Z + release-mobile.yml, 两条线版本号各自递增 (2026-10-25)。
+# App (Android / iOS) 走 app-vX.Y.Z + release-mobile.yml, 与桌面共用版本号，分开存放安装包。
 on:
   push:
     tags:
@@ -302,12 +302,13 @@ jobs:
           mkdir release-assets
           gh release download "$RELEASE_TAG" --dir release-assets --skip-existing
           cd release-assets
-          compgen -G '*_aarch64.dmg' >/dev/null
-          compgen -G '*_x64.dmg' >/dev/null
-          test -s "LightRead_${RELEASE_TAG#v}_x64-setup.exe"
-          test -s "LightRead_${RELEASE_TAG#v}_arm64-installer.exe"
-          compgen -G '*.AppImage' >/dev/null
-          compgen -G '*.deb' >/dev/null
+          version="${RELEASE_TAG#v}"
+          for file in "LightRead_${version}_aarch64.dmg" "LightRead_${version}_x64.dmg" \
+                      "LightRead_${version}_x64-setup.exe" "LightRead_${version}_arm64-installer.exe" \
+                      "LightRead_${version}_amd64.AppImage" "LightRead_${version}_amd64.deb" \
+                      "LightRead-${version}-1.x86_64.rpm"; do
+            test -s "$file" || { echo "::error::缺少本次桌面发布的安装包 $file"; exit 1; }
+          done
           # 桌面 Release 不带 APK: 已安装的 App 会采用任何带 APK 的 vX.Y.Z, 混入会把桌面版本推给 App 用户。
           ! compgen -G '*.apk' >/dev/null || { echo "::error::桌面 Release 不能包含 APK"; exit 1; }
           # 不把旧清单包含进新清单，也不删除已上传的安装包。

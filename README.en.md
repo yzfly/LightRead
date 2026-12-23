@@ -126,7 +126,7 @@ Local data stays on your device by default. Online sources, speech, AI, and sync
 
 ## Install
 
-Desktop and Android are released separately; each channel below always has the latest of both. Installed apps also check for updates in-app.
+All LightRead platforms share one version number. Desktop installers use the `vX.Y.Z` tag and Android installers use `app-vX.Y.Z`. Installed apps check for updates automatically.
 
 | Channel | Link | For |
 | --- | --- | --- |

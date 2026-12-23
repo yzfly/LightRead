@@ -59,6 +59,18 @@ const browserType = process.env.ENGINE === 'webkit' ? webkit : chromium
 const browser = await browserType.launch()
 const page = await browser.newPage({ viewport: { width: 1280, height: 800 }, deviceScaleFactor: 2 })
 page.setDefaultTimeout(15000)
+// 缓存里是 99.0，启动检查返回 99.1，点提示时已有 99.2。下载也留在测试环境中。
+let latestVersion = '99.1.0'
+await page.route('https://api.github.com/repos/yzfly/LightRead/releases/latest', route => {
+  const tag = 'v' + latestVersion
+  const assets = ['x64-setup.exe', 'arm64-installer.exe', 'x64.dmg', 'aarch64.dmg', 'amd64.AppImage'].map(suffix => {
+    const name = `LightRead_${latestVersion}_${suffix}`
+    return { name, size: 1024, browser_download_url: `https://github.com/yzfly/LightRead/releases/download/${tag}/${name}` }
+  })
+  return route.fulfill({ json: { tag_name: tag, assets }, headers: { 'access-control-allow-origin': '*' } })
+})
+await page.context().route('https://github.com/yzfly/LightRead/releases/download/**', route =>
+  route.fulfill({ contentType: 'text/plain', body: 'LightRead update fixture' }))
 const errors = []
 page.on('pageerror', e => errors.push('PAGE_ERROR: ' + (e.stack || e.message)))
 page.on('console', m => { if (m.type() === 'error') errors.push('CONSOLE: ' + m.text()) })
@@ -72,7 +84,7 @@ await page.addInitScript(() => {
       packages: [{ kind: 'installer', name: 'LightRead_99.0.0_x64-setup.exe', url: 'about:blank#lightread-setup.exe', size: 1024 }],
     }] },
   }))
-  // 固定一个缓存中的新版，避免 UI 回归测试依赖 GitHub 网络。
+  // 缓存只用于启动时的临时提示。
   localStorage.setItem('lightread-update-check', JSON.stringify({
     at: Date.now(),
     info: {
@@ -136,9 +148,12 @@ await step('侧栏更新按钮收起、悬停展开并下载', async () => {
     return el && el.getBoundingClientRect().width >= 108 && el.textContent?.includes('更新')
   })
 
+  await page.locator('.sidebar-update[title*="99.1.0"]').waitFor()
+  latestVersion = '99.2.0'
   const popupPromise = page.waitForEvent('popup')
   await button.click()
   const popup = await popupPromise
+  await popup.waitForURL('https://github.com/yzfly/LightRead/releases/download/v99.2.0/LightRead_99.2.0_*')
   await popup.close()
   await page.waitForSelector('.toast.success:has-text("已在浏览器中开始下载")')
 })
@@ -179,7 +194,7 @@ await step('书单支持移除、批量加入与持久化', async () => {
 
   await page.getByRole('button', { name: /全部藏书/ }).click()
   await page.getByRole('button', { name: '全选', exact: true }).click()
-  await page.getByRole('button', { name: '加入书单', exact: true }).click()
+  await page.getByRole('button', { name: '加入书单或系列', exact: true }).click()
   await page.locator('.booklist-picker-row:has-text("产品精读")').click()
   await page.locator('.booklist-chip:has-text("产品精读")').click()
   await page.waitForFunction(() => document.querySelectorAll('.book-card').length === 2)
