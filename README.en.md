@@ -126,7 +126,7 @@ Local data stays on your device by default. Online sources, speech, AI, and sync
 
 ## Install
 
-Desktop and Android are released separately; each channel below always has the latest of both. Installed apps also check for updates in-app.
+All LightRead platforms share one version number. Desktop installers use the `vX.Y.Z` tag and Android installers use `app-vX.Y.Z`. Installed apps check for updates automatically.
 
 | Channel | Link | For |
 | --- | --- | --- |
@@ -149,6 +149,12 @@ Pick the file for your device (`x.y.z` is the version):
 | Fedora / RHEL | `LightRead-x.y.z-1.x86_64.rpm` |
 | Other Linux | `LightRead_x.y.z_amd64.AppImage` |
 | Android 7.0+, arm64 | `LightRead_app-vx.y.z_android_arm64.apk` |
+
+On macOS, you can also install from the [project’s Homebrew tap](https://github.com/yzfly/homebrew-tap). Homebrew selects the Apple Silicon or Intel build automatically.
+
+```sh
+brew install yzfly/tap/lightread
+```
 
 Every release includes `SHA256SUMS` for verifying downloads. On macOS, open the DMG and drag LightRead into Applications. If blocked, verify the download came from this repository before using the system's **Open Anyway** option. On Windows, run the installer. On Linux, use your package manager or grant execute permission to the AppImage.
 

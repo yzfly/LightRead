@@ -26,8 +26,8 @@ test('App overrides reach shared imports and leave shared engines untouched', ()
   assert.equal(resolve('../storage/types',root+'/src/services/edgeTts.ts'),null)
   assert.equal(resolve('./views/ReaderView.vue',root+'/src/mobile/App.vue'),null)
 })
-// 桌面与 App 分开发版 (2026-10-25): 桌面 vX.Y.Z, App app-vX.Y.Z, 两边版本号各自递增
-test('desktop and App release separate version lines', () => {
+// 桌面与 App 分开发版 (2026-10-25): 桌面 vX.Y.Z, App app-vX.Y.Z, 共用版本号
+test('desktop and App share a version with separate release tags', () => {
   const check = (...args) => execFileSync(process.execPath,['scripts/check-release.mjs',...args],{cwd:root,stdio:'pipe'}).toString()
   const json = file => JSON.parse(readFileSync(`${root}/${file}`,'utf8'))
   const desktop = json('package.json').version
@@ -35,6 +35,7 @@ test('desktop and App release separate version lines', () => {
   assert.throws(()=>check('--platform','desktop','--tag',`app-v${desktop}`))
   for (const platform of ['android','ios']) {
     const app = json(`src-tauri/tauri.${platform}.conf.json`).version
+    assert.equal(app, desktop, platform + ' must use the shared release version')
     assert.match(check('--platform',platform,'--tag',`app-v${app}`),new RegExp(app.replaceAll('.','\\.')))
     assert.throws(()=>check('--platform',platform,'--tag',`v${app}`))
   }

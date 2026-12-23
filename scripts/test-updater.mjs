@@ -11,7 +11,9 @@ globalThis.__updaterTest = state
 globalThis.__APP_VERSION__ = '1.3.0'
 globalThis.__APP_ARCH__ = ''
 const updaterUrl = new URL('../src/services/updater.ts', import.meta.url).href
+const uiUrl = new URL('../src/composables/useAppUpdate.ts', import.meta.url).href
 const modules = {
+  '@tauri-apps/api/app': 'export const getBundleType = async () => globalThis.__updaterTest.bundle',
   '../storage/types': 'export const isTauri = () => globalThis.__updaterTest.native',
   './net': 'export const fetchRemote = (...args) => { globalThis.__updaterTest.calls.push(args); return globalThis.__updaterTest.fetcher(...args) }; export const remoteProxy = () => globalThis.__updaterTest.proxy',
   './toast': 'export const toast = (...args) => { globalThis.__updaterTest.toasts.push(args) }',
@@ -20,13 +22,17 @@ const modules = {
     'export const invoke = async (cmd, args) => { const s = globalThis.__updaterTest; s.invokes.push([cmd, args]); return s.invoker(cmd, args) }',
   ].join('; '),
   '../i18n': 'export const t = key => key',
-  '@tauri-apps/plugin-opener': 'export const openUrl = async url => { globalThis.__updaterTest.opened.push(url) }',
+  '@tauri-apps/plugin-opener': 'export const openUrl = async url => { globalThis.__updaterTest.opened.push(url) }; export const openPath = openUrl',
   '@tauri-apps/api/path': 'export const downloadDir = async () => "/dl"; export const join = async (...parts) => parts.join("/")',
   '@tauri-apps/plugin-fs': 'export const writeFile = async (path, data) => { globalThis.__updaterTest.written.push({ path, data }) }',
 }
 const hook = registerHooks({
   resolve(specifier, context, nextResolve) {
-    if (context.parentURL === updaterUrl && modules[specifier]) {
+    if (context.parentURL === uiUrl && specifier === '../services/updater') {
+      return { shortCircuit: true, url: updaterUrl }
+    }
+    if (context.parentURL === uiUrl && specifier === '../services/toast') specifier = './toast'
+    if ((context.parentURL === uiUrl || context.parentURL?.split('?')[0] === updaterUrl) && modules[specifier]) {
       return { shortCircuit: true, url: `data:text/javascript,${encodeURIComponent(modules[specifier])}` }
     }
     return nextResolve(specifier, context)
@@ -38,6 +44,7 @@ const {
   githubUnreachable, updatesManagedBy, SOURCE_TIMEOUTS, RELEASES_URL, MIRROR_RELEASES_URL, WEB_PROBE_MS,
   openInstaller, resumePendingInstall, installPermissionGranted, installWithPrompt, downloadErrorMessage,
 } = await import(updaterUrl)
+const { useAppUpdate } = await import(uiUrl)
 // 更新器在下载/打开链接时才动态导入 Tauri 插件, 钩子需保留到测试结束 (只拦截 updater.ts 的导入)。
 after(() => hook.deregister())
 
@@ -171,25 +178,26 @@ test('automatic foreground checks bypass old cache and throttle duplicate lifecy
   const stop = watchUpdateAvailability(info => updates.push(info))
   t.after(stop)
   await settled()
-  assert.equal(state.calls.length, 0)
+  assert.equal(state.calls.length, 1)
   assert.equal(updates[0].hasUpdate, false)
+  assert.equal(updates[1].version, '1.4.0')
 
   window.dispatchEvent(new Event('focus'))
   window.dispatchEvent(new Event('online'))
   await settled()
-  assert.equal(state.calls.length, 0)
+  assert.equal(state.calls.length, 1)
 
   now += 60_001
   document.visibilityState = 'hidden'
   document.dispatchEvent(new Event('visibilitychange'))
   await settled()
-  assert.equal(state.calls.length, 0)
+  assert.equal(state.calls.length, 1)
   document.visibilityState = 'visible'
   document.dispatchEvent(new Event('visibilitychange'))
   window.dispatchEvent(new Event('focus'))
   window.dispatchEvent(new Event('online'))
   await settled()
-  assert.equal(state.calls.length, 1)
+  assert.equal(state.calls.length, 2)
   assert.equal(updates.at(-1).version, '1.4.0')
 
   stop()
@@ -197,7 +205,7 @@ test('automatic foreground checks bypass old cache and throttle duplicate lifecy
   window.dispatchEvent(new Event('focus'))
   document.dispatchEvent(new Event('visibilitychange'))
   await settled()
-  assert.equal(state.calls.length, 1)
+  assert.equal(state.calls.length, 2)
 })
 
 test('stopped update observers ignore requests completing after unmount', async () => {
@@ -358,7 +366,8 @@ test('GitHub failure falls back to GitCode metadata and release links follow the
   const info = await checkUpdate(true)
   assert.equal(info.source, 'gitcode')
   assert.equal(info.version, '1.4.0')
-  assert.equal(state.calls.length, 2)
+  assert.equal(state.calls.length, 3)
+  assert.match(state.calls[2][0], /download\/latest\.json$/)
   assert.equal(githubUnreachable(), true)
   await openDownload(RELEASES_URL)
   await openDownload(`${GH_DL}/v1.4.0/${apk.name}`)
@@ -598,12 +607,12 @@ test('without install permission the user is sent to settings and the install re
   assert.equal(bridge.settingsOpened, 1)
 
   // 回来时还没开: 不打扰
-  assert.equal(resumePendingInstall(), false)
+  assert.equal(await resumePendingInstall(), false)
   bridge.allowed = true
-  assert.equal(resumePendingInstall(), true)
+  assert.equal(await resumePendingInstall(), true)
   assert.deepEqual(bridge.installs, [APK, APK])
   // 只接着装一次
-  assert.equal(resumePendingInstall(), false)
+  assert.equal(await resumePendingInstall(), false)
 
   // 太久以前的待安装记录不再自动打开
   bridge.allowed = false
@@ -611,7 +620,7 @@ test('without install permission the user is sent to settings and the install re
   const record = JSON.parse(state.storage.get('lightread-update-pending-install'))
   state.storage.set('lightread-update-pending-install', JSON.stringify({ ...record, at: Date.now() - 31 * 60_000 }))
   bridge.allowed = true
-  assert.equal(resumePendingInstall(), false)
+  assert.equal(await resumePendingInstall(), false)
   assert.equal(state.storage.has('lightread-update-pending-install'), false)
 })
 
@@ -707,3 +716,121 @@ test('GitCode downloads get the app User-Agent (browser UA is answered with 418)
   assert.equal(remoteUserAgent('not a url'), BROWSER_USER_AGENT)
   assert.ok(!/Mozilla|Chrome/.test(APP_USER_AGENT))
 })
+
+test('an older delayed response cannot roll back a newer result or authorize a download', async () => {
+  let resolve
+  state.fetcher = () => new Promise(done => { resolve = done })
+  const slow = checkUpdate(true)
+  state.fetcher = async () => json(release([dmg], '1.9.0'))
+  assert.equal((await checkUpdate(true)).version, '1.9.0')
+  resolve(json(release()))
+  await assert.rejects(slow, /checkFailed/)
+  assert.equal((await checkUpdate()).version, '1.9.0')
+  state.fetcher = async () => json(release())
+  await assert.rejects(checkUpdate(true, true), /checkFailed/)
+})
+
+test('a stale mirror cannot select an intermediate desktop installer', async () => {
+  let github = 0
+  state.fetcher = route([
+    [/api\.github\.com/, async () => {
+      if (++github === 1) throw new Error('timeout')
+      return json(release([dmg], '1.6.0'))
+    }],
+    [/api\.gitcode\.com/, async () => json([mirrorRelease('v1.4.0', [dmg.name, 'SHA256SUMS'])])],
+    [/download\/latest.json/, async () => json({ source: 'github', platforms: [
+      { platform: 'android', version: '2.1.0' }, { platform: 'windows', version: '1.6.0' },
+    ] })],
+  ])
+  assert.equal((await checkUpdate(true, true)).version, '1.6.0')
+  assert.equal(github, 2)
+})
+
+test('return from Android permission settings does not reopen an outdated APK', async () => {
+  const bridge = fakeBridge({ allowed: false })
+  await installWithPrompt('/cache/updates/' + APK)
+  bridge.allowed = true
+  state.fetcher = async () => json(release([{ ...apk, name: 'LightRead_v1.6.0_android_arm64.apk' }], '1.6.0'))
+  assert.equal(await resumePendingInstall(), false)
+  assert.deepEqual(bridge.installs, [APK])
+  assert.equal(state.storage.has('lightread-update-pending-install'), false)
+})
+
+test('sidebar and About recheck before opening, preserve architecture and never reuse a stale installer', async () => {
+  navigator.userAgent = 'Windows NT 10.0'
+  const sidebar = useAppUpdate(), about = useAppUpdate()
+  const bytes = new TextEncoder().encode('test installer')
+  let version = '1.4.0'
+  const asset = (arch) => {
+    const name = 'LightRead_' + version + '_' + arch
+    return { name, url: GH_DL + '/v' + version + '/' + name, size: bytes.length }
+  }
+  state.fetcher = route([
+    [/releases\/latest$/, async () => {
+      if (!version) throw new Error('offline')
+      return json(release([asset('x64-setup.exe'), asset('arm64-installer.exe')], version))
+    }],
+    [/SHA256SUMS$/, async () => text([asset('x64-setup.exe'), asset('arm64-installer.exe')].map(a => sha(bytes) + '  ' + a.name).join('\n'))],
+    [/\.exe$/, async () => binary(bytes)],
+  ])
+  await about.doCheckUpdate()
+  const arm = about.downloads.value.find(d => d.kind === 'windows-arm64')
+  assert.equal(sidebar.updateInfo.value.version, '1.4.0')
+  version = '1.5.0'
+  await sidebar.handleSidebarUpdate()
+  assert.deepEqual(state.opened, ['/dl/LightRead_1.5.0_x64-setup.exe'])
+  assert.equal(about.updateInfo.value.version, version)
+  version = ''
+  await sidebar.handleSidebarUpdate()
+  assert.equal(about.checkError.value, 'update.checkFailed')
+  assert.equal(state.opened.length, 1)
+  version = '1.6.0'
+  await about.downloadOption(arm)
+  assert.equal(state.opened.at(-1), '/dl/LightRead_1.6.0_arm64-installer.exe')
+  version = '1.7.0'
+  await about.doCheckUpdate()
+  assert.equal(about.installedPath.value, '')
+  assert.equal(sidebar.updateInfo.value.version, version)
+  assert.equal(state.written.length, 2)
+})
+
+test('macOS selects the build architecture even if WKWebView reports Intel on Apple Silicon', () => {
+  const intel = { ...dmg, name: 'LightRead_1.4.0_x64.dmg', url: '/intel' }
+  const ua = 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7)'
+  for (const [arch, selected, other] of [['x86_64', intel, dmg], ['aarch64', dmg, intel]]) {
+    globalThis.__APP_ARCH__ = arch
+    assert.equal(pickRecommendedDownload([other, selected], ua).url, selected.url)
+    assert.equal(pickRecommendedDownload([other], ua), null)
+  }
+})
+
+for (const kind of ['appimage', 'deb', 'rpm']) {
+  test('Linux keeps the installed ' + kind + ' format from startup to the next release', async t => {
+    navigator.userAgent = 'Mozilla/5.0 (X11; Linux x86_64)'
+    state.bundle = kind
+    const linux = await import(updaterUrl + '?bundle=' + kind)
+    const packages = v => [
+      'LightRead_' + v + '_amd64.AppImage',
+      'LightRead_' + v + '_amd64.deb',
+      'LightRead-' + v + '-1.x86_64.rpm',
+    ].map(name => ({ name, size: 10, url: GH_DL + '/v' + v + '/' + name }))
+    cached(packages('1.4.0'), Date.now())
+    state.fetcher = async () => json(release(packages('1.5.0'), '1.5.0'))
+    const seen = []
+    let refreshed
+    const ready = new Promise(resolve => { refreshed = resolve })
+    const stop = linux.watchUpdateAvailability(info => {
+      seen.push(linux.pickRecommendedDownload(info.assets))
+      if (seen.length === 2) refreshed()
+    })
+    t.after(stop)
+    await ready
+    assert.deepEqual(seen.map(d => d.kind), [kind, kind])
+    assert.ok(seen[1].url.includes('/v1.5.0/'))
+    assert.equal(linux.pickRecommendedDownload(packages('1.5.0').filter(a => a.url !== seen[1].url)), null)
+    state.fetcher = async () => json(release(packages('1.6.0'), '1.6.0'))
+    const next = linux.pickRecommendedDownload((await linux.checkUpdate(true, true)).assets)
+    assert.equal(next.kind, kind)
+    assert.ok(next.url.includes('/v1.6.0/'))
+  })
+}

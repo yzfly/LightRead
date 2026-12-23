@@ -84,7 +84,12 @@ export default defineConfig({
     },
   }),
   // Cloudflare 插件仅用于网页版部署; Tauri 桌面构建不加载 (且其要求 Node ≥22.15)
-  ...(process.env.TAURI_ENV_PLATFORM ? [] : [cloudflare()])],
+  ...(process.env.TAURI_ENV_PLATFORM ? [] : [cloudflare(), {
+    name: 'lightread:web-version',
+    transformIndexHtml() {
+      return [{ tag: 'meta', attrs: { name: 'lightread-version', content: pkg.version } }]
+    },
+  }])],
   css: {
     postcss: { plugins: [legacyCssFallbacks()] },
   },

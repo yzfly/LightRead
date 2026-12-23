@@ -1,7 +1,7 @@
 {
   "name": "lightread",
   "private": true,
-  "version": "2.17.0",
+  "version": "2.20.0",
   "type": "module",
   "scripts": {
     "dev": "vite",
@@ -62,6 +62,7 @@
     "test:updater": "node --experimental-strip-types --test scripts/test-updater.mjs",
     "test:mas": "node --experimental-strip-types --test scripts/test-mas-build.mjs",
     "check:release": "node scripts/check-release.mjs",
+    "check:release:all": "node scripts/check-release.mjs --all",
     "test:listen-eta": "node --experimental-strip-types --test scripts/test-listen-eta.mjs",
     "test:read-aloud": "node --experimental-strip-types --test scripts/test-read-aloud.mjs scripts/test-listen-player.mjs scripts/test-voice-catalog.mjs scripts/test-voice-picker.mjs scripts/test-local-voice.mjs scripts/test-speech-cache.mjs",
     "test:dianjing": "node --experimental-strip-types --test scripts/test-dianjing.mjs",
@@ -148,6 +149,7 @@
     "node-unrar-js": "^2.0.2",
     "opencc-js": "1.4.2",
     "pinia": "^3.0.4",
+    "postal-mime": "4.3.0",
     "vue": "^3.5.39",
     "vue-router": "^5.1.0",
     "yaml": "^2.9.0"

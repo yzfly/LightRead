@@ -1,0 +1,9 @@
+[Unit]
+Description=LightRead public issue import
+
+[Service]
+Type=oneshot
+WorkingDirectory=%h/workspace/LightRead
+Environment=PATH=%h/.local/bin:%h/.nvm/versions/node/v24.19.0/bin:/usr/local/bin:/usr/bin:/bin
+ExecStart=/usr/bin/env node scripts/wishes/collect.mjs github
+UMask=0077

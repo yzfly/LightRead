@@ -49,3 +49,4 @@ dist-mobile/
 
 # 项目主页构建产物 (scripts/build-site.mjs)
 site-dist
+/wasm/wishes/target/

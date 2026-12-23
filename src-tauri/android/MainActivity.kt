@@ -261,22 +261,43 @@ class MainActivity : TauriActivity() {
   }
 
   private fun receiveOpenIntent(intent: Intent?) {
-    val uris = intent?.let(::openUris).orEmpty()
+    val wish = intent?.action in listOf(Intent.ACTION_SEND, Intent.ACTION_SEND_MULTIPLE) &&
+      intent?.type in listOf("image/png", "image/jpeg", "image/webp", "application/zip")
+    val uris = intent?.let(::openUris).orEmpty().filter { !wish || it.scheme == "content" }
     if (uris.isEmpty()) return
     Thread {
       val dir = openInbox()
-      val copied = uris.mapNotNull { uri ->
+      var remaining = 8 * 1024 * 1024
+      val copied = (if (wish && uris.size > 3) emptyList() else uris).mapNotNull { uri ->
         try {
           val target = inboxTarget(dir, displayName(uri))
-          contentResolver.openInputStream(uri)?.use { input -> target.outputStream().use { input.copyTo(it) } }
+          contentResolver.openInputStream(uri)?.use { input ->
+            target.outputStream().use { output ->
+              if (!wish) input.copyTo(output) else {
+                val buffer = ByteArray(32768)
+                while (true) {
+                  val read = input.read(buffer)
+                  if (read < 0) break
+                  remaining -= read
+                  if (remaining < 0) { target.delete(); return@mapNotNull null }
+                  output.write(buffer, 0, read)
+                }
+              }
+            }
+          }
             ?: return@mapNotNull null
-          target.absolutePath
+          if (wish) "wish:" + target.absolutePath else target.absolutePath
         } catch (e: Exception) {
           null
         }
       }
-      if (copied.isEmpty()) return@Thread
-      synchronized(openPending) { openPending.addAll(copied) }
+      if (wish && copied.size != uris.size) {
+        copied.forEach { File(it.removePrefix("wish:")).delete() }
+        synchronized(openPending) { openPending.add("wish:error") }
+      } else {
+        if (copied.isEmpty()) return@Thread
+        synchronized(openPending) { openPending.addAll(copied) }
+      }
       // 冷启动时网页可能还没加载: 它启动后会自己来取 (startExternalOpen)
       runOnUiThread { webView?.evaluateJavascript("window.__lightreadOpenFiles?.()", null) }
     }.start()

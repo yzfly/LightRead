@@ -1,0 +1,168 @@
+<!doctype html>
+<html lang="zh-CN">
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <meta name="referrer" content="no-referrer" />
+  <title>许愿箱 · 轻阅 LightRead</title>
+  <style>
+    :root {
+      color-scheme: light dark;
+      --ink: #182d2c;
+      --sub: #586b6a;
+      --bg: #f5f6f1;
+      --card: white;
+      --accent: #116854;
+      --line: #d6e0da;
+    }
+    @media (prefers-color-scheme: dark) {
+      :root {
+        --ink: #eaf3ed;
+        --sub: #afc6bc;
+        --bg: #14221d;
+        --card: #1d3029;
+        --accent: #80d9bc;
+        --line: #41544a;
+      }
+    }
+    * {
+      box-sizing: border-box;
+    }
+    body {
+      margin: 0 auto;
+      padding: clamp(18px, 6vw, 56px) 20px;
+      max-width: 660px;
+      background: var(--bg);
+      color: var(--ink);
+      font:
+        16px/1.75 system-ui,
+        sans-serif;
+    }
+    a {
+      color: var(--accent);
+      text-underline-offset: 4px;
+    }
+    nav {
+      display: flex;
+      justify-content: space-between;
+      font-size: 14px;
+    }
+    h1 {
+      font: 600 36px/1.4 serif;
+      letter-spacing: 3px;
+      margin: 42px 0 8px;
+    }
+    p,
+    small {
+      color: var(--sub);
+    }
+    form {
+      margin: 24px 0;
+      padding: 18px;
+      background: var(--card);
+      border-radius: 16px;
+      border: 1px solid var(--line);
+    }
+    textarea {
+      width: 100%;
+      resize: vertical;
+      color: inherit;
+      background: transparent;
+      font: inherit;
+      border: none;
+      min-height: 160px;
+    }
+    button {
+      background: var(--accent);
+      color: var(--card);
+      padding: 11px 20px;
+      border: 0;
+      border-radius: 10px;
+      font: inherit;
+      cursor: pointer;
+    }
+    button:disabled {
+      opacity: 0.55;
+    }
+    footer {
+      display: flex;
+      gap: 20px;
+      align-items: center;
+      justify-content: space-between;
+      flex-wrap: wrap;
+    }
+    output {
+      overflow-wrap: anywhere;
+      color: var(--accent);
+    }
+    summary {
+      cursor: pointer;
+    }
+    details {
+      margin-top: 24px;
+    }
+  </style>
+  <nav><a href="../">轻阅 LightRead</a><a href="../privacy.html">隐私政策</a></nav>
+  <main>
+    <h1>许愿箱</h1>
+    <p>有什么想让轻阅改进的地方？告诉作者你在读什么、遇到了什么，或希望怎样使用轻阅。</p>
+    <form>
+      <textarea required maxlength="4000" aria-label="反馈内容" placeholder="我希望轻阅可以……"></textarea>
+      <footer><small>匿名投递，仅作者可见。请勿填写隐私信息。</small><button>投递愿望</button></footer>
+      <output aria-live="polite"></output>
+    </form>
+    <p>
+      需要图片、压缩包或作者回复？请登录轻阅，在「设置 → 许愿箱」里投递。也可以提交
+      <a href="https://github.com/yzfly/LightRead/issues/new">公开的 GitHub Issue</a>。
+    </p>
+    <details>
+      <summary>用自己的 AI 助手反馈</summary>
+      <p>
+        在轻阅许愿箱点「请 Agent
+        起草」，将临时说明交给你信任的助手。助手写完后，你可以修改，再确认是否投递。只能生成文字的助手可以把草稿交给你粘贴到这里。
+      </p>
+      <p id="mail" hidden>
+        使用邮箱、WorkBuddy 或 AgentMail，可以直接发到
+        <a href="mailto:lightread@inbox.jiangshu.ai">lightread@inbox.jiangshu.ai</a>。发信即投递，请先核对文字和附件。不要附上授权码或账号密码。
+      </p>
+    </details>
+  </main>
+  <script>
+    const api = 'https://sync.jiangshu.ai/v1/wishes'
+    const form = document.querySelector('form'),
+      text = form.querySelector('textarea'),
+      button = form.querySelector('button'),
+      result = form.querySelector('output')
+    text.value = (new URLSearchParams(location.hash.slice(1)).get('text') || '').slice(0, 4000)
+    if (location.hash) history.replaceState(null, '', location.pathname)
+    fetch(api + '/channels')
+      .then((r) => r.json())
+      .then((info) => {
+        const mail = document.querySelector('#mail')
+        mail.hidden = !info.email || mail.querySelector('a').textContent !== info.email
+      })
+      .catch(() => {})
+    form.onsubmit = async (event) => {
+      event.preventDefault()
+      if (!text.value.trim() || button.disabled) return
+      button.disabled = text.disabled = true
+      result.textContent = '投递中…'
+      try {
+        const res = await fetch(api + '/web', {
+          method: 'POST',
+          redirect: 'error',
+          headers: { 'content-type': 'application/json' },
+          body: JSON.stringify({ text: text.value }),
+        })
+        if (!res.ok) throw Error(res.status)
+        const { id } = await res.json()
+        result.textContent = '已收到，谢谢你的反馈。编号 ' + id
+        text.value = ''
+      } catch (e) {
+        result.textContent =
+          e.message === '429' ? '今天投递次数已达上限，请明天再试。' : '未确认收到，内容已保留，请稍后再试。'
+      } finally {
+        button.disabled = text.disabled = false
+      }
+    }
+  </script>
+</html>

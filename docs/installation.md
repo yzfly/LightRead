@@ -4,7 +4,7 @@
 
 ## 下载与安装
 
-只从本项目的 [GitHub Releases](https://github.com/yzfly/LightRead/releases/latest) 下载。页面打开后，找到 **Assets**，按照自己的系统选择文件。
+手动安装时，请从本项目的 [GitHub Releases](https://github.com/yzfly/LightRead/releases/latest) 下载。页面打开后，找到 **Assets**，按照自己的系统选择文件。
 
 文件名中的 `x.y.z` 是版本号，例如 `1.1.1`。
 
@@ -22,6 +22,18 @@
 不知道 Mac 是哪种处理器？点击左上角苹果菜单 → **关于本机**：显示“芯片 Apple M…”就下载 `aarch64.dmg`，显示“处理器 Intel”就下载 `x64.dmg`。
 
 ### macOS
+
+**用 Homebrew 安装**
+
+在终端运行下方命令，Homebrew 会从[项目的 tap](https://github.com/yzfly/homebrew-tap) 读取版本，自动下载适合本机的 DMG。
+
+```sh
+brew install yzfly/tap/lightread
+```
+
+后续用 `brew upgrade yzfly/tap/lightread` 升级。tap 的版本可能晚于 GitHub Releases。
+
+**手动安装 DMG**
 
 1. 下载对应的 `.dmg` 文件并双击打开。
 2. 把 **LightRead** 拖到 **Applications / 应用程序** 文件夹。

@@ -22,17 +22,7 @@ import { startExternalOpen } from './services/externalOpen'
 import { toast } from './services/toast'
 import { requestAutoSync, startAutoSync } from './services/sync'
 import { startTransferPolling, transferState } from './services/transfer'
-import {
-  canInAppInstall,
-  downloadErrorMessage,
-  downloadInstaller,
-  installWithPrompt,
-  openDownload,
-  pickRecommendedDownload,
-  watchPendingInstall,
-  watchUpdateAvailability,
-  type UpdateInfo,
-} from './services/updater'
+import { startUpdateChecks, useAppUpdate } from './composables/useAppUpdate'
 
 const settings = useSettings()
 onBeforeUnmount(watchReadingViewport())
@@ -62,17 +52,13 @@ let stopSync: (() => void) | undefined
 let stopTransfer: (() => void) | undefined
 let stopTransferWatch: (() => void) | undefined
 let stopUpdateChecks: (() => void) | undefined
-let stopPendingInstall: (() => void) | undefined
 
-const updateInfo = ref<UpdateInfo | null>(null)
-const updateBusy = ref(false)
-const updateProgress = ref<number | null>(null)
-const downloadedInstaller = ref('')
-const sidebarDownload = computed(() => {
-  return updateInfo.value ? pickRecommendedDownload(updateInfo.value.assets) : null
-})
+const {
+  updateInfo, checking, updateBusy, updateProgress, downloadedInstaller, sidebarDownload, handleSidebarUpdate,
+} = useAppUpdate()
 const showSidebarUpdate = computed(() => Boolean(updateInfo.value?.hasUpdate))
 const sidebarUpdateLabel = computed(() => {
+  if (checking.value) return t('update.checking')
   if (updateBusy.value) {
     return updateProgress.value == null
       ? t('update.downloadingShort')
@@ -84,56 +70,9 @@ const sidebarUpdateTitle = computed(() => t(sidebarDownload.value ? 'update.side
   version: updateInfo.value?.version ?? '',
 }))
 
-async function handleSidebarUpdate() {
-  if (updateBusy.value || !updateInfo.value) return
-
-  const download = sidebarDownload.value
-  if (!downloadedInstaller.value && (!download || !canInAppInstall())) {
-    try {
-      await openDownload(download?.url ?? updateInfo.value.pageUrl)
-      toast(t(download ? 'update.browserDownloadStarted' : 'update.platformPending'), download ? 'success' : 'info', 6000)
-    } catch {
-      toast(t('update.cannotOpenLink'), 'error')
-    }
-    return
-  }
-
-  if (!downloadedInstaller.value && download) {
-    updateBusy.value = true
-    updateProgress.value = null
-    try {
-      const encodedName = download.url.split('?')[0].split('/').pop() ?? 'LightRead-installer'
-      const fileName = decodeURIComponent(encodedName)
-      downloadedInstaller.value = await downloadInstaller(download.url, fileName, progress => {
-        updateProgress.value = progress.fraction
-      })
-    } catch (e) {
-      toast(downloadErrorMessage(e), 'error', 10_000, { label: t('update.retry'), run: () => { void handleSidebarUpdate() } })
-      return
-    } finally {
-      updateBusy.value = false
-      updateProgress.value = null
-    }
-  }
-
-  try {
-    await installWithPrompt(downloadedInstaller.value)
-  } catch (e: any) {
-    // 安装包不见了等: 下次点击重新下载
-    downloadedInstaller.value = ''
-    toast(e?.message || t('update.openFailed'), 'error', 6000)
-  }
-}
-
 onMounted(async () => {
   void initWindowChrome()
-  stopUpdateChecks = watchUpdateAvailability(info => {
-    if (updateBusy.value) return
-    if (info.version !== updateInfo.value?.version) downloadedInstaller.value = ''
-    updateInfo.value = info
-  })
-  // 安卓: 去开「安装未知应用」回来后接着安装
-  stopPendingInstall = watchPendingInstall()
+  stopUpdateChecks = startUpdateChecks()
   if (isTauri()) {
     stopNativeDrop = startNativeDrop(router, error => toast(t('library.dropFailed', { msg: String(error) }), 'error', 6000))
     stopExternalOpen = await startExternalOpen(router)
@@ -173,7 +112,6 @@ onBeforeUnmount(() => {
   stopTransferWatch?.()
   stopTransfer?.()
   stopUpdateChecks?.()
-  stopPendingInstall?.()
 })
 // 阅读页全屏沉浸, 隐藏侧栏
 const immersive = computed(() => String(route.path).startsWith('/read'))

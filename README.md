@@ -126,7 +126,7 @@ Windows · macOS · Linux · Android · iOS（TestFlight 测试版）· 网页 P
 
 ## 下载与安装
 
-桌面版和安卓 App 分开发版，各自的最新版都在下面的渠道里。已安装的应用会在应用内提示更新。
+轻阅各端使用相同版本号。桌面安装包和安卓安装包分别发布在 `vX.Y.Z` 和 `app-vX.Y.Z` 标签下，应用内会提示更新。
 
 | 渠道 | 地址 | 适合 |
 | --- | --- | --- |
@@ -149,6 +149,12 @@ Windows · macOS · Linux · Android · iOS（TestFlight 测试版）· 网页 P
 | Fedora / RHEL | `LightRead-x.y.z-1.x86_64.rpm` |
 | 其他 Linux | `LightRead_x.y.z_amd64.AppImage` |
 | Android 7.0+（arm64） | `LightRead_app-vx.y.z_android_arm64.apk` |
+
+macOS 用户也可以通过[项目的 Homebrew tap](https://github.com/yzfly/homebrew-tap) 安装，Homebrew 会自动选择 Apple 芯片或 Intel 版。
+
+```sh
+brew install yzfly/tap/lightread
+```
 
 每个版本附带 `SHA256SUMS`，可核对下载文件是否完整。安装后，把第一本书拖进轻阅即可开始。[完整安装与升级指南](docs/installation.md) · [三分钟上手](docs/manual/README.md#三分钟上手)
 

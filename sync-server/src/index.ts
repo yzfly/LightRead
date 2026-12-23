@@ -8,7 +8,7 @@
  *  - 登录: 邮箱 6 位验证码 (Resend 发信), 10 分钟有效, 每码最多试 5 次
  *  - 鉴权: Bearer token (32 字节随机数 base64url), 服务端只存 SHA-256, 登出即吊销
  *
- *  - 匿名使用统计: POST /v1/ping 心跳, GET /v1/admin/stats + /admin 统计页 (ADMIN_TOKEN 保护), 见 src/stats.ts
+ *  - 匿名使用统计: POST /v1/ping 心跳, GET /v1/admin/stats (自动化令牌或作者会话) + /admin (作者邮箱验证码登录), 见 src/stats.ts
  *  - 互传: /v1/devices, /v1/transfers (账号内设备间) 与 /v1/drops, /d/<code> (匿名取件码), 见 src/transfer.ts
  *  - 读者反馈: POST /v1/feedback (匿名可用, 可附诊断日志), /v1/admin/feedback 管理, 见 src/feedback.ts
  *
@@ -17,6 +17,8 @@
  * 建表 (一次): npx wrangler d1 execute lightread-sync --remote --file schema.sql
  */
 
+import { receiveWishMail } from './wishMail'
+import { routeWishes, expireWishes } from './wishes'
 import ADMIN_HTML from './admin.html'
 import { MAX_STATS_DAYS, beijingDay, computeStats, djRollupStatements, parsePing, recordPing, rollupStatements } from './stats'
 import { accountTransferCleanup, cleanupExpired, isTransferRoute, routeDrops, routeTransfers } from './transfer'
@@ -75,6 +77,9 @@ export interface Env {
   DEV_EXPOSE_CODE?: string
   /** 使用统计管理员令牌 (secret): GET /v1/admin/stats 的 Bearer. 未设则统计接口一律 401 */
   ADMIN_TOKEN?: string
+  WISH_IMPORT_TOKEN?: string
+  AUTHOR_EMAIL?: string
+  WISH_MAIL_READY?: string
   /**
    * 可选: 网页版地址 (如 https://example.com/). 设了之后取件码分享链接 /d/<code> 302 到
    * <WEB_APP_URL>#/transfer?code=<code>; 未设则返回纯文本说明. 不写进 wrangler.jsonc, 需要时 vars / secret 配置
@@ -226,16 +231,21 @@ export async function listKeys(bucket: R2Bucket, prefix: string): Promise<string
 
 // ---- 邮件 ----
 
-async function sendCodeEmail(env: Env, to: string, code: string): Promise<boolean> {
+// This key cannot be supplied as a valid reader email.
+const AUTHOR_CODE_KEY = 'lightread-author'
+const AUTHOR_TTL = 8 * HOUR
+
+async function sendCodeEmail(env: Env, to: string, code: string, author: boolean): Promise<boolean> {
+  const purpose = author ? '轻阅作者收件箱' : '轻阅'
   if (!env.RESEND_API_KEY) return false
   const text =
-    `你的轻阅登录验证码是 ${code}，10 分钟内有效。\n` +
+    `你的${purpose}登录验证码是 ${code}，10 分钟内有效。\n` +
     `Your LightRead sign-in code is ${code}. It expires in 10 minutes.\n\n` +
     `如果这不是你本人的操作，忽略这封邮件即可。\n` +
     `If you didn't request this, you can safely ignore this email.`
   const html =
     `<div style="font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',sans-serif;font-size:15px;line-height:1.6;color:#222">` +
-    `<p>你的轻阅登录验证码 / Your LightRead sign-in code:</p>` +
+    `<p>你的${purpose}登录验证码 / Your LightRead sign-in code:</p>` +
     `<p style="font-size:28px;font-weight:600;letter-spacing:6px;margin:16px 0">${code}</p>` +
     `<p>10 分钟内有效。如果这不是你本人的操作，忽略这封邮件即可。<br>` +
     `It expires in 10 minutes. If you didn't request this, you can safely ignore this email.</p>` +
@@ -250,7 +260,7 @@ async function sendCodeEmail(env: Env, to: string, code: string): Promise<boolea
       body: JSON.stringify({
         from: env.MAIL_FROM,
         to: [to],
-        subject: `轻阅登录验证码：${code}`,
+        subject: author ? `轻阅作者收件箱登录验证码` : `轻阅登录验证码：${code}`,
         text,
         html,
       }),
@@ -296,15 +306,17 @@ export async function authenticate(request: Request, env: Env): Promise<Session 
 
 // ---- 接口 ----
 
-async function requestCode(request: Request, env: Env): Promise<Response> {
+async function requestCode(request: Request, env: Env, author = false): Promise<Response> {
   const body = await readJson(request, MAX_AUTH_BODY)
   const email = normEmail(isObj(body) ? body.email : undefined)
   if (!email || email.length > 254 || !EMAIL_RE.test(email)) return fail(400, 'invalid_email')
 
+  if (author && email !== env.AUTHOR_EMAIL) return fail(403, 'forbidden')
+  const key = author ? AUTHOR_CODE_KEY : email
   const now = Date.now()
   const day = today(now)
   const prev = await env.DB.prepare('SELECT sent_at FROM codes WHERE email = ?1')
-    .bind(email)
+    .bind(key)
     .first<{ sent_at: number }>()
   if (prev && now - Number(prev.sent_at) < RESEND_WINDOW) {
     return fail(429, 'rate_limited', Math.ceil((RESEND_WINDOW - (now - Number(prev.sent_at))) / 1000))
@@ -314,7 +326,7 @@ async function requestCode(request: Request, env: Env): Promise<Response> {
   if ((await bump(env.DB, `code:ip:${ip}`, day)) > IP_DAILY_CODES) {
     return fail(429, 'rate_limited', secondsToNextDay(now))
   }
-  if ((await bump(env.DB, `code:email:${email}`, day)) > EMAIL_DAILY_CODES) {
+  if ((await bump(env.DB, `code:email:${key}`, day)) > EMAIL_DAILY_CODES) {
     return fail(429, 'rate_limited', secondsToNextDay(now))
   }
 
@@ -324,49 +336,59 @@ async function requestCode(request: Request, env: Env): Promise<Response> {
       'ON CONFLICT(email) DO UPDATE SET code_hash = excluded.code_hash, expires_at = excluded.expires_at, ' +
       'attempts = 0, sent_at = excluded.sent_at',
   )
-    .bind(email, await sha256Hex(`${email}:${code}`), now + CODE_TTL, now)
+    .bind(key, await sha256Hex(`${key}:${code}`), now + CODE_TTL, now)
     .run()
 
-  if (env.DEV_EXPOSE_CODE === '1') return json(200, { devCode: code })
+  if (env.DEV_EXPOSE_CODE === '1' && !env.RESEND_API_KEY) return json(200, { devCode: code })
 
-  if (!(await sendCodeEmail(env, email, code))) {
+  if (!(await sendCodeEmail(env, email, code, author))) {
     // 发信失败则作废这条验证码, 用户可立即重试 (当日计数照算)
-    await env.DB.prepare('DELETE FROM codes WHERE email = ?1 AND sent_at = ?2').bind(email, now).run()
+    await env.DB.prepare('DELETE FROM codes WHERE email = ?1 AND sent_at = ?2').bind(key, now).run()
     return fail(502, 'email_failed')
   }
   return noContent()
 }
 
-async function verifyCode(request: Request, env: Env): Promise<Response> {
+async function verifyCode(request: Request, env: Env, author = false): Promise<Response> {
   const body = await readJson(request, MAX_AUTH_BODY)
   if (!isObj(body)) return fail(400, 'invalid_code')
   const email = normEmail(body.email)
   const code = typeof body.code === 'string' ? body.code.trim() : ''
-  if (!email || !/^\d{6}$/.test(code)) return fail(400, 'invalid_code')
+  if (!EMAIL_RE.test(email) || !/^\d{6}$/.test(code)) return fail(400, 'invalid_code')
 
+  if (author && email !== env.AUTHOR_EMAIL) return fail(403, 'forbidden')
+  const key = author ? AUTHOR_CODE_KEY : email
   const now = Date.now()
   // 先占用一次尝试再比对: 并发请求也逃不过 5 次上限
   const row = await env.DB.prepare(
     'UPDATE codes SET attempts = attempts + 1 WHERE email = ?1 RETURNING code_hash, expires_at, attempts',
   )
-    .bind(email)
+    .bind(key)
     .first<{ code_hash: string; expires_at: number; attempts: number }>()
   if (!row) return fail(400, 'invalid_code')
   if (Number(row.expires_at) < now) {
-    await env.DB.prepare('DELETE FROM codes WHERE email = ?1').bind(email).run()
+    await env.DB.prepare('DELETE FROM codes WHERE email = ?1').bind(key).run()
     return fail(400, 'invalid_code')
   }
   if (Number(row.attempts) > CODE_MAX_ATTEMPTS) return fail(429, 'too_many_attempts')
-  if ((await sha256Hex(`${email}:${code}`)) !== row.code_hash) {
+  if ((await sha256Hex(`${key}:${code}`)) !== row.code_hash) {
     return Number(row.attempts) >= CODE_MAX_ATTEMPTS
       ? fail(429, 'too_many_attempts')
       : fail(400, 'invalid_code')
   }
   // 验证码一次性: 删除成功的请求才算数 (防止同一个码并发换出两个会话)
   const del = await env.DB.prepare('DELETE FROM codes WHERE email = ?1 AND code_hash = ?2')
-    .bind(email, row.code_hash)
+    .bind(key, row.code_hash)
     .run()
   if (!del.meta.changes) return fail(400, 'invalid_code')
+
+  if (author) {
+    const token = 'author_' + base64url(crypto.getRandomValues(new Uint8Array(32)))
+    const expires = now + AUTHOR_TTL
+    await env.DB.prepare('INSERT INTO author_sessions(token_hash, email, expires_at) VALUES(?,?,?)')
+      .bind(await sha256Hex(token), email, expires).run()
+    return json(200, { token, expires }, NO_STORE)
+  }
 
   await env.DB.prepare('INSERT INTO users(id, email, created_at) VALUES(?1, ?2, ?3) ON CONFLICT(email) DO NOTHING')
     .bind(crypto.randomUUID(), email, now)
@@ -415,6 +437,7 @@ async function deleteMe(session: Session, env: Env): Promise<Response> {
   const transferCleanup = await accountTransferCleanup(env, id)
   await env.DB.batch([
     ...transferCleanup,
+    env.DB.prepare('DELETE FROM wishes WHERE owner = ?1').bind(id),
     env.DB.prepare('DELETE FROM sessions WHERE user_id = ?1').bind(id),
     env.DB.prepare('DELETE FROM codes WHERE email = ?1').bind(email),
     env.DB.prepare('DELETE FROM counters WHERE key = ?1').bind(`put:${id}`),
@@ -576,8 +599,7 @@ async function handlePing(request: Request, env: Env): Promise<Response> {
 }
 
 /** Bearer 与 ADMIN_TOKEN 比对: 先各自 SHA-256 再定长逐字节异或, 不因前缀匹配长度泄露时间差 */
-export async function isAdmin(request: Request, env: Env): Promise<boolean> {
-  const expected = env.ADMIN_TOKEN
+export async function matchesServiceToken(request: Request, expected: string | undefined): Promise<boolean> {
   if (!expected) return false
   const m = /^Bearer\s+(\S{1,512})$/.exec(request.headers.get('authorization') ?? '')
   if (!m) return false
@@ -587,6 +609,19 @@ export async function isAdmin(request: Request, env: Env): Promise<boolean> {
   let diff = 0
   for (let i = 0; i < a.length; i++) diff |= a[i] ^ b[i]
   return diff === 0
+}
+
+export async function isAuthor(request: Request, env: Env): Promise<boolean> {
+  const token = /^Bearer (author_[a-zA-Z0-9_-]{43})$/.exec(request.headers.get('authorization') ?? '')?.[1]
+  if (!token || !env.AUTHOR_EMAIL) return false
+  const row = await env.DB.prepare('SELECT 1 FROM author_sessions WHERE token_hash=? AND email=? AND expires_at>?')
+    .bind(await sha256Hex(token), env.AUTHOR_EMAIL, Date.now()).first()
+  return !!row
+}
+
+// Existing statistics and legacy feedback automation cannot access the wish inbox.
+async function isAdmin(request: Request, env: Env) {
+  return (await isAuthor(request, env)) || matchesServiceToken(request, env.ADMIN_TOKEN)
 }
 
 const NO_STORE = { 'cache-control': 'no-store' }
@@ -626,11 +661,22 @@ async function route(request: Request, env: Env): Promise<Response> {
 
   if (method === 'OPTIONS') return new Response(null, { status: 204, headers: CORS })
   if (method === 'GET' && pathname === '/health') return json(200, { ok: true })
+  if (method === 'POST' && pathname === '/v1/admin/auth/code') return requestCode(request, env, true)
+  if (method === 'POST' && pathname === '/v1/admin/auth/verify') return verifyCode(request, env, true)
+  if (method === 'POST' && pathname === '/v1/admin/auth/logout') {
+    if (!(await isAuthor(request, env))) return fail(401, 'unauthorized')
+    await env.DB.prepare('DELETE FROM author_sessions WHERE token_hash=?')
+      .bind(await sha256Hex(request.headers.get('authorization')!.slice(7))).run()
+    return noContent()
+  }
   if (method === 'POST' && pathname === '/v1/auth/code') return requestCode(request, env)
   if (method === 'POST' && pathname === '/v1/auth/verify') return verifyCode(request, env)
   if (method === 'POST' && pathname === '/v1/ping') return handlePing(request, env)
   if (method === 'GET' && pathname === '/v1/admin/stats') return adminStats(request, env, search)
   if (method === 'GET' && (pathname === '/admin' || pathname === '/admin/')) return adminPage()
+  if (/^\/v1\/(admin\/)?wishes(\/|$)/.test(pathname) || pathname === '/.well-known/agent-card.json') {
+    return routeWishes(request, env, pathname)
+  }
   if (method === 'POST' && pathname === '/v1/feedback') {
     // 登录可选: 带了有效 token 就记下账号, 无效 token 当匿名处理
     const session = await authenticate(request, env)
@@ -674,6 +720,7 @@ async function route(request: Request, env: Env): Promise<Response> {
 }
 
 export default {
+  email: receiveWishMail,
   async fetch(request: Request, env: Env): Promise<Response> {
     try {
       return await route(request, env)
@@ -691,6 +738,7 @@ export default {
     const now = Date.now()
     ctx.waitUntil(
       env.DB.batch([
+        env.DB.prepare('DELETE FROM author_sessions WHERE expires_at <= ?1').bind(now),
         env.DB.prepare('DELETE FROM codes WHERE expires_at < ?1').bind(now),
         env.DB.prepare('DELETE FROM counters WHERE day < ?1').bind(today(now - 2 * DAY)),
         ...rollupStatements(env.DB, beijingDay(now)),
@@ -698,6 +746,7 @@ export default {
     )
     ctx.waitUntil(env.DB.batch(djRollupStatements(env.DB, beijingDay(now))).catch(e => console.warn('dj rollup failed', e?.message)))
     ctx.waitUntil(cleanupExpired(env, now))
+    ctx.waitUntil(expireWishes(env, now))
     ctx.waitUntil(cleanupFeedbackLogs(env, now).catch(e => console.warn('feedback cleanup failed', e?.message)))
   },
 }

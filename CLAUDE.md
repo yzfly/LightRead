@@ -11,12 +11,12 @@
 - 查看报告：`~/.local/state/lightread-issue-iteration/issue-<编号>.md`；同目录下的 `issue-<编号>/` 保存 checkout 和本地分支，`issue-<编号>.log` 保存运行日志。查看调度：`systemctl --user list-timers lightread-issue-iteration.timer`。
 - 收到补充后可手动重新投递：`gh workflow run issue-iteration.yml -R yzfly/LightRead --ref main -f issue=<编号>`。相同 run 自动去重，已关闭的 issue 跳过。应用内反馈与旧 issue 仍由原三天巡检处理。
 
-## 分支与版本（2026-10-25 用户确认：桌面与 App 分开发版）
+## 分支与版本（2026-12-23 全端统一版本号，保留两个发布渠道）
 
 - **`main` 是唯一开发主干**，桌面与 App 共用。共享层（存储、同步、阅读引擎、全部 Rust）一处修改两端生效。App 专属界面在 `src/mobile/`，由构建平台选择（`vite.platform.ts`），不按窗口宽度切换产品；桌面借鉴 App 设计时改桌面自己的文件，不直接引用 `src/mobile/`（见 `src/mobile/README.md`）。PDF 重排等 App 功能的入口留在 `src/mobile/`，引擎可放共享服务。
 - 只有在给已发布版本打补丁、而 `main` 已有未发布改动时，才从对应 tag 拉 `release/desktop-X.Y` 或 `release/app-X.Y`；修复先进 `main` 再 cherry-pick。
 - 只读历史分支：`archive/main-1.x`（1.x 桌面旧主干）、`release/1.20.0`（1.x 全平台最终版）。原 `Dev` 已并入 `main`。
-- 两条版本线各自递增，互不等待：
+- **全端交付（2026-12-23 用户要求）**。许愿箱、系列管理、更新检查等共同功能和修复，默认同批更新 Windows、macOS、Linux、网页版、Android 和 iOS。从 2.20.0 起，全端使用相同的 X.Y.Z 版本号和同一份已验收源码。发布前先核对功能覆盖，再同步更新下表中的所有版本文件。同一提交分别打桌面和 App 标签。iOS 通过 TestFlight 更新，Flatpak 由包管理器更新。
 
 | | tag | 版本来源 | GitHub Release |
 |---|---|---|---|
@@ -26,13 +26,19 @@
 - 为什么必须这样分：已安装的桌面更新器只读 GitHub latest（`vX.Y.Z`）；已安装的 App 更新器取版本最高、带 `_android_arm64.apk` 与 `SHA256SUMS` 的 `vX.Y.Z` / `app-vX.Y.Z`。桌面 Release 混入 APK 会被推给 App 用户，App Release 设为 latest 会被推给桌面用户。`scripts/check-release.mjs` 与 `scripts/test-platform-boundary.mjs` 强制桌面只用 `v`、App 只用 `app-v`。v2.2.0–v2.2.5 是当时统一发版的全平台 Release；`app-v2.0.0` 的 tag 与资产保留（该 APK 只识别 `app-v2.x`）。
 - Release 标题只用版本号。App 默认在线语音；K30 已将旧离线选择改为在线，测试恢复设置时不要改回离线。
 
+## 每次功能交付前的真机验证（2026-12-22 用户要求）
+
+每次新增功能或修复问题后都要主动做真机验证，不等到发版时才测。桌面和安卓共用的功能在 Windows 和 Android 真机上分别验证，平台专属功能在对应真机验证。使用实际客户端走通用户操作路径，检查相关功能及数据保留情况。发现问题后修复并用新构建复测，验证通过后再报完成或按授权发版。
+
+记录设备、版本、操作、实际结果及未覆盖项。自动化测试、网页预览和模拟器可辅助排查。缺少真机或连接受阻时，标明待真机验证，不得据此宣称通过。
+
 ## K30 真机验收（2026-10-18 用户要求）
 
 完整验收先设计测试计划与能力清单，再自顶向下逐项点击每个栏目、窗口、功能和按钮。阅读样本用《理想国》和 K30 已有书籍，不以短合成文本代替长文验收；不为节省耗时省略检查。逐项记录实际结果、证据、缺陷和受阻条件，遵循 [K30 验收约定](docs/testing/k30-ui-acceptance.md)。
 
 ## iOS（2026-11-11 起，实验中，未发版）
 
-没有 iPhone 真机：在 MacAir（Xcode 27.2 + iOS 模拟器，源码副本 `~/workspace/lightread-ios-build`）用模拟器验收，做法见 [iOS 模拟器验收](docs/testing/ios-simulator.md)，设计与分阶段计划见 `docs/plans/ios-app.md`。
+没有 iPhone 真机时，可在 MacAir（Xcode 27.2 + iOS 模拟器，源码副本 `~/workspace/lightread-ios-build`）用模拟器预检，仍需在 iPhone 真机完成验收。做法见 [iOS 模拟器验收](docs/testing/ios-simulator.md)，设计与分阶段计划见 `docs/plans/ios-app.md`。
 - 只用 `npm run ios:sim` 出模拟器包、`npm run ios:ipa` 出未签名真机包、`npm run ios:appstore -- --upload` 出 App Store 签名包并传 TestFlight（都是 `scripts/build-ios.mjs`）；`gen/apple` 不入库。
 - **分发走 TestFlight（2026-11-14 用户决定），不发未签名 IPA**：App Store Connect 的 App 是「轻阅 LightRead」（`com.yzfly.lightread`）。签名在 MacAir：Apple Distribution 证书在签名钥匙串，描述文件「LightRead App Store」，跑之前先解锁钥匙串并载入 `~/.config/apple-signing/env`（见 jiangshu-infra `reports/macos-signing.md`）。外部测试组「公开测试」的公开链接写在 `aboutLinks.ts` 的 `IOS_TESTFLIGHT_URL`（关于页、官网下载区、`/download/ios` 都用它）；新构建加进这个组并提交 Beta 审核后才对测试者生效。App Store Connect API 密钥只能上传构建、写「测试内容」，加测试组、提交 Beta 审核、过期旧构建都返回 403：这些网页步骤**在 MacAir 的 Ego Lite 里操作**（用户 2026-11-23 要求，ego-browser，未登录时 `handOff()` 交给用户登录）。同一 `CFBundleVersion` 只能传一次；TestFlight 构建 90 天过期，随 App 发版上传。隐私政策 `docs/privacy.md`（官网 `privacy.html`），新增联网功能要同步更新。
 - iOS 构建不提供影子图书馆书源（Z-Library、Anna's Archive，`webBookSources.ts` 的 `shadowLibrary`），免得审核以版权为由拒绝；其他平台不变。
@@ -221,6 +227,12 @@ sync-server/           轻阅账号后端 (Cloudflare Worker + D1 + R2, sync.jia
 - `DEV_EXPOSE_CODE` 只用于本地测试，**生产绝不能设**（否则任何人都能拿到任意邮箱的验证码）。
 
 ## 发版流程
+
+### 全端共同更新
+
+1. 开始前核对官方 `https://code.jiangshu.ai/LightRead/download/latest.json`、网页版和 TestFlight 公开测试组。按上表同步修改仓库里的桌面和 App 版本。每个端列出本次功能的验证结果，受平台限制的项目写明原因。
+2. 用同一批源码准备候选目录。桌面七个安装包放在 `desktop/`，Android 正式签名 APK 与 iOS App Store 签名 IPA 放在 `app/`。单独构建网页 PWA（不设置 `TAURI_ENV_PLATFORM`），将 `dist/` 的静态文件放到 `web/`，排除本机部署配置 `wrangler.json`。在首次公开前运行 `npm run check:release:all -- <候选目录>`。它检查版本递增、各端包名、文件存在和网页版本。签名、校验和、真机验收及发布授权仍按下文执行。
+3. 获得发布授权后分别完成桌面 Release、Android Release、网页版部署及 iOS TestFlight 分发。发布后核对下载清单中全部七个桌面包和 APK，检查已部署网页入口的 `meta[name="lightread-version"]` 与实际“关于”版本，核实 TestFlight 公开测试组已包含目标版本且对外可测。分别报告各端用户可获得的版本和待办，不能用 APK 或上传成功代替 iOS 上线结果。
 
 通用规则：
 - 提交信息用 `release: vX.Y.Z`（桌面）或 `release: app-vX.Y.Z`（App），正文写用户可见变化、修复、验证与已知限制，作为 Release 说明。
