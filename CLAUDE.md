@@ -228,7 +228,8 @@ sync-server/           轻阅账号后端 (Cloudflare Worker + D1 + R2, sync.jia
 
 1. 开始前核对官方 `https://code.jiangshu.ai/LightRead/download/latest.json`、网页版和 TestFlight 公开测试组。按上表同步修改仓库里的桌面和 App 版本。每个端列出本次功能的验证结果，受平台限制的项目写明原因。
 2. 用同一批源码准备候选目录。桌面七个安装包放在 `desktop/`，Android 正式签名 APK 与 iOS App Store 签名 IPA 放在 `app/`。单独构建网页 PWA（不设置 `TAURI_ENV_PLATFORM`），将 `dist/` 的静态文件放到 `web/`，排除本机部署配置 `wrangler.json`。在首次公开前运行 `npm run check:release:all -- <候选目录>`。它检查版本递增、各端包名、文件存在和网页版本。签名、校验和、真机验收及发布授权仍按下文执行。
-3. 获得发布授权后分别完成桌面 Release、Android Release、网页版部署及 iOS TestFlight 分发。发布后核对下载清单中全部七个桌面包和 APK，检查已部署网页入口的 `meta[name="lightread-version"]` 与实际“关于”版本，核实 TestFlight 公开测试组已包含目标版本且对外可测。分别报告各端用户可获得的版本和待办，不能用 APK 或上传成功代替 iOS 上线结果。
+3. 同批发布时，桌面和 App 两个 workflow 都可以传 `-f draft_only=true`，先完成全部检查并保留草稿。确认同一提交、相同版本、两边校验通过且安装包未变，再公开两份 Release（桌面设为 latest，App 用 `--latest=false`），分别触发 `mirror-gitcode.yml` 并为桌面触发 `distribute.yml`。
+4. 获得发布授权后分别完成桌面 Release、Android Release、网页版部署及 iOS TestFlight 分发。发布后核对下载清单中全部七个桌面包和 APK，检查已部署网页入口的 `meta[name="lightread-version"]` 与实际“关于”版本，核实 TestFlight 公开测试组已包含目标版本且对外可测。分别报告各端用户可获得的版本和待办，不能用 APK 或上传成功代替 iOS 上线结果。
 
 通用规则：
 - 提交信息用 `release: vX.Y.Z`（桌面）或 `release: app-vX.Y.Z`（App），正文写用户可见变化、修复、验证与已知限制，作为 Release 说明。
