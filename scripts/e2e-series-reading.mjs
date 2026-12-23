@@ -1,0 +1,201 @@
+// Run against a built desktop or mobile frontend using E2E_BASE and E2E_MOBILE=1.
+import { chromium } from 'playwright'
+import assert from 'node:assert/strict'
+import { readFileSync } from 'node:fs'
+import { strToU8, zipSync } from 'fflate'
+
+const mobile = !!process.env.E2E_MOBILE
+const base = process.env.E2E_BASE || 'http://127.0.0.1:4173'
+const browser = process.env.E2E_CDP ? await chromium.connectOverCDP(process.env.E2E_CDP) : await chromium.launch()
+const page = await browser.newPage({ locale: 'zh-CN', viewport: mobile ? { width: 390, height: 844 } : { width: 1280, height: 820 }, hasTouch: mobile, serviceWorkers: 'block' })
+page.setDefaultTimeout(process.env.E2E_CDP ? 45000 : 9000)
+const errors = []
+page.on('pageerror', e => { errors.push(e.message); console.error(e.message) })
+const png = readFileSync(new URL('../public/icon-192.png', import.meta.url))
+const file = (name, mimeType, buffer) => ({ name, mimeType, buffer })
+const body = Array.from({ length: 340 }, (_,i) => `<p id="p${i}">第${i}段。山水之间，文字如流水。${'远山渐渐沉入暮色，一叶扁舟横过江面。'.repeat(6)}</p>`).join('')
+const chapter = text => strToU8(`<html xmlns="http://www.w3.org/1999/xhtml" xmlns:epub="http://www.idpf.org/2007/ops"><head><title>江南</title></head><body>${text}</body></html>`)
+const epub = zipSync({
+  mimetype: strToU8('application/epub+zip'),
+  'META-INF/container.xml': strToU8('<container xmlns="urn:oasis:names:tc:opendocument:xmlns:container" version="1.0"><rootfiles><rootfile full-path="book.opf" media-type="application/oebps-package+xml"/></rootfiles></container>'),
+  'book.opf': strToU8(`<package xmlns="http://www.idpf.org/2007/opf" version="3.0" unique-identifier="id">
+    <metadata xmlns:dc="http://purl.org/dc/elements/1.1/"><dc:identifier id="id">river</dc:identifier><dc:title>江南游记</dc:title><dc:language>zh</dc:language></metadata>
+    <manifest><item id="a" href="a.xhtml" media-type="application/xhtml+xml"/><item id="b" href="b.xhtml" media-type="application/xhtml+xml"/><item id="img" href="img.png" media-type="image/png"/></manifest>
+    <spine><itemref idref="a"/><itemref idref="b"/></spine></package>`),
+  'a.xhtml': chapter(`<a class="duokan-footnote" href="b.xhtml#n1">①</a><img src="img.png" width="80" alt="插画"/>${body}`),
+  'b.xhtml': chapter('<aside epub:type="footnote" id="n1">脚注正文在另一章</aside>'),
+})
+const wait = ms => page.waitForTimeout(ms)
+const click = sel => page.locator(sel).first().click()
+const doc = fn => page.evaluate(fn)
+const tab = async name => {
+  const button = page.getByRole('tab', { name, exact: true })
+  if (await button.count()) await button.click()
+}
+async function settings() {
+  await page.evaluate(() => document.querySelector('.bar-peek.top')?.dispatchEvent(new MouseEvent('mouseenter')))
+  const toolbar = page.getByTitle('排版设置', { exact: true })
+  if (await toolbar.isVisible()) await toolbar.click()
+  else await page.locator('.dock button', { hasText: '排版' }).click()
+  await page.locator('.book-layout').waitFor()
+}
+async function open() {
+  await page.locator('.book-card', { hasText: '江南游记' }).click()
+  await page.waitForFunction(() => document.querySelector('foliate-view')?.renderer?.getContents?.()[0]?.doc?.querySelector('#p0'))
+  await page.locator('.nav.next').waitFor({state:'attached'})
+  await wait(400)
+}
+async function swipe(follow) {
+  const cdp = await page.context().newCDPSession(page)
+  const touch = (type, x) => cdp.send('Input.dispatchTouchEvent', {
+    type, touchPoints: x ? [{ x, y: 360, id: 1 }] : [],
+  })
+  const position = () => doc(() => document.querySelector('foliate-view').renderer.containerPosition)
+  const start = await position()
+  await touch('touchStart', 320)
+  for (let x = 300; x >= 80; x -= 20) await touch('touchMove', x)
+  const beforeLift = await position()
+  if (process.env.E2E_OUT && follow) await page.screenshot({path:process.env.E2E_OUT + '-swipe.png'})
+  await touch('touchEnd')
+  await wait(600)
+  assert.equal(beforeLift > start, follow)
+  assert.ok(await position() > start)
+  await cdp.detach()
+}
+
+async function resize() {
+  await doc(async () => {
+    const v = document.querySelector('foliate-view')
+    await v.goTo('a.xhtml#p170')
+    const r = v.renderer
+    const render = r.render.bind(r)
+    window.reflows = 0
+    r.render = (...args) => { window.reflows++; return render(...args) }
+  })
+  await wait(400)
+  // Animate the actual reading viewport in the browser so CDP latency cannot throttle the drag.
+  await doc(async () => {
+    const el = document.querySelector('.content')
+    window.reflows = 0
+    for (let i = 1; i <= 28; i++) {
+      el.style.width = (1280 - i * 12) + 'px'
+      await new Promise(requestAnimationFrame)
+    }
+  })
+  await wait(480)
+  const result = await doc(() => {
+    const v = document.querySelector('foliate-view')
+    const range = v.lastLocation.range
+    return { reflows: window.reflows, atAnchor: range.intersectsNode(range.startContainer.ownerDocument.getElementById('p170')) }
+  })
+  console.log('28-frame resize', result)
+  assert.ok(result.reflows > 0 && result.reflows <= 3)
+  assert.ok(result.atAnchor)
+  await page.setViewportSize({width:1024,height:760})
+  await doc(() => { document.querySelector('.content').style.width = '' })
+  await wait(500)
+  assert.ok(await doc(() => {
+    const r = document.querySelector('foliate-view').lastLocation.range
+    return r.intersectsNode(r.startContainer.ownerDocument.getElementById('p170'))
+  }))
+}
+try {
+  await page.goto(base + '/#/library')
+  await page.locator('input[type=file][multiple]').setInputFiles([
+    file('江南游记.epub','application/epub+zip', Buffer.from(epub)),
+    file('北方游记.txt','text/plain',Buffer.from('第一章 北方\n'+'远处是山。'.repeat(500))),
+  ])
+  await page.locator('.book-card', {hasText:'北方游记'}).waitFor()
+  if (process.env.E2E_RESIZE_ONLY) {
+    await open()
+    await resize()
+    assert.deepEqual(errors, [])
+  } else {
+    await click('.new-series')
+    await page.locator('.organize input').first().fill('山河游记')
+    for (const title of ['北方游记','江南游记']) await page.locator('.candidates button',{hasText:title}).click()
+    await page.locator('.organize li').last().getByLabel('上移').click()
+    await click('.app-modal-footer .btn-primary')
+    await page.locator('.folder[aria-pressed=true]').waitFor()
+    await page.reload()
+    await click('.folder')
+    await page.locator('.folder[aria-pressed=true]').waitFor()
+    assert.match(await page.locator('.book-card').first().innerText(), /江南游记/)
+    assert.equal(await page.locator('.book-card').count(), 2)
+    if (process.env.E2E_OUT) await page.screenshot({path:process.env.E2E_OUT+'-shelf.png'})
+    console.log('PASS create, reorder and reopen series')
+    await click('.edit-series')
+    await page.locator('.organize li').last().getByLabel('移出系列').click()
+    await click('.app-modal-footer .btn-primary')
+    await page.waitForFunction(() => document.querySelectorAll('.book-card').length === 1)
+    await click('.folder')
+    await page.waitForFunction(() => document.querySelectorAll('.book-card').length === 2)
+    await open()
+    await doc(() => document.querySelector('foliate-view').renderer.getContents()[0].doc.querySelector('a').click())
+    await page.locator('.app-modal .note', {hasText:'脚注正文在另一章'}).waitFor()
+    await click('.app-modal-close')
+    await doc(() => document.querySelector('foliate-view').renderer.getContents()[0].doc.querySelector('img').click())
+    await click('.zoom button:last-child')
+    assert.match(await page.locator('.zoom').innerText(), /150%/)
+    await click('.app-modal-close')
+    console.log('PASS cross-section Duokan note and image zoom')
+    await settings()
+    await click('.book-layout button')
+    await tab('文字')
+    await click('.extras summary')
+    await page.locator('.extras textarea').fill('p { color: rgb(33, 55, 88) !important }')
+    await page.locator('.extras').getByRole('button',{name:'保存'}).click()
+    await tab('配色')
+    await page.locator('.extras input[type=file]').setInputFiles(file('paper.png','image/png',png))
+    await page.locator('.reader-wallpaper').waitFor()
+    await tab('页面')
+    await page.getByRole('button',{name:'翻页',exact:true}).click()
+    await page.getByRole('button',{name:'仿真纸张'}).click()
+    await page.locator('.extras input[type=checkbox]').last().check()
+    await click('.extras .grid button')
+    await page.locator('.extras summary',{hasText:'页眉'}).click()
+    await page.locator('.fields button').first().click()
+    await page.locator('.app-select-option',{hasText:'书名'}).click()
+    if (process.env.E2E_OUT) await page.screenshot({path:process.env.E2E_OUT+'-options.png'})
+    await click('.tp-close')
+    await page.waitForFunction(() => {
+      const r = document.querySelector('foliate-view').renderer
+      return r.hasAttribute('paper-turn') && r.heads?.[0]?.textContent === '江南游记' && getComputedStyle(r.getContents()[0].doc.querySelector('p')).color === 'rgb(33, 55, 88)'
+    })
+    await doc(() => document.querySelector('.nav.next').click())
+    await page.waitForFunction(()=>document.querySelector('foliate-view').renderer.page > 1)
+    console.log('PASS independent CSS, background, header, tap grid and paper turn')
+    if (!mobile) await resize()
+    else {
+      await swipe(true)
+      await settings()
+      await tab('页面')
+      await page.locator('.extras input[type=checkbox]').first().uncheck()
+      await click('.tp-close')
+      await page.waitForFunction(() => document.querySelector('foliate-view').renderer.hasAttribute('no-follow'))
+      await swipe(false)
+      console.log('PASS touch drag with and without following the finger')
+    }
+    await settings()
+    await tab('文字')
+    await page.getByRole('button',{name:'竖排',exact:true}).click()
+    await page.waitForFunction(()=>document.querySelector('foliate-view').renderer.layoutDirection.vertical)
+    await click('.tp-close')
+    await doc(()=> { location.hash = '#/library' })
+    await page.locator('.new-series').waitFor()
+    await open()
+    await page.waitForFunction(()=>document.querySelector('foliate-view').renderer.layoutDirection.vertical)
+    await settings()
+    assert.equal(await page.locator('.book-layout button').getAttribute('aria-checked'),'true')
+    await click('.book-layout button')
+    await page.waitForFunction(()=>!document.querySelector('foliate-view').renderer.layoutDirection.vertical)
+    await page.locator('.reader-wallpaper').waitFor({state:'detached'})
+    assert.deepEqual(errors,[])
+    console.log('PASS vertical writing, reopen and restore global layout')
+  }
+} catch (error) {
+  if (page.isClosed()) throw error
+  console.error(page.url(),(await page.locator('body').innerText()).slice(-500))
+  if (process.env.E2E_OUT) await page.screenshot({path:process.env.E2E_OUT+'-fail.png'})
+  throw error
+} finally { await page.close(); await browser.close() }

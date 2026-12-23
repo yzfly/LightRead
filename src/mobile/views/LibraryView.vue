@@ -3,6 +3,7 @@
 let readerReturnBooklist: string | null = null
 </script>
 <script setup lang="ts">
+import SeriesShelf from '../../components/SeriesShelf.vue'
 import BookCover from '../components/BookCover.vue'
 import RecommendedBooklists from '../components/RecommendedBooklists.vue'
 import { askConfirm, deleteConfirmOptions } from '../../services/confirm.ts'
@@ -65,7 +66,7 @@ const keyword = ref('')
 const paperStatus = ref<'' | PaperState>('')
 const shelfStatus = ref<'all' | 'reading' | 'unread' | 'finished'>('all')
 const shelfChoices = ['all', 'reading', 'unread', 'finished'] as const
-const sortBy = ref<'recent' | 'added' | 'title' | 'author'>('recent')
+const sortBy = ref<'series' | 'recent' | 'added' | 'title' | 'author'>('recent')
 const fileInput = ref<HTMLInputElement>()
 const dragging = ref(false)
 const importing = ref(false)
@@ -242,6 +243,12 @@ const kindBooks = computed(() =>
 const activeBooklist = computed(() =>
   library.booklists.find(item => item.id === activeBooklistId.value))
 
+const inSeries = computed(() => !!activeBooklistId.value && settings.seriesIds.includes(activeBooklistId.value))
+watch([activeBooklistId, inSeries], () => {
+  if (inSeries.value) sortBy.value = 'series'
+  else if (sortBy.value === 'series') sortBy.value = 'recent'
+}, { immediate: true })
+
 const filtered = computed(() => {
   let list = kindBooks.value
   if (!paperMode.value && shelfStatus.value !== 'all') list = list.filter(b => shelfStatus.value === 'finished' ? (b.progress ?? 0) >= .99 : shelfStatus.value === 'unread' ? !b.lastReadAt && !(b.progress ?? 0) : (b.progress ?? 0) < .99 && (!!b.lastReadAt || (b.progress ?? 0) > 0))
@@ -260,6 +267,10 @@ const filtered = computed(() => {
   }
   const sorted = [...list]
   switch (sortBy.value) {
+    case 'series': {
+      const ranks = new Map((library.booklistBookIds[activeBooklistId.value] ?? []).map((id, i) => [id, i]))
+      return sorted.sort((a, b) => (ranks.get(a.id) ?? Infinity) - (ranks.get(b.id) ?? Infinity))
+    }
     case 'recent':
       sorted.sort((a, b) => (b.lastReadAt ?? b.addedAt) - (a.lastReadAt ?? a.addedAt))
       break
@@ -561,6 +572,7 @@ async function deleteBooklist(id: string) {
   const item = library.booklists.find(booklist => booklist.id === id)
   if (!item || !(await askConfirm(t('library.deleteBooklistConfirm', { name: item.name }), deleteConfirmOptions()))) return
   await library.deleteBooklist(id)
+  if (settings.seriesIds.includes(id)) settings.seriesIds = settings.seriesIds.filter(key => key !== id)
   if (activeBooklistId.value === id) activeBooklistId.value = ''
   delete booklistRenames.value[id]
   toast(t('library.booklistDeleted'), 'success')
@@ -844,6 +856,7 @@ async function batchClearTags() {
         </button>
       </div>
       <AppSelect v-if="!phone" v-model="sortBy" class="input sort" :aria-label="t('common.sortBy')">
+        <option v-if="inSeries" value="series">{{ t('series.sort') }}</option>
         <option value="recent">{{ t('library.sortRecent') }}</option>
         <option value="added">{{ t('library.sortAdded') }}</option>
         <option value="title">{{ t(paperMode ? 'library.sortPaperTitle' : 'library.sortTitle') }}</option>
@@ -1004,6 +1017,7 @@ async function batchClearTags() {
     <div v-if="library.loaded && (kindBooks.length || activeBooklist) && !manageMode && !showBooklistOverview && (phone || activeBooklist)" class="list-head">
       <button v-if="activeBooklist" class="list-text-btn list-back" :aria-label="t('v2.backToBooklists')" @click="showBooklists">‹ {{ t('library.booklists') }}</button><span class="list-scope">{{ listScope }}</span>
       <AppSelect v-model="sortBy" class="list-sort" :aria-label="t('common.sortBy')">
+        <option v-if="inSeries" value="series">{{ t('series.sort') }}</option>
         <option value="recent">{{ t('library.sortRecent') }}</option>
         <option value="added">{{ t('library.sortAdded') }}</option>
         <option value="title">{{ t(paperMode ? 'library.sortPaperTitle' : 'library.sortTitle') }}</option>
@@ -1020,6 +1034,7 @@ async function batchClearTags() {
       <button v-for="state in shelfChoices" :key="state" :class="{ active: !showBooklistOverview && !activeBooklistId && shelfStatus === state }" :aria-pressed="!showBooklistOverview && !activeBooklistId && shelfStatus === state" @click="showBooklistOverview = false; activeBooklistId = ''; shelfStatus = state">{{ t(`v2.shelf.${state}`) }}</button>
       <button :class="{ active: showBooklistOverview || !!activeBooklistId }" :aria-pressed="showBooklistOverview || !!activeBooklistId" @click="showBooklists">{{ t('library.booklists') }}</button>
     </nav>
+    <SeriesShelf v-if="!paperMode && library.loaded && !manageMode && kindBooks.length && !showBooklistOverview" :active="activeBooklistId" @open="openBooklist" />
 
     <!-- 手机选择模式: 顶部「取消 · 已选 N 本 · 全选」 -->
     <div v-if="phone && manageMode" class="phone-selectbar">

@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import SeriesShelf from '../components/SeriesShelf.vue'
 import { askConfirm, deleteConfirmOptions } from '../services/confirm'
 import AppSelect from '../components/AppSelect.vue'
 import { vAutofocus } from '../directives/autofocus'
@@ -60,7 +61,7 @@ watch(paperMode, () => {
 const keyword = ref('')
 /** 手机论文页的阅读状态筛选 */
 const paperStatus = ref<'' | PaperState>('')
-const sortBy = ref<'recent' | 'added' | 'title' | 'author'>('recent')
+const sortBy = ref<'series' | 'recent' | 'added' | 'title' | 'author'>('recent')
 const fileInput = ref<HTMLInputElement>()
 const dragging = ref(false)
 const importing = ref(false)
@@ -239,6 +240,12 @@ const kindBooks = computed(() =>
 const activeBooklist = computed(() =>
   library.booklists.find(item => item.id === activeBooklistId.value))
 
+const inSeries = computed(() => !!activeBooklistId.value && settings.seriesIds.includes(activeBooklistId.value))
+watch([activeBooklistId, inSeries], () => {
+  if (inSeries.value) sortBy.value = 'series'
+  else if (sortBy.value === 'series') sortBy.value = 'recent'
+}, { immediate: true })
+
 const filtered = computed(() => {
   let list = kindBooks.value
   if (!paperMode.value && activeBooklistId.value) {
@@ -256,6 +263,10 @@ const filtered = computed(() => {
   }
   const sorted = [...list]
   switch (sortBy.value) {
+    case 'series': {
+      const ranks = new Map((library.booklistBookIds[activeBooklistId.value] ?? []).map((id, i) => [id, i]))
+      return sorted.sort((a, b) => (ranks.get(a.id) ?? Infinity) - (ranks.get(b.id) ?? Infinity))
+    }
     case 'recent':
       sorted.sort((a, b) => (b.lastReadAt ?? b.addedAt) - (a.lastReadAt ?? a.addedAt))
       break
@@ -607,6 +618,7 @@ async function deleteBooklist(id: string) {
   const item = library.booklists.find(booklist => booklist.id === id)
   if (!item || !(await askConfirm(t('library.deleteBooklistConfirm', { name: item.name }), deleteConfirmOptions()))) return
   await library.deleteBooklist(id)
+  if (settings.seriesIds.includes(id)) settings.seriesIds = settings.seriesIds.filter(key => key !== id)
   if (activeBooklistId.value === id) activeBooklistId.value = ''
   delete booklistRenames.value[id]
   toast(t('library.booklistDeleted'), 'success')
@@ -993,6 +1005,7 @@ async function batchClearTags() {
     </section>
 
     <!-- 书架标题行 (桌面): 左侧书单 / 论文筛选, 右侧排序与管理; 手机上 display: contents, 布局不变 -->
+    <SeriesShelf v-if="!paperMode && library.loaded && !manageMode && kindBooks.length" :active="activeBooklistId" @open="id => { activeBooklistId = id; keyword = ''; tagFilter = '' }" />
     <div class="shelf-head" :class="{ desktop: !phone }">
     <!-- 书单: 一级内容分组，可与标签和搜索组合筛选; 手机上只有建过书单才出现, 操作在添加面板 / 列表标题里 -->
     <section v-if="!paperMode && (!phone || library.booklists.length)" class="booklist-section">
@@ -1007,7 +1020,7 @@ async function batchClearTags() {
           <span class="booklist-count">{{ kindBooks.length }}</span>
         </button>
         <button
-          v-for="item in library.booklists"
+          v-for="item in library.booklists.filter(list => !settings.seriesIds.includes(list.id))"
           :key="item.id"
           class="booklist-chip"
           :class="{ active: activeBooklistId === item.id }"
@@ -1071,6 +1084,7 @@ async function batchClearTags() {
     </div>
     <div v-if="!phone && library.loaded && kindBooks.length" class="shelf-tools">
       <AppSelect v-model="sortBy" class="input sort" :aria-label="t('common.sortBy')">
+        <option v-if="inSeries" value="series">{{ t('series.sort') }}</option>
         <option value="recent">{{ t('library.sortRecent') }}</option>
         <option value="added">{{ t('library.sortAdded') }}</option>
         <option value="title">{{ t(paperMode ? 'library.sortPaperTitle' : 'library.sortTitle') }}</option>
@@ -1124,6 +1138,7 @@ async function batchClearTags() {
     <div v-if="phone && library.loaded && kindBooks.length && !manageMode" class="list-head">
       <span class="list-scope">{{ listScope }}</span>
       <AppSelect v-model="sortBy" class="list-sort" :aria-label="t('common.sortBy')">
+        <option v-if="inSeries" value="series">{{ t('series.sort') }}</option>
         <option value="recent">{{ t('library.sortRecent') }}</option>
         <option value="added">{{ t('library.sortAdded') }}</option>
         <option value="title">{{ t(paperMode ? 'library.sortPaperTitle' : 'library.sortTitle') }}</option>

@@ -5,12 +5,13 @@
  * - 惰性获取 store: 模块可在 pinia 初始化前被 import (服务层), 首次调用时再取
  */
 import { useSettings } from '../stores/settings.ts'
+import { zhReading, enReading } from './reading.ts'
 import zh from './zh.ts'
 import en from './en.ts'
 import { zhUpload, enUpload } from './libraryUpload.ts'
 
 const dicts: Record<'zh' | 'en', Record<string, string>> = {
-  zh: { ...zh, ...zhUpload }, en: { ...en, ...enUpload },
+  zh: { ...zh, ...zhUpload, ...zhReading }, en: { ...en, ...enUpload, ...enReading },
 }
 
 let settings: ReturnType<typeof useSettings> | null = null

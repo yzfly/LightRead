@@ -1,3 +1,4 @@
+import { bookLayout, setBookLayout, changeBookLayout, type GridAction, type MarginField } from '../services/bookTypography.ts'
 import { normalizeFocusLines, normalizeLyricAnchor } from '../services/readingModes/lyric.ts'
 import { defineStore } from 'pinia'
 import { onScopeDispose, watch } from 'vue'
@@ -28,7 +29,16 @@ export interface ReaderPrefs {
   /** 滚动模式下跨章连续滚动: 章与章首尾相接 (docs/continuous-scroll.md); 关掉回到单章滚动 */
   continuousScroll: boolean
   fontFamily: string
-  writingMode: 'original' | 'horizontal'
+  writingMode: 'original' | 'horizontal' | 'vertical'
+  pageTurn: 'slide' | 'paper' | 'off'
+  followFinger: boolean
+  tapGrid: GridAction[]
+  margins: MarginField[]
+  marginSize: number
+  marginOpacity: number
+  wallpaper: string
+  wallpaperOpacity: number
+  customCSS: string
   justify: boolean
   /** 字距 (em), 0 为书籍原样; 大字预设为 0.05 */
   letterSpacing: number
@@ -245,6 +255,7 @@ export interface SettingsState {
   customFonts: CustomFontRec[]
   /** 用户自行添加的 GitHub 书库仓库 (owner/repo); 社区清单另行远程拉取 */
   githubBookRepos: string[]
+  seriesIds: string[]
   /** 自动阅读速度: 秒/页 (EPUB 与 PDF 共用) */
   autoReadSeconds: number
   /** PDF 打开方式: auto 文字版用电子书 (重排) 打开、扫描版与论文用原版; original 总是原版. 见 services/pdfReflow/viewMode.ts */
@@ -366,6 +377,7 @@ const defaults: SettingsState = {
   customFonts: [],
   layoutOverrides: emptyLayoutOverrides(),
   githubBookRepos: [],
+  seriesIds: [],
   reader: {
     fontSize: 18,
     lineHeight: 1.8,
@@ -377,6 +389,15 @@ const defaults: SettingsState = {
     continuousScroll: true,
     fontFamily: '',
     writingMode: 'original',
+    pageTurn: 'slide',
+    followFinger: true,
+    tapGrid: [],
+    margins: ['chapter', 'none', 'remaining', 'progress'],
+    marginSize: 12,
+    marginOpacity: 100,
+    wallpaper: '',
+    wallpaperOpacity: 25,
+    customCSS: '',
     justify: true,
     letterSpacing: 0,
     progressDisplay: 'both',
@@ -685,14 +706,19 @@ export const useSettings = defineStore('settings', {
   getters: {
     screenPreset: () => screenLayout(readingViewport.value),
     readerPrefs(): ReaderPrefs {
-      return resolveReaderPrefs(this.reader, this.layoutOverrides.reader, this.screenPreset, this.readingMode.presets)
+      const own = bookLayout()
+      return resolveReaderPrefs(own?.reader ?? this.reader, own?.manual ?? this.layoutOverrides.reader, this.screenPreset, this.readingMode.presets)
     },
     pdfPrefs(): PdfPrefs {
       return resolvePdfPrefs(this.pdf, this.layoutOverrides.pdf, this.screenPreset, this.reader.portraitScroll)
     },
   },
   actions: {
+    toggleBookLayout() {
+      setBookLayout(bookLayout() ? undefined : { reader: { ...this.reader }, manual: { ...this.layoutOverrides.reader } })
+    },
     setReaderPreference<K extends keyof ReaderPrefs>(key: K, value: ReaderPrefs[K]) {
+      if (changeBookLayout(key, value)) return
       this.reader[key] = value
       if (key in this.layoutOverrides.reader) this.layoutOverrides.reader[key as ReaderLayoutKey] = true
     },

@@ -14,6 +14,7 @@
     "test:archive": "node scripts/test-library-archive.mjs",
     "e2e:mobile": "node scripts/e2e-mobile.mjs",
     "e2e:v2": "node scripts/e2e-v2.mjs",
+    "e2e:series-reading": "node scripts/e2e-series-reading.mjs",
     "e2e:reader-refinements": "node scripts/e2e-reader-refinements.mjs",
     "e2e:v2-reading": "node scripts/e2e-v2-reading.mjs",
     "e2e:v2-features": "node scripts/e2e-v2-features.mjs",
