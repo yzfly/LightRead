@@ -118,7 +118,7 @@ export async function receiveWishMail(message: IncomingMail, env: Env) {
         ]),
       ),
     ])
-  const response = await deliverEmail(env, await sha256Hex(JSON.stringify([sender, id])), text, files)
+  const response = await deliverEmail(env, await sha256Hex(JSON.stringify([sender, id])), text, files, sender)
   if (response.status === 400) return message.setReject('Check message and attachments. Use PNG, JPEG, WebP or ZIP.')
   if (!response.ok) throw Error('Could not save wish email')
   await forwardToAuthor(env, sender, content, files, mail.date, receivedAt)

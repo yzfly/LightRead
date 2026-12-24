@@ -2,7 +2,7 @@
  * 读者反馈的纯函数 (无 DOM / 网络, 供 node --test): 校验、拼请求体、把服务端错误翻成界面文案键。
  * 接口: POST <账号服务>/v1/feedback, 见 docs/account-api.md「读者反馈」与 sync-server/src/feedback.ts
  */
-export const FEEDBACK_KINDS = ['bug', 'feature', 'other'] as const
+export const FEEDBACK_KINDS = ['bug', 'feature', 'wish', 'other'] as const
 export type FeedbackKind = (typeof FEEDBACK_KINDS)[number]
 
 /** 与服务端一致 */
