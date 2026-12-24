@@ -11,6 +11,7 @@ import BookDownloadHost from './components/BookDownloadHost.vue'
 import BabeldocTaskStatus from './components/BabeldocTaskStatus.vue'
 import LibraryUploadStatus from './components/LibraryUploadStatus.vue'
 import WindowTitleBar from './components/WindowTitleBar.vue'
+import { windowZoomFactor } from './services/windowZoom'
 import { initWindowChrome, windowChrome } from './services/windowChrome'
 import { useSettings } from './stores/settings'
 import { watchReadingViewport } from './services/readingViewport'
@@ -28,6 +29,20 @@ const settings = useSettings()
 onBeforeUnmount(watchReadingViewport())
 settings.persistOnChange()
 useAppearance()
+let appliedZoom = 100
+watch(() => windowChrome.custom ? settings.windowZoom : undefined, async percent => {
+  if (percent === undefined || percent === appliedZoom) return
+  try {
+    const { getCurrentWebview } = await import('@tauri-apps/api/webview')
+    if (settings.windowZoom !== percent) return
+    await getCurrentWebview().setZoom(windowZoomFactor(percent))
+    appliedZoom = percent
+  } catch {
+    if (settings.windowZoom !== percent) return
+    settings.windowZoom = appliedZoom
+    toast(t('settings.windowZoomError'), 'error')
+  }
+})
 const route = useRoute()
 const router = useRouter()
 

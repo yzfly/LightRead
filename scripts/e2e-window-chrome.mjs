@@ -177,6 +177,21 @@ try {
     await p.evaluate(() => document.documentElement.classList.remove('lr-stealth'))
   })
 
+  await step('window zoom applies to WebView2 in both settings layouts without changing reading preferences', async () => {
+    await go('/settings')
+    const setting = () => p.getByRole('button', { name: '界面缩放', exact: true })
+    const state = () => p.evaluate(() => document.querySelector('#app').__vue_app__.config.globalProperties.$pinia._s.get('settings').reader)
+    const before = await state()
+    for (const [width, percent] of [[1180, 150], [540, 100]]) {
+      await p.setViewportSize({ width, height: 780 })
+      await setting().click()
+      await p.getByRole('button', { name: percent + '%', exact: true }).click()
+      await p.waitForFunction(pct => window.__ipc.findLast(x => x.cmd === 'plugin:webview|set_webview_zoom')?.args.value === pct / 100, percent)
+      await p.waitForFunction(pct => JSON.parse(localStorage.getItem('lightread-settings')).windowZoom === pct, percent)
+      assert.deepEqual(await state(), before)
+    }
+  })
+
   assert.deepEqual(errors, [])
   console.log('window chrome e2e ok')
 } finally {

@@ -820,3 +820,12 @@ test('2026-11-22 a8041d26 TXT 封面可更换和清除，不改原文件和进�
   assert.deepEqual(urls, {})
   assert.deepEqual(book, { id: 'txt1', format: 'txt', hasCover: false, fileName: '书.txt', progress: 0.45 })
 })
+
+// 2026-11-28，Windows 高分屏需要整体放大，不能改书内字号或带到其他设备。
+test('56ab8a4f 界面缩放只保留在本机，旧版设置或无效比例按 100% 启动', async () => {
+  const { SETTINGS_SYNC_SPEC } = await import('../src/services/sync/settingsSync.ts')
+  assert.equal(SETTINGS_SYNC_SPEC.windowZoom, 'local')
+  const { windowZoomFactor } = await import('../src/services/windowZoom.ts')
+  for (const value of [undefined, null, '', 0, -1, 800, '150', Infinity]) assert.equal(windowZoomFactor(value), 1)
+  for (const n of [90, 100, 110, 125, 150, 175, 200]) assert.equal(windowZoomFactor(n), n / 100)
+})
