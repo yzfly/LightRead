@@ -118,6 +118,13 @@ export interface AiMessage {
   content: string
 }
 
+/** Normalize a user-entered OpenAI-compatible base URL. Some providers copy
+ * the full endpoint into their docs, while others expect the `/v1` base. */
+export function chatCompletionsUrl(baseUrl: string): string {
+  const base = baseUrl.trim().replace(/\/+$/, '')
+  return /\/chat\/completions$/i.test(base) ? base : `${base}/chat/completions`
+}
+
 /** 匿名设备标识: 首启生成随机 id, 仅用于试用通道按设备限额, 不含任何个人信息 */
 export function trialDeviceId(): string {
   try {
@@ -242,7 +249,7 @@ export async function* chatStream(
     return
   }
   const cloud = fallback ? trialService() : cloudService()
-  const url = cloud.baseUrl.replace(/\/+$/, '') + '/chat/completions'
+  const url = chatCompletionsUrl(cloud.baseUrl)
   const res = await fetchRemote(url, undefined, {
     method: 'POST',
     headers: {

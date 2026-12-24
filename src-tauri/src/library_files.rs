@@ -22,6 +22,7 @@ use std::{
 use serde::Serialize;
 use sha2::{Digest, Sha256};
 use tauri::Manager;
+use tauri_plugin_fs::FsExt;
 
 use crate::http_upload::{build_client, map_err, resolve_library_file, FileRef, UploadSpec};
 use tauri::ipc::Channel;
@@ -300,6 +301,10 @@ pub async fn library_migrate<R: tauri::Runtime>(
   if dest == data_dir {
     return Err("file: 新文件夹就是当前书库".into());
   }
+  // The directory picker grants a temporary scope, but a migrated library is
+  // used by the sync worker after the page reloads. Grant the selected root
+  // before copying so fs commands can continue to access it on Windows.
+  app.fs_scope().allow_directory(&dest, true).map_err(|e| format!("file: 无法授权书库目录: {e}"))?;
   tauri::async_runtime::spawn_blocking(move || {
     copy_library(&data_dir, &db_dir, &dest, |p| {
       let _ = on_progress.send(p);

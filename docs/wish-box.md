@@ -64,9 +64,9 @@ node scripts/wishes/collect.mjs wechat "$stable_reference" < approved-feedback.t
 
 使用 WorkBuddy、AgentMail 或普通邮箱时，可将用户核对过的反馈发到 [lightread@inbox.jiangshu.ai](mailto:lightread@inbox.jiangshu.ai)。发信即投递，轻阅不会再弹出草稿确认。请先取得用户对正文和附件的明确许可，不要发送账号令牌、验证码或 Agent 授权。要在应用内追踪回复，请使用登录后的许愿箱。
 
-- Cloudflare Email Routing 将这个精确地址交给 `lightread-sync` 的 `email` 事件。路由只匹配 SMTP 信封收件人，无需改根域 MX、已有子域规则或启用全收。邮件不经过共享邮箱，收件时直接写入 D1 和 R2。
+- Cloudflare Email Routing 将这个精确地址交给 `lightread-sync` 的 `email` 事件。路由只匹配 SMTP 信封收件人，无需改根域 MX、已有子域规则或启用全收。邮件先写入 D1 和 R2，再由 Worker 转发一份到作者地址 `me@jiangshu.ai`，继续通过现有规则到达 QQ。
 - 正文、主题和发件地址合计不超过 4000 个 UTF-16 单元。整封原始邮件上限 12 MiB，包含编码开销。图片和 ZIP 合计不超过 8 MiB，最多 3 件。请使用纯文本，签名图也会计入附件。超限、无法解析或文件校验失败时拒收整封邮件，不保存原始 MIME。
-- 发件地址标为未验证，无法据此绑定账号。每日每个发件地址限 40 次。发件地址与 Message-ID 一起去重，缺少 Message-ID 时使用日期、内容和附件摘要。作者在原邮件渠道另行回复。
+- 发件地址标为未验证，无法据此绑定账号。每日每个发件地址限 40 次。发件地址与 Message-ID 一起去重，缺少 Message-ID 时使用日期、内容和附件摘要。作者收到 QQ 转发后仍可在原邮件渠道回复。
 - `WISH_MAIL_READY` 设为 `1` 时，`GET /v1/wishes/channels` 公布该地址。停用规则前先隐藏入口。变更时只维护这个地址对应的规则。
 
 定时任务使用已登录的 gh，每 15 分钟读取最近 100 条开放的 GitHub Issue，按编号首次导入。后续编辑、评论和状态不会同步。微信仅手动转入经同意的文字。两个渠道都从本机 `~/.config/lightread/wish-import-token` 读取只写凭据，无法伪造邮件来源。任务不发信、不回复或关闭 Issue。
