@@ -306,6 +306,10 @@ const offlineText = computed(() => {
   display: flex;
   flex-direction: column;
 }
+.aichat :deep(.ai-font-picker button) {
+  min-width: 44px;
+  min-height: 44px;
+}
 .aichat-head {
   display: flex;
   align-items: flex-start;
