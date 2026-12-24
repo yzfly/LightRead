@@ -8,6 +8,7 @@
  */
 import { computed, onBeforeUnmount, reactive, toRef, watch } from 'vue'
 import { aiSession, aiState, chatStream, type AiMessage } from '../services/ai.ts'
+import { withInitialPrompt } from '../services/explainPrompt.ts'
 import { continueAnswerPrompt } from '../services/aiChatCore.ts'
 import { LOCAL_AI_PROVIDER, stripThink } from '../services/localChatCore.ts'
 import { localChatCold, retryLocalChat } from '../services/localLlm.ts'
@@ -87,7 +88,7 @@ export function useReaderChat(bookId: ChatId, systemPrompt: () => string, respon
   /** 发给模型的历史: 系统提示 + 最近几轮 (出错、空的回答不带) */
   function history(): AiMessage[] {
     return [
-      { role: 'system', content: systemPrompt() },
+      { role: 'system', content: withInitialPrompt(systemPrompt(), settings.aiInitialPrompt) },
       ...chat.turns
         .filter(turn => turn.role === 'user' || (turn.status !== 'error' && turn.content))
         .slice(-HISTORY_TURNS)

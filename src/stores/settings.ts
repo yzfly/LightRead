@@ -339,6 +339,7 @@ export interface SettingsState {
   aiModel: string
   /** 划词「AI 解读」的自定义提示词; 空白用默认 (services/ai.ts 的 explainPrompt) */
   aiExplainPrompt: string
+  aiInitialPrompt: string
   /** 读者存的提示词, 在 AI 对话里点一下就发出 (services/aiPrompts.ts, issue #34) */
   aiPrompts: AiPrompt[]
   /** AI 解读正文大小，仅本机生效 */
@@ -483,6 +484,7 @@ const defaults: SettingsState = {
   aiApiKey: '',
   aiModel: 'deepseek-ai/DeepSeek-V4-Flash',
   aiExplainPrompt: '',
+  aiInitialPrompt: '',
   aiPrompts: [],
   aiFontSize: 'medium',
   aiOffline: false,
@@ -644,6 +646,7 @@ function load(): SettingsState {
     if (!['codex', 'claude', 'pi'].includes(merged.paperAgentEngine)) merged.paperAgentEngine = 'pi'
     if (!['system', 'light', 'dark'].includes(merged.appearance)) merged.appearance = 'system'
     merged.aiPrompts = normalizeAiPrompts(merged.aiPrompts)
+    if (typeof merged.aiInitialPrompt !== 'string') merged.aiInitialPrompt = ''
     for (const engine of ['codex', 'claude', 'pi'] as const) {
       if (typeof merged.paperAgentExecutables[engine] !== 'string') merged.paperAgentExecutables[engine] = ''
     }

@@ -3,7 +3,7 @@
 /** 自定义解读提示词里代表选中文字的占位符 */
 export const EXPLAIN_TEXT_SLOT = '{text}'
 /** 占位符的各种写法: 也认全角括号 ｛text｝、括号里带空格 { text }、大小写 */
-const SLOT = /[{｛]\s*text\s*[}｝]/i
+const SLOT = /[{｛]{1,2}\s*text\s*[}｝]{1,2}/i
 const SLOTS = new RegExp(SLOT.source, 'gi')
 
 /** 提示词里写了占位符 (没写时选中的文字接在最后) */
@@ -27,6 +27,16 @@ export function explainPrompt(text: string, lang: 'zh' | 'en', custom = ''): str
   const instruction = custom.trim()
   if (hasExplainSlot(instruction)) return instruction.replace(SLOTS, () => text)
   return `${instruction || defaultExplainInstruction(lang)}\n\n${quoted}`
+}
+
+export function withInitialPrompt(base: string, initial = ''): string {
+  const instructions = initial.trim()
+  return instructions ? base + '\n\n' + instructions : base
+}
+
+export function explainQuestion(text: string, lang: 'zh' | 'en', custom: string, label: string) {
+  const content = explainPrompt(text, lang, custom)
+  return custom.trim() ? { content } : { content, label, quote: text }
 }
 
 // ---- 设置页的提示词输入框 (components/AiExplainPromptField.vue) ----

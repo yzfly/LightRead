@@ -87,6 +87,10 @@ async function openChat() {
 try {
   await step('custom service must return real text and invalidate stale test results', async () => {
     await p.goto(base + (mobile ? '/#/settings?page=ai' : '/#/settings?section=ai'))
+    await p.locator('#ai-initial-prompt').fill('LR_QA_INITIAL')
+    await p.reload()
+    await p.locator('#ai-initial-prompt').waitFor()
+    assert.equal(await p.locator('#ai-initial-prompt').inputValue(), 'LR_QA_INITIAL')
     const probe = p.locator('#settings-ai .ai-actions button.btn-primary')
     await p.evaluate(() => { window.__qa.empty = true })
     await probe.click()
@@ -148,6 +152,7 @@ try {
       assert.ok(Math.abs(offset) < 2, 'AI delete and close icon offset ' + offset)
     }
     assert.equal(await lastUserContent(), '用三条要点总结这一章，每条不超过 30 字。')
+    assert.match(await p.evaluate(() => window.__qa.requests.at(-1).messages[0].content), /LR_QA_INITIAL$/)
     await shot('chat-sent')
   })
 

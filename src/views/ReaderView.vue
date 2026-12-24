@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { readerWidth } from '../services/readerPaper'
 import { scheduleListenTimer } from '../services/audioQueue'
+import { explainQuestion } from '../services/explainPrompt'
 import { useListeningSession } from '../composables/useListeningSession'
 import { useListenCountdown } from '../composables/useListenCountdown'
 import { useComicLayout } from '../composables/useComicLayout'
@@ -60,7 +61,7 @@ import { t } from '../i18n'
 import { siteUrlForRepoPath } from '../services/siteLinks'
 import { matchesMQ, MQ } from '../composables/useMediaQuery'
 import { searchBook, type SearchHit } from '../services/bookSearch'
-import { chooseAiService, readerSystemPrompt, explainPrompt } from '../services/ai'
+import { chooseAiService, readerSystemPrompt } from '../services/ai'
 import { aiServiceLine } from '../services/aiChatCore'
 import type { AiPrompt } from '../services/aiPrompts'
 import AiFontPicker from '../components/AiFontPicker.vue'
@@ -427,7 +428,8 @@ function aiExplainSelection(passage: string) {
   activeAnnotation.value = null
   panel.value = 'ai'
   showBars()
-  aiChat.ask(explainPrompt(text, settings.language, settings.aiExplainPrompt), { label: t('ai.explainAsk'), quote: text })
+  const question = explainQuestion(text, settings.language, settings.aiExplainPrompt, t('ai.explainAsk'))
+  aiChat.ask(question.content, question)
 }
 
 /** 一键改用内置试用通道 (服务端中转, 免注册免密钥) */
