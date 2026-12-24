@@ -1,4 +1,11 @@
 <script setup lang="ts">
+import { readerWidth } from '../../services/readerPaper'
+import type { EpubSource } from '../../services/foliateBook'
+import { scheduleListenTimer } from '../../services/audioQueue'
+import { explainQuestion } from '../../services/explainPrompt'
+import { useListeningSession } from '../../composables/useListeningSession'
+import { useListenCountdown } from '../../composables/useListenCountdown'
+import { useComicLayout } from '../../composables/useComicLayout'
 import { enterBookLayout, gridAction, drawMargins, localCSS } from '../../services/bookTypography'
 import { useWallpaper } from '../../services/readerWallpaper'
 import { useReaderMedia } from '../../services/readerMedia'
@@ -20,6 +27,7 @@ import { createDoubleTap, tapZone, turnDirection, zoneTurn, type TurnInput } fro
 import { getReaderCSS, resolveReaderColors, resolveReaderTheme, HIGHLIGHT_COLORS, listenMarkStyle, type ListenMarkStyle } from '../services/readerTheme.ts'
 import { drawHighlight, storedHighlightStyle, type HighlightStyle } from '../../services/highlightStyle.ts'
 import HighlightStylePicker from '../../components/HighlightStylePicker.vue'
+import HighlightChapters from '../../components/HighlightChapters.vue'
 import { resolvedTheme } from '../services/appearance.ts'
 import { setPageBarsDark, setSystemBarsHidden, setKeepScreenOn, setVolumeKeyHandler, setNativeSelectionMenu, type VolumeKey } from '../../services/systemBars.ts'
 import { useListenKeepAlive } from '../composables/useListenKeepAlive.ts'
@@ -52,7 +60,7 @@ import { t } from '../../i18n/index.ts'
 import { siteUrlForRepoPath } from '../../services/siteLinks.ts'
 import { matchesMQ, MQ } from '../../composables/useMediaQuery.ts'
 import { searchBook, type SearchHit } from '../../services/bookSearch.ts'
-import { readerSystemPrompt, explainPrompt } from '../../services/ai.ts'
+import { readerSystemPrompt } from '../../services/ai.ts'
 import AiChatPanel from '../components/AiChatPanel.vue'
 import { useReaderChat } from '../../composables/useReaderChat.ts'
 import { useKeyboardInset } from '../composables/useKeyboardInset.ts'
@@ -101,6 +109,7 @@ const router = useRouter()
 const settings = useSettings()
 const library = useLibrary()
 const bookId = String(route.params.id)
+const readerVisible = computed(() => route.path === '/read/' + bookId)
 enterBookLayout(bookId, settings.reader)
 const wallpaper = useWallpaper(() => settings.readerPrefs.wallpaper, () => settings.reader.wallpaper)
 const { media, close: closeMedia, zoom, link: openNote } = useReaderMedia()
@@ -331,6 +340,8 @@ let sectionLoadResolvers: Array<() => void> = []
 
 // 翻页 / 位置变化 / 朗读推进时 ping: 正文在 iframe 里, 其中的操作不会冒泡到 window
 const { ping: pingReading, pingAuto: pingReadingAuto } = useReadingTimer(bookId, {
+  foreground: () => readerVisible.value,
+  listening: () => ttsState.value === 'playing' && !ttsBuffering.value,
   // 点睛阅读的使用统计 (按天汇总, 只记中文书): 这段时长按落库时的点睛状态计
   onCredit: seconds => {
     const st = djUsageState()
@@ -375,7 +386,8 @@ function aiExplainSelection() {
   dismissSelection()
   panel.value = 'ai'
   showBars()
-  aiChat.ask(explainPrompt(text, settings.language, settings.aiExplainPrompt), { label: t('ai.explainAsk'), quote: text })
+  const question = explainQuestion(text, settings.language, settings.aiExplainPrompt, t('ai.explainAsk'))
+  aiChat.ask(question.content, question)
 }
 
 // 自动阅读: 翻页模式每隔 N 秒翻一页; 滚动模式 (含竖屏单页滚动) 匀速平滑滚动, 约 N 秒滚过一屏。
@@ -385,6 +397,7 @@ const autoPaused = ref(false)
 let autoTimer: ReturnType<typeof setInterval> | undefined
 
 let view: any = null
+const prepareComic = useComicLayout(() => view, () => settings.readerPrefs)
 let Overlayer: any = null
 let saveTimer: ReturnType<typeof setTimeout> | undefined
 /** 节流中待保存的最新进度 (cfi 字段是要写进 location 的位置: PDF 的电子书形态写原版页码) */
@@ -502,10 +515,10 @@ const readerLayout = computed(() => effectiveReaderLayout({
 }))
 const effectiveFlow = computed(() => readerLayout.value.flow)
 // 墨水屏等阅读模式会改写正文配色 (纯黑白)
-const themeColors = computed(() => resolveReaderColors(settings.readerPrefs.theme, appDark.value, lateModes.value?.readerStyle.value))
+const themeColors = computed(() => resolveReaderColors(settings.readerPrefs.theme, appDark.value, lateModes.value?.readerStyle.value, settings.readerPrefs.pageColor))
 // 正文主题铺满全屏 (含状态栏下方), 安卓系统栏图标按正文深浅切换
 watch(
-  () => ttsPanel.value ? appDark.value : resolveReaderTheme(settings.readerPrefs.theme, appDark.value) === 'dark',
+  () => !readerVisible.value ? null : ttsPanel.value ? appDark.value : resolveReaderTheme(settings.readerPrefs.theme, appDark.value) === 'dark',
   dark => setPageBarsDark(dark),
   { immediate: true },
 )
@@ -541,7 +554,7 @@ function layoutGeometry() {
     : `${settings.screenPreset.pageMargin}px`
   return {
     gap: `${prefs.gap}%`,
-    maxInline: `${settings.screenPreset.maxInlineSize}px`,
+    maxInline: `${readerWidth(prefs.readingWidth, settings.screenPreset.maxInlineSize)}px`,
     margin,
   }
 }
@@ -956,7 +969,7 @@ function turnPage(dir: TurnInput) {
   interruptTTSForReposition()
   hideBars()
   if (!view) return
-  const bookRtl = settings.readerPrefs.writingMode === 'vertical' || view.book?.dir === 'rtl'
+  const bookRtl = (!view.isFixedLayout && settings.readerPrefs.writingMode === 'vertical') || view.book?.dir === 'rtl'
   // 固定版式 (漫画等) 的渲染器不报版面方向: 左右跟着书的翻页方向
   const layout = { ...(view.renderer?.layoutDirection ?? { vertical: false, rtl: bookRtl }), bookRtl }
   void (turnDirection(dir, layout) === 'next' ? view.next() : view.prev())
@@ -970,6 +983,7 @@ function turnPageByVolume(key: VolumeKey) {
 }
 
 function handleKeydown(e: KeyboardEvent) {
+  if (!readerVisible.value) return
   // 在输入框里打字 (跳页 / 搜索 / AI) 时, 方向键和空格属于输入框
   const el = e.target as HTMLElement | null
   if (e.key !== 'Escape' && el && (el.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(el.tagName))) return
@@ -1340,7 +1354,7 @@ const chapterEtaText = computed(() => listenEta.value ? t('tts.chapterLeft', { t
 /** 顶栏胶囊与浮动胶囊共用的显示内容 (见 components/ListenCapsule) */
 const capsuleProps = computed(() => ({
   playing: ttsState.value === 'playing',
-  label: ttsBuffering.value ? t('tts.buffering') : listenEta.value ? humanTime(listenEta.value.chapter) : (ttsState.value === 'playing' ? t('tts.reading') : t('tts.paused')),
+  label: ttsBuffering.value ? bufferingText() : listenEta.value ? humanTime(listenEta.value.chapter) : (ttsState.value === 'playing' ? t('tts.reading') : t('tts.paused')),
   detail: chapterEtaText.value,
   rate: settings.ttsRate !== 1 ? rateText(settings.ttsRate) : '',
   sleep: sleepShort.value,
@@ -1393,6 +1407,7 @@ async function openTTSPanel() {
 // ---- 听书主流程: 句子游标定位 + 连续播放器出声 (见 services/readAloud, services/listenPlayer) ----
 // 句子键 "分节:段:句"; 播放器在某句开始出声时回调, 这里负责高亮、跟随翻页、记断点。
 const ttsBuffering = ref(false)
+const reconnecting = ref(false)
 /** 用户在朗读中翻页 / 跳转: 继续朗读但不再拉回视图, 提供「回到朗读位置 / 从这页听」 */
 const listenDetached = ref(false)
 const currentListenKey = ref('')
@@ -1433,14 +1448,31 @@ function switchToOnline() {
 let listenChain: Promise<void> = Promise.resolve()
 let lastSentenceStart: { key: string; at: number; pausedBefore: number } | null = null
 
+useListeningSession(ttsState, {
+  title: () => meta.value?.title ?? '',
+  detail: () => ttsState.value === 'paused' ? t('tts.paused')
+    : ttsBuffering.value ? bufferingText() : chapterLabel.value,
+  toggle: () => ttsState.value === 'paused' ? resumeTTS() : pauseTTS(),
+  stop: stopTTS,
+})
+watch(readerVisible, async visible => {
+  if (!visible) {
+    closeOverlays()
+    if (isFullscreen.value) toggleFullscreen()
+    return
+  }
+  await nextTick()
+  if (readerVisible.value && ttsState.value !== 'stopped') await returnToListening()
+}, { flush: 'post' })
+
 const listenPlayer = new ListenPlayer({
   canUseSystemSpeech: systemSpeechAvailable,
   onSentenceStart: key => {
     listenPosition.value = listenPositions.get(key) ?? null
-    // 定时到了句子边界 (听完本章 / 系统语音读完这句): 下一句一开口就停, 不读半句
+    // 听完本章时，在新章的第一句暂停。
     if (sleepStopsBefore(key)) sleepPause()
     // 定时器在后台 / 熄屏时可能被节流: 每句开头也对一下表
-    else if (sleepAt.value && !sleepFading.value && Date.now() >= sleepAt.value - SLEEP_FADE_SECONDS * 1000) void sleepNow()
+    else if (sleepAt.value && Date.now() >= sleepAt.value) sleepPause()
     listenChain = listenChain.then(() => onListenSentence(key)).catch(() => {})
   },
   onEnd: (reason, error) => {
@@ -1451,6 +1483,7 @@ const listenPlayer = new ListenPlayer({
     if (reason === 'finished') toast(t('tts.bookFinished'), 'success')
     if (reason !== 'stopped') finishListenSession()
   },
+  onNetworkWait: waiting => { reconnecting.value = waiting },
   onBuffering: waiting => {
     ttsBuffering.value = waiting
   },
@@ -1758,27 +1791,22 @@ function measurePace(key: string) {
 
 // ---- 断点续读: 每句开始时记下位置 (CFI), 下次从这句接着听 ----
 const listenBookmark = ref<ListenBookmark | null>(loadListenBookmark(bookId))
-let bookmarkTimer: ReturnType<typeof setTimeout> | undefined
-
 function saveBookmarkFor(key: string) {
-  clearTimeout(bookmarkTimer)
-  bookmarkTimer = setTimeout(async () => {
-    const { index, pos } = parseKey(key)
-    const doc = await docForSection(index)
-    if (!doc) return
-    const c = new SentenceCursor(doc)
-    c.pos = pos
-    const range = c.current()
-    if (!range) return
-    let cfi = ''
-    try { cfi = view.getCFI(index, range) } catch { return }
-    // 用该句对应的章名保存断点，独立浏览不会改写听书书签的章节。
-    const position = listenPositions.get(key)
-    const chapter = position ? chapterAtFraction(position.fraction, position.index) : listenChapter.value
-    const mark: ListenBookmark = { cfi, chapter, ...bookmarkSnippet(c.text(range)), at: Date.now() }
-    listenBookmark.value = mark
-    saveListenBookmark(bookId, mark)
-  }, 400)
+  const { index, pos } = parseKey(key)
+  const doc = loadedContent(index)?.doc ?? offscreenDocs.get(index)
+  if (!doc) return
+  const c = cursorForDoc(doc)
+  c.pos = pos
+  const range = c.current()
+  if (!range) return
+  let cfi = ''
+  try { cfi = view.getCFI(index, range) } catch { return }
+  // 用该句对应的章名保存断点，独立浏览不会改写听书书签的章节。
+  const position = listenPositions.get(key)
+  const chapter = position ? chapterAtFraction(position.fraction, position.index) : listenChapter.value
+  const mark: ListenBookmark = { cfi, chapter, ...bookmarkSnippet(c.text(range)), at: Date.now() }
+  listenBookmark.value = mark
+  saveListenBookmark(bookId, mark)
 }
 
 /** 断点所在句的位置; 断点在显示中的分节时同时给出 Range */
@@ -1881,6 +1909,8 @@ async function startTTS(from: ListenFrom = 'auto') {
   const point = await listenStartPoint(from)
   if (!point) return
   const { index, pos } = point
+  initialListenPoint = point
+  currentListenKey.value = ''
   listenDetached.value = false
   lastSentenceStart = null
   restartOnResume = false
@@ -1907,7 +1937,7 @@ function resumeTTS() {
   if (pausedAt) pausedTotal += performance.now() - pausedAt
   pausedAt = 0
   // 定时淡出停下的 / 暂停时改了语速音色: 从这一句开头重读, 不接着半句
-  if (restartOnResume && currentListenKey.value) {
+  if (restartOnResume) {
     restartOnResume = false
     restartCurrentSentence()
   } else listenPlayer.resume()
@@ -1923,18 +1953,21 @@ function stopTTS() {
 }
 
 /** 从当前朗读句的开头重新合成、播放 (换了语速 / 音色, 或定时停止后继续) */
+let initialListenPoint: { index: number; pos: CursorPos | null } | null = null
 function restartCurrentSentence() {
-  const key = currentListenKey.value
-  if (!key || ttsState.value === 'stopped') return
-  const { index, pos } = parseKey(key)
+  const point = currentListenKey.value ? parseKey(currentListenKey.value) : initialListenPoint
+  if (!point || ttsState.value === 'stopped') return
   lastSentenceStart = null
-  listenPlayer.play(makeFeed(index, pos))
+  resetEdgeFailure()
+  listenPlayer.play(makeFeed(point.index, point.pos))
 }
 /** 下次「继续」时从当前句开头读 */
 let restartOnResume = false
 
 function finishListenSession() {
-  clearTimeout(skipTimer)
+  settingsRestartTimer?.()
+  initialListenPoint = null
+  skipTimer?.()
   skipTarget = null
   listenPosition.value = null
   restartOnResume = false
@@ -1949,7 +1982,7 @@ function finishListenSession() {
 }
 
 // ---- 跳句 / 跳段: 立即移到目标句并高亮, 连按时合并为一次重新合成 ----
-let skipTimer: ReturnType<typeof setTimeout> | undefined
+let skipTimer: (() => void) | undefined
 let skipTarget: { index: number; pos: CursorPos } | null = null
 
 async function skipListen(kind: 'sentence' | 'paragraph', dir: 1 | -1) {
@@ -1984,8 +2017,8 @@ async function skipListen(kind: 'sentence' | 'paragraph', dir: 1 | -1) {
   if (!loadedContent(index)) await goToListenSection(index, c.pos)
   const range = listenRange(nextKey)
   if (range) highlightListen(range, 'force')
-  clearTimeout(skipTimer)
-  skipTimer = setTimeout(() => {
+  skipTimer?.()
+  skipTimer = scheduleListenTimer(() => {
     const target = skipTarget
     skipTarget = null
     if (!target || ttsState.value === 'stopped') return
@@ -2204,6 +2237,7 @@ const aheadReady = computed(() => {
   return ttsState.value === 'stopped' ? 0 : Math.floor(listenPlayer.aheadSeconds / 60)
 })
 function bufferingText(): string {
+  if (reconnecting.value) return t('tts.reconnecting')
   void aheadTick.value
   const r = listenPlayer.rebuffering
   return r ? t('tts.rebuffering', { have: Math.floor(r.have), need: Math.round(r.need) }) : t('tts.buffering')
@@ -2264,13 +2298,14 @@ const bookTranslating = computed(() => runActive(tr.state.run?.status))
 const keepAliveState = computed<ListenKeepAliveState>(() => {
   void aheadTick.value
   if (ttsState.value === 'playing') return 'playing'
-  if (aheadCache.running || (ttsState.value === 'paused' && listenPlayer.cachingAhead) || bookTranslating.value) return 'caching'
+  if (ttsState.value === 'paused' && (listenPlayer.cachingAhead || bookTranslating.value)) return 'pausedCaching'
+  if (aheadCache.running || bookTranslating.value) return 'caching'
   return ttsState.value
 })
 const keepAliveText = () => {
-  if (keepAliveState.value !== 'caching') return chapterLabel.value
+  if (keepAliveState.value === 'pausedCaching' && listenPlayer.cachingAhead) return t('tts.aheadNoticePaused')
+  if (keepAliveState.value !== 'caching') return reconnecting.value && ttsBuffering.value ? t('tts.reconnecting') : chapterLabel.value
   if (aheadCache.running) return t('tts.aheadNotice', { done: aheadInfo.value.cached, total: aheadInfo.value.target })
-  if (ttsState.value === 'paused' && listenPlayer.cachingAhead) return t('tts.aheadNoticePaused')
   return bookRunNotice(tr.state.run)
 }
 
@@ -2279,19 +2314,21 @@ useListenKeepAlive(keepAliveState, () => meta.value?.title ?? '', keepAliveText)
 
 // 换音色 / 倍速 / 引擎: 从正在读的这一句开头按新设置重读 (拖语速滑条时停手 0.4 秒再重读一次);
 // 暂停中改的, 继续时从这句开头读
-let settingsRestartTimer: ReturnType<typeof setTimeout> | undefined
-watch(() => [settings.ttsEngine, settings.ttsRate, settings.edgeVoice, settings.qwenVoice, localVoiceReady(), settings.ttsVoice, cloudSignature(settings), settings.minimaxApiKey, settings.doubaoApiKey, settings.doubaoAppId, settings.bailianApiKey], () => {
+let settingsRestartTimer: (() => void) | undefined
+watch(() => [settings.ttsEngine, settings.ttsRate, settings.edgeVoice, settings.qwenVoice, localVoiceReady(), settings.ttsVoice, cloudSignature(settings), settings.minimaxApiKey, settings.doubaoApiKey, settings.doubaoAppId, settings.bailianApiKey, settings.mimoApiKey, settings.customApiKey] as const, (next, prev) => {
   if (ttsState.value === 'stopped') return
-  clearTimeout(settingsRestartTimer)
-  if (ttsState.value === 'paused') {
-    restartOnResume = true
-    return
+  settingsRestartTimer?.()
+  listenPlayer.prepareRestart()
+  restartOnResume = true
+  if (ttsState.value === 'paused') return
+  // Debounce the speed slider only. A voice selection needs just one new feed.
+  const restart = () => {
+    if (ttsState.value !== 'playing' || !restartOnResume) return
+    restartOnResume = false
+    restartCurrentSentence()
   }
-  // 先作废预合成, 免得等待期间读到旧设置的下一块
-  listenPlayer.invalidate()
-  settingsRestartTimer = setTimeout(() => {
-    if (ttsState.value === 'playing') restartCurrentSentence()
-  }, 400)
+  if (next[1] !== prev[1]) settingsRestartTimer = scheduleListenTimer(restart, 400)
+  else restart()
 })
 
 /** 语速显示: 1.0× / 1.25× / 0.75× (用乘号, 不用字母 x) */
@@ -2299,7 +2336,6 @@ watch(() => [settings.ttsEngine, settings.ttsRate, settings.edgeVoice, settings.
 
 // ---- 定时关闭: 15 / 30 分钟、1 小时, 或听完本章 ----
 // 到点前 3 秒开始淡出, 到点停在暂停 (不是停止, 进度和断点都在), Toast 可一键「再听 15 分钟」。
-// 系统语音调不了音量: 读完这句再停。只在本次听书内有效, 不记住 (默认「不定时」)
 type SleepMode = 0 | 15 | 30 | 60 | 'chapter'
 const SLEEP_CHOICES: Array<{ mode: SleepMode; key: string }> = [
   { mode: 0, key: 'tts.sleepOff' },
@@ -2309,29 +2345,33 @@ const SLEEP_CHOICES: Array<{ mode: SleepMode; key: string }> = [
   { mode: 'chapter', key: 'tts.sleepChapter' },
 ]
 const SLEEP_FADE_SECONDS = 3
-/** 系统语音等句末最多等这么久 (一句再长也该读完了), 到了直接停 */
-const SLEEP_SENTENCE_WAIT_MS = 20000
 const sleepMode = ref<SleepMode>(0)
 const sleepAt = ref(0)
+const countdown = useListenCountdown(sleepAt, sleepPause)
 /** 正在淡出 (最后 3 秒) */
 const sleepFading = ref(false)
-let sleepTimer: ReturnType<typeof setTimeout> | undefined
+let sleepTimer: (() => void) | undefined
 let sleepChapter: string | undefined
 /** 「听完本章」开始时朗读所在分节; 读进不是新章开头的续篇分节 (被拆开的长章) 时跟着更新 */
 let sleepSection: number | undefined
-/** 读完这一句就停 (系统语音的定时到点) */
-let sleepAtSentenceEnd = false
 
 function setSleep(mode: SleepMode) {
-  clearTimeout(sleepTimer)
+  sleepTimer?.()
+  listenPlayer.cancelFade()
+  sleepFading.value = false
   sleepMode.value = mode
   sleepAt.value = 0
   sleepChapter = undefined
   sleepSection = undefined
-  sleepAtSentenceEnd = false
   if (typeof mode === 'number' && mode > 0) {
     sleepAt.value = Date.now() + mode * 60000
-    sleepTimer = setTimeout(() => void sleepNow(), mode * 60000 - SLEEP_FADE_SECONDS * 1000)
+    sleepTimer = scheduleListenTimer(() => {
+      if (ttsState.value !== 'playing') return
+      const seconds = Math.max(0, (sleepAt.value - Date.now()) / 1000)
+      if (!seconds) return sleepPause()
+      sleepFading.value = true
+      void listenPlayer.fadeOut(seconds)
+    }, mode * 60000 - SLEEP_FADE_SECONDS * 1000)
   } else if (mode === 'chapter' && currentListenKey.value && ttsState.value !== 'stopped') {
     sleepChapter = listenChapter.value
     sleepSection = parseKey(currentListenKey.value).index
@@ -2350,25 +2390,6 @@ function cancelSleep() {
   if (!sleepMode.value) return
   setSleep(0)
   toast(t('tts.sleepCancelled'))
-}
-
-/** 时长定时到点: 淡出后暂停; 系统语音则等这句读完 */
-async function sleepNow() {
-  setSleep(0)
-  // 听书定时到点, 背景音跟着慢慢淡出
-  if (ambient.state.playing) ambient.fadeOutAndStop(30)
-  if (ttsState.value !== 'playing') return
-  sleepFading.value = true
-  const result = await listenPlayer.fadeOut(SLEEP_FADE_SECONDS)
-  sleepFading.value = false
-  if (result === 'done') sleepPause()
-  else if (result === 'unsupported' && ttsState.value === 'playing') {
-    sleepAtSentenceEnd = true
-    sleepTimer = setTimeout(() => {
-      if (sleepAtSentenceEnd && ttsState.value === 'playing') sleepPause()
-      sleepAtSentenceEnd = false
-    }, SLEEP_SENTENCE_WAIT_MS)
-  }
 }
 
 /** 分节 → 是否是目录里某一章的开头 (算一次; 目录为空时每个分节都算新章) */
@@ -2394,7 +2415,6 @@ function isChapterStart(index: number): boolean {
 /** 某句开始出声时: 是否该在它开口前停下 (听完本章 / 系统语音的句末) */
 function sleepStopsBefore(key: string): boolean {
   if (ttsState.value !== 'playing') return false
-  if (sleepAtSentenceEnd) return true
   if (sleepMode.value !== 'chapter') return false
   const { index } = parseKey(key)
   if (sleepSection == null) {
@@ -2413,10 +2433,8 @@ function sleepStopsBefore(key: string): boolean {
 
 /** 定时停下: 暂停 (不是停止), 下次继续从这一句开头读; 提示可以再听 15 分钟 */
 function sleepPause() {
-  const byChapter = sleepMode.value === 'chapter'
   setSleep(0)
-  // 时长定时在 sleepNow 里已让背景音淡出; 听完本章在这里
-  if (byChapter && ambient.state.playing) ambient.fadeOutAndStop(30)
+  if (ambient.state.playing) ambient.fadeOutAndStop(30)
   if (ttsState.value !== 'playing') return
   pauseTTS()
   restartOnResume = true
@@ -2437,15 +2455,9 @@ const sleepText = computed(() => {
   if (sleepMode.value === 'chapter') return t('tts.sleepAfterChapter')
   if (!sleepAt.value) return ''
   const d = new Date(sleepAt.value)
-  return t('tts.sleepAtClock', { clock: `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}` })
+  return t('tts.timerLeft', { time: countdown.value }) + ' · ' + t('tts.sleepAtClock', { clock: `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}` })
 })
-/** 胶囊上的短写: 「23:40」/「本章完」 */
-const sleepShort = computed(() => {
-  if (sleepMode.value === 'chapter') return t('tts.sleepChapterShort')
-  if (!sleepAt.value) return ''
-  const d = new Date(sleepAt.value)
-  return `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`
-})
+const sleepShort = computed(() => sleepMode.value === 'chapter' ? t('tts.sleepChapterShort') : countdown.value)
 
 // ---- 系统媒体控制: 锁屏 / 耳机键 / 键盘媒体键 ----
 function setupMediaSession() {
@@ -3198,7 +3210,7 @@ const modes = useReadingModes({
 lateModes.value = modes
 
 // 安卓音量键翻页: 只在正文打开、没有面板、听书没在播时接管音量键, 其余时候照常调音量
-const volumeKeysActive = computed(() => settings.volumeKeyTurn && !loading.value && !error.value
+const volumeKeysActive = computed(() => readerVisible.value && settings.volumeKeyTurn && !loading.value && !error.value
   && ttsState.value !== 'playing' && !anyOverlayOpen())
 watch(volumeKeysActive, on => setVolumeKeyHandler(on ? turnPageByVolume : null), { immediate: true })
 
@@ -3380,8 +3392,9 @@ watch(sheetOpen, (open, _previous, cleanup) => {
 })
 
 /** 阅读页: 系统选字菜单让位给划线工具条; 输入框获得焦点时还给系统 (粘贴等) */
-const onFocusIn = (e: FocusEvent) => { if ((e.target as Element)?.matches?.('input, textarea, [contenteditable]')) setNativeSelectionMenu(true) }
-const onFocusOut = (e: FocusEvent) => { if ((e.target as Element)?.matches?.('input, textarea, [contenteditable]')) setNativeSelectionMenu(false) }
+watch(readerVisible, visible => setNativeSelectionMenu(!visible))
+const onFocusIn = (e: FocusEvent) => { if (readerVisible.value && (e.target as Element)?.matches?.('input, textarea, [contenteditable]')) setNativeSelectionMenu(true) }
+const onFocusOut = (e: FocusEvent) => { if (readerVisible.value && (e.target as Element)?.matches?.('input, textarea, [contenteditable]')) setNativeSelectionMenu(false) }
 onMounted(() => {
   setNativeSelectionMenu(false)
   document.addEventListener('focusin', onFocusIn)
@@ -3422,20 +3435,22 @@ onMounted(async () => {
     const stored = await storage.listAnnotations(bookId)
     annotations.value = meta.value.format === 'pdf' ? stored.filter(a => a.cfi.startsWith('epubcfi(')) : stored
 
-    const blob = await storage.getBookFile(bookId)
-    let file: File | null = null
+    const { storedEpub, makeFoliateBook } = await import('../../services/foliateBook.ts')
+    let file: File | EpubSource | null = null
     let pdfBook: ReflowBook | null = null
-    if (meta.value.format === 'pdf') {
-      pdfBook = await openPdfEbook(blob)
+    if (meta.value.format === 'epub') {
+      file = await storedEpub(storage, meta.value)
+    } else if (meta.value.format === 'pdf') {
+      pdfBook = await openPdfEbook(await storage.getBookFile(bookId))
       if (!pdfBook) return
     } else if (isTextLike(meta.value.format)) {
-      const { epub } = await convertToEpub(blob, meta.value.fileName, meta.value.format as 'txt' | 'md' | 'html')
+      const { epub } = await convertToEpub(await storage.getBookFile(bookId), meta.value.fileName, meta.value.format as 'txt' | 'md' | 'html')
       file = new File([epub], `${meta.value.title}.epub`, { type: 'application/epub+zip' })
     } else if (meta.value.format === 'cbr') {
       const { cbrToCbz } = await import('../../services/comic.ts')
-      file = new File([await cbrToCbz(blob)], `${meta.value.title}.cbz`)
+      file = new File([await cbrToCbz(await storage.getBookFile(bookId))], `${meta.value.title}.cbz`)
     } else {
-      file = new File([blob], meta.value.fileName)
+      file = new File([await storage.getBookFile(bookId)], meta.value.fileName)
     }
 
     await import('foliate-js/view.js')
@@ -3473,8 +3488,9 @@ onMounted(async () => {
     if (pdfBook) {
       await view.open(pdfBook.book)
     } else {
-      const { makeFoliateBook } = await import('../../services/foliateBook.ts')
-      await view.open(await makeFoliateBook(file!))
+      const foliateBook = await makeFoliateBook(file!)
+      prepareComic(foliateBook)
+      await view.open(foliateBook)
     }
     // 跨章连续滚动的渲染器事件 (view 不转发): 主章切换、远处分节卸载。旧版渲染器不会派发
     view.renderer?.addEventListener?.('section-change', onRendererSectionChange)
@@ -3826,7 +3842,7 @@ onBeforeUnmount(() => {
     <!-- 点睛阅读: 首次同意 / 解释卡 / 章首要义 / 脉络 / 速读 / 状态 -->
     <DianjingConsent v-if="dj.consentOpen.value" :dj="dj" />
     <DianjingCard v-if="dj.card.value" :dj="dj" />
-    <DianjingChapterCard v-if="dj.chapterCard.value" :dj="dj" />
+    <DianjingChapterCard mobile v-if="dj.chapterCard.value" :dj="dj" />
     <DianjingOutline v-if="dj.outlineOpen.value" :dj="dj" />
     <DianjingSkim v-if="dj.skimOpen.value" :dj="dj" />
     <DianjingStatus :dj="dj" @open-settings="router.push('/settings')" />
@@ -3945,7 +3961,7 @@ onBeforeUnmount(() => {
     <div v-if="ttsPanel" class="tts-panel card" role="dialog" :aria-label="t('tts.title')">
       <div class="tts-head">
         <strong>{{ t('tts.title') }}</strong>
-        <span v-if="ttsBuffering" class="tts-buffering">{{ t('tts.buffering') }}</span>
+        <span v-if="ttsBuffering" class="tts-buffering">{{ bufferingText() }}</span>
         <!-- 定时开着: 「23:40 停止」, 点一下取消 -->
         <button
           v-if="sleepText"
@@ -4096,9 +4112,8 @@ onBeforeUnmount(() => {
         </div>
         <div class="panel-body">
           <template v-if="annoTab === 'highlight'">
-            <template v-for="g in notes.highlightGroups" :key="g.items[0].id">
-              <div v-if="g.chapter" class="anno-chapter">{{ g.chapter }}</div>
-              <div v-for="a in g.items" :key="a.id" class="anno-item" @click="gotoAnnotation(a)">
+            <HighlightChapters v-if="notes.highlightGroups.length" v-slot="{ items }" :groups="notes.highlightGroups">
+              <div v-for="a in items" :key="a.id" class="anno-item" @click="gotoAnnotation(a)">
                 <span class="anno-dot" :style="{ background: HIGHLIGHT_COLORS[a.color] ?? a.color }" />
                 <span class="anno-body">
                   <span class="anno-text">{{ a.text }}</span>
@@ -4109,7 +4124,7 @@ onBeforeUnmount(() => {
                   <button class="icon-btn anno-act" :title="t('notes.makeCard')" :aria-label="t('notes.makeCard')" @click.stop="notes.cardFromAnnotation(a)"><svg viewBox="0 0 24 24" width="15" height="15" aria-hidden="true"><path fill="currentColor" d="M6 3h12a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2zm0 2v14h12V5H6zm2.6 3.2c.5-.6 1.3-1 2.1-1.1l.3 1.3c-.5.1-.9.4-1.1.8.9.2 1.5 1 1.5 1.9a2 2 0 0 1-2.1 2c-1.2 0-2-1-2-2.3 0-1 .4-1.9 1.3-2.6zm5 0c.5-.6 1.3-1 2.1-1.1l.3 1.3c-.5.1-.9.4-1.1.8.9.2 1.5 1 1.5 1.9a2 2 0 0 1-2.1 2c-1.2 0-2-1-2-2.3 0-1 .4-1.9 1.3-2.6zM8 15h8v2H8v-2z"/></svg></button>
                 </span>
               </div>
-            </template>
+            </HighlightChapters>
             <p v-if="!highlights.length" class="panel-empty">{{ t('reader.highlightEmptyHint') }}</p>
           </template>
           <template v-else>
@@ -4749,15 +4764,6 @@ onBeforeUnmount(() => {
   border-radius: 6px;
   padding: 6px 8px;
 }
-.anno-chapter {
-  margin: var(--space-3) var(--space-2) var(--space-1);
-  font-size: var(--fs-caption);
-  font-weight: 500;
-  color: var(--text-3);
-}
-.anno-chapter:first-child {
-  margin-top: 0;
-}
 .anno-acts {
   display: flex;
   flex-shrink: 0;
@@ -5105,7 +5111,13 @@ onBeforeUnmount(() => {
   }
 }
 /* AI 对话: 比别的面板宽; 手机上抽屉拉到接近全屏 (界面见 components/AiChatPanel.vue) */
+.panel.panel-ai > .reader-panel-close {
+  top: var(--space-4);
+  width: 44px;
+  height: 44px;
+}
 .panel.panel-ai {
+  padding-top: var(--space-4);
   width: min(420px, calc(100% - 24px));
   padding-bottom: var(--space-3);
 }

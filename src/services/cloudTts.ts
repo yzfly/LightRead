@@ -6,7 +6,7 @@
 
 import type { ChunkProfile } from './listenPlan.ts'
 
-export type CloudProvider = 'minimax' | 'doubao' | 'bailian'
+export type CloudProvider = 'minimax' | 'doubao' | 'bailian' | 'mimo' | 'custom'
 
 export interface CloudVoice {
   id: string
@@ -53,6 +53,19 @@ export const DOUBAO_VOICES: CloudVoice[] = [
  * help.aliyun.com/zh/model-studio/qwen-tts-voice-list 的 qwen3-tts-flash 音色 (2026-12-11 核对, 共 48 个);
  * 名字是官方中文名, 「·」后是一句话特点。方言音色 (Jada、Dylan、Sunny、Rocky…) 用「自定义音色 ID」填 voice 参数。
  */
+export const MIMO_VOICES: CloudVoice[] = [
+  { id: '冰糖', label: '冰糖', gender: 'female' },
+  { id: '茉莉', label: '茉莉', gender: 'female' },
+  { id: 'Mia', label: 'Mia', gender: 'female' },
+  { id: '苏打', label: '苏打', gender: 'male' },
+  { id: '白桦', label: '白桦', gender: 'male' },
+  { id: 'Chloe', label: 'Chloe', gender: 'female' },
+  { id: 'Milo', label: 'Milo', gender: 'male' },
+  { id: 'Dean', label: 'Dean', gender: 'male' },
+]
+export const DEFAULT_MIMO_VOICE = '冰糖'
+export const MIMO_MODEL = 'mimo-v2.5-tts'
+
 export const BAILIAN_VOICES: CloudVoice[] = [
   { id: 'Cherry', label: '芊悦 · 亲切自然', gender: 'female' },
   { id: 'Serena', label: '苏瑶 · 温柔', gender: 'female' },
@@ -80,6 +93,8 @@ const CATALOG: Record<CloudProvider, { voices: CloudVoice[]; fallback: string }>
   minimax: { voices: MINIMAX_VOICES, fallback: DEFAULT_MINIMAX_VOICE },
   doubao: { voices: DOUBAO_VOICES, fallback: DEFAULT_DOUBAO_VOICE },
   bailian: { voices: BAILIAN_VOICES, fallback: DEFAULT_BAILIAN_VOICE },
+  mimo: { voices: MIMO_VOICES, fallback: DEFAULT_MIMO_VOICE },
+  custom: { voices: [{ id: 'alloy', label: 'alloy', gender: 'female' }], fallback: 'alloy' },
 }
 
 export const voicesOf = (provider: CloudProvider): CloudVoice[] => CATALOG[provider].voices
@@ -99,12 +114,16 @@ export const CLOUD_SERVICES = [
   { value: 'doubao', label: 'tts.cloudDoubao', provider: 'doubao' },
   { value: 'bailian-cn', label: 'tts.cloudBailianCn', provider: 'bailian', region: 'cn' },
   { value: 'bailian-intl', label: 'tts.cloudBailianIntl', provider: 'bailian', region: 'intl' },
+  { value: 'mimo', label: 'tts.cloudMimo', provider: 'mimo' },
+  { value: 'custom', label: 'tts.cloudCustom', provider: 'custom' },
 ] as const
 export type CloudService = typeof CLOUD_SERVICES[number]['value']
 
 type ServiceSettings = Pick<CloudTtsSettings, 'cloudTtsProvider' | 'minimaxRegion' | 'bailianRegion'>
 
 export function cloudServiceOf(s: ServiceSettings): CloudService {
+  if (s.cloudTtsProvider === 'mimo') return 'mimo'
+  if (s.cloudTtsProvider === 'custom') return 'custom'
   if (s.cloudTtsProvider === 'doubao') return 'doubao'
   if (s.cloudTtsProvider === 'bailian') return s.bailianRegion === 'intl' ? 'bailian-intl' : 'bailian-cn'
   return s.minimaxRegion === 'global' ? 'minimax-global' : 'minimax-cn'
@@ -144,6 +163,12 @@ export interface CloudTtsSettings {
   bailianRegion: 'cn' | 'intl'
   bailianVoice: string
   bailianApiKey: string
+  mimoVoice: string
+  mimoApiKey: string
+  customApiKey: string
+  customVoice: string
+  customModel: string
+  customUrl: string
   httpProxy?: string
 }
 
@@ -159,6 +184,7 @@ export interface CloudTtsRequest {
   appId?: string
   resourceId?: string
   proxy?: string
+  endpoint?: string
 }
 
 /**
@@ -171,9 +197,9 @@ export function doubaoResourceId(voice: string): string {
 }
 
 export type CloudErrorCode =
-  | 'missing_key' | 'auth' | 'quota' | 'rate' | 'voice' | 'text' | 'network' | 'server' | 'bad_response'
+  | 'config' | 'missing_key' | 'auth' | 'quota' | 'rate' | 'voice' | 'text' | 'network' | 'server' | 'bad_response'
 
-const CODES: readonly string[] = ['missing_key', 'auth', 'quota', 'rate', 'voice', 'text', 'network', 'server', 'bad_response']
+const CODES: readonly string[] = ['config', 'missing_key', 'auth', 'quota', 'rate', 'voice', 'text', 'network', 'server', 'bad_response']
 
 export class CloudTtsError extends Error {
   readonly code: CloudErrorCode
@@ -205,9 +231,44 @@ export function isTransientCloudError(error: unknown): boolean {
   return code === 'network' || code === 'server' || code === 'rate'
 }
 
+export function updateSpeechUrl(settings: Pick<CloudTtsSettings, 'customUrl' | 'customApiKey'>, value: string) {
+  const previous = settings.customUrl.trim()
+  const next = value.trim()
+  if (previous && previous !== next) {
+    const before = speechEndpoint(previous)
+    const after = speechEndpoint(next)
+    if (!before || !after || new URL(before).origin !== new URL(after).origin) settings.customApiKey = ''
+  }
+  settings.customUrl = next
+}
+
+function speechEndpoint(raw: string): string | null {
+  try {
+    const url = new URL(raw.trim())
+    if (url.protocol !== 'https:' || url.username || url.password || /[?#]/.test(raw)) return null
+    const path = url.pathname.replace(/\/+$/, '')
+    const suffix = path.endsWith('/audio/speech') ? '' : path.endsWith('/v1') ? '/audio/speech' : '/v1/audio/speech'
+    return url.origin + path + suffix
+  } catch { return null }
+}
+
 export function buildCloudRequest(s: CloudTtsSettings, text: string, rate: number): CloudTtsRequest {
   const proxy = s.httpProxy?.trim() || undefined
   const clamped = Math.min(CLOUD_RATE_MAX, Math.max(0.5, rate))
+  if (s.cloudTtsProvider === 'custom') {
+    const apiKey = s.customApiKey.trim()
+    if (!apiKey) throw new CloudTtsError('missing_key')
+    const endpoint = speechEndpoint(s.customUrl)
+    const model = s.customModel.trim()
+    const voice = s.customVoice.trim()
+    if (!endpoint || !model || !voice) throw new CloudTtsError('config')
+    return { provider: 'custom', apiKey, voice, text, rate: clamped, model, endpoint, proxy }
+  }
+  if (s.cloudTtsProvider === 'mimo') {
+    const apiKey = s.mimoApiKey.trim()
+    if (!apiKey) throw new CloudTtsError('missing_key')
+    return { provider: 'mimo', apiKey, voice: s.mimoVoice.trim() || DEFAULT_MIMO_VOICE, text, rate: clamped, model: MIMO_MODEL, proxy }
+  }
   if (s.cloudTtsProvider === 'doubao') {
     const apiKey = s.doubaoApiKey.trim()
     if (!apiKey) throw new CloudTtsError('missing_key')
@@ -240,6 +301,8 @@ export function buildCloudRequest(s: CloudTtsSettings, text: string, rate: numbe
 
 /** 影响合成结果的配置 (不含 Key): 用作缓存键, 变化时重读当前句 */
 export function cloudSignature(s: CloudTtsSettings): string {
+  if (s.cloudTtsProvider === 'custom') return `custom|${speechEndpoint(s.customUrl) ?? ''}|${s.customModel}|${s.customVoice}`
+  if (s.cloudTtsProvider === 'mimo') return `mimo|${s.mimoVoice}`
   if (s.cloudTtsProvider === 'doubao') return `doubao|${s.doubaoVoice}`
   if (s.cloudTtsProvider === 'bailian') return `bailian|${s.bailianRegion}|${s.bailianVoice}`
   return `minimax|${s.minimaxRegion}|${s.minimaxModel}|${s.minimaxVoice}`
@@ -249,5 +312,5 @@ export async function cloudSynthesize(s: CloudTtsSettings, text: string, rate: n
   const request = buildCloudRequest(s, text, rate)
   const { invoke } = await import('@tauri-apps/api/core')
   const bytes = await invoke<ArrayBuffer>('cloud_tts_synthesize', { request })
-  return new Blob([bytes], { type: request.provider === 'bailian' ? 'audio/wav' : 'audio/mpeg' })
+  return new Blob([bytes], { type: request.provider === 'bailian' || request.provider === 'mimo' || request.provider === 'custom' ? 'audio/wav' : 'audio/mpeg' })
 }

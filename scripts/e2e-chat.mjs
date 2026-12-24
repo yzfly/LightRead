@@ -220,6 +220,23 @@ try {
       await shot('answer')
     })
 
+    await step('AI answer size changes at all three settings without changing the book', async () => {
+      const size = () => lastAnswer().locator('.chat-md').evaluate(el => parseFloat(getComputedStyle(el).fontSize))
+      const font = () => p.evaluate(() => document.querySelector('#app').__vue_app__.config.globalProperties.$pinia._s.get('settings').readerPrefs.fontSize)
+      const bookFont = await font()
+      const sizes = []
+      for (const [label, token] of [['小', '--fs-body'], ['中', '--fs-subtitle'], ['大', '--fs-title']]) {
+        await chat().locator('.ai-font-picker').getByRole('button', { name: label, exact: true }).click()
+        await p.waitForFunction(token => {
+          const style = getComputedStyle(document.querySelector('.aichat-answer .chat-md'))
+          return style.fontSize === style.getPropertyValue(token).trim()
+        }, token)
+        sizes.push(await size())
+      }
+      assert.ok(sizes[0] < sizes[1] && sizes[1] < sizes[2], JSON.stringify(sizes))
+      assert.equal(await font(), bookFont)
+      await chat().locator('.ai-font-picker').getByRole('button', { name: '中', exact: true }).click()
+    })
     for (const theme of ['light', 'dark']) {
       await step(`${theme}: no horizontal overflow at 360 / 393 / 430 px`, async () => {
         await setSetting('appearance', theme)

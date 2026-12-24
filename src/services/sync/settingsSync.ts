@@ -34,11 +34,14 @@ export const SETTINGS_SYNC_SPEC: SettingsSpec = {
   version: LOCAL,
   language: SYNC,
   appearance: SYNC,
+  windowZoom: LOCAL,
   reader: {
     fontSize: SYNC,
     lineHeight: SYNC,
     paragraphSpacing: SYNC,
     gap: SYNC,
+    pageColor: SYNC,
+    readingWidth: SYNC,
     theme: SYNC,
     flow: SYNC,
     maxColumnCount: SYNC,
@@ -47,6 +50,8 @@ export const SETTINGS_SYNC_SPEC: SettingsSpec = {
     /** 字体名: 别的设备没有这个字体时按 CSS 回退, 照样同步 */
     fontFamily: SYNC,
     writingMode: SYNC,
+    comicSpread: SYNC,
+    comicDirection: SYNC,
     pageTurn: SYNC,
     followFinger: SYNC,
     tapGrid: SYNC,
@@ -75,6 +80,7 @@ export const SETTINGS_SYNC_SPEC: SettingsSpec = {
   customFonts: LOCAL,
   githubBookRepos: SYNC,
   seriesIds: SYNC,
+  booklistOrder: SYNC,
   autoReadSeconds: SYNC,
   volumeKeyTurn: SYNC,
   oneHandTurn: SYNC,
@@ -82,6 +88,7 @@ export const SETTINGS_SYNC_SPEC: SettingsSpec = {
   /** 听书引擎取决于本机能力 (本地离线音色要下载模型, 网页没有) */
   ttsEngine: LOCAL,
   ttsRate: SYNC,
+  ttsWaitForNetwork: LOCAL,
   /** 系统语音的音色名因系统而异 */
   ttsVoice: LOCAL,
   edgeVoice: SYNC,
@@ -105,6 +112,12 @@ export const SETTINGS_SYNC_SPEC: SettingsSpec = {
   bailianRegion: SECRET,
   bailianVoice: SYNC,
   bailianApiKey: SECRET,
+  customApiKey: LOCAL,
+  customModel: LOCAL,
+  customVoice: LOCAL,
+  customUrl: LOCAL,
+  mimoApiKey: LOCAL,
+  mimoVoice: SYNC,
   /** 网络环境相关: 代理只对这台设备 / 这个浏览器有意义 */
   corsProxy: LOCAL,
   httpProxy: LOCAL,
@@ -115,6 +128,7 @@ export const SETTINGS_SYNC_SPEC: SettingsSpec = {
   usageStats: LOCAL,
   /** 同步本身的开关按设备 */
   syncSettings: LOCAL,
+  syncReadingLayout: LOCAL,
   syncSecrets: LOCAL,
   aiProvider: SYNC,
   aiBaseUrl: SYNC,
@@ -124,8 +138,10 @@ export const SETTINGS_SYNC_SPEC: SettingsSpec = {
   aiOffline: LOCAL,
   aiLocalModel: LOCAL,
   aiExplainPrompt: SYNC,
+  aiInitialPrompt: SYNC,
   /** 存的提示词整组同步 (按最后一次修改) */
   aiPrompts: SYNC,
+  aiFontSize: LOCAL,
   translateTarget: SYNC,
   /** 模型按设备下载, 用不用也按设备 */
   localTranslate: LOCAL,
@@ -225,6 +241,8 @@ export const SETTINGS_SYNC_SPEC: SettingsSpec = {
   /** 可选功能开关 (书单推荐 / 互传) 是使用偏好, 随同步带到其他设备 */
   features: {
     recommendedBooklists: SYNC,
+    resumeCard: SYNC,
+    papersNav: SYNC,
     transfer: SYNC,
   },
   /** 新划线的风格 */
@@ -489,6 +507,15 @@ export function planSettingsApply(
   return out
 }
 
+// Keep the existing remote registers intact. Only exclude this device's reads and writes.
+function independentLayout(state: unknown) {
+  return getPath(state, 'syncReadingLayout') === false
+}
+
+function layoutPath(path: string) {
+  return path.startsWith('reader.') || path.startsWith('pdf.') || path.startsWith('layoutOverrides.') || path === 'pdfReflowDefault'
+}
+
 // ---- 端口 ----
 
 export interface SettingsPortOptions {
@@ -511,12 +538,17 @@ export function createSettingsSyncPort(opts: SettingsPortOptions): SettingsSyncP
   return {
     includeSecrets: opts.includeSecrets,
     read() {
-      const values = readSyncedSettings(opts.state())
+      const state = opts.state()
+      const values = readSyncedSettings(state)
       if (recordSettingsChanges(meta, values, now()).length) opts.onMetaChange?.()
+      if (independentLayout(state)) {
+        for (const path of Object.keys(values)) if (layoutPath(path)) delete values[path]
+      }
       return { values, stamps: cloneValue(meta.stamps) }
     },
-    apply(entries) {
+    apply(incoming) {
       const state = opts.state()
+      const entries = independentLayout(state) ? incoming.filter(e => !layoutPath(e.path)) : incoming
       for (const e of entries) {
         if (e.changed && !writeSyncedSetting(state, e.path, cloneValue(e.value))) continue
         meta.stamps[e.path] = { t: e.stamp.t, d: e.stamp.d }

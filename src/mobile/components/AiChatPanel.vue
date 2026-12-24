@@ -8,6 +8,7 @@
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useRouter } from 'vue-router'
 import ChatMarkdown from '../../components/ChatMarkdown.vue'
+import AiFontPicker from '../../components/AiFontPicker.vue'
 import AiPromptChips from '../../components/AiPromptChips.vue'
 import type { AiPrompt } from '../../services/aiPrompts.ts'
 import { copyChatText } from '../../components/ChatMarkdownBody.ts'
@@ -16,11 +17,13 @@ import { aiServiceLine } from '../../services/aiChatCore.ts'
 import { chatPlainText } from '../../services/chatMarkdown.ts'
 import { askConfirm } from '../../services/confirm.ts'
 import { t } from '../../i18n/index.ts'
+import { useSettings } from '../../stores/settings.ts'
 import type { ReaderChat } from '../../composables/useReaderChat.ts'
 
 const props = defineProps<{ chat: ReaderChat; help?: boolean; agent?: boolean; choosing?: boolean }>()
 
 const router = useRouter()
+const settings = useSettings()
 const turns = computed(() => props.chat.turns.value)
 const streaming = computed(() => props.chat.streaming.value)
 const state = computed(() => props.chat.state.value)
@@ -161,7 +164,7 @@ const offlineText = computed(() => {
 </script>
 
 <template>
-  <section class="aichat" :class="{ help }" :aria-label="t('ai.title')">
+  <section class="aichat" :class="{ help }" :aria-label="t('ai.title')" :data-ai-size="settings.aiFontSize">
     <header class="aichat-head">
       <div class="aichat-head-text">
         <h3>{{ t('ai.title') }}</h3>
@@ -208,6 +211,7 @@ const offlineText = computed(() => {
 
     <slot v-else-if="choosing" name="access" />
     <template v-else>
+      <AiFontPicker />
       <slot name="scope" />
       <div class="aichat-body">
         <div ref="listEl" class="aichat-list" @scroll.passive="onScroll">
@@ -293,6 +297,8 @@ const offlineText = computed(() => {
 </template>
 
 <style scoped>
+[data-ai-size="small"] { --ai-font-size: var(--fs-body); }
+[data-ai-size="large"] { --ai-font-size: var(--fs-title); }
 .aichat {
   position: relative;
   flex: 1;
@@ -300,9 +306,13 @@ const offlineText = computed(() => {
   display: flex;
   flex-direction: column;
 }
+.aichat :deep(.ai-font-picker button) {
+  min-width: 44px;
+  min-height: 44px;
+}
 .aichat-head {
   display: flex;
-  align-items: center;
+  align-items: flex-start;
   gap: var(--space-2);
   min-height: 44px;
   /* 右上角留给面板的关闭键 */
@@ -463,7 +473,7 @@ const offlineText = computed(() => {
 .aichat-answer {
   min-width: 0;
   color: var(--text);
-  font-size: var(--fs-md, 15px);
+  font-size: var(--ai-font-size, var(--fs-subtitle));
   line-height: 1.75;
 }
 .aichat-answer.stopped :deep(.chat-md) {

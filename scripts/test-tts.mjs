@@ -343,3 +343,40 @@ test('desktop and App listening code has no Kokoro engine, voice list or pack do
     assert.doesNotMatch(read(file), /services\/localTts|LocalTtsPack|kokoroVoices|local_tts_|ttsEngine = 'local'/, file)
   }
 })
+
+test('PDF 断网后用原音色续读，预取失败不会污染下一次朗读', async () => {
+  reset()
+  const original = state.edge
+  state.settings.ttsEngine = 'edge'
+  state.settings.ttsWaitForNetwork = true
+  let attempts = 0
+  state.edge = async text => {
+    if (++attempts <= 2) throw new Error('network down')
+    return original(text)
+  }
+  try {
+    prefetchSpeech('重连后的第一页')
+    await new Promise(resolve => setImmediate(resolve))
+    assert.equal(await speakText('重连后的第一页'), 'end')
+    assert.equal(attempts, 3)
+    assert.equal(state.played.length, 1)
+    assert.deepEqual(state.spoken, [])
+  } finally {
+    state.edge = original
+    delete state.settings.ttsWaitForNetwork
+  }
+})
+
+test('PDF 系统语音无法合成时报告错误，不能读完失败的段落', async () => {
+  reset()
+  state.settings.ttsEngine = 'system'
+  const original = speechSynthesis.speak
+  try {
+    speechSynthesis.speak = u => u.onerror({ error: 'synthesis-failed' })
+    await assert.rejects(speakText('这一段没有播完。'))
+    speechSynthesis.speak = u => u.onerror({ error: 'canceled' })
+    assert.equal(await speakText('主动停止。'), 'cancelled')
+  } finally {
+    speechSynthesis.speak = original
+  }
+})

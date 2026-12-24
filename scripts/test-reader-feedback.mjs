@@ -532,3 +532,349 @@ test('桌面和 App 的自动提示与设置页共用更新检查，点击后重
   assert.match(update, /handleSidebarUpdate: \(\) => runUpdate\(\)/)
   assert.match(update, /await refresh\(true\)[\s\S]*?await downloadInstaller\(/)
 })
+
+// 2026-12-24 反馈复核：已保存的划线无法在网页改色，章节无法批量收起。
+test('1bb63251 已有划线改色并按章折叠，不影响全部导出', () => {
+  for (const root of ['src', 'src/mobile']) {
+    const view = read(`${root}/views/ReaderView.vue`)
+    assert.ok(view.includes('recolorHighlight('))
+    assert.ok(view.includes('<HighlightChapters'))
+  }
+  const groups = read('src/components/HighlightChapters.vue')
+  for (const key of ['notes.expandAll', 'notes.collapseAll', 'aria-expanded']) assert.ok(groups.includes(key))
+})
+// 2026-12-24 反馈复核：继续阅读卡无法隐藏；选区调整误翻页时无法在卡内修订。
+test('206d2210 继续阅读可隐藏；70c9deba 金句独立草稿', () => {
+  for (const root of ['src', 'src/mobile']) {
+    assert.ok(read(`${root}/views/LibraryView.vue`).includes("settings.features.resumeCard !== 'off'"))
+    assert.ok(read(`${root}/views/SettingsView.vue`).includes('settings.features.resumeCard'))
+  }
+  const card = read('src/components/QuoteCardDialog.vue')
+  assert.ok(card.includes('v-model="quoteDraft"') && card.includes('text: quoteDraft.value'))
+})
+
+test('cd54e404 / cdc0b507 论文入口可关闭且数据仍保留', () => {
+  for (const root of ['src', 'src/mobile']) {
+    const nav = read(root === 'src' ? 'src/App.vue' : 'src/mobile/views/LibraryView.vue')
+    assert.ok(nav.includes('/papers') && nav.includes('settings.features.papersNav'))
+    const settings = read(`${root}/views/SettingsView.vue`)
+    assert.match(settings, /settings\.features\.papersNav/)
+    assert.ok(settings.includes('to="/papers"'))
+  }
+  assert.match(read('src/stores/settings.ts'), /papersNav: true/)
+  assert.match(read('src/services/sync/settingsSync.ts'), /papersNav: SYNC/)
+})
+
+// 2026-12-24：AI 解读文字过小、手机横屏上文回顾只占左下角。
+test('190f998b 阅读助手可单独调字号，不覆盖正文', () => {
+  for (const file of ['src/views/ReaderView.vue', 'src/mobile/components/AiChatPanel.vue']) {
+    const panel = read(file)
+    assert.ok(panel.includes('<AiFontPicker') && panel.includes('settings.aiFontSize'))
+    assert.ok(panel.includes('font-size: var(--ai-font-size'))
+  }
+  assert.ok(read('src/services/sync/settingsSync.ts').includes('aiFontSize: LOCAL'))
+})
+test('428ad85c App 上文回顾跟随安全区，长文可滚动', () => {
+  const card = read('src/components/DianjingChapterCard.vue')
+  assert.ok(card.includes('overflow-y: auto') && card.includes('--lr-safe-left') && card.includes('--lr-safe-right'))
+  assert.ok(read('src/mobile/views/ReaderView.vue').includes('<DianjingChapterCard mobile'))
+})
+
+// 2026-12-24，88acb9cd：常用书单被新书单挤到后面，管理页无法移回前排。
+test('书单排序：手动顺序优先，未排序项保留原序，不重复或丢项', async () => {
+  const { orderLists, moveList } = await import('../src/services/booklistOrder.ts')
+  const lists = ['new', 'b', 'a'].map(id => ({ id }))
+  assert.deepEqual(orderLists(lists, []), lists)
+  const moved = moveList(lists, 'a', 'new')
+  assert.deepEqual(moved, ['a', 'new', 'b'])
+  assert.deepEqual(moveList(orderLists(lists, moved), 'a', 'b'), ['new', 'b', 'a'])
+  assert.deepEqual(orderLists(lists, ['deleted', 'a', 'a']).map(x => x.id), moved)
+  assert.deepEqual(lists.map(x => x.id), ['new', 'b', 'a'])
+  assert.equal(moveList(lists, 'unknown', 'a'), undefined)
+  assert.equal(moveList(lists, 'new', 'new'), undefined)
+})
+
+test('2026-12-24 复核 d9da861c：漫画切换方向与单双页，恢复原书排版且不影响流式书', async () => {
+  const { comicLayout } = await import('../src/services/comicLayout.ts')
+  const original = { dir: 'rtl', rendition: { layout: 'pre-paginated', spread: 'auto' } }
+  const apply = comicLayout(original)
+  apply({ comicSpread: 'double', comicDirection: 'ltr' })
+  assert.equal(original.dir, 'ltr')
+  assert.equal(original.rendition.spread, 'both')
+  apply({ comicSpread: 'single', comicDirection: 'rtl' })
+  assert.equal(original.rendition.spread, 'none')
+  apply({ comicSpread: 'original', comicDirection: 'original' })
+  assert.equal(original.dir, 'rtl')
+  assert.equal(original.rendition.spread, 'auto')
+  const flow = { rendition: { layout: 'reflowable' } }
+  comicLayout(flow)({ comicSpread: 'double', comicDirection: 'rtl' })
+  assert.deepEqual(flow, { rendition: { layout: 'reflowable' } })
+})
+
+test('2026-12-24 听书通知栏提供上一段、播放暂停、下一段操作', () => {
+  const kt = read('src-tauri/android/MainActivity.kt')
+  const service = kt.slice(kt.indexOf('class ListenService'))
+  assert.match(service, /setShowActionsInCompactView\(0, 1, 2\)/, 'MIUI 折叠通知也要提供三个操作')
+  assert.match(service, /setMediaSession\(/, '媒体通知与锁屏使用同一会话')
+  assert.match(service, /ACTION_PREV/)
+  assert.match(service, /ACTION_TOGGLE/)
+  assert.match(service, /ACTION_NEXT/)
+  assert.match(service, /setAction\(name\)/)
+  assert.match(service, /onMediaKey\?\.invoke\("prev"\)/)
+  assert.match(service, /onMediaKey\?\.invoke\("next"\)/)
+  assert.match(service, /if \(state == "playing"\) "pause" else "play"/)
+})
+
+test('2026-12-24 反馈 2182796b：自定义语音兼容 OpenAI Audio Speech，不复用其它厂商的 Key', async () => {
+  const { buildCloudRequest, cloudSignature } = await import('../src/services/cloudTts.ts')
+  const config = { cloudTtsProvider: 'custom', customApiKey: 'test-only', customVoice: 'speaker', customModel: 'model', customUrl: 'https://example.org/v1/' }
+  for (const url of ['https://example.org', config.customUrl, 'https://example.org/v1/audio/speech']) {
+    const r = buildCloudRequest({ ...config, customUrl: url }, 'sample', 1.5)
+    assert.equal(r.endpoint, 'https://example.org/v1/audio/speech')
+    assert.equal(r.provider, 'custom')
+    assert.equal(r.voice, 'speaker')
+    assert.equal(r.model, 'model')
+  }
+  assert.ok(!cloudSignature(config).includes(config.customApiKey))
+  for (const url of ['http://example.org', 'https://user:key@example.org', 'https://example.org?key=value']) {
+    assert.throws(() => buildCloudRequest({ ...config, customUrl: url }, 'sample', 1), /cloud_tts:config:/)
+  }
+})
+
+test('2026-12-24 反馈 cdc0b507：无 Web Speech 的手机上暂停、重读当前句、忽略迟到回调', async () => {
+  const { createAndroidSpeech } = await import('../src/services/androidSpeech.ts')
+  const events = [], calls = []
+  const player = createAndroidSpeech({ speak: (...args) => calls.push(args), stop: () => events.push('stop') })
+  const add = text => player.enqueue(text, 'voice', 'zh-CN', 1, () => events.push(text), result => events.push(result))
+  add('A'); add('B')
+  assert.equal(calls.length, 1)
+  player.event(calls[0][4], 'start'); player.pause(); player.resume()
+  player.event(calls[0][4], 'done')
+  assert.deepEqual(calls.map(c => c[0]), ['A', 'A'])
+  player.event(calls[1][4], 'done')
+  assert.equal(calls[2][0], 'B')
+  player.cancel(); player.event(calls[2][4], 'done')
+  assert.deepEqual(events, ['A', 'stop', 'done', 'stop', 'cancelled'])
+})
+
+// 2026-12-24 9a2b7e92：网络抖动后用户选的音色不能变，暂停或停止后不要自行出声。
+test('在线听书默认等待网络，原块重试，支持关闭和取消，鉴权失败直接报错', async () => {
+  assert.match(read('src/stores/settings.ts'), /ttsWaitForNetwork: true/)
+  const { synthWithRetry } = await import('../src/services/listenRecovery.ts')
+  const calls = [], waits = [], transitions = []
+  let enabled = true, active = true, paused = true
+  const opts = {
+    enabled: () => enabled, active: () => active, paused: () => paused,
+    waiting: value => transitions.push(value),
+    delay: async ms => { waits.push(ms); paused = false },
+    retryable: error => error === 'network',
+  }
+  const result = await synthWithRetry(async () => {
+    calls.push('原文')
+    if (calls.length < 4) throw 'network'
+    return '原音色'
+  }, opts)
+  assert.equal(result, '原音色')
+  assert.equal(calls.length, 4)
+  assert.deepEqual(transitions, [true, false])
+  assert.ok(waits.length >= 3)
+  let attempts = 0
+  await assert.rejects(synthWithRetry(async () => { attempts++; throw 'auth' }, opts), e => e === 'auth')
+  assert.equal(attempts, 1)
+  enabled = false
+  await assert.rejects(synthWithRetry(async () => { attempts++; throw 'network' }, opts), e => e === 'network')
+  assert.equal(attempts, 3)
+  enabled = true
+  await assert.rejects(synthWithRetry(async () => { attempts++; throw 'network' }, { ...opts, delay: async () => { active = false } }), { name: 'AbortError' })
+  assert.equal(attempts, 4)
+})
+
+test('3708d6bf 定时半小时显示剩余时长，熄屏后按绝对截止时间校正', async () => {
+  const { sleepCountdown } = await import('../src/services/listenRecovery.ts')
+  assert.equal(sleepCountdown(1800000, 0), '30:00')
+  assert.equal(sleepCountdown(1800000, 1000), '29:59')
+  assert.equal(sleepCountdown(1800000, 1799999), '00:01')
+  assert.equal(sleepCountdown(1800000, 1900000), '00:00')
+  for (const dir of ['src', 'src/mobile']) {
+    const reader = read(dir + '/views/ReaderView.vue')
+    assert.match(reader, /useListenCountdown/)
+    assert.match(reader, /tts.sleepAtClock/)
+  }
+})
+
+test('206d2210 离开阅读页仍可播放，桌面和手机有返回听书入口', () => {
+  for (const dir of ['src', 'src/mobile']) {
+    assert.match(read(dir + '/App.vue'), /ListeningOutlet/)
+    assert.match(read(dir + '/views/ReaderView.vue'), /useListeningSession/)
+  }
+})
+
+test('2026-12-24 7a2cbcd0 关闭排版同步后忽略同步途中返回的旧设置', async () => {
+  const { createSettingsSyncPort, readSyncedSettings, initSettingsMeta } = await import('../src/services/sync/settingsSync.ts')
+  const state = { syncReadingLayout: true, reader: { flow: 'scrolled' }, layoutOverrides: { reader: { flow: false } }, ttsRate: 1 }
+  const values = readSyncedSettings(state)
+  const meta = initSettingsMeta(null, values, values, 1)
+  const port = createSettingsSyncPort({ state: () => state, meta, includeSecrets: false })
+  port.read()
+  state.syncReadingLayout = false
+  port.apply([{ path: 'reader.flow', value: 'paginated', changed: true, stamp: { t: 42, d: 'desktop' } }])
+  assert.equal(state.reader.flow, 'scrolled')
+  assert.equal(state.layoutOverrides.reader.flow, false)
+})
+
+// 2026-11-22 和 12-09，重启后 F 盘书库不能同步，E 盘书库不能添加书籍。
+test('92367e0e / b12671ff 重新打开外置书库后能读取和写入，磁盘未连接时不能新建空库', async () => {
+  const root = 'F:\\读书 [副本]'
+  const events = []
+  const state = globalThis.__libraryScopeTest = {
+    root, mounted: false, allowed: false, events,
+    check(path) {
+      if (path.startsWith(root) && !this.allowed) throw new Error('forbidden path')
+      events.push(path)
+    },
+  }
+  const modules = {
+    '@tauri-apps/plugin-sql': `export default { load: async path => {
+      globalThis.__libraryScopeTest.events.push(path)
+      return { execute: async () => ({}), select: async () => [] }
+    }}`,
+    '@tauri-apps/plugin-fs': `const env = globalThis.__libraryScopeTest
+      export const BaseDirectory = { AppData: 1 }
+      export async function exists(path) { env.check(path); return true }
+      export async function writeFile(path) { env.check(path) }`,
+    '@tauri-apps/api/core': `export async function invoke(command, args) {
+      const env = globalThis.__libraryScopeTest
+      if (command !== 'library_restore_access' || args.root !== env.root) throw new Error('unexpected command')
+      if (!env.mounted) throw new Error('not mounted')
+      env.allowed = true
+    }`,
+    '../i18n': 'export const t = key => key',
+  }
+  const hooks = registerHooks({
+    resolve(spec, ctx, next) {
+      if (ctx.parentURL?.includes('/src/storage/tauri.ts') && modules[spec]) {
+        return { shortCircuit: true, url: 'data:text/javascript,' + encodeURIComponent(modules[spec]) }
+      }
+      return next(spec, ctx)
+    },
+  })
+  const saved = globalThis.localStorage
+  try {
+    globalThis.localStorage = { getItem: () => JSON.stringify({ libraryRoot: state.root }) }
+    const { TauriStorage } = await import('../src/storage/tauri.ts?external-library')
+    await assert.rejects(new TauriStorage().init(), /not mounted/)
+    assert.deepEqual(events, [], '先验证书库，未连接的磁盘不可打开或创建数据库')
+    state.mounted = true
+    for (let pass = 0; pass < 2; pass++) {
+      state.allowed = false
+      const storage = new TauriStorage()
+      await storage.init()
+      assert.deepEqual(await storage.listBooks(), [])
+      const id = await storage.addBook({ fileName: 'sample.txt', title: 'sample', tags: [] }, new Blob(['book']), new Blob(['cover']))
+      assert.ok(events.includes(root + '/books/' + id + '.txt'))
+      assert.ok(events.includes(root + '/covers/' + id + '.jpg'))
+    }
+    state.root = ''
+    await new TauriStorage().init()
+    assert.ok(events.includes('sqlite:lightread.db'))
+  } finally {
+    hooks.deregister()
+    globalThis.localStorage = saved
+    delete globalThis.__libraryScopeTest
+  }
+})
+
+test('2026-12-19 1a1e125c 普通阅读自选底色，深色反白，保留墨水屏配色和默认行宽', async () => {
+  const { readerWidth } = await import('../src/services/readerPaper.ts')
+  assert.equal(readerWidth('auto', 720), 720)
+  assert.equal(readerWidth('wide', 720), 1200)
+  assert.ok(readerWidth('full', 720) >= 2560)
+  assert.equal(readerWidth('" onload=', 720), 720)
+  for (const module of ['../src/services/readerTheme.ts', '../src/mobile/services/readerTheme.ts']) {
+    const { resolveReaderColors, getReaderCSS } = await import(module)
+    assert.equal(resolveReaderColors('light', false, {}, '#ffead1').bg, '#ffead1')
+    assert.equal(resolveReaderColors('dark', false, {}, '#152336').fg, '#ffffff')
+    assert.equal(resolveReaderColors('dark', false, { eink: true }, '#152336').bg, '#000000')
+    assert.match(getReaderCSS({ theme: 'dark', pageColor: '#152336', fontSize: 18, lineHeight: 1.8 }, false), /color: #ffffff !important/)
+    assert.doesNotMatch(getReaderCSS({ theme: 'light', pageColor: 'red; background:url(test)', fontSize: 18, lineHeight: 1.8 }, false), /url\(test\)/)
+  }
+})
+
+test('2026-11-22 a8041d26 TXT 封面可更换和清除，不改原文件和进度', async () => {
+  const { saveTextCover } = await import('../src/services/textCover.ts')
+  const book = { id: 'txt1', format: 'txt', hasCover: false, fileName: '书.txt', progress: 0.45 }
+  const urls = {}
+  let saved
+  const storage = {
+    async setCover(id, blob) { assert.equal(id, book.id); saved = blob },
+    async clearCover() { saved = null },
+    async getCoverUrl() { return 'blob:cover' },
+  }
+  const cover = new Blob(['test'], { type: 'image/jpeg' })
+  await saveTextCover(storage, book, urls, cover)
+  assert.equal(saved, cover)
+  assert.equal(urls[book.id], 'blob:cover')
+  assert.equal(book.hasCover, true)
+  await saveTextCover(storage, book, urls, null)
+  assert.equal(saved, null)
+  assert.deepEqual(urls, {})
+  assert.deepEqual(book, { id: 'txt1', format: 'txt', hasCover: false, fileName: '书.txt', progress: 0.45 })
+})
+
+// 2026-11-28，Windows 高分屏需要整体放大，不能改书内字号或带到其他设备。
+test('56ab8a4f 界面缩放只保留在本机，旧版设置或无效比例按 100% 启动', async () => {
+  const { SETTINGS_SYNC_SPEC } = await import('../src/services/sync/settingsSync.ts')
+  assert.equal(SETTINGS_SYNC_SPEC.windowZoom, 'local')
+  const { windowZoomFactor } = await import('../src/services/windowZoom.ts')
+  for (const value of [undefined, null, '', 0, -1, 800, '150', Infinity]) assert.equal(windowZoomFactor(value), 1)
+  for (const n of [90, 100, 110, 125, 150, 175, 200]) assert.equal(windowZoomFactor(n), n / 100)
+})
+
+// 2026-12-17 e3faa8bc：Android 打开大 EPUB 后退出，读取一章不应把书中的其它图片整包传进 WebView。
+test('e3faa8bc Android 阅读 ZIP 只取当前章节所需片段，损坏目录不退回整本读取', async () => {
+  const { zipSync, strToU8 } = await import('fflate')
+  const { BlobReader, ZipReader, TextWriter } = await import('foliate-js/vendor/zip.js')
+  const { storedEpub } = await import('../src/services/foliateBook.ts')
+  const source = zipSync({
+    mimetype: [strToU8('application/epub+zip'), { level: 0 }],
+    'later.jpg': [new Uint8Array(9 * 1024 * 1024), { level: 0 }],
+    'chapter.xhtml': strToU8('<html>第一章</html>'),
+  })
+  const book = { id: 'large', format: 'epub', fileName: 'large.epub' }
+  const calls = []
+  let bytes = source
+  const storage = {
+    getBookFile() { assert.fail('整本书经 IPC 进入 WebView') },
+    async getBookFileSize() { return bytes.byteLength },
+    async getBookFileRef() { return { kind: 'local-file', root: '', rel: 'books/large.epub' } },
+  }
+  const readRange = async (_ref, offset, length) => {
+    assert.ok(length <= 512 * 1024)
+    calls.push({ offset, length })
+    return bytes.slice(offset, offset + length).buffer
+  }
+  const descriptor = Object.getOwnPropertyDescriptor(globalThis, 'navigator')
+  try {
+    Object.defineProperty(globalThis, 'navigator', { configurable: true, value: { userAgent: 'Android' } })
+    const open = async () => {
+      const file = await storedEpub(storage, book, readRange)
+      const zip = new ZipReader(new BlobReader(file), { useWebWorkers: false })
+      try {
+        const entries = await zip.getEntries()
+        return await entries.find(e => e.filename === 'chapter.xhtml').getData(new TextWriter())
+      } finally { await zip.close() }
+    }
+    assert.equal(await open(), '<html>第一章</html>')
+    assert.ok(calls.length > 0 && calls.reduce((n, r) => n + r.length, 0) < 1024 * 1024)
+    const file = await storedEpub(storage, book, readRange)
+    assert.deepEqual(new Uint8Array(await file.slice(0, 1200000).arrayBuffer()), source.slice(0, 1200000))
+    bytes = source.slice(0, -32)
+    await assert.rejects(open(), /End of central directory/)
+  } finally {
+    if (descriptor) Object.defineProperty(globalThis, 'navigator', descriptor)
+    else delete globalThis.navigator
+  }
+})
+
+// 2026-12-23 自定义服务测试显示成功，但助手与点睛都没有可用结果。
+import './test-custom-ai-feedback.mjs'

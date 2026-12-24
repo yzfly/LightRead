@@ -263,9 +263,27 @@ let systemFontsLoading = false
       </div>
       <div class="set-row">
         <span class="tp-label">{{ t('reader.margin') }}</span>
-        <input v-model.number="reader.gap" type="range" min="2" max="16" step="1" :aria-label="t('reader.margin')" />
+        <input v-model.number="reader.gap" type="range" min="0" max="20" step="1" :aria-label="t('reader.margin')" />
         <span class="tp-value">{{ reader.gap }}%</span>
       </div>
+      <template v-if="fixedLayout">
+        <div class="set-row">
+          <span class="tp-label">{{ t('reader.comicSpread') }}</span>
+          <div class="seg" role="group" :aria-label="t('reader.comicSpread')">
+            <button type="button" :class="{ active: reader.comicSpread === 'original' }" :aria-pressed="reader.comicSpread === 'original'" @click="reader.comicSpread = 'original'">{{ t('reader.writingOriginal') }}</button>
+            <button type="button" :class="{ active: reader.comicSpread === 'single' }" :aria-pressed="reader.comicSpread === 'single'" @click="reader.comicSpread = 'single'">{{ t('reader.comicSingle') }}</button>
+            <button type="button" :class="{ active: reader.comicSpread === 'double' }" :aria-pressed="reader.comicSpread === 'double'" @click="reader.comicSpread = 'double'">{{ t('reader.comicDouble') }}</button>
+          </div>
+        </div>
+        <div class="set-row">
+          <span class="tp-label">{{ t('reader.comicDirection') }}</span>
+          <div class="seg" role="group" :aria-label="t('reader.comicDirection')">
+            <button type="button" :class="{ active: reader.comicDirection === 'original' }" :aria-pressed="reader.comicDirection === 'original'" @click="reader.comicDirection = 'original'">{{ t('reader.writingOriginal') }}</button>
+            <button type="button" :class="{ active: reader.comicDirection === 'ltr' }" :aria-pressed="reader.comicDirection === 'ltr'" @click="reader.comicDirection = 'ltr'">{{ t('reader.comicLtr') }}</button>
+            <button type="button" :class="{ active: reader.comicDirection === 'rtl' }" :aria-pressed="reader.comicDirection === 'rtl'" @click="reader.comicDirection = 'rtl'">{{ t('reader.comicRtl') }}</button>
+          </div>
+        </div>
+      </template>
       <div v-if="!fixedLayout" class="set-row">
         <span class="tp-label">{{ t('reader.writingMode') }}</span>
         <div class="seg" role="group" :aria-label="t('reader.writingMode')">
@@ -344,12 +362,12 @@ let systemFontsLoading = false
             :key="choice.name"
             type="button"
             class="theme-btn"
-            :class="{ active: reader.theme === choice.name }"
+            :class="{ active: !reader.pageColor && reader.theme === choice.name }"
             :style="{ background: choice.bg, color: choice.fg }"
             :title="themeLabel(choice.name)"
             :aria-label="themeLabel(choice.name)"
-            :aria-pressed="reader.theme === choice.name"
-            @click="reader.theme = choice.name"
+            :aria-pressed="!reader.pageColor && reader.theme === choice.name"
+            @click="reader.pageColor = ''; reader.theme = choice.name"
           >{{ t('reader.themeSample') }}</button>
         </div>
       </div>

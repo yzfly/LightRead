@@ -9,11 +9,12 @@
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import AppModal from './AppModal.vue'
 import LocalModelPack from '../../components/LocalModelPack.vue'
+import ListenNetworkOption from '../../components/ListenNetworkOption.vue'
 import { t } from '../../i18n'
 import { useSettings } from '../../stores/settings'
 import { toast } from '../../services/toast'
 import { DEFAULT_EDGE_VOICE, EDGE_VOICES, edgeAvailable, edgeStop, edgeSynthesize, playAudio } from '../../services/edgeTts'
-import { applyCloudService, CLOUD_SERVICES as SERVICES, cloudErrorCode, cloudErrorTextKey, cloudKeyField, cloudServiceOf, cloudSynthesize, cloudVoiceField, defaultCloudVoice, MINIMAX_MODELS, voicesOf, type CloudService } from '../../services/cloudTts'
+import { updateSpeechUrl, applyCloudService, CLOUD_SERVICES as SERVICES, cloudErrorCode, cloudErrorTextKey, cloudKeyField, cloudServiceOf, cloudSynthesize, cloudVoiceField, defaultCloudVoice, MINIMAX_MODELS, voicesOf, type CloudService } from '../../services/cloudTts'
 import { cancelLocalSpeech, localLlm, localModel, localSpeak, localVoiceExperimental, localVoiceModelId, localVoiceOffered, localVoiceReady, refreshLocalLlm, speechCacheBytes } from '../../services/localLlm'
 import { formatBytes } from '../../services/bookInfoCore'
 import { QWEN_VOICE_CATALOG, VOICE_SAMPLES, speechLang } from '../../services/localVoiceCore'
@@ -67,7 +68,7 @@ const edgeAll = Object.values(edgeVoiceRows(EDGE_VOICES, DEFAULT_EDGE_VOICE)).fl
 // 每种性别最多 6 个 (短名单, 见 services/voicePicker.ts); 已保存的音色不在名单里时多显示一行
 const edgeGroups = computed(() => shortlistRows(edgeAll, SHORTLISTS.edge, settings.edgeVoice))
 const GENDER_LABEL = { female: 'tts.cloudGroupFemale', male: 'tts.cloudGroupMale' } as const
-const edgeHint = computed(() => t(systemSpeechAvailable() ? 'tts.hintEdge' : 'tts.hintEdgeNoSystem'))
+const edgeHint = computed(() => t(settings.ttsWaitForNetwork || systemSpeechAvailable() ? 'tts.hintEdge' : 'tts.hintEdgeNoSystem'))
 
 // ---- 离线 · QwenTTS ----
 const qwenUsable = computed(() => localVoiceReady())
@@ -123,6 +124,12 @@ const service = computed<CloudService>({
 const serviceLabel = computed(() => t(SERVICES.find(s => s.value === service.value)!.label))
 const isDoubao = computed(() => settings.cloudTtsProvider === 'doubao')
 const isMinimax = computed(() => settings.cloudTtsProvider === 'minimax')
+const isMimo = computed(() => settings.cloudTtsProvider === 'mimo')
+const isCustom = computed(() => settings.cloudTtsProvider === 'custom')
+const speechUrl = computed({
+  get: () => settings.customUrl,
+  set: (value: string) => updateSpeechUrl(settings, value),
+})
 const apiKey = computed({
   get: () => settings[cloudKeyField(settings.cloudTtsProvider)],
   set: value => { settings[cloudKeyField(settings.cloudTtsProvider)] = value },
@@ -132,7 +139,7 @@ const cloudVoice = computed({
   get: () => settings[cloudVoiceField(settings.cloudTtsProvider)],
   set: value => { settings[cloudVoiceField(settings.cloudTtsProvider)] = value },
 })
-const cloudGroups = computed(() => shortlistRows(Object.values(cloudVoiceRows(voicesOf(settings.cloudTtsProvider), defaultCloudVoice(settings.cloudTtsProvider))).flat(), SHORTLISTS[settings.cloudTtsProvider], cloudVoice.value))
+const cloudGroups = computed(() => isCustom.value ? {} : shortlistRows(Object.values(cloudVoiceRows(voicesOf(settings.cloudTtsProvider), defaultCloudVoice(settings.cloudTtsProvider))).flat(), SHORTLISTS[settings.cloudTtsProvider], cloudVoice.value))
 const cloudCustom = computed(() => !voicesOf(settings.cloudTtsProvider).some(v => v.id === cloudVoice.value))
 const customDraft = ref('')
 function openCustom() { customDraft.value = cloudCustom.value ? cloudVoice.value : ''; push('custom') }
@@ -147,7 +154,7 @@ function pickCloud(id: string) {
   if (!hasKey.value) push('api')
 }
 // 改了 API 配置就重新尝试, 不沿用上一次配置失败后的回退状态
-watch([service, apiKey, cloudVoice, () => settings.minimaxModel, () => settings.doubaoAppId], () => resetEdgeFailure())
+watch([service, apiKey, cloudVoice, () => settings.customUrl, () => settings.customModel, () => settings.minimaxModel, () => settings.doubaoAppId], () => resetEdgeFailure())
 
 // ---- 试听: 一次只放一个, 再点同一个就停 ----
 const preview = ref<{ key: string; phase: 'loading' | 'playing' } | null>(null)
@@ -234,6 +241,7 @@ onBeforeUnmount(stopPreview)
         <section class="vp-page" role="tabpanel" :aria-label="t(TAB_LABEL[tab])">
           <p v-if="busy && tab !== 'system' && (tab !== 'local' || qwenUsable)" class="vp-note">{{ t('tts.previewBusy') }}</p>
 
+          <ListenNetworkOption v-if="tab === 'edge' || tab === 'cloud'" />
           <!-- 在线 -->
           <template v-if="tab === 'edge'">
             <p class="vp-desc">{{ edgeHint }}</p>
@@ -334,6 +342,10 @@ onBeforeUnmount(stopPreview)
               <span class="vp-text"><span class="vp-name">{{ t('tts.cloudSetup') }}</span><span class="vp-traits">{{ serviceLabel }} · {{ t(hasKey ? 'tts.cloudKeySet' : 'tts.cloudKeyMissing') }}</span></span>
               <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m9 5 7 7-7 7" /></svg>
             </button>
+            <div v-if="isCustom" class="vp-row">
+              <button class="vp-pick" :disabled="!hasKey || !cloudVoice" @click="pickCloud(cloudVoice)">{{ cloudVoice || t('tts.cloudVoiceId') }}</button>
+              <button class="btn btn-sm" :disabled="busy || !hasKey || !cloudVoice" @click="play('cloud', cloudVoice)">{{ t('tts.audition') }}</button>
+            </div>
             <template v-for="(rows, group) in cloudGroups" :key="group">
               <h3 class="vp-group">{{ t(group === 'female' ? 'tts.cloudGroupFemale' : 'tts.cloudGroupMale') }}</h3>
               <ul class="vp-list">
@@ -350,8 +362,8 @@ onBeforeUnmount(stopPreview)
                 </li>
               </ul>
             </template>
-            <h3 class="vp-group">{{ t('tts.cloudGroupOther') }}</h3>
-            <ul class="vp-list">
+            <h3 v-if="!isCustom" class="vp-group">{{ t('tts.cloudGroupOther') }}</h3>
+            <ul v-if="!isCustom" class="vp-list">
               <li class="vp-row" :class="{ current: isCurrent('cloud', cloudVoice) && cloudCustom }">
                 <button class="vp-pick" role="radio" :aria-checked="native ? settings.ttsEngine === 'cloud' && cloudCustom : cloudCustom" @click="openCustom">
                   <span class="vp-avatar" aria-hidden="true">ID</span>
@@ -375,8 +387,15 @@ onBeforeUnmount(stopPreview)
         </div>
         <label class="vp-field">
           <span>{{ t('tts.cloudKey') }}</span>
-          <input v-model="apiKey" class="input" type="password" autocomplete="new-password" :placeholder="t('tts.cloudKeyPh')" />
+          <input :disabled="busy && isCustom" v-model="apiKey" class="input" type="password" autocomplete="new-password" :placeholder="t('tts.cloudKeyPh')" />
         </label>
+        <label v-if="isCustom" class="vp-field"><span>{{ t('tts.cloudUrl') }}</span><input :disabled="busy" v-model.trim="speechUrl" type="url" autocomplete="off" spellcheck="false" class="input" placeholder="https://example.com" /></label>
+        <label v-if="isCustom" class="vp-field"><span>{{ t('tts.cloudModel') }}</span><input :disabled="busy" v-model="settings.customModel" class="input" /></label>
+        <label v-if="isCustom" class="vp-field">
+          <span>{{ t('tts.cloudVoiceId') }}</span>
+          <input :disabled="busy" v-model.trim="settings.customVoice" class="input" autocomplete="off" spellcheck="false" />
+        </label>
+        <a v-if="isMimo" class="vp-link" href="https://mimo.mi.com?ref=4FRQEQ" target="_blank" rel="noopener noreferrer">{{ t('tts.mimoRegister') }} ↗</a>
         <label v-if="isDoubao" class="vp-field">
           <span>{{ t('tts.cloudAppId') }}</span>
           <input v-model="settings.doubaoAppId" class="input" autocomplete="off" :placeholder="t('tts.cloudAppIdPh')" />
@@ -385,7 +404,7 @@ onBeforeUnmount(stopPreview)
           <span class="vp-text"><span class="vp-name">{{ t('tts.cloudModel') }}</span><span class="vp-traits">{{ settings.minimaxModel }}</span></span>
           <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m9 5 7 7-7 7" /></svg>
         </button>
-        <p class="vp-desc">{{ t(settings.cloudTtsProvider === 'bailian' ? 'tts.cloudHintBailian' : 'tts.cloudHint') }}</p>
+        <p class="vp-desc">{{ t(isCustom ? 'tts.customServiceHint' : isMimo ? 'tts.mimoHint' : settings.cloudTtsProvider === 'bailian' ? 'tts.cloudHintBailian' : 'tts.cloudHint') }}</p>
       </section>
 
       <!-- 第四级: MiniMax 模型 -->

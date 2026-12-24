@@ -127,3 +127,23 @@ test('配置签名: 换音色或模型会变, 换 Key 不进缓存键', () => {
   assert.equal(cloudSignature({ ...bailian, bailianApiKey: 'other' }), cloudSignature(bailian))
   assert.ok(!cloudSignature(bailian).includes('bl-key'))
 })
+
+
+test('MiMo 请求: 使用官方音色、模型和本机 Key', () => {
+  const mimo = { ...base, cloudTtsProvider: 'mimo', mimoApiKey: ' mi-key ', mimoVoice: 'Chloe' }
+  const req = buildCloudRequest(mimo, '正文', 1.5)
+  assert.deepEqual(req, { provider: 'mimo', apiKey: 'mi-key', voice: 'Chloe', text: '正文', rate: 1.5, model: 'mimo-v2.5-tts', proxy: undefined })
+})
+
+test('更换自定义语音服务地址时清除旧站点的凭据，同一站点的路径调整不受影响', async () => {
+  const { updateSpeechUrl } = await import('../src/services/cloudTts.ts')
+  const settings = { customUrl: 'https://one.test/v1', customApiKey: 'local-test' }
+  updateSpeechUrl(settings, 'https://one.test/v1/audio/speech')
+  assert.equal(settings.customApiKey, 'local-test')
+  updateSpeechUrl(settings, 'https://two.test/v1')
+  assert.equal(settings.customApiKey, '')
+  assert.equal(settings.customUrl, 'https://two.test/v1')
+  settings.customApiKey = 'second'
+  updateSpeechUrl(settings, '')
+  assert.equal(settings.customApiKey, '')
+})

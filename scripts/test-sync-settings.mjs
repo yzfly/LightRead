@@ -38,7 +38,7 @@ test('每个默认设置都已归类 (sync / secret / local), 归类表没有多
   // API 语音的服务商与地域跟着 Key 走 (2026-12-12 回顾: 单独同步会把另一台设备换到没有 Key 的服务商)
   assert.deepEqual([...SECRET_SETTING_PATHS].sort(), ['aiApiKey', 'bailianApiKey', 'bailianRegion', 'cloudTtsProvider', 'doubaoApiKey', 'doubaoAppId', 'minimaxApiKey', 'minimaxRegion', 'webdavPass'])
   for (const p of [
-    'libraryRoot', 'calibrePath', 'customFonts', 'httpProxy', 'corsProxy', 'paperAgentEngine',
+    'libraryRoot', 'calibrePath', 'customFonts', 'mimoApiKey', 'customUrl', 'customApiKey', 'customModel', 'customVoice', 'httpProxy', 'corsProxy', 'paperAgentEngine',
     'paperAgentExecutables', 'usageStats', 'syncSettings', 'syncSecrets', 'version', 'webdavSyncAuto',
     'webdavSyncFiles', 'webdavFileDownload', 'ttsEngine', 'ttsVoice', 'dianjing.perBook', 'dianjing.fiction', 'readingMode.presets',
     'readingMode.eink', 'readingMode.largeText',
@@ -139,8 +139,8 @@ test('离线 AI 按设备: 选它只记在 aiOffline (不同步), 联网服务�
 })
 
 test('可选功能 (书单推荐 / 互传) 默认关闭, 作为使用偏好随同步', () => {
-  assert.deepEqual(settingsDefaults().features, { recommendedBooklists: false, transfer: false })
-  assert.deepEqual(SETTINGS_SYNC_SPEC.features, { recommendedBooklists: 'sync', transfer: 'sync' })
+  assert.deepEqual(settingsDefaults().features, { recommendedBooklists: false, transfer: false, resumeCard: 'full', papersNav: true })
+  assert.deepEqual(SETTINGS_SYNC_SPEC.features, { recommendedBooklists: 'sync', transfer: 'sync', resumeCard: 'sync', papersNav: 'sync' })
 })
 
 test('分栏默认自动, 旧自动双栏迁移, 手动选择持久化与同步', () => {
@@ -637,4 +637,42 @@ test('歌词高度迁移保留坐标含义，自定义行数和位置参与同�
     if (previous === undefined) delete globalThis.localStorage
     else globalThis.localStorage = previous
   }
+})
+
+test('7a2cbcd0 独立排版双向隔离，手机连续滚动、电脑双栏翻页，其余偏好继续同步', async () => {
+  const dav = createFakeDav()
+  const phone = await device('phone'), pc = await device('pc')
+  assert.equal(phone.settings.syncReadingLayout, true)
+  edit(pc, s => {
+    s.reader.maxColumnCount = 2
+    s.layoutOverrides.reader.maxColumnCount = true
+    s.reader.fontSize = 26
+    s.reader.theme = 'dark'
+  })
+  edit(phone, s => {
+    s.syncReadingLayout = false
+    s.reader.flow = 'scrolled'
+    s.reader.continuousScroll = true
+    s.layoutOverrides.reader.flow = true
+    s.pdf.fit = 'fitH'
+    s.ttsRate = 1.25
+  })
+  await sync(pc, dav.remote())
+  await sync(phone, dav.remote())
+  await sync(pc, dav.remote())
+  assert.equal(phone.settings.reader.maxColumnCount, 'auto')
+  assert.equal(phone.settings.layoutOverrides.reader.maxColumnCount, false)
+  assert.equal(phone.settings.reader.theme, 'auto')
+  assert.equal(pc.settings.reader.flow, 'paginated')
+  assert.equal(pc.settings.layoutOverrides.reader.flow, false)
+  assert.equal(pc.settings.reader.maxColumnCount, 2)
+  assert.equal(pc.settings.ttsRate, 1.25)
+  assert.equal(pc.settings.syncReadingLayout, true)
+  assert.equal(dav.readJson('devices/dev-phone.json').settings['reader.flow'], undefined)
+  tick()
+  edit(pc, s => { s.reader.fontSize = 29 })
+  edit(phone, s => { s.syncReadingLayout = true })
+  await sync(pc, dav.remote())
+  await sync(phone, dav.remote())
+  assert.equal(phone.settings.reader.fontSize, 29)
 })

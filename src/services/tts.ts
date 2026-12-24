@@ -1,3 +1,5 @@
+import { onlineRetryPolicy, synthWithRetry } from './listenRecovery.ts'
+import { sleep } from './audioQueue.ts'
 /**
  * 听书引擎: 基于系统语音 (Web Speech API), 离线可用.
  * 中文优先: 自动匹配中文音色, 音色列表中文置顶.
@@ -55,9 +57,9 @@ export interface SpeakOptions {
   rate: number
 }
 
-/** 朗读一段文本, 结束 / 出错 / 被取消时 resolve */
+/** 用户取消与引擎错误分开处理，失败不能当作已经读完。 */
 export function speak(text: string, opts: SpeakOptions): Promise<'end' | 'cancelled'> {
-  return new Promise(resolve => {
+  return new Promise((resolve, reject) => {
     const utterance = new SpeechSynthesisUtterance(text)
     if (opts.voice) {
       utterance.voice = opts.voice
@@ -65,8 +67,10 @@ export function speak(text: string, opts: SpeakOptions): Promise<'end' | 'cancel
     }
     utterance.rate = opts.rate
     utterance.onend = () => resolve('end')
-    utterance.onerror = e =>
-      resolve(e.error === 'canceled' || e.error === 'interrupted' ? 'cancelled' : 'end')
+    utterance.onerror = e => {
+      if (e.error === 'canceled' || e.error === 'interrupted') resolve('cancelled')
+      else reject(new Error('System speech failed: ' + e.error))
+    }
     speechSynthesis.speak(utterance)
   })
 }
@@ -170,6 +174,7 @@ export interface NeuralEngine {
   warm?: (text: string) => Promise<number>
   /** 提前缓存多少秒 (设置里的 offlineCacheMinutes) */
   cacheSeconds?: number
+  allowWarm?: () => boolean
   /** 离线引擎: 单线程推理, 合成请求串行排队并按句切块 */
   local: boolean
   /** 失败后值得重试一次 (网络抖动、限流) */
@@ -366,7 +371,9 @@ function requestSynth(engine: NeuralEngine, text: string, priority: number): Cac
     entry = { promise: engine.synth(text) }
   }
   // 预取的结果可能没人 await (停止/跳转), 避免未处理的 rejection
-  entry.promise.catch(() => {})
+  entry.promise.catch(() => {
+    if (synthCache.get(key) === entry) synthCache.delete(key)
+  })
   synthCache.set(key, entry)
   if (synthCache.size > MAX_CACHE) {
     const first = synthCache.keys().next().value
@@ -409,8 +416,8 @@ function releasePause() {
   for (const resolve of waiters) resolve()
 }
 
-/** 按设置选择引擎朗读一段文本; 神经引擎失败自动回退系统语音 */
-export async function speakText(text: string): Promise<'end' | 'cancelled'> {
+/** PDF 按整段分块朗读。网络恢复时只重试尚未读出的块。 */
+export async function speakText(text: string, waiting: (offline: boolean) => void = () => {}): Promise<'end' | 'cancelled'> {
   const generation = speechGeneration
   const settings = useSettings()
   const engine = neuralEngine()
@@ -422,7 +429,22 @@ export async function speakText(text: string): Promise<'end' | 'cancelled'> {
     let index = 0
     try {
       for (; index < parts.length; index++) {
-        const blob = await entries[index].promise
+        const initial = entries[index].promise
+        let first = true
+        const blob = !engine.local && settings.ttsWaitForNetwork
+          ? await synthWithRetry(() => {
+              if (!first) return engine.synth(parts[index])
+              first = false
+              return initial
+            }, {
+              ...onlineRetryPolicy(engine),
+              enabled: () => settings.ttsWaitForNetwork,
+              active: () => generation === speechGeneration,
+              paused: () => paused,
+              delay: sleep,
+              waiting,
+            })
+          : await initial
         synthCache.delete(cacheKey(parts[index]))
         if (generation !== speechGeneration) return 'cancelled'
         await waitWhileSpeechPaused()
@@ -433,6 +455,7 @@ export async function speakText(text: string): Promise<'end' | 'cancelled'> {
       return 'end'
     } catch (e) {
       if (generation !== speechGeneration || e instanceof SpeechCancelled) return 'cancelled'
+      if (!engine.local && settings.ttsWaitForNetwork) throw e
       reportNeuralFailure(e)
       // 只用系统语音补读尚未播放的部分
       remaining = parts.slice(index).join(' ') || text

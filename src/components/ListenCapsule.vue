@@ -58,7 +58,7 @@ function onMain() {
       <span class="lc-label">{{ label }}</span>
       <span v-if="rate" class="lc-rate">{{ rate }}</span>
     </component>
-    <!-- 定时: 一眼看到几点停; 点按打开面板更改或取消 -->
+    <!-- 定时显示剩余时长，点按可更改或取消 -->
     <button
       v-if="sleep"
       class="lc-sleep"

@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import ListeningOutlet from './components/ListeningOutlet.vue'
 import { pingUsage } from './services/usageStats'
 import { localVoiceOffered, refreshLocalLlm } from './services/localLlm'
 import { offeredTtsEngine } from './services/retiredKokoro'
@@ -11,6 +12,7 @@ import BookDownloadHost from './components/BookDownloadHost.vue'
 import BabeldocTaskStatus from './components/BabeldocTaskStatus.vue'
 import LibraryUploadStatus from './components/LibraryUploadStatus.vue'
 import WindowTitleBar from './components/WindowTitleBar.vue'
+import { windowZoomFactor } from './services/windowZoom'
 import { initWindowChrome, windowChrome } from './services/windowChrome'
 import { useSettings } from './stores/settings'
 import { watchReadingViewport } from './services/readingViewport'
@@ -28,6 +30,20 @@ const settings = useSettings()
 onBeforeUnmount(watchReadingViewport())
 settings.persistOnChange()
 useAppearance()
+let appliedZoom = 100
+watch(() => windowChrome.custom ? settings.windowZoom : undefined, async percent => {
+  if (percent === undefined || percent === appliedZoom) return
+  try {
+    const { getCurrentWebview } = await import('@tauri-apps/api/webview')
+    if (settings.windowZoom !== percent) return
+    await getCurrentWebview().setZoom(windowZoomFactor(percent))
+    appliedZoom = percent
+  } catch {
+    if (settings.windowZoom !== percent) return
+    settings.windowZoom = appliedZoom
+    toast(t('settings.windowZoomError'), 'error')
+  }
+})
 const route = useRoute()
 const router = useRouter()
 
@@ -129,7 +145,7 @@ const allNavs = [
   { path: '/transfer', labelKey: 'nav.transfer', desktopOnly: true, icon: 'M4 7h16m-5-4 5 4-5 4M20 17H4m5-4-5 4 5 4' },
 ]
 // 互传关闭时隐藏入口 (连同未读角标)
-const navs = computed(() => allNavs.filter(n => n.path !== '/transfer' || settings.features.transfer))
+const navs = computed(() => allNavs.filter(n => (n.path !== '/transfer' || settings.features.transfer) && (n.path !== '/papers' || settings.features.papersNav)))
 
 // 设置固定在侧栏左下角, 保持主导航干净
 const settingsNav = { path: '/settings', labelKey: 'nav.settings', icon: 'M9 3h6l1 3 3 1 2 5-2 5-3 1-1 3H9l-1-3-3-1-2-5 2-5 3-1zM16 12a4 4 0 1 0-8 0 4 4 0 0 0 8 0' }
@@ -223,7 +239,7 @@ const settingsNav = { path: '/settings', labelKey: 'nav.settings', icon: 'M9 3h6
         </div>
       </aside>
       <main ref="mainEl" class="main">
-        <router-view :key="route.fullPath" />
+        <ListeningOutlet />
       </main>
       <BabeldocTaskStatus />
       <LibraryUploadStatus />

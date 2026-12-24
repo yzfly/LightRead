@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import ListeningOutlet from '../components/ListeningOutlet.vue'
 import { pingUsage } from '../services/usageStats.ts'
 import { localVoiceOffered, refreshLocalLlm } from '../services/localLlm.ts'
 import { offeredTtsEngine } from '../services/retiredKokoro.ts'
@@ -221,7 +222,7 @@ const settingsNav = { path: '/settings', labelKey: 'nav.settings', icon: 'M9 3h6
     </aside>
     <main class="main">
       <WishBox v-if="sharedWish.length && canSendWish()" :shared="sharedWish" @close="sharedWish = []" />
-      <router-view :key="route.fullPath" />
+      <ListeningOutlet />
     </main>
     <BabeldocTaskStatus />
     <LibraryUploadStatus />

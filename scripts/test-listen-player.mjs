@@ -1145,3 +1145,108 @@ test('reportListenState tells the native shell once per change and survives a mi
     delete globalThis.__lightreadListenPump
   }
 })
+
+test('9a2b7e92 断网重试保持同一音色，恢复后每句只读一次', async () => {
+  resetEnv('edge')
+  env.settings.ttsWaitForNetwork = true
+  const sentences = book(6)
+  const transitions = []
+  const { player, log } = makePlayer({ onNetworkWait: value => transitions.push(value) })
+  let first, failures = 0
+  env.synth = async text => {
+    first ??= text
+    if (text === first && failures++ < 2) throw new Error('network down')
+    return new Blob([text])
+  }
+  try {
+    player.play(makeFeed(sentences))
+    await until(() => transitions.includes(true))
+    player.pause()
+    await tick(700)
+    assert.deepEqual(log.keys, [])
+    player.resume()
+    assert.equal((await log.done).reason, 'finished')
+    assert.deepEqual(log.keys, sentences.map(s => s.key))
+    assert.equal(transitions.at(-1), false)
+    assert.deepEqual(env.spoken, [])
+    assert.equal(env.synthCalls.filter(text => text === first).length, 3)
+  } finally {
+    player.stop()
+    delete env.settings.ttsWaitForNetwork
+  }
+})
+
+test('系统语音报错时停止，不能跳过失败句或误报读完', async () => {
+  resetEnv('system')
+  const { player, log } = makePlayer()
+  const original = speechSynthesis.speak
+  speechSynthesis.speak = u => queueMicrotask(() => u.onerror({ error: 'synthesis-failed' }))
+  try {
+    player.play(makeFeed(book(1)))
+    await until(() => log.ends.length)
+    assert.deepEqual(log.ends, ['error'])
+    assert.deepEqual(log.keys, [])
+  } finally {
+    player.stop()
+    speechSynthesis.speak = original
+  }
+})
+
+test('6e04f6b4 熄屏时自动恢复被系统挂起的音频时钟，用户暂停后不恢复', async () => {
+  resetEnv('edge')
+  const { player, log } = makePlayer()
+  player.play(makeFeed(book(30)))
+  try {
+    await until(() => log.keys.length && player.aheadSeconds > 15)
+    await env.ctx.suspend()
+    env.ctx.onstatechange?.()
+    await until(() => env.ctx.state === 'running', 1000)
+    player.pause()
+    env.ctx.onstatechange?.()
+    await tick(100)
+    assert.equal(env.ctx.state, 'suspended')
+    assert.equal(player.state, 'paused')
+  } finally {
+    player.stop()
+  }
+})
+
+test('3708d6bf 暂停或换音色时取消旧预取，避免同时生成两份语音', async () => {
+  resetEnv('qwen')
+  env.voiceModel = { installed: true, supported: true, crashed: false, speed: 1.4 }
+  env.synth = async text => { await tick(500); return new Blob([text]) }
+  const { player, log } = makePlayer()
+  player.play(makeFeed(book(20)))
+  try {
+    await until(() => env.voiceCalls.length > 0)
+    const before = env.voiceCalls[0].id
+    player.prepareRestart()
+    assert.deepEqual(env.voiceCancels, [before])
+    assert.equal(env.voiceCalls.length, 1)
+    assert.deepEqual(log.ends, [])
+    assert.deepEqual(log.keys, [])
+  } finally {
+    player.stop()
+  }
+})
+
+test('手机发热时只准备近期播放内容，降温后恢复远处缓存', async () => {
+  let hot = true, cached = 0
+  const queue = new ChunkPrefetcher({
+    source: new SentenceSource(makeFeed(book(60))), profile: CHUNK_PROFILES.qwenPhone,
+    concurrency: 1, lookaheadSeconds: 15, maxChunks: 2, rate: 1, cacheSeconds: 120,
+    synth: async () => 15, seconds: value => value, warm: async () => { cached++; return 15 },
+    allowWarm: () => !hot,
+  })
+  queue.start()
+  try {
+    await until(() => !queue.growing)
+    assert.equal(cached, 0)
+    assert.equal(queue.readySeconds(), 15)
+    hot = false
+    assert.ok((await queue.take()).chunk.sentences.length)
+    await until(() => cached > 0)
+  } finally {
+    queue.cancel()
+  }
+})

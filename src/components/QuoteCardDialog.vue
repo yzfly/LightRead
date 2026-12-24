@@ -89,7 +89,9 @@ function pickTemplate(tpl: CardTemplate) {
   if (fonts.value.some(f => f.key === TEMPLATE_DEFAULT_FONT[tpl])) style.fontKey = TEMPLATE_DEFAULT_FONT[tpl]
 }
 
-const clipped = computed(() => clampQuote(props.data.text).clipped)
+const quoteDraft = ref(props.data.text)
+watch(() => props.data, data => { quoteDraft.value = data.text })
+const clipped = computed(() => clampQuote(quoteDraft.value).clipped)
 const hasNote = computed(() => !!props.data.note?.trim())
 
 // ---- 渲染
@@ -127,9 +129,9 @@ async function render() {
       await prepareFont(f).catch(() => {})
       fontLoading.value = false
     }
-    await ensureCardFonts(f.choice.family, `${props.data.text}${props.data.title}${props.data.author ?? ''}${props.data.note ?? ''}`)
+    await ensureCardFonts(f.choice.family, `${quoteDraft.value}${props.data.title}${props.data.author ?? ''}${props.data.note ?? ''}`)
     if (token !== seq) return
-    renderQuoteCard({ ...props.data, cover: cover as any }, cardStyle(), canvas)
+    renderQuoteCard({ ...props.data, text: quoteDraft.value, cover: cover as any }, cardStyle(), canvas)
     const blob = await canvasToPng(canvas)
     if (token !== seq) return
     lastBlob = blob
@@ -144,7 +146,12 @@ async function render() {
 }
 
 let timer: ReturnType<typeof setTimeout> | undefined
-watch([style, () => props.data], () => { clearTimeout(timer); timer = setTimeout(render, 40) }, { deep: true })
+watch([style, quoteDraft, () => props.data], () => {
+  seq++
+  lastBlob = null
+  clearTimeout(timer)
+  timer = setTimeout(render, 40)
+}, { deep: true })
 
 // ---- 版式缩略图 (用当前字体与文字, 各版式默认底色)
 const thumbs = ref<Partial<Record<CardTemplate, string>>>({})
@@ -155,7 +162,7 @@ async function renderThumbs() {
     const f = fonts.value.find(x => x.key === TEMPLATE_DEFAULT_FONT[tpl]) ?? currentFont.value
     await prepareFont(f).catch(() => {})
     await ensureCardFonts(f.choice.family, props.data.text.slice(0, 60) + props.data.title)
-    renderQuoteCard({ ...props.data, cover: cover as any }, cardStyle({ template: tpl, background: TEMPLATE_DEFAULT_BG[tpl], font: f.choice.family, showNote: false, ratio: '3:4' }), scratch)
+    renderQuoteCard({ ...props.data, text: quoteDraft.value, cover: cover as any }, cardStyle({ template: tpl, background: TEMPLATE_DEFAULT_BG[tpl], font: f.choice.family, showNote: false, ratio: '3:4' }), scratch)
     const srcH = Math.min(scratch.height, Math.round(scratch.width * 4 / 3))
     small.width = 240
     small.height = Math.round(240 * srcH / scratch.width)
@@ -186,6 +193,7 @@ async function withBlob(fn: (blob: Blob) => Promise<void>) {
   if (busy.value) return
   busy.value = true
   try {
+    clearTimeout(timer)
     if (!lastBlob || rendering.value) await render()
     if (lastBlob) await fn(lastBlob)
   } finally {
@@ -224,7 +232,7 @@ async function copyQuote() {
   const d = props.data
   const src = d.lang === 'en' ? `— ${d.title}${d.author ? `, ${d.author}` : ''}` : `——《${d.title}》${d.author ? ` ${d.author}` : ''}`
   try {
-    await copyText(`${d.text.trim()}\n${src}`)
+    await copyText(`${quoteDraft.value.trim()}\n${src}`)
     toast(t('notes.copied'), 'success')
   } catch {
     toast(t('notes.copyFailed'), 'error')
@@ -255,6 +263,11 @@ const toggles = computed(() => [
         <p v-else-if="clipped" class="qc-note">{{ t('card.clipped') }}</p>
       </div>
       <div class="qc-controls">
+        <section class="qc-field">
+          <label class="qc-label" for="quote-draft">{{ t('card.editQuote') }}</label>
+          <textarea id="quote-draft" v-model="quoteDraft" class="input" rows="3" :disabled="busy" />
+          <button v-if="quoteDraft !== data.text" type="button" class="btn btn-sm" :disabled="busy" @click="quoteDraft = data.text">{{ t('card.restoreQuote') }}</button>
+        </section>
         <section class="qc-field">
           <span class="qc-label">{{ t('card.template') }}</span>
           <div class="qc-templates" role="radiogroup" :aria-label="t('card.template')">
@@ -315,10 +328,10 @@ const toggles = computed(() => [
     </div>
     <template #footer>
       <div class="qc-actions">
-        <button class="btn btn-sm qc-text" @click="copyQuote">{{ t('card.copyText') }}</button>
-        <button v-if="!android" class="btn btn-sm" :disabled="busy" @click="copyImg">{{ t('card.copyImage') }}</button>
-        <button v-if="shareable" class="btn btn-sm" :disabled="busy" @click="share">{{ t('card.share') }}</button>
-        <button class="btn btn-sm btn-primary" :disabled="busy" @click="save">{{ android ? t('card.saveGallery') : t('card.save') }}</button>
+        <button class="btn btn-sm qc-text" :disabled="!quoteDraft.trim()" @click="copyQuote">{{ t('card.copyText') }}</button>
+        <button v-if="!android" class="btn btn-sm" :disabled="busy || !quoteDraft.trim()" @click="copyImg">{{ t('card.copyImage') }}</button>
+        <button v-if="shareable" class="btn btn-sm" :disabled="busy || !quoteDraft.trim()" @click="share">{{ t('card.share') }}</button>
+        <button class="btn btn-sm btn-primary" :disabled="busy || !quoteDraft.trim()" @click="save">{{ android ? t('card.saveGallery') : t('card.save') }}</button>
       </div>
     </template>
   </AppModal>

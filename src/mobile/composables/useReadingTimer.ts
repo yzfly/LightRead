@@ -16,13 +16,14 @@ const ACTIVITY_EVENTS = ['pointerdown', 'keydown', 'wheel', 'touchstart'] as con
  */
 export function useReadingTimer(
   bookId: string,
-  opts: { onCredit?: (seconds: number, at: number) => void } = {},
+  opts: { foreground?: () => boolean; listening?: () => boolean; onCredit?: (seconds: number, at: number) => void } = {},
 ): { ping: () => void; pingAuto: () => void } {
   const library = useLibrary()
   const clock = createReadingClock(Date.now())
   let timer: ReturnType<typeof setInterval> | undefined
 
-  const ping = () => clock.input(Date.now())
+  const foreground = () => opts.foreground?.() ?? true
+  const ping = () => { if (foreground()) clock.input(Date.now()) }
   const pingAuto = () => clock.auto(Date.now())
 
   const flush = () => {
@@ -41,7 +42,7 @@ export function useReadingTimer(
       const now = Date.now()
       // 跨零点: 先把昨天的时长按昨天落库
       if (clock.pendingFlush > 0 && localDay(clock.creditedAt) !== localDay(now)) flush()
-      clock.tick(now, 15, readingPageVisible())
+      clock.tick(now, 15, readingPageVisible() && (foreground() || !!opts.listening?.()))
       if (clock.pendingFlush >= 60) flush()
     }, 15_000)
   })

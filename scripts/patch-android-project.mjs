@@ -122,6 +122,10 @@ export function patchManifest(xml) {
 }
 
 function patchProcessTextQuery(xml) {
+  if (!xml.includes('android.intent.action.TTS_SERVICE')) {
+    const query = '<intent><action android:name="android.intent.action.TTS_SERVICE" /></intent>'
+    xml = xml.includes('</queries>') ? xml.replace('</queries>', `${query}</queries>`) : xml.replace('<application', `<queries>${query}</queries>\n    <application`)
+  }
   if (xml.includes('android.intent.action.PROCESS_TEXT')) return xml
   const app = xml.match(/^([ \t]*)<application\b/m)
   if (!app) throw new Error('AndroidManifest.xml 缺少 <application>')

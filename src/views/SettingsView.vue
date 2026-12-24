@@ -28,7 +28,7 @@ import { fetchRemote } from '../services/net'
 import { toast } from '../services/toast'
 import { useSavedTranslations } from '../composables/useBookTranslate'
 import { formatBytes } from '../services/bookInfoCore'
-import { errorText, redactUrls } from '../services/errorText'
+import { errorText } from '../services/errorText'
 import { useAppUpdate } from '../composables/useAppUpdate'
 import {
   CURRENT_VERSION, RELEASES_URL, REPO_URL, ISSUES_URL,
@@ -40,9 +40,11 @@ import { bossKeyLabel, shortcutFromEvent, stealthSupported, STEALTH_BG_MIN, STEA
 import StealthColorPick from '../components/StealthColorPick.vue'
 import { FONT_FAMILIES, resolveReaderColors } from '../services/readerTheme'
 import { listSystemFonts } from '../services/fonts'
+import { windowChrome } from '../services/windowChrome'
+import { WINDOW_ZOOM_OPTIONS } from '../services/windowZoom'
 import { resolvedTheme } from '../services/appearance'
-import { aiServiceId, chooseAiService, providerById, chatStream } from '../services/ai'
-import { explainAiError } from '../services/aiErrorCore'
+import { aiServiceId, chooseAiService, providerById } from '../services/ai'
+import { useAiConnectionTest } from '../composables/useAiConnectionTest'
 import AiProviderPicker from '../components/settings/AiProviderPicker.vue'
 import AiPromptList from '../components/AiPromptList.vue'
 import AiExplainPromptField from '../components/AiExplainPromptField.vue'
@@ -436,6 +438,9 @@ function confirmSecrets() {
 }
 
 // 打开「同步设置」后尽快同步一次 (遵循自动同步开关)
+watch(() => settings.syncReadingLayout, on => {
+  if (on && settings.syncSettings) requestAutoSync('settings')
+})
 watch(() => settings.syncSettings, on => {
   if (on) requestAutoSync('settings')
 })
@@ -629,9 +634,7 @@ onMounted(async () => {
 })
 
 // ---- AI 助手 ----
-const aiTesting = ref(false)
-const aiTestResult = ref('')
-const aiTestFailed = ref(false)
+const { aiTesting, aiTestResult, aiTestFailed, testAi } = useAiConnectionTest()
 
 /** 离线 AI 只记在这台设备, 不改随同步的联网服务设置 (services/ai.ts 的 chooseAiService) */
 function pickAiProvider(id: string) {
@@ -735,33 +738,6 @@ async function choosePaperAgentExecutable(engine: PaperAgentEngine) {
   if (typeof picked !== 'string') return
   settings.paperAgentExecutables[engine] = picked
   await refreshPaperAgentStatuses()
-}
-
-async function testAi() {
-  if (aiTesting.value) return
-  aiTesting.value = true
-  aiTestResult.value = ''
-  try {
-    let got = ''
-    const timeout = new Promise<never>((_, reject) => setTimeout(() => reject(new Error(aiLocal.value ? 'timeout 90s' : 'timeout 20s')), aiLocal.value ? 90000 : 20000))
-    await Promise.race([
-      (async () => {
-        for await (const delta of chatStream([{ role: 'user', content: '请回复: OK' }])) {
-          got += delta
-          if (got.length >= 2) break
-        }
-      })(),
-      timeout,
-    ])
-    aiTestFailed.value = false
-    aiTestResult.value = t('settings.aiTestOk', { reply: got.slice(0, 20) })
-  } catch (e: any) {
-    const info = explainAiError(e)
-    aiTestFailed.value = true
-    aiTestResult.value = info.key ? t(info.key, info.params) : t('settings.aiTestFailed', { msg: redactUrls(info.detail) })
-  } finally {
-    aiTesting.value = false
-  }
 }
 
 // ---- 版本与更新 ----
@@ -956,6 +932,10 @@ const APPEARANCE_OPTIONS = [
           <span class="pl-text"><span class="pl-title">{{ t('settings.appearance') }}</span></span>
           <span class="pl-value">{{ appearanceLabel }}</span><svg class="pl-chev" viewBox="0 0 24 24" width="16" height="16" aria-hidden="true"><path fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" d="m9 6 6 6-6 6"/></svg>
         </button>
+        <div v-if="windowChrome.custom" class="pl-row pl-sub">
+          <span class="pl-text"><span class="pl-title">{{ t('settings.windowZoom') }}</span></span>
+          <AppSelect v-model="settings.windowZoom" class="window-zoom" :options="WINDOW_ZOOM_OPTIONS" :aria-label="t('settings.windowZoom')" />
+        </div>
         <button type="button" class="pl-row" @click="phoneSheet = 'language'">
           <span class="pl-ico tone-brand" aria-hidden="true"><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 5h9M8.5 3v2M6 5c1 4 4 7 7 8M11 5c-1 4-4 7-7 8M13 21l4-9 4 9M14.5 18h5"/></svg></span>
           <span class="pl-text"><span class="pl-title">{{ t('settings.language') }}</span></span>
@@ -975,6 +955,16 @@ const APPEARANCE_OPTIONS = [
           <span class="pl-text"><span class="pl-title">{{ t('settings.pdfRenderer') }}</span><span class="pl-desc">{{ t('settings.pdfRendererDesc') }}</span></span>
           <span class="pl-value">{{ settings.pdf.renderer === 'pdfium' ? 'PDFium' : 'MuPDF' }}</span><svg class="pl-chev" viewBox="0 0 24 24" width="16" height="16" aria-hidden="true"><path fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" d="m9 6 6 6-6 6"/></svg>
         </button>
+        <label v-if="settings.syncSettings" class="pl-row">
+          <span class="pl-text">
+            <span class="pl-title">{{ t('sync.readingLayout') }}</span>
+            <span class="pl-desc">{{ t('sync.readingLayoutHint') }}</span>
+          </span>
+          <span class="switch">
+            <input v-model="settings.syncReadingLayout" type="checkbox" role="switch" :aria-checked="settings.syncReadingLayout" />
+            <span class="switch-track" aria-hidden="true"></span>
+          </span>
+        </label>
         <button type="button" class="pl-row" @click="resetTypographyConfirmed">
           <span class="pl-ico tone-gray" aria-hidden="true"><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 12a8 8 0 1 0 2.3-5.6M4 4v4h4"/></svg></span>
           <span class="pl-text"><span class="pl-title">{{ t('settings.resetTypography') }}</span><span class="pl-desc">{{ t('settings.resetTypographyDesc') }}</span></span>
@@ -998,6 +988,19 @@ const APPEARANCE_OPTIONS = [
 
       <div class="pl-label">{{ t('settings.features') }}</div>
       <div class="pl-group">
+        <label class="pl-row">
+          <span class="pl-text"><span class="pl-title">{{ t('settings.papersNav') }}</span><span class="pl-desc">{{ t('settings.papersNavDesc') }}</span></span>
+        <span class="switch"><input v-model="settings.features.papersNav" type="checkbox" role="switch" :aria-checked="settings.features.papersNav" :aria-label="t('settings.papersNav')" /><span class="switch-track" aria-hidden="true"></span></span>
+        </label>
+        <router-link v-if="!settings.features.papersNav" class="pl-row" to="/papers">{{ t('nav.papers') }}</router-link>
+        <div class="pl-row">
+          <span class="row-title">{{ t('library.continueReading') }}</span>
+          <div class="segmented" role="group" :aria-label="t('library.continueReading')">
+            <button v-for="mode in (['full', 'cover', 'off'] as const)" :key="mode" type="button"
+              :class="{ active: settings.features.resumeCard === mode }" :aria-pressed="settings.features.resumeCard === mode"
+              @click="settings.features.resumeCard = mode">{{ t(`settings.resume.${mode}`) }}</button>
+          </div>
+        </div>
         <label class="pl-row">
           <span class="pl-ico tone-warning" aria-hidden="true"><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M8 6h12M8 12h12M8 18h12M4 6h.01M4 12h.01M4 18h.01"/></svg></span>
           <span class="pl-text"><span class="pl-title">{{ t('settings.featureBooklists') }}</span><span class="pl-desc">{{ t('settings.featureBooklistsDesc') }}</span></span>
@@ -1322,12 +1325,32 @@ const APPEARANCE_OPTIONS = [
           </button>
         </div>
       </div>
+      <div v-if="windowChrome.custom" class="row">
+        <div class="row-text">
+          <div class="row-title">{{ t('settings.windowZoom') }}</div>
+          <div class="row-desc">{{ t('settings.windowZoomDesc') }}</div>
+        </div>
+        <AppSelect v-model="settings.windowZoom" class="window-zoom" :options="WINDOW_ZOOM_OPTIONS" :aria-label="t('settings.windowZoom')" />
+      </div>
     </section>
 
     <!-- 功能: 可选功能开关 (默认关) -->
     <section v-show="showSection('features')" id="settings-features" class="card section" aria-labelledby="settings-features-heading">
       <h2 id="settings-features-heading" tabindex="-1">{{ t('settings.features') }}</h2>
+      <label class="toggle-row">
+        <span class="toggle-text"><span class="row-title">{{ t('settings.papersNav') }}</span><span class="row-desc">{{ t('settings.papersNavDesc') }}</span></span>
+        <span class="switch"><input v-model="settings.features.papersNav" type="checkbox" role="switch" :aria-checked="settings.features.papersNav" :aria-label="t('settings.papersNav')" /><span class="switch-track" aria-hidden="true"></span></span>
+      </label>
+      <router-link v-if="!settings.features.papersNav" class="btn btn-sm" to="/papers">{{ t('nav.papers') }}</router-link>
       <p class="section-desc">{{ t('settings.featuresDesc') }}</p>
+      <div class="toggle-row">
+        <span class="row-title">{{ t('library.continueReading') }}</span>
+        <div class="segmented" role="group" :aria-label="t('library.continueReading')">
+          <button v-for="mode in (['full', 'cover', 'off'] as const)" :key="mode" type="button"
+            :class="{ active: settings.features.resumeCard === mode }" :aria-pressed="settings.features.resumeCard === mode"
+            @click="settings.features.resumeCard = mode">{{ t(`settings.resume.${mode}`) }}</button>
+        </div>
+      </div>
       <label class="toggle-row">
         <span class="toggle-text">
           <span class="row-title">{{ t('settings.featureBooklists') }}</span>
@@ -1353,6 +1376,16 @@ const APPEARANCE_OPTIONS = [
     <!-- 阅读 -->
     <section v-show="showSection('reading')" id="settings-reading" class="card section" aria-labelledby="settings-reading-heading">
       <h2 id="settings-reading-heading" tabindex="-1">{{ t('settings.reading') }}</h2>
+      <label v-if="!phone && settings.syncSettings" class="toggle-row">
+        <span class="toggle-text">
+          <span class="row-title">{{ t('sync.readingLayout') }}</span>
+          <span class="row-desc">{{ t('sync.readingLayoutHint') }}</span>
+        </span>
+        <span class="switch">
+          <input v-model="settings.syncReadingLayout" type="checkbox" role="switch" :aria-checked="settings.syncReadingLayout" />
+          <span class="switch-track" aria-hidden="true"></span>
+        </span>
+      </label>
       <div class="row">
         <div class="row-text">
           <div class="row-title">{{ t('settings.pdfRenderer') }}</div>
@@ -1956,6 +1989,7 @@ const APPEARANCE_OPTIONS = [
 </template>
 
 <style scoped>
+.window-zoom { width: 108px; max-width: 50%; }
 .stealth-settings {
   display: flex;
   flex-direction: column;

@@ -11,7 +11,7 @@ declare const __APP_DISTRIBUTION__: string
 
 // foliate-js 无类型定义, 按需声明
 declare module 'foliate-js/view.js' {
-  export function makeBook(file: File | string): Promise<any>
+  export function makeBook(file: File | string | import('./services/foliateBook').EpubSource): Promise<any>
   export class ResponseError extends Error {}
   export class NotFoundError extends Error {}
   export class UnsupportedTypeError extends Error {}

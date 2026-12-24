@@ -63,6 +63,8 @@ const statusText = computed(() => {
     case 'unsupported': return t('dianjing.unsupported')
     case 'error':
       if (code === 'config') return t('dianjing.statusConfig')
+      if (code === 'providerRate') return t('dianjing.providerRate')
+      if (code === 'format') return t('dianjing.badFormat')
       if (code === 'auth') return t('dianjing.statusAuth')
       return t('dianjing.statusError')
     default: return ''
@@ -264,7 +266,8 @@ function openOutline() {
           <button type="button" class="btn btn-sm" @click="dj.switchToBasic()">{{ t('dianjing.useBasic') }}</button>
           <button v-if="needsSettings" type="button" class="btn btn-sm" @click="emit('open-settings')">{{ t('dianjing.openSettings') }}</button>
         </div>
-        <p v-if="dj.remaining.value != null && status !== 'quota'" class="dj-hint">{{ t('dianjing.remaining', { n: dj.remaining.value }) }}</p>
+        <p v-if="dj.ownService.value" class="dj-hint">{{ t('dianjing.ownLimits') }}</p>
+        <p v-else-if="dj.remaining.value != null && status !== 'quota'" class="dj-hint">{{ t('dianjing.remaining', { n: dj.remaining.value }) }}</p>
 
         <div class="dj-actions dj-minor">
           <button type="button" class="btn btn-ghost btn-sm" @click="dj.redoSection()">{{ t('dianjing.redo') }}</button>
