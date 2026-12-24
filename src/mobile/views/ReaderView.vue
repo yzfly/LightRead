@@ -2,6 +2,7 @@
 import { readerWidth } from '../../services/readerPaper'
 import type { EpubSource } from '../../services/foliateBook'
 import { scheduleListenTimer } from '../../services/audioQueue'
+import { explainQuestion } from '../../services/explainPrompt'
 import { useListeningSession } from '../../composables/useListeningSession'
 import { useListenCountdown } from '../../composables/useListenCountdown'
 import { useComicLayout } from '../../composables/useComicLayout'
@@ -59,7 +60,7 @@ import { t } from '../../i18n/index.ts'
 import { siteUrlForRepoPath } from '../../services/siteLinks.ts'
 import { matchesMQ, MQ } from '../../composables/useMediaQuery.ts'
 import { searchBook, type SearchHit } from '../../services/bookSearch.ts'
-import { readerSystemPrompt, explainPrompt } from '../../services/ai.ts'
+import { readerSystemPrompt } from '../../services/ai.ts'
 import AiChatPanel from '../components/AiChatPanel.vue'
 import { useReaderChat } from '../../composables/useReaderChat.ts'
 import { useKeyboardInset } from '../composables/useKeyboardInset.ts'
@@ -385,7 +386,8 @@ function aiExplainSelection() {
   dismissSelection()
   panel.value = 'ai'
   showBars()
-  aiChat.ask(explainPrompt(text, settings.language, settings.aiExplainPrompt), { label: t('ai.explainAsk'), quote: text })
+  const question = explainQuestion(text, settings.language, settings.aiExplainPrompt, t('ai.explainAsk'))
+  aiChat.ask(question.content, question)
 }
 
 // 自动阅读: 翻页模式每隔 N 秒翻一页; 滚动模式 (含竖屏单页滚动) 匀速平滑滚动, 约 N 秒滚过一屏。

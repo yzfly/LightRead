@@ -97,3 +97,29 @@ test('20562e28 切到自定义时未填参数不能借用试用通道通过测�
   assert.equal(aiState().kind, 'setup')
   assert.equal(globalThis.__qaAI.settings.aiBaseUrl, '')
 })
+
+// 2026-12-21 f74a8e6e 和 2026-12-10 54e8de31：解读请求及新对话的提示词边界。
+test('f74a8e6e 解读替换双花括号并显示实际提问，未自定义时仍保留原来的引用', async () => {
+  const { explainQuestion } = await import('../src/services/explainPrompt.ts')
+  const custom = explainQuestion('开篇', 'zh', '简短解释 {{text}}', '解读这段文字')
+  assert.deepEqual(custom, { content: '简短解释 开篇' })
+  const original = explainQuestion('开篇', 'zh', '', '解读这段文字')
+  assert.equal(original.label, '解读这段文字')
+  assert.equal(original.quote, '开篇')
+  assert.match(original.content, /开篇/)
+})
+
+test('54e8de31 个人初始提示词和阅读上下文同时保留，清空后恢复默认，不改变点睛协议', async () => {
+  const { withInitialPrompt } = await import('../src/services/explainPrompt.ts')
+  const base = '正在阅读测试书'
+  assert.equal(withInitialPrompt(base, '   '), base)
+  assert.equal(withInitialPrompt(base, '  先说结论  '), base + '\n\n先说结论')
+  const { settingsDefaults } = await import('../src/stores/settings.ts')
+  const { SETTING_CLASSES } = await import('../src/services/sync/settingsSync.ts')
+  assert.equal(settingsDefaults().aiInitialPrompt, '')
+  assert.equal(SETTING_CLASSES.aiInitialPrompt, 'sync')
+  const calls = provider(() => Response.json({ choices: [{ message: { content: '{"t":"meta","fiction":false}' } }] }))
+  globalThis.__qaAI.settings.aiInitialPrompt = 'LR_QA_INITIAL'
+  await streamDianjing(req, own, () => {})
+  assert.ok(!JSON.stringify(calls[0].body.messages).includes('LR_QA_INITIAL'))
+})

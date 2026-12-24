@@ -26,7 +26,7 @@ import {
 } from '../services/paperText'
 import { translatePage, cachedTranslation } from '../services/paperTranslate'
 import { aiConfigured, aiNotReadyText, chatStream, explainPrompt, plainAiText, readerSystemPrompt, type AiMessage } from '../services/ai'
-import { placeSelectionCard, type CardPlacement } from '../services/explainPrompt'
+import { placeSelectionCard, withInitialPrompt, type CardPlacement } from '../services/explainPrompt'
 import { chatPlainText } from '../services/chatMarkdown'
 import { aiErrorText } from '../services/aiErrorCore'
 import {
@@ -2550,7 +2550,7 @@ async function runSelTr(text: string) {
       : [
           {
             role: 'system',
-            content: readerSystemPrompt({ title: meta.value?.title, author: meta.value?.author }, '', lang),
+            content: withInitialPrompt(readerSystemPrompt({ title: meta.value?.title, author: meta.value?.author }, '', lang), settings.aiInitialPrompt),
           },
           { role: 'user', content: explainPrompt(text, lang, settings.aiExplainPrompt) },
         ]

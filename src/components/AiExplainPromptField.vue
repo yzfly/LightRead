@@ -39,6 +39,15 @@ function onInput(event: Event) {
 function onBlur() {
   box.value = leaveExplainPrompt(box.value, fallback.value)
 }
+function resetInitial() {
+  const previous = settings.aiInitialPrompt
+  settings.aiInitialPrompt = ''
+  toast(t('settings.aiExplainPromptResetDone'), 'info', 8000, {
+    label: t('settings.aiExplainPromptUndo'),
+    run: () => { settings.aiInitialPrompt = previous },
+  })
+}
+
 /** 恢复默认: 写过的提示词一下就没了, 给一次撤销的机会 */
 function reset() {
   const previous = settings.aiExplainPrompt
@@ -55,6 +64,15 @@ function reset() {
 </script>
 
 <template>
+  <div class="explain-prompt">
+    <div class="ep-head">
+      <label class="field-label" for="ai-initial-prompt">{{ t('settings.aiInitialPrompt') }}</label>
+      <button v-if="settings.aiInitialPrompt" type="button" class="link-btn ep-reset" @click="resetInitial">{{ t('settings.aiExplainPromptReset') }}</button>
+    </div>
+    <textarea id="ai-initial-prompt" v-model="settings.aiInitialPrompt" class="input ep-input" rows="3"
+      maxlength="2000" :placeholder="t('settings.aiInitialExample')" aria-describedby="ai-initial-hint" />
+    <p id="ai-initial-hint" class="field-hint">{{ t('settings.aiInitialHint') }}</p>
+  </div>
   <div class="explain-prompt">
     <div class="ep-head">
       <label class="field-label" for="ai-explain-prompt">{{ t('settings.aiExplainPrompt') }}</label>

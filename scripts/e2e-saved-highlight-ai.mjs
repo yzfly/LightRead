@@ -18,7 +18,7 @@ await page.route('**/chat/completions', route => {
 })
 await page.addInitScript(() => {
   localStorage.setItem('lightread-settings', JSON.stringify({
-    version: 18, language: 'zh', aiExplainPrompt: '查看原文 {text}',
+    version: 18, language: 'zh', aiInitialPrompt: 'LR_QA_INITIAL', aiExplainPrompt: '查看原文 {text}',
     aiProvider: 'custom', aiModel: 'mock-model', aiBaseUrl: 'https://qa-ai.test/v1', pdfReflowDefault: 'original',
   }))
 })
@@ -86,6 +86,8 @@ try {
     assert.equal(calls.length, i + 1)
     const savedText = before.find(a => a.id === target.id).text
     assert.equal(calls.at(-1).messages.at(-1).content, '查看原文 ' + savedText.slice(0, 1500))
+    assert.match(calls.at(-1).messages[0].content, /LR_QA_INITIAL$/)
+    assert.match(await page.locator(mobile ? '.aichat-user .aichat-bubble' : '.ai-msg.user .ai-bubble').last().innerText(), /^查看原文/)
     assert.ok(!JSON.stringify(calls).includes('私密笔记'))
     assert.deepEqual(await readNotes(), before)
     console.log('PASS', mobile ? 'mobile' : 'desktop', style)
@@ -125,6 +127,7 @@ try {
       await page.locator('.sel-tr-out', { hasText: '测试解读成功' }).waitFor()
       assert.equal(calls.length, n + 1)
       assert.equal(calls.at(-1).messages.at(-1).content, (paper ? '' : '查看原文 ') + 'Attention Is All You Need')
+      assert.equal(calls.at(-1).messages[0].content.includes('LR_QA_INITIAL'), !paper)
       assert.ok(!JSON.stringify(calls).includes('PDF 笔记'))
       console.log('PASS', mobile ? 'mobile' : 'desktop', paper ? 'PDF paper' : 'PDF book')
     }
