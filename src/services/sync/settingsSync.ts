@@ -34,6 +34,7 @@ export const SETTINGS_SYNC_SPEC: SettingsSpec = {
   version: LOCAL,
   language: SYNC,
   appearance: SYNC,
+  windowZoom: LOCAL,
   reader: {
     fontSize: SYNC,
     lineHeight: SYNC,

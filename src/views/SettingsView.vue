@@ -40,6 +40,8 @@ import { bossKeyLabel, shortcutFromEvent, stealthSupported, STEALTH_BG_MIN, STEA
 import StealthColorPick from '../components/StealthColorPick.vue'
 import { FONT_FAMILIES, resolveReaderColors } from '../services/readerTheme'
 import { listSystemFonts } from '../services/fonts'
+import { windowChrome } from '../services/windowChrome'
+import { WINDOW_ZOOM_OPTIONS } from '../services/windowZoom'
 import { resolvedTheme } from '../services/appearance'
 import { aiServiceId, chooseAiService, providerById, chatStream } from '../services/ai'
 import { explainAiError } from '../services/aiErrorCore'
@@ -958,6 +960,10 @@ const APPEARANCE_OPTIONS = [
           <span class="pl-text"><span class="pl-title">{{ t('settings.appearance') }}</span></span>
           <span class="pl-value">{{ appearanceLabel }}</span><svg class="pl-chev" viewBox="0 0 24 24" width="16" height="16" aria-hidden="true"><path fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" d="m9 6 6 6-6 6"/></svg>
         </button>
+        <div v-if="windowChrome.custom" class="pl-row pl-sub">
+          <span class="pl-text"><span class="pl-title">{{ t('settings.windowZoom') }}</span></span>
+          <AppSelect v-model="settings.windowZoom" class="window-zoom" :options="WINDOW_ZOOM_OPTIONS" :aria-label="t('settings.windowZoom')" />
+        </div>
         <button type="button" class="pl-row" @click="phoneSheet = 'language'">
           <span class="pl-ico tone-brand" aria-hidden="true"><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 5h9M8.5 3v2M6 5c1 4 4 7 7 8M11 5c-1 4-4 7-7 8M13 21l4-9 4 9M14.5 18h5"/></svg></span>
           <span class="pl-text"><span class="pl-title">{{ t('settings.language') }}</span></span>
@@ -1346,6 +1352,13 @@ const APPEARANCE_OPTIONS = [
             {{ t(opt.labelKey) }}
           </button>
         </div>
+      </div>
+      <div v-if="windowChrome.custom" class="row">
+        <div class="row-text">
+          <div class="row-title">{{ t('settings.windowZoom') }}</div>
+          <div class="row-desc">{{ t('settings.windowZoomDesc') }}</div>
+        </div>
+        <AppSelect v-model="settings.windowZoom" class="window-zoom" :options="WINDOW_ZOOM_OPTIONS" :aria-label="t('settings.windowZoom')" />
       </div>
     </section>
 
@@ -1993,6 +2006,7 @@ const APPEARANCE_OPTIONS = [
 </template>
 
 <style scoped>
+.window-zoom { width: 108px; max-width: 50%; }
 .stealth-settings {
   display: flex;
   flex-direction: column;

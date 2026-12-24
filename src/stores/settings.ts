@@ -259,6 +259,7 @@ export interface SettingsState {
   language: 'zh' | 'en'
   /** 界面外观: 跟随系统 / 浅色 / 深色 (阅读正文主题另由 reader.theme 控制) */
   appearance: 'system' | 'light' | 'dark'
+  windowZoom: number
   reader: ReaderPrefs
   pdf: PdfPrefs
   /** 显式选择过的排版项; 旋转/缩放不会修改它们, 与对应偏好一起同步 */
@@ -398,6 +399,7 @@ const defaults: SettingsState = {
   version: SETTINGS_VERSION,
   language: 'zh',
   appearance: 'system',
+  windowZoom: 100,
   customFonts: [],
   layoutOverrides: emptyLayoutOverrides(),
   githubBookRepos: [],

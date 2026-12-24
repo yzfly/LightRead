@@ -1,0 +1,8 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "windows-zoom",
+  "description": "允许 Windows 主窗口调整整页显示比例",
+  "windows": ["main"],
+  "platforms": ["windows"],
+  "permissions": ["core:webview:allow-set-webview-zoom"]
+}
