@@ -17,6 +17,8 @@ import { normalizeAiPrompts, type AiPrompt } from '../services/aiPrompts.ts'
 export interface ReaderPrefs {
   fontSize: number
   lineHeight: number
+  /** 段落之间的额外间距 (em) */
+  paragraphSpacing: number
   /** 页边距百分比 */
   gap: number
   /** 阅读主题; auto 跟随界面外观在浅色/夜间间切换 */
@@ -381,6 +383,7 @@ const defaults: SettingsState = {
   reader: {
     fontSize: 18,
     lineHeight: 1.8,
+    paragraphSpacing: 0.6,
     gap: 6,
     theme: 'auto',
     flow: 'paginated',

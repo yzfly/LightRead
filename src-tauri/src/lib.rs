@@ -45,7 +45,7 @@ struct OpenFilesData {
 struct OpenFilesState(Mutex<OpenFilesData>);
 
 const SUPPORTED_EXTENSIONS: &[&str] = &[
-  "epub", "mobi", "azw", "azw3", "fb2", "fbz", "cbz", "cbr", "djvu", "djv", "pdf",
+  "epub", "epup", "mobi", "azw", "azw3", "fb2", "fbz", "cbz", "cbr", "djvu", "djv", "pdf",
   "txt", "html", "htm", "xhtml", "md", "markdown",
 ];
 

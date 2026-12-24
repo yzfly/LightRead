@@ -3,7 +3,7 @@
  * (OpenAI 兼容接口, 提示词由同一个 prompt.ts 拼装)。两路都是流式, 逐行回调。
  */
 import { fetchRemote } from '../net'
-import { TRIAL_BASE_URL, trialDeviceId } from '../ai'
+import { TRIAL_BASE_URL, chatCompletionsUrl, trialDeviceId } from '../ai'
 import { buildChatBody, DJ_MODEL, PROMPT_VERSION, type DjRequest } from './prompt.ts'
 import { NdjsonParser, SseDeltaParser, type RawItem } from './protocol.ts'
 
@@ -121,7 +121,7 @@ export async function streamDianjing(
     const base = channel.baseUrl.trim().replace(/\/+$/, '')
     if (!base || !channel.model) throw new DjError('config', 'AI not configured')
     const sse = new SseDeltaParser()
-    const res = await fetchRemote(base + '/chat/completions', undefined, {
+    const res = await fetchRemote(chatCompletionsUrl(base), undefined, {
       method: 'POST',
       headers: {
         'content-type': 'application/json',

@@ -24,6 +24,7 @@ const MAX_FEEDBACK_BODY = Math.ceil((MAX_FEEDBACK_LOG * 4) / 3) + 64 * 1024
 const FEEDBACK_IP_DAILY = 10
 const LOG_RETENTION_MS = 180 * 24 * 3600_000
 const ADMIN_LIST_MAX = 200
+const FEEDBACK_MAILBOX = 'lightread@inbox.jiangshu.ai'
 
 const logKey = (id: string) => `feedback/${id}.zip`
 const ID_RE = /^[0-9a-f-]{36}$/
@@ -35,6 +36,73 @@ export interface FeedbackInput {
   version: string
   platform: string
   log: Uint8Array | null
+}
+
+/**
+ * New reader feedback is also sent to the author mailbox. The mailbox is the
+ * LightRead's dedicated inbox. The email Worker stores the message and
+ * forwards a copy to the author's address, which currently routes to QQ.
+ * Keep the diagnostic ZIP in R2 and point the author to the admin page instead
+ * of duplicating a potentially large attachment in every notification.
+ */
+export function feedbackNotificationText(input: {
+  id: string
+  kind: string
+  text: string
+  contact: string
+  version: string
+  platform: string
+  accountEmail: string | null
+  logSize: number
+}): string {
+  const kindName = input.kind === 'bug' ? '问题' : input.kind === 'feature' ? '功能建议' : '其他'
+  const lines = [
+    `轻阅收到新的读者反馈（${kindName}）`,
+    '',
+    input.text,
+    '',
+    `反馈 ID：${input.id}`,
+    `平台：${input.platform || '未填写'}    版本：${input.version || '未填写'}`,
+  ]
+  if (input.contact) lines.push(`联系邮箱：${input.contact}`)
+  if (input.accountEmail && input.accountEmail !== input.contact) lines.push(`轻阅账号：${input.accountEmail}`)
+  if (input.logSize > 0) lines.push(`诊断日志：已附在后台，可登录 https://sync.jiangshu.ai/admin 下载`)
+  lines.push('', '后台入口：https://sync.jiangshu.ai/admin')
+  return lines.join('\n')
+}
+
+async function notifyFeedback(env: Env, input: {
+  id: string
+  kind: string
+  text: string
+  contact: string
+  version: string
+  platform: string
+  accountEmail: string | null
+  logSize: number
+}): Promise<void> {
+  if (!env.RESEND_API_KEY) return
+  const text = feedbackNotificationText(input)
+  try {
+    const res = await fetch('https://api.resend.com/emails', {
+      method: 'POST',
+      headers: {
+        authorization: `Bearer ${env.RESEND_API_KEY}`,
+        'content-type': 'application/json',
+      },
+      body: JSON.stringify({
+        from: env.MAIL_FROM,
+        to: [FEEDBACK_MAILBOX],
+        subject: `轻阅新读者反馈 · ${input.kind === 'bug' ? '问题' : input.kind === 'feature' ? '功能建议' : '其他'} · ${input.platform || '未填写'}`,
+        text,
+      }),
+    })
+    if (!res.ok) console.warn('feedback notification failed', res.status)
+  } catch (error) {
+    // Notification failure must never make a successfully stored feedback look
+    // like a failed submission to the reader.
+    console.warn('feedback notification error', error instanceof Error ? error.message : String(error))
+  }
 }
 
 const shortStr = (v: unknown, max: number) => (typeof v === 'string' ? v.trim().slice(0, max) : '')
@@ -80,6 +148,7 @@ export async function submitFeedback(
   account: { id: string; email: string } | null,
   beijingDay: string,
   retryAfter: number,
+  waitUntil: (promise: Promise<unknown>) => void = () => undefined,
 ): Promise<Response> {
   const raw = await readBody(request, MAX_FEEDBACK_BODY)
   if (!raw) return fail(413, 'too_large')
@@ -107,6 +176,16 @@ export async function submitFeedback(
     .bind(id, now, input.kind, input.text, input.contact, input.version, input.platform,
       account?.id ?? null, account?.email ?? null, input.log?.length ?? 0)
     .run()
+  waitUntil(notifyFeedback(env, {
+    id,
+    kind: input.kind,
+    text: input.text,
+    contact: input.contact,
+    version: input.version,
+    platform: input.platform,
+    accountEmail: account?.email ?? null,
+    logSize: input.log?.length ?? 0,
+  }))
   return json(201, { id })
 }
 
@@ -139,6 +218,53 @@ const toItem = (r: FeedbackRow) => ({
 })
 
 const NO_STORE = { 'cache-control': 'no-store' }
+
+/** Send one digest for the backlog that existed before per-feedback notices were enabled. */
+export async function notifyNewFeedback(env: Env, db: D1Database): Promise<Response> {
+  if (!env.RESEND_API_KEY) return json(503, { error: 'email_not_configured' }, NO_STORE)
+  const rows = await db
+    .prepare("SELECT id, created_at, kind, text, contact, version, platform, account_email, log_size, status, note FROM feedback WHERE status = 'new' ORDER BY created_at DESC LIMIT 200")
+    .all<FeedbackRow>()
+  if (!rows.results.length) return json(200, { sent: false, count: 0 }, NO_STORE)
+  const items = rows.results.map((row) => feedbackNotificationText({
+    id: row.id,
+    kind: row.kind,
+    text: row.text,
+    contact: row.contact,
+    version: row.version,
+    platform: row.platform,
+    accountEmail: row.account_email,
+    logSize: Number(row.log_size),
+  }))
+  const text = [
+    `轻阅读者反馈待处理汇总（${items.length} 条）`,
+    '',
+    ...items.map((item, index) => `===== ${index + 1} =====\n${item}`),
+  ].join('\n')
+  try {
+    const res = await fetch('https://api.resend.com/emails', {
+      method: 'POST',
+      headers: {
+        authorization: `Bearer ${env.RESEND_API_KEY}`,
+        'content-type': 'application/json',
+      },
+      body: JSON.stringify({
+        from: env.MAIL_FROM,
+        to: [FEEDBACK_MAILBOX],
+        subject: `轻阅读者反馈待处理 · ${items.length} 条`,
+        text,
+      }),
+    })
+    if (!res.ok) {
+      console.warn('feedback backlog notification failed', res.status)
+      return json(502, { error: 'email_failed' }, NO_STORE)
+    }
+    return json(200, { sent: true, count: items.length }, NO_STORE)
+  } catch (error) {
+    console.warn('feedback backlog notification error', error instanceof Error ? error.message : String(error))
+    return json(502, { error: 'email_failed' }, NO_STORE)
+  }
+}
 
 /** GET /v1/admin/feedback?status=new|seen|…|all&since=<ms>&limit=<n> (新的在前) */
 export async function listFeedback(db: D1Database, search: string): Promise<Response> {

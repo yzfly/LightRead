@@ -19,8 +19,44 @@ interface IncomingMail {
   setReject(reason: string): void
 }
 
+function base64(bytes: Uint8Array): string {
+  let binary = ''
+  for (let i = 0; i < bytes.length; i += 0x8000) {
+    binary += String.fromCharCode(...bytes.subarray(i, i + 0x8000))
+  }
+  return btoa(binary)
+}
+
+async function forwardToAuthor(env: Env, sender: string, content: string, files: File[]): Promise<void> {
+  if (!env.RESEND_API_KEY || !env.AUTHOR_EMAIL) return
+  try {
+    const attachments = await Promise.all(files.map(async (file) => ({
+      filename: file.name,
+      content: base64(new Uint8Array(await file.arrayBuffer())),
+    })))
+    const res = await fetch('https://api.resend.com/emails', {
+      method: 'POST',
+      headers: {
+        authorization: `Bearer ${env.RESEND_API_KEY}`,
+        'content-type': 'application/json',
+      },
+      body: JSON.stringify({
+        from: env.MAIL_FROM,
+        to: [env.AUTHOR_EMAIL],
+        subject: '轻阅许愿箱转发',
+        text: `发件人（未验证）：${sender}\n\n${content}`,
+        ...(attachments.length ? { attachments } : {}),
+      }),
+    })
+    if (!res.ok) console.warn('wish mail forward failed', res.status)
+  } catch (error) {
+    console.warn('wish mail forward error', error instanceof Error ? error.message : String(error))
+  }
+}
+
 // Use the SMTP envelope, never the user-controlled To header. Only the parsed
-// plain text and approved file formats are persisted. No auto-reply or forwarding.
+// plain text and approved file formats are persisted. A copy is forwarded to
+// the author's mailbox after the wish is stored.
 export async function receiveWishMail(message: IncomingMail, env: Env) {
   if (message.to.toLowerCase() !== WISH_MAILBOX || !message.from)
     return message.setReject('Unknown recipient or missing sender')
@@ -73,4 +109,5 @@ export async function receiveWishMail(message: IncomingMail, env: Env) {
   const response = await deliverEmail(env, await sha256Hex(JSON.stringify([sender, id])), text, files)
   if (response.status === 400) return message.setReject('Check message and attachments. Use PNG, JPEG, WebP or ZIP.')
   if (!response.ok) throw Error('Could not save wish email')
+  await forwardToAuthor(env, sender, content, files)
 }

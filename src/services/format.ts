@@ -2,6 +2,8 @@ import type { BookFormat } from '../storage/types'
 
 const EXT_MAP: Record<string, BookFormat> = {
   epub: 'epub',
+  // A common filename typo. The container is still validated as EPUB by the importer.
+  epup: 'epub',
   mobi: 'mobi',
   azw3: 'azw3',
   azw: 'azw',
