@@ -54,7 +54,7 @@ export const DEFAULT_EDGE_VOICE = 'zh-TW-HsiaoChenNeural'
 
 export const edgeAvailable = () => isTauri()
 
-let currentAudio: HTMLAudioElement | null = null
+let currentAudio: { audio: HTMLAudioElement; cancel(): void; fail(error: unknown): void } | null = null
 
 /** 合成一段文本为 mp3 Blob (Rust 侧完成) */
 export async function edgeSynthesize(text: string, voice: string, rate: number): Promise<Blob> {
@@ -70,37 +70,35 @@ export async function edgeSynthesize(text: string, voice: string, rate: number):
 
 /** 播放 mp3 Blob, 结束 / 被取消时 resolve */
 export function playAudio(blob: Blob): Promise<'end' | 'cancelled'> {
-  return new Promise(resolve => {
+  edgeStop()
+  return new Promise((resolve, reject) => {
     const url = URL.createObjectURL(blob)
     const audio = new Audio(url)
-    currentAudio = audio
-    const done = (result: 'end' | 'cancelled') => {
+    function finish(result: 'end' | 'cancelled' | 'error', error?: unknown) {
+      if (currentAudio?.audio !== audio) return
+      currentAudio = null
+      audio.onended = audio.onerror = null
+      audio.pause()
       URL.revokeObjectURL(url)
-      if (currentAudio === audio) currentAudio = null
-      resolve(result)
+      if (result === 'error') reject(error)
+      else resolve(result)
     }
-    audio.onended = () => done('end')
-    audio.onerror = () => done(audio.dataset.cancelled ? 'cancelled' : 'end')
-    audio.onpause = () => {
-      // pause() 且被标记取消时立即结束
-      if (audio.dataset.cancelled) done('cancelled')
-    }
-    audio.play().catch(() => done('end'))
+    const fail = (error: unknown) => finish('error', error)
+    currentAudio = { audio, cancel: () => finish('cancelled'), fail }
+    audio.onended = () => finish('end')
+    audio.onerror = () => fail(new Error(audio.error?.message || 'Audio playback failed'))
+    audio.play().catch(fail)
   })
 }
 
 export function edgePause() {
-  currentAudio?.pause()
+  currentAudio?.audio.pause()
 }
 
 export function edgeResume() {
-  currentAudio?.play().catch(() => { /* 已结束 */ })
+  currentAudio?.audio.play().catch(currentAudio.fail)
 }
 
 export function edgeStop() {
-  if (currentAudio) {
-    currentAudio.dataset.cancelled = '1'
-    currentAudio.pause()
-    currentAudio = null
-  }
+  currentAudio?.cancel()
 }

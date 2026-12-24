@@ -154,9 +154,6 @@ pub async fn edge_tts_synthesize(
     voice: String,
     rate_percent: i32,
 ) -> Result<tauri::ipc::Response, String> {
-    #[cfg(not(any(target_os = "android", target_os = "ios")))]
-    let audio = synthesize_inner(&text, &voice, rate_percent).await?;
-    #[cfg(any(target_os = "android", target_os = "ios"))]
     let audio = tokio::time::timeout(
         std::time::Duration::from_secs(30),
         synthesize_inner(&text, &voice, rate_percent),

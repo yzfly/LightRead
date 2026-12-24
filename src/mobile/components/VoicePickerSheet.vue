@@ -9,11 +9,12 @@
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import AppModal from './AppModal.vue'
 import LocalModelPack from '../../components/LocalModelPack.vue'
+import ListenNetworkOption from '../../components/ListenNetworkOption.vue'
 import { t } from '../../i18n'
 import { useSettings } from '../../stores/settings'
 import { toast } from '../../services/toast'
 import { DEFAULT_EDGE_VOICE, EDGE_VOICES, edgeAvailable, edgeStop, edgeSynthesize, playAudio } from '../../services/edgeTts'
-import { applyCloudService, CLOUD_SERVICES as SERVICES, cloudErrorCode, cloudErrorTextKey, cloudKeyField, cloudServiceOf, cloudSynthesize, cloudVoiceField, defaultCloudVoice, MINIMAX_MODELS, voicesOf, type CloudService } from '../../services/cloudTts'
+import { updateSpeechUrl, applyCloudService, CLOUD_SERVICES as SERVICES, cloudErrorCode, cloudErrorTextKey, cloudKeyField, cloudServiceOf, cloudSynthesize, cloudVoiceField, defaultCloudVoice, MINIMAX_MODELS, voicesOf, type CloudService } from '../../services/cloudTts'
 import { cancelLocalSpeech, localLlm, localModel, localSpeak, localVoiceExperimental, localVoiceModelId, localVoiceOffered, localVoiceReady, refreshLocalLlm, speechCacheBytes } from '../../services/localLlm'
 import { formatBytes } from '../../services/bookInfoCore'
 import { QWEN_VOICE_CATALOG, VOICE_SAMPLES, speechLang } from '../../services/localVoiceCore'
@@ -67,7 +68,7 @@ const edgeAll = Object.values(edgeVoiceRows(EDGE_VOICES, DEFAULT_EDGE_VOICE)).fl
 // 每种性别最多 6 个 (短名单, 见 services/voicePicker.ts); 已保存的音色不在名单里时多显示一行
 const edgeGroups = computed(() => shortlistRows(edgeAll, SHORTLISTS.edge, settings.edgeVoice))
 const GENDER_LABEL = { female: 'tts.cloudGroupFemale', male: 'tts.cloudGroupMale' } as const
-const edgeHint = computed(() => t(systemSpeechAvailable() ? 'tts.hintEdge' : 'tts.hintEdgeNoSystem'))
+const edgeHint = computed(() => t(settings.ttsWaitForNetwork || systemSpeechAvailable() ? 'tts.hintEdge' : 'tts.hintEdgeNoSystem'))
 
 // ---- 离线 · QwenTTS ----
 const qwenUsable = computed(() => localVoiceReady())
@@ -125,6 +126,10 @@ const isDoubao = computed(() => settings.cloudTtsProvider === 'doubao')
 const isMinimax = computed(() => settings.cloudTtsProvider === 'minimax')
 const isMimo = computed(() => settings.cloudTtsProvider === 'mimo')
 const isCustom = computed(() => settings.cloudTtsProvider === 'custom')
+const speechUrl = computed({
+  get: () => settings.customUrl,
+  set: (value: string) => updateSpeechUrl(settings, value),
+})
 const apiKey = computed({
   get: () => settings[cloudKeyField(settings.cloudTtsProvider)],
   set: value => { settings[cloudKeyField(settings.cloudTtsProvider)] = value },
@@ -134,7 +139,7 @@ const cloudVoice = computed({
   get: () => settings[cloudVoiceField(settings.cloudTtsProvider)],
   set: value => { settings[cloudVoiceField(settings.cloudTtsProvider)] = value },
 })
-const cloudGroups = computed(() => shortlistRows(Object.values(cloudVoiceRows(voicesOf(settings.cloudTtsProvider), defaultCloudVoice(settings.cloudTtsProvider))).flat(), SHORTLISTS[settings.cloudTtsProvider], cloudVoice.value))
+const cloudGroups = computed(() => isCustom.value ? {} : shortlistRows(Object.values(cloudVoiceRows(voicesOf(settings.cloudTtsProvider), defaultCloudVoice(settings.cloudTtsProvider))).flat(), SHORTLISTS[settings.cloudTtsProvider], cloudVoice.value))
 const cloudCustom = computed(() => !voicesOf(settings.cloudTtsProvider).some(v => v.id === cloudVoice.value))
 const customDraft = ref('')
 function openCustom() { customDraft.value = cloudCustom.value ? cloudVoice.value : ''; push('custom') }
@@ -236,6 +241,7 @@ onBeforeUnmount(stopPreview)
         <section class="vp-page" role="tabpanel" :aria-label="t(TAB_LABEL[tab])">
           <p v-if="busy && tab !== 'system' && (tab !== 'local' || qwenUsable)" class="vp-note">{{ t('tts.previewBusy') }}</p>
 
+          <ListenNetworkOption v-if="tab === 'edge' || tab === 'cloud'" />
           <!-- 在线 -->
           <template v-if="tab === 'edge'">
             <p class="vp-desc">{{ edgeHint }}</p>
@@ -381,13 +387,13 @@ onBeforeUnmount(stopPreview)
         </div>
         <label class="vp-field">
           <span>{{ t('tts.cloudKey') }}</span>
-          <input v-model="apiKey" class="input" type="password" autocomplete="new-password" :placeholder="t('tts.cloudKeyPh')" />
+          <input :disabled="busy && isCustom" v-model="apiKey" class="input" type="password" autocomplete="new-password" :placeholder="t('tts.cloudKeyPh')" />
         </label>
-        <label v-if="isCustom" class="vp-field"><span>{{ t('tts.cloudUrl') }}</span><input v-model.trim="settings.customUrl" type="url" autocomplete="off" spellcheck="false" class="input" placeholder="https://example.com" /></label>
-        <label v-if="isCustom" class="vp-field"><span>{{ t('tts.cloudModel') }}</span><input v-model="settings.customModel" class="input" /></label>
+        <label v-if="isCustom" class="vp-field"><span>{{ t('tts.cloudUrl') }}</span><input :disabled="busy" v-model.trim="speechUrl" type="url" autocomplete="off" spellcheck="false" class="input" placeholder="https://example.com" /></label>
+        <label v-if="isCustom" class="vp-field"><span>{{ t('tts.cloudModel') }}</span><input :disabled="busy" v-model="settings.customModel" class="input" /></label>
         <label v-if="isCustom" class="vp-field">
           <span>{{ t('tts.cloudVoiceId') }}</span>
-          <input v-model.trim="settings.customVoice" class="input" autocomplete="off" spellcheck="false" />
+          <input :disabled="busy" v-model.trim="settings.customVoice" class="input" autocomplete="off" spellcheck="false" />
         </label>
         <a v-if="isMimo" class="vp-link" href="https://mimo.mi.com?ref=4FRQEQ" target="_blank" rel="noopener noreferrer">{{ t('tts.mimoRegister') }} ↗</a>
         <label v-if="isDoubao" class="vp-field">

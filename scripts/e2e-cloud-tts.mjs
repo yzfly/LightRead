@@ -144,11 +144,30 @@ try {
   // 换 Key 会重置失败状态; 鉴权失败给明确提示, 不只说音色不可用。百炼分地域 (北京 / 新加坡的 Key 不通用):
   // 提示同时说可能是地域选错了 (2026-12-12 回顾)
   await page.evaluate(() => { window.__cloudError = 'cloud_tts:auth:invalid key' })
-  await key.fill('bl-bad-key')
   const failedFrom = (await calls()).length
-  await page.waitForFunction(from => window.__cloudCalls.length > from, failedFrom, { timeout: 15000 }).catch(() => {})
+  await key.fill('bl-bad-key')
+  await page.waitForFunction(from => window.__cloudCalls.slice(from).some(c => c.apiKey === 'bl-bad-key'), failedFrom, { timeout: 15000 })
   await page.getByText('Key 无效，或与所选地域不符', { exact: false }).first().waitFor({ timeout: 15000 })
 
+  // The test server returns WAV bytes over mock IPC. No vendor account is needed.
+  await page.evaluate(() => { window.__cloudError = '' })
+  await config.getByRole('button', { name: '服务商' }).click()
+  await page.getByRole('dialog').getByText('自定义 · OpenAI 兼容').click()
+  const address = config.locator('input[type=url]')
+  assert.equal(await key.inputValue(), '')
+  await address.fill('https://one.test/v1')
+  await key.fill('first-test-key')
+  await address.fill('https://two.test/v1/audio/speech')
+  assert.equal(await key.inputValue(), '')
+  await key.fill('second-test-key')
+  const start = (await calls()).length
+  await page.locator('.tts-play').first().click()
+  await waitCalls(start + 1)
+  const custom = (await calls())[start]
+  assert.deepEqual([custom.provider, custom.endpoint, custom.apiKey, custom.voice],
+    ['custom', 'https://two.test/v1/audio/speech', 'second-test-key', 'alloy'])
+  assert.equal(await address.isDisabled(), true)
+  assert.equal(await key.isDisabled(), true)
   assert.deepEqual(errors, [])
   console.log(`e2e-cloud-tts ok (${mobile ? 'mobile' : 'desktop'})`)
 } finally {

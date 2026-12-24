@@ -1,3 +1,4 @@
+import { onlineRetryPolicy, synthWithRetry } from './listenRecovery.ts'
 import { androidSpeech } from './androidSpeech.ts'
 /**
  * 听书播放器: 把阅读器给出的句子流变成连续不断的语音。
@@ -14,7 +15,7 @@ import { androidSpeech } from './androidSpeech.ts'
  *   提前排进时间线约 15 秒, 页面在后台定时器被节流时也不断音;
  * - 不支持 Web Audio 或解码失败: 退回 <audio> 逐块顺序播放;
  * - 系统语音 (无音频数据): 每句一个 utterance, 提前排 3 句让浏览器连续读;
- * - 神经引擎失败: 已排上的音频照常播完, 余下 (含失败块) 改用系统语音, 与 tts.ts 一致只提示一次。
+ * - 网络中断默认在原位置重试。允许切换音色时，已排上的音频播完后再用系统语音。
  */
 import { neuralEngine, pickVoice, reportNeuralFailure, type NeuralEngine } from './tts.ts'
 import { useSettings } from '../stores/settings'
@@ -50,6 +51,7 @@ export interface ListenCallbacks {
   onEnd(reason: 'finished' | 'stopped' | 'error', error?: unknown): void
   /** 合成跟不上、正在缓冲 (true) / 恢复出声 (false) */
   onBuffering?(waiting: boolean): void
+  onNetworkWait?(waiting: boolean): void
 }
 
 export type ListenState = 'idle' | 'playing' | 'paused' | 'buffering'
@@ -112,6 +114,7 @@ export class ListenPlayer {
   private active = false
   private paused = false
   private waiting = false
+  private reconnecting = 0
   private _state: ListenState = 'idle'
   /** play/stop 递增; 旧会话的异步回调据此作废 */
   private session = 0
@@ -119,7 +122,7 @@ export class ListenPlayer {
   /** 当前引擎循环对 invalidate() 的处理 */
   private invalidateHook: (() => void) | null = null
   /** 当前的预取 (本机语音会往后提前缓存) */
-  private prefetching: { prefetcher: ChunkPrefetcher<Prepared>; warms: boolean } | null = null
+  private prefetching: { prefetcher: ChunkPrefetcher<Prepared>; warms: boolean; cancel?: () => void } | null = null
 
   // ---- Web Audio 时间线 ----
   private ctx: AudioContext | null = null
@@ -256,6 +259,10 @@ export class ListenPlayer {
     return Math.max(0, Math.min(1, 1 - (performance.now() - this.fade.from) / Math.max(1, this.fade.ms)))
   }
 
+  cancelFade() {
+    if (this.fade) this.restoreVolume()
+  }
+
   /** 撤销淡出, 音量回到原样 */
   private restoreVolume() {
     if (this.fade) {
@@ -271,6 +278,11 @@ export class ListenPlayer {
       g.value = 1
     }
     if (this.element) this.element.volume = 1
+  }
+
+  /** Reader will rebuild its feed at the spoken sentence, including while the first chunk is pending. */
+  prepareRestart() {
+    this.halt()
   }
 
   /** 音色 / 倍速 / 引擎变了: 正在播放的这一块读完后, 后续按新设置重新合成 */
@@ -298,6 +310,11 @@ export class ListenPlayer {
    */
   private halt(release = false) {
     this.session++
+    this.prefetching?.prefetcher.cancel()
+    this.prefetching?.cancel?.()
+    this.prefetching = null
+    this.reconnecting = 0
+    this.cb.onNetworkWait?.(false)
     this.restoreVolume()
     this.active = false
     this.paused = false
@@ -320,6 +337,7 @@ export class ListenPlayer {
       this.systemActive = false
       ;(androidSpeech() ?? speechSynthesis).cancel()
     }
+    if (this.ctx) this.ctx.onstatechange = null
     if (release && this.ctx?.state === 'running') this.ctx.suspend().catch(() => {})
     this.refresh()
   }
@@ -336,6 +354,15 @@ export class ListenPlayer {
         }
       } else {
         this.webAudioOff = true
+      }
+    }
+    if (this.ctx) {
+      const ctx = this.ctx
+      // A suspended WebView audio clock cannot reach the next scheduled clip.
+      ctx.onstatechange = () => {
+        if (ctx.state === 'suspended' && this.active && !this.paused && !this.webAudioOff) {
+          ctx.resume().catch(() => {})
+        }
       }
     }
     if (this.ctx && !this.master) {
@@ -400,6 +427,7 @@ export class ListenPlayer {
         return engine.warm!(chunk.text)
       }),
       cacheSeconds: engine.cacheSeconds,
+      allowWarm: engine.allowWarm,
     })
     const hook = () => {
       switching = true
@@ -413,7 +441,7 @@ export class ListenPlayer {
       engine.cancel?.()
     }
     this.invalidateHook = hook
-    const current = { prefetcher, warms: !!engine.warm }
+    const current = { prefetcher, warms: !!engine.warm, cancel: engine.cancel }
     this.prefetching = current
     prefetcher.start()
     try {
@@ -431,7 +459,11 @@ export class ListenPlayer {
         } catch (e) {
           if (e instanceof FeedError) throw e
           if (!alive()) continue
-          // 合成 / 播放失败: 已排上的照常播完, 余下 (含失败块) 改用系统语音
+          if (!engine.local && useSettings().ttsWaitForNetwork) {
+            // A permanent API error (e.g. invalid credentials) must not trigger a voice switch.
+            if (!(await waitForClock(this.clock, this.tail, alive))) continue
+            throw e
+          }
           reportNeuralFailure(e)
           if (this.cb.canUseSystemSpeech?.() === false && !neuralEngine()) {
             // Finish audio already scheduled, then report the original service error.
@@ -500,16 +532,20 @@ export class ListenPlayer {
   private async prepare(engine: NeuralEngine, chunk: ListenChunk, rate: number, alive: () => boolean): Promise<Prepared> {
     // 这一轮已经结束 (停止 / 换设置): 不再发新的合成, 免得占着引擎
     if (!alive()) throw new DOMException('aborted', 'AbortError')
-    let blob: Blob
-    try {
-      blob = await engine.synth(chunk.text)
-    } catch (e) {
-      // 在线引擎偶发网络抖动: 重试一次再判定失败; API 语音的 Key、余额问题重试也没用
-      if (!(engine.kind === 'edge' || engine.retryable?.(e)) || !alive()) throw e
-      await sleep(600)
-      if (!alive()) throw e
-      blob = await engine.synth(chunk.text)
-    }
+    const session = this.session
+    const blob = await synthWithRetry(() => engine.synth(chunk.text), {
+      active: alive,
+      paused: () => this.paused,
+      enabled: () => !engine.local && useSettings().ttsWaitForNetwork,
+      ...onlineRetryPolicy(engine),
+      delay: sleep,
+      waiting: waiting => {
+        if (session !== this.session) return
+        this.reconnecting += waiting ? 1 : -1
+        this.cb.onNetworkWait?.(this.reconnecting > 0)
+      },
+    })
+    if (!alive()) throw new DOMException('Stopped', 'AbortError')
     const ctx = this.ctx
     if (ctx && !this.webAudioOff && alive()) {
       try {
@@ -675,7 +711,7 @@ export class ListenPlayer {
 
     interface Pending { s: ListenSentence; started: boolean }
     const queue: Pending[] = []
-    let errors = 0
+    let failure: Error | undefined
     let voice: SpeechSynthesisVoice | undefined
     let voicePicked = false
     const cancelQueued = () => {
@@ -700,7 +736,6 @@ export class ListenPlayer {
       const done = () => {
         if (!live()) return
         start()
-        errors = 0
         remove(item)
         // 换设置: 这一句读完就撤下浏览器里已排队的旧设置句子
         if (invalidated) cancelQueued()
@@ -708,8 +743,8 @@ export class ListenPlayer {
       }
       const failed = (error: string) => {
         if (!live()) return
-        if (error !== 'canceled' && error !== 'interrupted') errors++
-        remove(item)
+        failure = new Error('System speech failed: ' + error)
+        cancelQueued()
         notify()
       }
       queue.push(item)
@@ -748,10 +783,10 @@ export class ListenPlayer {
           if (!dead) cancelQueued()
           return 'switch'
         }
-        if (errors >= 3) throw new Error('speechSynthesis failed repeatedly')
-        while (queue.length < SYSTEM_AHEAD && !ended && !invalidated) {
-          const s = await source.next(() => !alive() || invalidated)
-          if (s === undefined) break
+        if (failure) throw failure
+        while (queue.length < SYSTEM_AHEAD && !ended && !invalidated && !failure) {
+          const s = await source.next(() => !live() || invalidated)
+          if (s === undefined || failure) break
           if (s === null) {
             ended = true
             break
@@ -767,12 +802,14 @@ export class ListenPlayer {
           speakOne(s)
         }
         if (!alive()) return 'stopped'
+        if (failure) throw failure
         if (invalidated) continue
         if (!queue.length && ended) return 'finished'
         await new Promise<void>(resolve => { wake = resolve })
       }
     } finally {
       if (this.invalidateHook === hook) this.invalidateHook = null
+      if (live() && queue.length) cancelQueued()
       if (alive()) this.systemActive = false
     }
   }

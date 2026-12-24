@@ -278,6 +278,7 @@ export interface SettingsState {
   ttsEngine: 'edge' | 'local' | 'system' | 'cloud' | 'sapi' | 'qwen'
   /** 听书语速 (0.5 - 2) */
   ttsRate: number
+  ttsWaitForNetwork: boolean
   /** 系统语音音色名称, 空为自动匹配 (中文优先) */
   ttsVoice: string
   /** Edge 在线音色 id */
@@ -437,6 +438,7 @@ const defaults: SettingsState = {
   pdfReflowDefault: 'auto',
   ttsEngine: 'edge',
   ttsRate: 1,
+  ttsWaitForNetwork: true,
   ttsVoice: '',
   edgeVoice: 'zh-TW-HsiaoChenNeural',
   qwenVoice: 'zh_female',

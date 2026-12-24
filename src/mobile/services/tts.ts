@@ -1,9 +1,12 @@
+import { onlineRetryPolicy, synthWithRetry } from '../../services/listenRecovery.ts'
+import { sleep } from '../../services/audioQueue.ts'
 /**
  * 听书引擎: 基于系统语音 (Web Speech API), 离线可用.
  * 中文优先: 自动匹配中文音色, 音色列表中文置顶.
  * macOS 可在 系统设置 > 辅助功能 > 朗读内容 中下载更高质量音色.
  */
 
+import { allowBackgroundSynthesis } from './listenKeepAlive.ts'
 import { androidSpeech, nativeTts } from '../../services/androidSpeech.ts'
 export const systemSpeechAvailable = () => Boolean(nativeTts()?.available?.()) || (typeof speechSynthesis !== 'undefined' && typeof SpeechSynthesisUtterance !== 'undefined')
 
@@ -63,7 +66,7 @@ export interface SpeakOptions {
   rate: number
 }
 
-/** 朗读一段文本, 结束 / 出错 / 被取消时 resolve */
+/** 用户取消与引擎错误分开处理，失败不能当作已经读完。 */
 export function speak(text: string, opts: SpeakOptions): Promise<'end' | 'cancelled'> {
   const android = androidSpeech()
   if (android) {
@@ -74,12 +77,15 @@ export function speak(text: string, opts: SpeakOptions): Promise<'end' | 'cancel
       }))
   }
   if (!systemSpeechAvailable()) return Promise.reject(new Error(t('tts.systemUnsupported')))
-  return new Promise(resolve => {
+  return new Promise((resolve, reject) => {
     const utterance = new SpeechSynthesisUtterance(text)
     if (opts.voice) { utterance.voice = opts.voice; utterance.lang = opts.voice.lang }
     utterance.rate = opts.rate
     utterance.onend = () => resolve('end')
-    utterance.onerror = e => resolve(e.error === 'canceled' || e.error === 'interrupted' ? 'cancelled' : 'end')
+    utterance.onerror = e => {
+      if (e.error === 'canceled' || e.error === 'interrupted') resolve('cancelled')
+      else reject(new Error('System speech failed: ' + e.error))
+    }
     speechSynthesis.speak(utterance)
   })
 }
@@ -188,6 +194,7 @@ export interface NeuralEngine {
   warm?: (text: string) => Promise<number>
   /** 提前缓存多少秒 (设置里的 offlineCacheMinutes) */
   cacheSeconds?: number
+  allowWarm?: () => boolean
   /** 离线引擎: 单线程推理, 合成请求串行排队并按句切块 */
   local: boolean
   /** 失败后值得重试一次 (网络抖动、限流) */
@@ -246,6 +253,7 @@ export function neuralEngine(): NeuralEngine | null {
       synth: text => onDevice(text, localSpeak),
       warm: text => onDevice(text, localWarm),
       cacheSeconds: settings.offlineCacheMinutes * 60,
+      allowWarm: allowBackgroundSynthesis,
       cancel: () => {
         for (const id of pending) cancelLocalSpeech(id)
         pending.clear()
@@ -257,6 +265,8 @@ export function neuralEngine(): NeuralEngine | null {
 
 // 原生命令在连接、传输和超时时区分错误；解码 / 播放失败另行报告。
 export function listenErrorKey(error: unknown): string {
+  const code = cloudErrorCode(error)
+  if (code) return cloudErrorTextKey(code, useSettings().cloudTtsProvider)
   const message = error instanceof Error ? error.message : String(error)
   return /^(连接语音服务失败|连接语音服务超时|发送配置失败|发送合成请求失败|接收音频失败)/.test(message)
     ? 'tts.onlineConnectionFailed' : 'tts.error'
@@ -423,8 +433,8 @@ function releasePause() {
   for (const resolve of waiters) resolve()
 }
 
-/** 按设置选择引擎朗读一段文本; 神经引擎失败自动回退系统语音 */
-export async function speakText(text: string): Promise<'end' | 'cancelled'> {
+/** PDF 按整段分块朗读。网络恢复时只重试尚未读出的块。 */
+export async function speakText(text: string, waiting: (offline: boolean) => void = () => {}): Promise<'end' | 'cancelled'> {
   const generation = speechGeneration
   const settings = useSettings()
   const engine = neuralEngine()
@@ -436,7 +446,22 @@ export async function speakText(text: string): Promise<'end' | 'cancelled'> {
     let index = 0
     try {
       for (; index < parts.length; index++) {
-        const blob = await entries[index].promise
+        const initial = entries[index].promise
+        let first = true
+        const blob = !engine.local && settings.ttsWaitForNetwork
+          ? await synthWithRetry(() => {
+              if (!first) return engine.synth(parts[index])
+              first = false
+              return initial
+            }, {
+              ...onlineRetryPolicy(engine),
+              enabled: () => settings.ttsWaitForNetwork,
+              active: () => generation === speechGeneration,
+              paused: () => paused,
+              delay: sleep,
+              waiting,
+            })
+          : await initial
         synthCache.delete(cacheKey(engine, parts[index]))
         if (generation !== speechGeneration) return 'cancelled'
         await waitWhileSpeechPaused()
@@ -447,6 +472,7 @@ export async function speakText(text: string): Promise<'end' | 'cancelled'> {
       return 'end'
     } catch (e) {
       if (generation !== speechGeneration || e instanceof SpeechCancelled) return 'cancelled'
+      if (!engine.local && settings.ttsWaitForNetwork) throw e
       reportNeuralFailure(e)
       remaining = parts.slice(index).join(' ') || text
       if (!systemSpeechAvailable()) throw e

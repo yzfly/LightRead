@@ -614,6 +614,8 @@ test('2026-12-24 复核 d9da861c：漫画切换方向与单双页，恢复原书
 test('2026-12-24 听书通知栏提供上一段、播放暂停、下一段操作', () => {
   const kt = read('src-tauri/android/MainActivity.kt')
   const service = kt.slice(kt.indexOf('class ListenService'))
+  assert.match(service, /setShowActionsInCompactView\(0, 1, 2\)/, 'MIUI 折叠通知也要提供三个操作')
+  assert.match(service, /setMediaSession\(/, '媒体通知与锁屏使用同一会话')
   assert.match(service, /ACTION_PREV/)
   assert.match(service, /ACTION_TOGGLE/)
   assert.match(service, /ACTION_NEXT/)
@@ -623,7 +625,7 @@ test('2026-12-24 听书通知栏提供上一段、播放暂停、下一段操作
   assert.match(service, /if \(state == "playing"\) "pause" else "play"/)
 })
 
-test('2026-12-24 反馈 21827965：自定义语音兼容 OpenAI Audio Speech，不复用其它厂商的 Key', async () => {
+test('2026-12-24 反馈 2182796b：自定义语音兼容 OpenAI Audio Speech，不复用其它厂商的 Key', async () => {
   const { buildCloudRequest, cloudSignature } = await import('../src/services/cloudTts.ts')
   const config = { cloudTtsProvider: 'custom', customApiKey: 'test-only', customVoice: 'speaker', customModel: 'model', customUrl: 'https://example.org/v1/' }
   for (const url of ['https://example.org', config.customUrl, 'https://example.org/v1/audio/speech']) {
@@ -653,4 +655,56 @@ test('2026-12-24 反馈 cdc0b507：无 Web Speech 的手机上暂停、重读当
   assert.equal(calls[2][0], 'B')
   player.cancel(); player.event(calls[2][4], 'done')
   assert.deepEqual(events, ['A', 'stop', 'done', 'stop', 'cancelled'])
+})
+
+// 2026-12-24 9a2b7e92：网络抖动后用户选的音色不能变，暂停或停止后不要自行出声。
+test('在线听书默认等待网络，原块重试，支持关闭和取消，鉴权失败直接报错', async () => {
+  assert.match(read('src/stores/settings.ts'), /ttsWaitForNetwork: true/)
+  const { synthWithRetry } = await import('../src/services/listenRecovery.ts')
+  const calls = [], waits = [], transitions = []
+  let enabled = true, active = true, paused = true
+  const opts = {
+    enabled: () => enabled, active: () => active, paused: () => paused,
+    waiting: value => transitions.push(value),
+    delay: async ms => { waits.push(ms); paused = false },
+    retryable: error => error === 'network',
+  }
+  const result = await synthWithRetry(async () => {
+    calls.push('原文')
+    if (calls.length < 4) throw 'network'
+    return '原音色'
+  }, opts)
+  assert.equal(result, '原音色')
+  assert.equal(calls.length, 4)
+  assert.deepEqual(transitions, [true, false])
+  assert.ok(waits.length >= 3)
+  let attempts = 0
+  await assert.rejects(synthWithRetry(async () => { attempts++; throw 'auth' }, opts), e => e === 'auth')
+  assert.equal(attempts, 1)
+  enabled = false
+  await assert.rejects(synthWithRetry(async () => { attempts++; throw 'network' }, opts), e => e === 'network')
+  assert.equal(attempts, 3)
+  enabled = true
+  await assert.rejects(synthWithRetry(async () => { attempts++; throw 'network' }, { ...opts, delay: async () => { active = false } }), { name: 'AbortError' })
+  assert.equal(attempts, 4)
+})
+
+test('3708d6bf 定时半小时显示剩余时长，熄屏后按绝对截止时间校正', async () => {
+  const { sleepCountdown } = await import('../src/services/listenRecovery.ts')
+  assert.equal(sleepCountdown(1800000, 0), '30:00')
+  assert.equal(sleepCountdown(1800000, 1000), '29:59')
+  assert.equal(sleepCountdown(1800000, 1799999), '00:01')
+  assert.equal(sleepCountdown(1800000, 1900000), '00:00')
+  for (const dir of ['src', 'src/mobile']) {
+    const reader = read(dir + '/views/ReaderView.vue')
+    assert.match(reader, /useListenCountdown/)
+    assert.match(reader, /tts.sleepAtClock/)
+  }
+})
+
+test('206d2210 离开阅读页仍可播放，桌面和手机有返回听书入口', () => {
+  for (const dir of ['src', 'src/mobile']) {
+    assert.match(read(dir + '/App.vue'), /ListeningOutlet/)
+    assert.match(read(dir + '/views/ReaderView.vue'), /useListeningSession/)
+  }
 })

@@ -70,7 +70,6 @@ import android.widget.FrameLayout
 import androidx.activity.SystemBarStyle
 import androidx.activity.enableEdgeToEdge
 import androidx.core.app.ActivityCompat
-import androidx.core.app.NotificationCompat
 import androidx.core.app.ServiceCompat
 import androidx.core.content.ContextCompat
 import androidx.core.content.FileProvider
@@ -141,6 +140,13 @@ class MainActivity : TauriActivity() {
   }
 
   private inner class ListenBridge {
+    @JavascriptInterface
+    fun isWarm(): Boolean {
+      if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) return false
+      val power = getSystemService(Context.POWER_SERVICE) as PowerManager
+      return power.currentThermalStatus >= PowerManager.THERMAL_STATUS_MODERATE
+    }
+
     /**
      * state: playing / paused / caching / stopped。title 是书名, text 是章节或缓存进度 (通知上显示)。
      * caching: 不出声, 本机语音在往后提前缓存, 和播放一样要保住进程、推进网页端。
@@ -153,7 +159,7 @@ class MainActivity : TauriActivity() {
 
     @JavascriptInterface
     fun setState(state: String, title: String, text: String) {
-      val playing = state == "playing" || state == "caching"
+      val playing = state == "playing" || state == "caching" || state == "pausedCaching"
       listenPlaying = playing
       runOnUiThread {
         if (playing) {
@@ -777,7 +783,7 @@ class ListenService : Service() {
       val running = instance
       if (running != null) {
         running.handler.post { running.refresh() }
-      } else if (next == "playing" || next == "caching") {
+      } else if (next == "playing" || next == "caching" || next == "pausedCaching") {
         try {
           ContextCompat.startForegroundService(context, Intent(context, ListenService::class.java))
         } catch (e: Exception) { /* 系统不许此刻启动: 没有后台保护 */ }
@@ -795,7 +801,7 @@ class ListenService : Service() {
   private val quitWhenIdle = Runnable { if (!busy()) stopSelf() }
 
   /** 播放或提前缓存中: 处理器不能休眠 */
-  private fun busy() = state == "playing" || state == "caching"
+  private fun busy() = state == "playing" || state == "caching" || state == "pausedCaching"
   private val appLabel by lazy { applicationInfo.loadLabel(packageManager).toString() }
   private var session: MediaSession? = null
 
@@ -850,7 +856,7 @@ class ListenService : Service() {
   }
 
   override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
-    if (state == "playing" || state == "paused") when (intent?.action) {
+    if (state == "playing" || state == "paused" || state == "pausedCaching") when (intent?.action) {
       ACTION_PREV -> onMediaKey?.invoke("prev")
       ACTION_TOGGLE -> onMediaKey?.invoke(if (state == "playing") "pause" else "play")
       ACTION_NEXT -> onMediaKey?.invoke("next")
@@ -862,17 +868,22 @@ class ListenService : Service() {
 
   private fun notification(): Notification {
     val open = packageManager.getLaunchIntentForPackage(packageName)
-    fun action(name: String, request: Int, icon: Int, label: String): NotificationCompat.Action {
+    fun action(name: String, request: Int, icon: Int, label: String): Notification.Action {
       val intent = PendingIntent.getService(
         this, request, Intent(this, ListenService::class.java).setAction(name),
         PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
       )
-      return NotificationCompat.Action.Builder(icon, label, intent).build()
+      return Notification.Action.Builder(icon, label, intent).build()
     }
     val pending = if (open == null) null else PendingIntent.getActivity(
       this, 0, open, PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
     )
-    return NotificationCompat.Builder(this, CHANNEL)
+    val builder = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+      Notification.Builder(this, CHANNEL)
+    } else {
+      Notification.Builder(this).setPriority(Notification.PRIORITY_LOW)
+    }
+    return builder
       .setSmallIcon(
         when (state) {
           "playing" -> android.R.drawable.ic_media_play
@@ -885,19 +896,22 @@ class ListenService : Service() {
       .setContentIntent(pending)
       .apply {
         val names = labels
-        if (names != null && (state == "playing" || state == "paused")) {
+        if (names != null && (state == "playing" || state == "paused" || state == "pausedCaching")) {
           val playing = state == "playing"
           val icon = if (playing) android.R.drawable.ic_media_pause else android.R.drawable.ic_media_play
           addAction(action(ACTION_PREV, 4202, android.R.drawable.ic_media_previous, names[0]))
           addAction(action(ACTION_TOGGLE, 4203, icon, if (playing) names[1] else names[2]))
           addAction(action(ACTION_NEXT, 4204, android.R.drawable.ic_media_next, names[3]))
+          val media = Notification.MediaStyle().setShowActionsInCompactView(0, 1, 2)
+          this@ListenService.session?.sessionToken?.let { media.setMediaSession(it) }
+          setStyle(media)
         }
       }
       .setOngoing(busy())
       .setOnlyAlertOnce(true)
-      .setSilent(true)
-      .setCategory(NotificationCompat.CATEGORY_TRANSPORT)
-      .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
+      .setSound(null)
+      .setCategory(Notification.CATEGORY_TRANSPORT)
+      .setVisibility(Notification.VISIBILITY_PUBLIC)
       .build()
   }
 
