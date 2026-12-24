@@ -1,3 +1,4 @@
+import { paperPalette } from './readerPaper.ts'
 import type { ReaderPrefs } from '../stores/settings'
 import { WORD_GUIDE_DEFAULT, guideAccent, guideTailAlpha } from './readingModes/wordGuideIntensity.ts'
 import { dianjingCSS, djThemeName } from './dianjing/theme.ts'
@@ -41,9 +42,11 @@ export function resolveReaderTheme(theme: ReaderPrefs['theme'], appDark: boolean
   return theme === 'auto' ? (appDark ? 'dark' : 'light') : theme
 }
 
-export function resolveReaderColors(theme: ReaderPrefs['theme'], appDark: boolean, style?: ReaderModeStyle): ReaderThemeColors {
+export function resolveReaderColors(theme: ReaderPrefs['theme'], appDark: boolean, style?: ReaderModeStyle, pageColor?: string): ReaderThemeColors {
   const name = resolveReaderTheme(theme, appDark)
-  const colors = style?.eink ? EINK_THEMES[name === 'dark' ? 'dark' : 'light'] : READER_THEMES[name]
+  const palette = paperPalette(pageColor)
+  const colors = style?.eink ? EINK_THEMES[name === 'dark' ? 'dark' : 'light']
+    : palette?.theme === theme ? palette.colors : READER_THEMES[name]
   return style?.textColor ? { ...colors, fg: style.textColor, link: style.textColor } : colors
 }
 
@@ -85,7 +88,7 @@ export function lineHeightCSS(lineHeight: number): string {
 /** 注入到 foliate 渲染 iframe 的样式 */
 export function getReaderCSS(prefs: ReaderPrefs, appDark: boolean, style?: ReaderModeStyle): string {
   const theme = resolveReaderTheme(prefs.theme, appDark)
-  const colors = resolveReaderColors(prefs.theme, appDark, style)
+  const colors = resolveReaderColors(prefs.theme, appDark, style, prefs.pageColor)
   return `
     @namespace epub "http://www.idpf.org/2007/ops";
     html {

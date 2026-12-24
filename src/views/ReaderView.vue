@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { readerWidth } from '../services/readerPaper'
 import { scheduleListenTimer } from '../services/audioQueue'
 import { useListeningSession } from '../composables/useListeningSession'
 import { useListenCountdown } from '../composables/useListenCountdown'
@@ -470,7 +471,7 @@ const readerLayout = computed(() => effectiveReaderLayout({
 }))
 const effectiveFlow = computed(() => readerLayout.value.flow)
 // 墨水屏等阅读模式会改写正文配色 (纯黑白)
-const themeColors = computed(() => resolveReaderColors(settings.readerPrefs.theme, appDark.value, lateModes.value?.readerStyle.value))
+const themeColors = computed(() => resolveReaderColors(settings.readerPrefs.theme, appDark.value, lateModes.value?.readerStyle.value, settings.readerPrefs.pageColor))
 // Windows 自绘标题栏在阅读页与正文同色 (components/WindowTitleBar.vue), 不然灰色一条压在白纸上
 watch(themeColors, c => {
   const root = document.documentElement.style
@@ -519,7 +520,7 @@ function layoutGeometry() {
     : `${settings.screenPreset.pageMargin}px`
   return {
     gap: `${prefs.gap}%`,
-    maxInline: `${settings.screenPreset.maxInlineSize}px`,
+    maxInline: `${readerWidth(prefs.readingWidth, settings.screenPreset.maxInlineSize)}px`,
     margin,
   }
 }

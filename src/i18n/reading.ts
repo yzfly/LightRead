@@ -1,4 +1,13 @@
 export const zhReading = {
+  'layout.color': '自定义底色',
+  'layout.width': '正文宽度',
+  'layout.width.auto': '自动',
+  'layout.width.wide': '加宽',
+  'layout.width.full': '全宽',
+  'layout.cover': 'TXT 封面',
+  'layout.changeCover': '更换图片',
+  'layout.removeCover': '恢复文字封面',
+  'layout.coverHint': '选择 JPG、PNG 或 WebP 图片，最大 10 MB。原书文件保持不变。',
   'layout.vertical': '竖排',
   'layout.own': '仅为本书设置排版',
   'layout.ownHint': '保存在本机。关闭后恢复通用排版。',
@@ -82,6 +91,15 @@ export const zhReading = {
 }
 
 export const enReading = {
+  'layout.color': 'Page color',
+  'layout.width': 'Text width',
+  'layout.width.auto': 'Auto',
+  'layout.width.wide': 'Wide',
+  'layout.width.full': 'Full',
+  'layout.cover': 'TXT cover',
+  'layout.changeCover': 'Change image',
+  'layout.removeCover': 'Restore text cover',
+  'layout.coverHint': 'Choose a JPG, PNG or WebP file up to 10 MB. Your book file stays unchanged.',
   'layout.vertical': 'Vertical',
   'layout.own': 'Use a layout for this book',
   'layout.ownHint': 'Saved on this device. Turn off to reset to shared settings.',

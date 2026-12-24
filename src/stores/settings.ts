@@ -15,6 +15,8 @@ import { LOCAL_AI_PROVIDER } from '../services/localChatCore.ts'
 import { normalizeAiPrompts, type AiPrompt } from '../services/aiPrompts.ts'
 
 export interface ReaderPrefs {
+  pageColor: string
+  readingWidth: import('../services/readerPaper').ReadingWidth
   fontSize: number
   lineHeight: number
   /** 段落之间的额外间距 (em) */
@@ -406,6 +408,8 @@ const defaults: SettingsState = {
     lineHeight: 1.8,
     paragraphSpacing: 0.6,
     gap: 6,
+    pageColor: '',
+    readingWidth: 'auto',
     theme: 'auto',
     flow: 'paginated',
     maxColumnCount: 'auto',

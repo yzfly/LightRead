@@ -1,0 +1,56 @@
+<script setup lang="ts">
+import { ref } from 'vue'
+import { useLibrary } from '../stores/library'
+import { getStorage, type BookMeta } from '../storage'
+import { t } from '../i18n'
+import { toast } from '../services/toast'
+import { photoCover, saveTextCover } from '../services/textCover'
+
+const props = defineProps<{ book: BookMeta }>()
+const library = useLibrary()
+const chooser = ref<HTMLInputElement>()
+const busy = ref(false)
+async function change(file: File | null) {
+  if (busy.value) return
+  busy.value = true
+  try {
+    const image = file ? await photoCover(file) : null
+    await saveTextCover(await getStorage(), props.book, library.coverUrls, image)
+  } catch {
+    toast(t('layout.badImage'), 'error')
+  } finally {
+    busy.value = false
+  }
+}
+function choose() {
+  const file = chooser.value?.files?.[0]
+  if (!file || !chooser.value) return
+  chooser.value.value = ''
+  void change(file)
+}
+</script>
+
+<template>
+  <section class="text-cover" :aria-label="t('layout.cover')">
+    <img v-if="library.coverUrls[book.id]" :src="library.coverUrls[book.id]" :alt="t('layout.cover')" />
+    <div v-else class="cover-title">{{ book.title }}</div>
+    <div class="controls">
+      <div class="actions">
+        <input ref="chooser" type="file" accept="image/jpeg,image/png,image/webp" hidden @change="choose" />
+        <button class="btn btn-sm" :disabled="busy" @click="chooser?.click()">{{ t(book.hasCover ? 'layout.changeCover' : 'layout.choose') }}</button>
+        <button v-if="book.hasCover" class="btn btn-ghost btn-sm" :disabled="busy" @click="change(null)">{{ t('layout.removeCover') }}</button>
+      </div>
+      <small>{{ t('layout.coverHint') }}</small>
+    </div>
+  </section>
+</template>
+
+<style scoped>
+.text-cover, .actions { display: flex; align-items: center; gap: var(--space-3); }
+.actions { flex-wrap: wrap; gap: var(--space-1); }
+.actions button { min-height: 44px; }
+.controls { flex: 1; min-width: 0; }
+small { display: block; color: var(--text-2); font-size: var(--fs-caption); line-height: 1.5; }
+img, .cover-title { width: 66px; height: 94px; object-fit: cover; border-radius: var(--radius-sm); background: var(--surface-2); }
+.cover-title { padding: var(--space-2); overflow: hidden; font-size: var(--fs-caption); overflow-wrap: anywhere; }
+</style>

@@ -5,6 +5,7 @@
  */
 import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
 import AppModal from './AppModal.vue'
+import TextCoverEditor from './TextCoverEditor.vue'
 import BookTranslationsRow from './BookTranslationsRow.vue'
 import { t } from '../i18n'
 import { useLibrary } from '../stores/library'
@@ -178,6 +179,7 @@ async function clearRecords() {
     @close="emit('close')"
   >
     <div class="book-info">
+      <TextCoverEditor v-if="book.format === 'txt'" :book="book" />
       <div class="summary">
         <div class="cell">
           <span class="cell-label">{{ t('bookInfo.progress') }}</span>

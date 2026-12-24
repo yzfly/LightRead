@@ -783,3 +783,40 @@ test('92367e0e / b12671ff 重新打开外置书库后能读取和写入，磁盘
     delete globalThis.__libraryScopeTest
   }
 })
+
+test('2026-12-19 1a1e125c 普通阅读自选底色，深色反白，保留墨水屏配色和默认行宽', async () => {
+  const { readerWidth } = await import('../src/services/readerPaper.ts')
+  assert.equal(readerWidth('auto', 720), 720)
+  assert.equal(readerWidth('wide', 720), 1200)
+  assert.ok(readerWidth('full', 720) >= 2560)
+  assert.equal(readerWidth('" onload=', 720), 720)
+  for (const module of ['../src/services/readerTheme.ts', '../src/mobile/services/readerTheme.ts']) {
+    const { resolveReaderColors, getReaderCSS } = await import(module)
+    assert.equal(resolveReaderColors('light', false, {}, '#ffead1').bg, '#ffead1')
+    assert.equal(resolveReaderColors('dark', false, {}, '#152336').fg, '#ffffff')
+    assert.equal(resolveReaderColors('dark', false, { eink: true }, '#152336').bg, '#000000')
+    assert.match(getReaderCSS({ theme: 'dark', pageColor: '#152336', fontSize: 18, lineHeight: 1.8 }, false), /color: #ffffff !important/)
+    assert.doesNotMatch(getReaderCSS({ theme: 'light', pageColor: 'red; background:url(test)', fontSize: 18, lineHeight: 1.8 }, false), /url\(test\)/)
+  }
+})
+
+test('2026-11-22 a8041d26 TXT 封面可更换和清除，不改原文件和进度', async () => {
+  const { saveTextCover } = await import('../src/services/textCover.ts')
+  const book = { id: 'txt1', format: 'txt', hasCover: false, fileName: '书.txt', progress: 0.45 }
+  const urls = {}
+  let saved
+  const storage = {
+    async setCover(id, blob) { assert.equal(id, book.id); saved = blob },
+    async clearCover() { saved = null },
+    async getCoverUrl() { return 'blob:cover' },
+  }
+  const cover = new Blob(['test'], { type: 'image/jpeg' })
+  await saveTextCover(storage, book, urls, cover)
+  assert.equal(saved, cover)
+  assert.equal(urls[book.id], 'blob:cover')
+  assert.equal(book.hasCover, true)
+  await saveTextCover(storage, book, urls, null)
+  assert.equal(saved, null)
+  assert.deepEqual(urls, {})
+  assert.deepEqual(book, { id: 'txt1', format: 'txt', hasCover: false, fileName: '书.txt', progress: 0.45 })
+})

@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { readerWidth } from '../../services/readerPaper'
 import { scheduleListenTimer } from '../../services/audioQueue'
 import { useListeningSession } from '../../composables/useListeningSession'
 import { useListenCountdown } from '../../composables/useListenCountdown'
@@ -511,7 +512,7 @@ const readerLayout = computed(() => effectiveReaderLayout({
 }))
 const effectiveFlow = computed(() => readerLayout.value.flow)
 // 墨水屏等阅读模式会改写正文配色 (纯黑白)
-const themeColors = computed(() => resolveReaderColors(settings.readerPrefs.theme, appDark.value, lateModes.value?.readerStyle.value))
+const themeColors = computed(() => resolveReaderColors(settings.readerPrefs.theme, appDark.value, lateModes.value?.readerStyle.value, settings.readerPrefs.pageColor))
 // 正文主题铺满全屏 (含状态栏下方), 安卓系统栏图标按正文深浅切换
 watch(
   () => !readerVisible.value ? null : ttsPanel.value ? appDark.value : resolveReaderTheme(settings.readerPrefs.theme, appDark.value) === 'dark',
@@ -550,7 +551,7 @@ function layoutGeometry() {
     : `${settings.screenPreset.pageMargin}px`
   return {
     gap: `${prefs.gap}%`,
-    maxInline: `${settings.screenPreset.maxInlineSize}px`,
+    maxInline: `${readerWidth(prefs.readingWidth, settings.screenPreset.maxInlineSize)}px`,
     margin,
   }
 }
