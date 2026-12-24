@@ -121,8 +121,20 @@ export interface AiMessage {
 /** Normalize a user-entered OpenAI-compatible base URL. Some providers copy
  * the full endpoint into their docs, while others expect the `/v1` base. */
 export function chatCompletionsUrl(baseUrl: string): string {
-  const base = baseUrl.trim().replace(/\/+$/, '')
-  return /\/chat\/completions$/i.test(base) ? base : `${base}/chat/completions`
+  const url = new URL(baseUrl.trim())
+  const path = url.pathname.replace(/\/+$/, '')
+  url.pathname = /\/chat\/completions$/i.test(path) ? path : path + '/chat/completions'
+  url.hash = ''
+  return url.toString()
+}
+
+/** 部分推理模型拒绝 temperature 和旧的 max_tokens，在发送前选对参数，避免重复计费。 */
+export function compatibleChatBody(body: {
+  model: string; messages: AiMessage[]; stream: boolean; temperature: number; max_tokens?: number
+}) {
+  if (!/(^|\/)(?:gpt-(?:[5-9]|\d{2,})|o[1-9])(?:[.-]|$)/i.test(body.model)) return body
+  const { temperature, max_tokens, ...rest } = body
+  return max_tokens ? { ...rest, max_completion_tokens: max_tokens } : rest
 }
 
 /** 匿名设备标识: 首启生成随机 id, 仅用于试用通道按设备限额, 不含任何个人信息 */
@@ -167,7 +179,7 @@ function cloudService(): CloudService {
   const s = useSettings()
   const preset = providerById(s.aiProvider)
   if (preset.id === LOCAL_AI_PROVIDER || s.aiBaseUrl.startsWith(LOCAL_AI_BASE_URL)) return trialService()
-  return { preset, baseUrl: s.aiBaseUrl.trim(), model: s.aiModel.trim(), apiKey: s.aiApiKey.trim() }
+  return { preset, baseUrl: s.aiBaseUrl.trim(), model: s.aiModel.trim(), apiKey: preset.needsKey || preset.id === 'custom' ? s.aiApiKey.trim() : '' }
 }
 
 /** 这台设备的 AI 助手现在由谁回答、能不能回答 (在 computed / watch 里调用会跟着设置与模型状态更新) */
@@ -219,10 +231,8 @@ export function chooseAiService(id: string): void {
   const preset = providerById(id)
   if (s.aiProvider === preset.id && !s.aiBaseUrl.startsWith(LOCAL_AI_BASE_URL)) return
   s.aiProvider = preset.id
-  if (preset.id !== 'custom') {
-    s.aiBaseUrl = preset.baseUrl
-    s.aiModel = preset.defaultModel
-  }
+  s.aiBaseUrl = preset.baseUrl
+  s.aiModel = preset.defaultModel
 }
 
 /** 一次回答正常写完: truncated 表示写到了长度上限 (本机模型的 token 上限, 或服务端返回 finish_reason = length) */
@@ -259,13 +269,13 @@ export async function* chatStream(
       // 试用通道: 携带匿名设备标识用于每日配额
       ...(cloud.baseUrl.startsWith(TRIAL_BASE_URL) ? { 'x-device-id': deviceId() } : {}),
     },
-    body: JSON.stringify({
+    body: JSON.stringify(compatibleChatBody({
       model: cloud.model,
       messages,
       stream: true,
       temperature: opts.temperature ?? 0.6,
       ...(opts.maxTokens ? { max_tokens: opts.maxTokens } : {}),
-    }),
+    })),
     signal,
     raw: true,
   })
@@ -283,41 +293,58 @@ export async function* readChatStream(res: Response, onDone?: ChatDone): AsyncGe
     throw new Error(`${res.status} ${text || res.statusText}`)
   }
 
-  const contentType = res.headers.get('content-type') ?? ''
-  const reader = contentType.includes('application/json') ? undefined : res.body?.getReader?.()
-  // 服务端不支持流式 (返回整段 JSON)
-  if (!reader) {
-    const data = contentType.includes('application/json') ? await res.json() : JSON.parse(await res.text())
-    const choice = data?.choices?.[0]
-    if (choice?.message?.content) yield String(choice.message.content)
-    onDone?.({ truncated: choice?.finish_reason === 'length' })
-    return
-  }
-  const decoder = new TextDecoder()
-  let buffer = ''
   let truncated = false
-  for (;;) {
-    const { done, value } = await reader.read()
-    if (done) break
-    buffer += decoder.decode(value, { stream: true })
-    const lines = buffer.split('\n')
-    buffer = lines.pop() ?? ''
-    for (const line of lines) {
-      const trimmed = line.trim()
-      if (!trimmed.startsWith('data:')) continue
-      const payload = trimmed.slice(5).trim()
-      if (payload === '[DONE]') {
-        onDone?.({ truncated })
-        return
+  let answered = false
+  function parse(payload: string): string {
+    let data
+    try { data = JSON.parse(payload) } catch { throw new Error(t('ai.badResponse')) }
+    if (data?.error) throw new Error(t('ai.badResponse'))
+    const choice = data?.choices?.[0]
+    if (choice?.finish_reason === 'length') truncated = true
+    const content = choice?.delta?.content ?? choice?.message?.content
+    const text = typeof content === 'string' ? content : Array.isArray(content)
+      ? content.map(piece => typeof piece?.text === 'string' ? piece.text : '').join('') : ''
+    if (text.trim()) answered = true
+    return text
+  }
+
+  // 有的兼容网关把 JSON 标成 text/plain，或把流式响应标成 application/json。
+  const reader = res.body?.getReader?.()
+  if (!reader) {
+    const text = parse(await res.text())
+    if (text) yield text
+  } else {
+    const decoder = new TextDecoder()
+    let buffer = ''
+    let complete = false
+    try {
+      while (!complete) {
+        const { done, value } = await reader.read()
+        buffer += decoder.decode(value, { stream: !done })
+        if (buffer.trimStart().startsWith('{')) {
+          if (!done) continue
+          const text = parse(buffer)
+          if (text) yield text
+          break
+        }
+        const lines = buffer.split('\n')
+        buffer = done ? '' : lines.pop() ?? ''
+        for (const line of lines) {
+          const trimmed = line.trim()
+          if (!trimmed.startsWith('data:')) continue
+          const payload = trimmed.slice(5).trim()
+          if (payload === '[DONE]') { complete = true; break }
+          if (!payload) continue
+          const text = parse(payload)
+          if (text) yield text
+        }
+        if (done) break
       }
-      try {
-        const choice = JSON.parse(payload)?.choices?.[0]
-        if (choice?.finish_reason === 'length') truncated = true
-        const delta = choice?.delta?.content
-        if (delta) yield String(delta)
-      } catch { /* 跳过无法解析的行 (注释/心跳) */ }
+    } finally {
+      await reader.cancel().catch(() => {})
     }
   }
+  if (!answered) throw new Error(t('ai.emptyReply'))
   onDone?.({ truncated })
 }
 

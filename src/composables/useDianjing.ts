@@ -167,7 +167,7 @@ export function useDianjing(opts: UseDianjingOptions) {
     const mode = prefs.value.channel
     const provider = providerById(aiServiceId())
     const own = provider.id !== 'trial' && provider.id !== LOCAL_AI_PROVIDER && aiConfigured() && !settings.aiBaseUrl.startsWith(TRIAL_BASE_URL)
-    const ownChannel: DjChannel = { kind: 'own', baseUrl: settings.aiBaseUrl, apiKey: settings.aiApiKey, model: settings.aiModel }
+    const ownChannel: DjChannel = { kind: 'own', baseUrl: settings.aiBaseUrl, apiKey: provider.needsKey || provider.id === 'custom' ? settings.aiApiKey : undefined, model: settings.aiModel }
     if (mode === 'own') return own ? ownChannel : null
     if (mode === 'auto' && own) return ownChannel
     return { kind: 'builtin', baseUrl: TRIAL_BASE_URL }
@@ -237,7 +237,8 @@ export function useDianjing(opts: UseDianjingOptions) {
   })
   const errorCode = computed(() => { void tick.value; return engine.error?.code ?? null })
   const progress = computed(() => { void tick.value; return engine.progress() })
-  const remaining = computed(() => { void tick.value; return engine.remaining })
+  const ownService = computed(() => channel()?.kind === 'own')
+  const remaining = computed(() => { void tick.value; return ownService.value ? undefined : engine.remaining })
   const fiction = computed(() => { void tick.value; return engine.fiction })
   const fictionSource = computed(() => { void tick.value; return engine.fictionSource })
   const active = computed(() => enabled.value && supported.value)
@@ -711,6 +712,7 @@ export function useDianjing(opts: UseDianjingOptions) {
     errorCode,
     progress,
     remaining,
+    ownService,
     fiction,
     fictionSource,
     density,

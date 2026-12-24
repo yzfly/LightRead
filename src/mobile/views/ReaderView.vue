@@ -5109,7 +5109,13 @@ onBeforeUnmount(() => {
   }
 }
 /* AI 对话: 比别的面板宽; 手机上抽屉拉到接近全屏 (界面见 components/AiChatPanel.vue) */
+.panel.panel-ai > .reader-panel-close {
+  top: var(--space-4);
+  width: 44px;
+  height: 44px;
+}
 .panel.panel-ai {
+  padding-top: var(--space-4);
   width: min(420px, calc(100% - 24px));
   padding-bottom: var(--space-3);
 }

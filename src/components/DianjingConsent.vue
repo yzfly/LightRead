@@ -5,20 +5,13 @@
  */
 import { computed, onMounted, ref } from 'vue'
 import { t } from '../i18n'
-import { useSettings } from '../stores/settings'
-import { aiConfigured, aiServiceId, providerById } from '../services/ai'
+import { aiServiceId, providerById } from '../services/ai'
 import type { Dianjing } from '../composables/useDianjing'
 
 const props = defineProps<{ dj: Dianjing }>()
-const settings = useSettings()
 const first = ref<HTMLButtonElement | null>(null)
 
-const own = computed(() => {
-  const mode = settings.dianjing.channel
-  const p = providerById(aiServiceId())
-  const configured = p.id !== 'trial' && aiConfigured()
-  return mode === 'own' || (mode === 'auto' && configured)
-})
+const own = props.dj.ownService
 const service = computed(() => {
   if (!own.value) return t('dianjing.consentServiceBuiltin')
   const p = providerById(aiServiceId())
@@ -34,6 +27,7 @@ onMounted(() => first.value?.focus())
     <div class="modal dj-consent" role="dialog" aria-modal="true" aria-labelledby="dj-consent-title">
       <h3 id="dj-consent-title">{{ t('dianjing.consentTitle') }}</h3>
       <p class="dj-consent-body">{{ t('dianjing.consentBody', { service }) }}</p>
+      <p v-if="own" class="dj-consent-note">{{ t('dianjing.ownLimits') }}</p>
       <p v-if="ollama" class="dj-consent-note">{{ t('dianjing.consentOllama') }}</p>
       <p class="dj-consent-note">{{ t('dianjing.consentNote') }}</p>
       <p class="dj-consent-basic">
