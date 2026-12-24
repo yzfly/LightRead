@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { readerWidth } from '../../services/readerPaper'
+import type { EpubSource } from '../../services/foliateBook'
 import { scheduleListenTimer } from '../../services/audioQueue'
 import { useListeningSession } from '../../composables/useListeningSession'
 import { useListenCountdown } from '../../composables/useListenCountdown'
@@ -3432,20 +3433,22 @@ onMounted(async () => {
     const stored = await storage.listAnnotations(bookId)
     annotations.value = meta.value.format === 'pdf' ? stored.filter(a => a.cfi.startsWith('epubcfi(')) : stored
 
-    const blob = await storage.getBookFile(bookId)
-    let file: File | null = null
+    const { storedEpub, makeFoliateBook } = await import('../../services/foliateBook.ts')
+    let file: File | EpubSource | null = null
     let pdfBook: ReflowBook | null = null
-    if (meta.value.format === 'pdf') {
-      pdfBook = await openPdfEbook(blob)
+    if (meta.value.format === 'epub') {
+      file = await storedEpub(storage, meta.value)
+    } else if (meta.value.format === 'pdf') {
+      pdfBook = await openPdfEbook(await storage.getBookFile(bookId))
       if (!pdfBook) return
     } else if (isTextLike(meta.value.format)) {
-      const { epub } = await convertToEpub(blob, meta.value.fileName, meta.value.format as 'txt' | 'md' | 'html')
+      const { epub } = await convertToEpub(await storage.getBookFile(bookId), meta.value.fileName, meta.value.format as 'txt' | 'md' | 'html')
       file = new File([epub], `${meta.value.title}.epub`, { type: 'application/epub+zip' })
     } else if (meta.value.format === 'cbr') {
       const { cbrToCbz } = await import('../../services/comic.ts')
-      file = new File([await cbrToCbz(blob)], `${meta.value.title}.cbz`)
+      file = new File([await cbrToCbz(await storage.getBookFile(bookId))], `${meta.value.title}.cbz`)
     } else {
-      file = new File([blob], meta.value.fileName)
+      file = new File([await storage.getBookFile(bookId)], meta.value.fileName)
     }
 
     await import('foliate-js/view.js')
@@ -3483,7 +3486,6 @@ onMounted(async () => {
     if (pdfBook) {
       await view.open(pdfBook.book)
     } else {
-      const { makeFoliateBook } = await import('../../services/foliateBook.ts')
       const foliateBook = await makeFoliateBook(file!)
       prepareComic(foliateBook)
       await view.open(foliateBook)

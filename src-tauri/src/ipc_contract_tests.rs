@@ -30,6 +30,7 @@ fn app() -> WebviewWindow<MockRuntime> {
       crate::txt_epub::txt_epub_cache,
       crate::epub_meta::epub_metadata,
       crate::epub_meta::epub_read_entry,
+      crate::epub_meta::epub_read_range,
       library_files::library_file_remove_derived,
       backup_zip::library_files_describe,
       backup_zip::backup_write_zip,
@@ -353,6 +354,17 @@ fn epub_metadata_and_cover_match_frontend_payload() {
     InvokeResponseBody::Raw(bytes) => assert!(bytes.starts_with(b"\x89PNG"), "封面应是 PNG"),
     other => panic!("封面应以二进制返回: {other:?}"),
   }
+  let read_range = |rel: &str, offset: usize, length: usize| {
+    call(&w, "epub_read_range", json!({ "root": root, "rel": rel, "offset": offset, "length": length }))
+  };
+  match read_range("books/e1.epub", epub.len() - 22, 22).unwrap() {
+    InvokeResponseBody::Raw(bytes) => assert_eq!(bytes, epub[epub.len() - 22..]),
+    other => panic!("预期二进制片段: {other:?}"),
+  }
+  assert!(read_range("books/e1.epub", epub.len(), 1).is_err());
+  assert!(read_range("books/e1.epub", 0, 512 * 1024 + 1).is_err());
+  assert!(read_range("books/../lightread.db", 0, 1).is_err());
+  assert!(read_range("covers/b1.jpg", 0, 1).is_err());
   // 不是 EPUB: 报错 (前端退回 foliate)
   std::fs::write(base.join("books/bad.epub"), b"not a zip").unwrap();
   assert!(call(&w, "epub_metadata", json!({ "root": root, "rel": "books/bad.epub" })).is_err());

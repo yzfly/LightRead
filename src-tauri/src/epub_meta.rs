@@ -474,6 +474,27 @@ pub async fn epub_metadata<R: tauri::Runtime>(app: tauri::AppHandle<R>, root: St
     .map_err(|e| format!("file: {e}"))?
 }
 
+/// Android 按 ZIP 所需字节范围读取，避免整本书经 WebView IPC 序列化。
+#[tauri::command]
+pub async fn epub_read_range<R: tauri::Runtime>(
+  app: tauri::AppHandle<R>, root: String, rel: String, offset: u64, length: usize,
+) -> Result<tauri::ipc::Response, String> {
+  use crate::http_upload::{resolve_library_file, FileRef};
+  use tauri::Manager;
+  if length > 512 * 1024 || !rel.starts_with("books/") {
+    return Err("epub: 读取范围无效".into());
+  }
+  let file = resolve_library_file(app.path().app_data_dir().ok(), &FileRef { root, rel })?;
+  tauri::async_runtime::spawn_blocking(move || {
+    let mut f = std::fs::File::open(file).map_err(|e| format!("file: {e}"))?;
+    let mut data = vec![0; length];
+    f.seek(std::io::SeekFrom::Start(offset)).and_then(|_| f.read_exact(&mut data)).map_err(|e| format!("file: {e}"))?;
+    Ok(tauri::ipc::Response::new(data))
+  })
+  .await
+  .map_err(|e| format!("file: {e}"))?
+}
+
 /// 读书库 EPUB 里的一个文件 (封面图)
 #[tauri::command]
 pub async fn epub_read_entry<R: tauri::Runtime>(app: tauri::AppHandle<R>, root: String, rel: String, path: String) -> Result<tauri::ipc::Response, String> {

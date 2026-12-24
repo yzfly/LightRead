@@ -857,7 +857,7 @@ test('e3faa8bc Android 阅读 ZIP 只取当前章节所需片段，损坏目录�
   try {
     Object.defineProperty(globalThis, 'navigator', { configurable: true, value: { userAgent: 'Android' } })
     const open = async () => {
-      const file = storedEpub ? await storedEpub(storage, book, readRange) : await storage.getBookFile(book.id)
+      const file = await storedEpub(storage, book, readRange)
       const zip = new ZipReader(new BlobReader(file), { useWebWorkers: false })
       try {
         const entries = await zip.getEntries()
