@@ -1,6 +1,7 @@
 import PostalMime from 'postal-mime'
 import { bump, sha256Hex, today, type Env } from './index'
 import { deliverEmail } from './wishes'
+import { formatBeijingDateTime } from './wishMailTime'
 
 export const WISH_MAILBOX = 'lightread@inbox.jiangshu.ai'
 
@@ -27,7 +28,14 @@ function base64(bytes: Uint8Array): string {
   return btoa(binary)
 }
 
-async function forwardToAuthor(env: Env, sender: string, content: string, files: File[]): Promise<void> {
+async function forwardToAuthor(
+  env: Env,
+  sender: string,
+  content: string,
+  files: File[],
+  originalDate: string | undefined,
+  receivedAt: number,
+): Promise<void> {
   if (!env.RESEND_API_KEY || !env.AUTHOR_EMAIL) return
   try {
     const attachments = await Promise.all(files.map(async (file) => ({
@@ -43,8 +51,11 @@ async function forwardToAuthor(env: Env, sender: string, content: string, files:
       body: JSON.stringify({
         from: env.MAIL_FROM,
         to: [env.AUTHOR_EMAIL],
-        subject: '轻阅许愿箱转发',
-        text: `发件人（未验证）：${sender}\n\n${content}`,
+        subject: `轻阅许愿箱 · ${formatBeijingDateTime(receivedAt)}`,
+        text:
+          `反馈时间（邮件声明）：${formatBeijingDateTime(originalDate)}\n` +
+          `轻阅收到时间：${formatBeijingDateTime(receivedAt)}\n` +
+          `发件人（未验证）：${sender}\n\n${content}`,
         ...(attachments.length ? { attachments } : {}),
       }),
     })
@@ -61,6 +72,7 @@ export async function receiveWishMail(message: IncomingMail, env: Env) {
   if (message.to.toLowerCase() !== WISH_MAILBOX || !message.from)
     return message.setReject('Unknown recipient or missing sender')
   if (message.rawSize > 12 * 1024 * 1024) return message.setReject('Maximum message size is 12 MiB')
+  const receivedAt = Date.now()
 
   let mail
   try {
@@ -106,8 +118,8 @@ export async function receiveWishMail(message: IncomingMail, env: Env) {
         ]),
       ),
     ])
-  const response = await deliverEmail(env, await sha256Hex(JSON.stringify([sender, id])), text, files)
+  const response = await deliverEmail(env, await sha256Hex(JSON.stringify([sender, id])), text, files, sender)
   if (response.status === 400) return message.setReject('Check message and attachments. Use PNG, JPEG, WebP or ZIP.')
   if (!response.ok) throw Error('Could not save wish email')
-  await forwardToAuthor(env, sender, content, files)
+  await forwardToAuthor(env, sender, content, files, mail.date, receivedAt)
 }

@@ -1,7 +1,7 @@
 {
   "name": "lightread",
   "private": true,
-  "version": "2.21.0",
+  "version": "2.22.0",
   "type": "module",
   "scripts": {
     "dev": "vite",
@@ -82,6 +82,7 @@
     "test:reader-tap-zone": "node --experimental-strip-types --test scripts/test-reader-tap-zone.mjs",
     "test:reading-focus": "node --experimental-strip-types --test scripts/test-reading-focus.mjs",
     "test:reader-feedback": "node --experimental-strip-types --test scripts/test-reader-feedback.mjs",
+    "test:wish-mail-time": "node --experimental-strip-types --test scripts/test-wish-mail-time.mjs",
     "corpus:fetch": "node scripts/format-corpus/fetch.mjs",
     "test:format-corpus": "node scripts/format-corpus/run.mjs",
     "test:display-title": "node --experimental-strip-types --test scripts/test-display-title.mjs",

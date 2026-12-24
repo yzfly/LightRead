@@ -1405,6 +1405,11 @@ test('许愿箱：单次授权、不可见草稿、确认、私有附件、作�
   const confirm = () => call('POST', path + id + '/confirm', { token, body: { revision: 2, text: '已改好' } })
   assert.equal((await confirm()).status, 201)
   assert.equal((await confirm()).status, 409)
+  const projected = (await jsonOf(await call('GET', '/v1/admin/feedback?status=new', { token: author.token }))).items.find(i => i.wishId === invite.id)
+  assert.deepEqual(
+    { kind: projected.kind, source: projected.source, priority: projected.priority, text: projected.text },
+    { kind: 'wish', source: 'agent', priority: 'p2', text: '已改好' },
+  )
   assert.equal((await call('DELETE', path + id, { token })).status, 409)
   assert.equal((await call('GET', admin + file, { token: author.token })).status, 200)
   assert.equal((await call('GET', path + id, { token: stranger })).status, 404)
@@ -1445,7 +1450,9 @@ test('许愿箱：A2A、直接发送、撤销、网页与外部来源去重', as
   const revoked = await invite()
   assert.equal((await call('DELETE', p + '/' + revoked.id, { token })).status, 204)
   assert.equal((await call('POST', p + '/draft', { token: revoked.secret, body: { text: 'too late' } })).status, 401)
-  assert.equal((await call('POST', p, { token, body: { text: 'app' } })).status, 201)
+  const appWish = await jsonOf(await call('POST', p, { token, body: { text: 'app' } }))
+  const appProjected = (await jsonOf(await admin('/v1/admin/feedback?status=new'))).items.find(i => i.wishId === appWish.id)
+  assert.deepEqual({ kind: appProjected.kind, source: appProjected.source, text: appProjected.text }, { kind: 'wish', source: 'app', text: 'app' })
   assert.equal((await call('POST', p + '/web', { body: { text: 'web' } })).status, 201)
   assert.equal((await call('POST', '/v1/admin/wishes/import', {
     token: WISH_IMPORT_TOKEN, body: { source: 'email', externalId: '1234', text: 'wrong source' }
