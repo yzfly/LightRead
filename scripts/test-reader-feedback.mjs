@@ -829,3 +829,49 @@ test('56ab8a4f 界面缩放只保留在本机，旧版设置或无效比例按 1
   for (const value of [undefined, null, '', 0, -1, 800, '150', Infinity]) assert.equal(windowZoomFactor(value), 1)
   for (const n of [90, 100, 110, 125, 150, 175, 200]) assert.equal(windowZoomFactor(n), n / 100)
 })
+
+// 2026-12-17 e3faa8bc：Android 打开大 EPUB 后退出，读取一章不应把书中的其它图片整包传进 WebView。
+test('e3faa8bc Android 阅读 ZIP 只取当前章节所需片段，损坏目录不退回整本读取', async () => {
+  const { zipSync, strToU8 } = await import('fflate')
+  const { BlobReader, ZipReader, TextWriter } = await import('foliate-js/vendor/zip.js')
+  const { storedEpub } = await import('../src/services/foliateBook.ts')
+  const source = zipSync({
+    mimetype: [strToU8('application/epub+zip'), { level: 0 }],
+    'later.jpg': [new Uint8Array(9 * 1024 * 1024), { level: 0 }],
+    'chapter.xhtml': strToU8('<html>第一章</html>'),
+  })
+  const book = { id: 'large', format: 'epub', fileName: 'large.epub' }
+  const calls = []
+  let bytes = source
+  const storage = {
+    getBookFile() { assert.fail('整本书经 IPC 进入 WebView') },
+    async getBookFileSize() { return bytes.byteLength },
+    async getBookFileRef() { return { kind: 'local-file', root: '', rel: 'books/large.epub' } },
+  }
+  const readRange = async (_ref, offset, length) => {
+    assert.ok(length <= 512 * 1024)
+    calls.push({ offset, length })
+    return bytes.slice(offset, offset + length).buffer
+  }
+  const descriptor = Object.getOwnPropertyDescriptor(globalThis, 'navigator')
+  try {
+    Object.defineProperty(globalThis, 'navigator', { configurable: true, value: { userAgent: 'Android' } })
+    const open = async () => {
+      const file = storedEpub ? await storedEpub(storage, book, readRange) : await storage.getBookFile(book.id)
+      const zip = new ZipReader(new BlobReader(file), { useWebWorkers: false })
+      try {
+        const entries = await zip.getEntries()
+        return await entries.find(e => e.filename === 'chapter.xhtml').getData(new TextWriter())
+      } finally { await zip.close() }
+    }
+    assert.equal(await open(), '<html>第一章</html>')
+    assert.ok(calls.length > 0 && calls.reduce((n, r) => n + r.length, 0) < 1024 * 1024)
+    const file = await storedEpub(storage, book, readRange)
+    assert.deepEqual(new Uint8Array(await file.slice(0, 1200000).arrayBuffer()), source.slice(0, 1200000))
+    bytes = source.slice(0, -32)
+    await assert.rejects(open(), /End of central directory/)
+  } finally {
+    if (descriptor) Object.defineProperty(globalThis, 'navigator', descriptor)
+    else delete globalThis.navigator
+  }
+})
