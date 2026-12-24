@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { useComicLayout } from '../../composables/useComicLayout'
 import { enterBookLayout, gridAction, drawMargins, localCSS } from '../../services/bookTypography'
 import { useWallpaper } from '../../services/readerWallpaper'
 import { useReaderMedia } from '../../services/readerMedia'
@@ -20,6 +21,7 @@ import { createDoubleTap, tapZone, turnDirection, zoneTurn, type TurnInput } fro
 import { getReaderCSS, resolveReaderColors, resolveReaderTheme, HIGHLIGHT_COLORS, listenMarkStyle, type ListenMarkStyle } from '../services/readerTheme.ts'
 import { drawHighlight, storedHighlightStyle, type HighlightStyle } from '../../services/highlightStyle.ts'
 import HighlightStylePicker from '../../components/HighlightStylePicker.vue'
+import HighlightChapters from '../../components/HighlightChapters.vue'
 import { resolvedTheme } from '../services/appearance.ts'
 import { setPageBarsDark, setSystemBarsHidden, setKeepScreenOn, setVolumeKeyHandler, setNativeSelectionMenu, type VolumeKey } from '../../services/systemBars.ts'
 import { useListenKeepAlive } from '../composables/useListenKeepAlive.ts'
@@ -385,6 +387,7 @@ const autoPaused = ref(false)
 let autoTimer: ReturnType<typeof setInterval> | undefined
 
 let view: any = null
+const prepareComic = useComicLayout(() => view, () => settings.readerPrefs)
 let Overlayer: any = null
 let saveTimer: ReturnType<typeof setTimeout> | undefined
 /** 节流中待保存的最新进度 (cfi 字段是要写进 location 的位置: PDF 的电子书形态写原版页码) */
@@ -956,7 +959,7 @@ function turnPage(dir: TurnInput) {
   interruptTTSForReposition()
   hideBars()
   if (!view) return
-  const bookRtl = settings.readerPrefs.writingMode === 'vertical' || view.book?.dir === 'rtl'
+  const bookRtl = (!view.isFixedLayout && settings.readerPrefs.writingMode === 'vertical') || view.book?.dir === 'rtl'
   // 固定版式 (漫画等) 的渲染器不报版面方向: 左右跟着书的翻页方向
   const layout = { ...(view.renderer?.layoutDirection ?? { vertical: false, rtl: bookRtl }), bookRtl }
   void (turnDirection(dir, layout) === 'next' ? view.next() : view.prev())
@@ -2280,7 +2283,7 @@ useListenKeepAlive(keepAliveState, () => meta.value?.title ?? '', keepAliveText)
 // 换音色 / 倍速 / 引擎: 从正在读的这一句开头按新设置重读 (拖语速滑条时停手 0.4 秒再重读一次);
 // 暂停中改的, 继续时从这句开头读
 let settingsRestartTimer: ReturnType<typeof setTimeout> | undefined
-watch(() => [settings.ttsEngine, settings.ttsRate, settings.edgeVoice, settings.qwenVoice, localVoiceReady(), settings.ttsVoice, cloudSignature(settings), settings.minimaxApiKey, settings.doubaoApiKey, settings.doubaoAppId, settings.bailianApiKey], () => {
+watch(() => [settings.ttsEngine, settings.ttsRate, settings.edgeVoice, settings.qwenVoice, localVoiceReady(), settings.ttsVoice, cloudSignature(settings), settings.minimaxApiKey, settings.doubaoApiKey, settings.doubaoAppId, settings.bailianApiKey, settings.mimoApiKey, settings.customApiKey], () => {
   if (ttsState.value === 'stopped') return
   clearTimeout(settingsRestartTimer)
   if (ttsState.value === 'paused') {
@@ -3474,7 +3477,9 @@ onMounted(async () => {
       await view.open(pdfBook.book)
     } else {
       const { makeFoliateBook } = await import('../../services/foliateBook.ts')
-      await view.open(await makeFoliateBook(file!))
+      const foliateBook = await makeFoliateBook(file!)
+      prepareComic(foliateBook)
+      await view.open(foliateBook)
     }
     // 跨章连续滚动的渲染器事件 (view 不转发): 主章切换、远处分节卸载。旧版渲染器不会派发
     view.renderer?.addEventListener?.('section-change', onRendererSectionChange)
@@ -3826,7 +3831,7 @@ onBeforeUnmount(() => {
     <!-- 点睛阅读: 首次同意 / 解释卡 / 章首要义 / 脉络 / 速读 / 状态 -->
     <DianjingConsent v-if="dj.consentOpen.value" :dj="dj" />
     <DianjingCard v-if="dj.card.value" :dj="dj" />
-    <DianjingChapterCard v-if="dj.chapterCard.value" :dj="dj" />
+    <DianjingChapterCard mobile v-if="dj.chapterCard.value" :dj="dj" />
     <DianjingOutline v-if="dj.outlineOpen.value" :dj="dj" />
     <DianjingSkim v-if="dj.skimOpen.value" :dj="dj" />
     <DianjingStatus :dj="dj" @open-settings="router.push('/settings')" />
@@ -4096,9 +4101,8 @@ onBeforeUnmount(() => {
         </div>
         <div class="panel-body">
           <template v-if="annoTab === 'highlight'">
-            <template v-for="g in notes.highlightGroups" :key="g.items[0].id">
-              <div v-if="g.chapter" class="anno-chapter">{{ g.chapter }}</div>
-              <div v-for="a in g.items" :key="a.id" class="anno-item" @click="gotoAnnotation(a)">
+            <HighlightChapters v-if="notes.highlightGroups.length" v-slot="{ items }" :groups="notes.highlightGroups">
+              <div v-for="a in items" :key="a.id" class="anno-item" @click="gotoAnnotation(a)">
                 <span class="anno-dot" :style="{ background: HIGHLIGHT_COLORS[a.color] ?? a.color }" />
                 <span class="anno-body">
                   <span class="anno-text">{{ a.text }}</span>
@@ -4109,7 +4113,7 @@ onBeforeUnmount(() => {
                   <button class="icon-btn anno-act" :title="t('notes.makeCard')" :aria-label="t('notes.makeCard')" @click.stop="notes.cardFromAnnotation(a)"><svg viewBox="0 0 24 24" width="15" height="15" aria-hidden="true"><path fill="currentColor" d="M6 3h12a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2zm0 2v14h12V5H6zm2.6 3.2c.5-.6 1.3-1 2.1-1.1l.3 1.3c-.5.1-.9.4-1.1.8.9.2 1.5 1 1.5 1.9a2 2 0 0 1-2.1 2c-1.2 0-2-1-2-2.3 0-1 .4-1.9 1.3-2.6zm5 0c.5-.6 1.3-1 2.1-1.1l.3 1.3c-.5.1-.9.4-1.1.8.9.2 1.5 1 1.5 1.9a2 2 0 0 1-2.1 2c-1.2 0-2-1-2-2.3 0-1 .4-1.9 1.3-2.6zM8 15h8v2H8v-2z"/></svg></button>
                 </span>
               </div>
-            </template>
+            </HighlightChapters>
             <p v-if="!highlights.length" class="panel-empty">{{ t('reader.highlightEmptyHint') }}</p>
           </template>
           <template v-else>
@@ -4748,15 +4752,6 @@ onBeforeUnmount(() => {
   background: var(--bg);
   border-radius: 6px;
   padding: 6px 8px;
-}
-.anno-chapter {
-  margin: var(--space-3) var(--space-2) var(--space-1);
-  font-size: var(--fs-caption);
-  font-weight: 500;
-  color: var(--text-3);
-}
-.anno-chapter:first-child {
-  margin-top: 0;
 }
 .anno-acts {
   display: flex;

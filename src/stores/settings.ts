@@ -46,6 +46,10 @@ export interface ReaderPrefs {
   letterSpacing: number
   /** 页脚 / 底栏的阅读进度显示: 页码 + 百分比 / 只看页码 / 只看百分比 */
   progressDisplay: 'both' | 'page' | 'percent'
+  /** 固定版式（漫画 / 版式 EPUB）的页面排列 */
+  comicSpread: 'original' | 'single' | 'double'
+  /** 固定版式的翻页方向 */
+  comicDirection: 'original' | 'ltr' | 'rtl'
 }
 
 export interface PdfPrefs {
@@ -144,6 +148,10 @@ export interface FeaturePrefs {
   recommendedBooklists: boolean
   /** 互传: 侧栏入口、后台收取、「发送到其他设备」等所有入口 */
   transfer: boolean
+  /** 继续阅读卡：完整信息 / 仅封面 / 不显示 */
+  resumeCard: 'full' | 'cover' | 'off'
+  /** 顶层论文入口是否显示 */
+  papersNav: boolean
 }
 
 /** 结构版本: 修正历史默认值时递增 */
@@ -258,6 +266,8 @@ export interface SettingsState {
   /** 用户自行添加的 GitHub 书库仓库 (owner/repo); 社区清单另行远程拉取 */
   githubBookRepos: string[]
   seriesIds: string[]
+  /** 书单的显示顺序；旧存档为空时沿用创建顺序 */
+  booklistOrder: string[]
   /** 自动阅读速度: 秒/页 (EPUB 与 PDF 共用) */
   autoReadSeconds: number
   /** PDF 打开方式: auto 文字版用电子书 (重排) 打开、扫描版与论文用原版; original 总是原版. 见 services/pdfReflow/viewMode.ts */
@@ -279,7 +289,7 @@ export interface SettingsState {
   /** SAPI 5 语音的令牌 id, 空为系统默认 */
   sapiVoice: string
   /** API 语音服务商 */
-  cloudTtsProvider: 'minimax' | 'doubao' | 'bailian'
+  cloudTtsProvider: 'minimax' | 'doubao' | 'bailian' | 'mimo' | 'custom'
   /** MiniMax 国内站 / 国际站: 两边的 Key 不通用 */
   minimaxRegion: 'cn' | 'global'
   minimaxModel: string
@@ -293,6 +303,12 @@ export interface SettingsState {
   bailianRegion: 'cn' | 'intl'
   bailianVoice: string
   bailianApiKey: string
+  mimoVoice: string
+  mimoApiKey: string
+  customApiKey: string
+  customVoice: string
+  customModel: string
+  customUrl: string
   /** Web 端跨域代理模板, {url} 为占位符; 桌面端走原生请求无需代理 */
   corsProxy: string
   /** 桌面端网络代理 (http:// 或 socks5://), 书源请求经此代理 */
@@ -320,6 +336,8 @@ export interface SettingsState {
   aiExplainPrompt: string
   /** 读者存的提示词, 在 AI 对话里点一下就发出 (services/aiPrompts.ts, issue #34) */
   aiPrompts: AiPrompt[]
+  /** AI 解读正文大小，仅本机生效 */
+  aiFontSize: 'small' | 'medium' | 'large'
   /**
    * 这台设备的 AI 助手用离线 AI (本机模型, 不联网)。只属于这台设备、不随同步:
    * 选它不改 aiProvider 等联网服务的设置, 别的设备照旧用自己的 AI 服务 (services/ai.ts 的 chooseAiService)
@@ -380,6 +398,7 @@ const defaults: SettingsState = {
   layoutOverrides: emptyLayoutOverrides(),
   githubBookRepos: [],
   seriesIds: [],
+  booklistOrder: [],
   reader: {
     fontSize: 18,
     lineHeight: 1.8,
@@ -404,6 +423,8 @@ const defaults: SettingsState = {
     justify: true,
     letterSpacing: 0,
     progressDisplay: 'both',
+    comicSpread: 'original',
+    comicDirection: 'original',
   },
   pdf: {
     renderer: 'mupdf',
@@ -432,6 +453,12 @@ const defaults: SettingsState = {
   bailianRegion: 'cn',
   bailianVoice: 'Cherry',
   bailianApiKey: '',
+  mimoVoice: '冰糖',
+  mimoApiKey: '',
+  customApiKey: '',
+  customVoice: 'alloy',
+  customModel: 'tts-1',
+  customUrl: '',
   corsProxy: '',
   httpProxy: '',
   calibrePath: '',
@@ -447,6 +474,7 @@ const defaults: SettingsState = {
   aiModel: 'deepseek-ai/DeepSeek-V4-Flash',
   aiExplainPrompt: '',
   aiPrompts: [],
+  aiFontSize: 'medium',
   aiOffline: false,
   aiLocalModel: '',
   translateTarget: 'auto',
@@ -525,6 +553,8 @@ const defaults: SettingsState = {
   features: {
     recommendedBooklists: false,
     transfer: false,
+    resumeCard: 'full',
+    papersNav: true,
   },
   highlightStyle: 'highlight',
 }

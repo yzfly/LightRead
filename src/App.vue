@@ -121,7 +121,7 @@ const allNavs = [
   { path: '/transfer', labelKey: 'nav.transfer', desktopOnly: true, icon: 'M4 7h16m-5-4 5 4-5 4M20 17H4m5-4-5 4 5 4' },
 ]
 // 互传关闭时隐藏入口 (连同未读角标)
-const navs = computed(() => allNavs.filter(n => n.path !== '/transfer' || settings.features.transfer))
+const navs = computed(() => allNavs.filter(n => (n.path !== '/transfer' || settings.features.transfer) && (n.path !== '/papers' || settings.features.papersNav)))
 
 // 设置固定在侧栏左下角, 保持主导航干净
 const settingsNav = { path: '/settings', labelKey: 'nav.settings', icon: 'M9 3h6l1 3 3 1 2 5-2 5-3 1-1 3H9l-1-3-3-1-2-5 2-5 3-1zM16 12a4 4 0 1 0-8 0 4 4 0 0 0 8 0' }

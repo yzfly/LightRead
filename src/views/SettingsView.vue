@@ -998,6 +998,19 @@ const APPEARANCE_OPTIONS = [
       <div class="pl-label">{{ t('settings.features') }}</div>
       <div class="pl-group">
         <label class="pl-row">
+          <span class="pl-text"><span class="pl-title">{{ t('settings.papersNav') }}</span><span class="pl-desc">{{ t('settings.papersNavDesc') }}</span></span>
+        <span class="switch"><input v-model="settings.features.papersNav" type="checkbox" role="switch" :aria-checked="settings.features.papersNav" :aria-label="t('settings.papersNav')" /><span class="switch-track" aria-hidden="true"></span></span>
+        </label>
+        <router-link v-if="!settings.features.papersNav" class="pl-row" to="/papers">{{ t('nav.papers') }}</router-link>
+        <div class="pl-row">
+          <span class="row-title">{{ t('library.continueReading') }}</span>
+          <div class="segmented" role="group" :aria-label="t('library.continueReading')">
+            <button v-for="mode in (['full', 'cover', 'off'] as const)" :key="mode" type="button"
+              :class="{ active: settings.features.resumeCard === mode }" :aria-pressed="settings.features.resumeCard === mode"
+              @click="settings.features.resumeCard = mode">{{ t(`settings.resume.${mode}`) }}</button>
+          </div>
+        </div>
+        <label class="pl-row">
           <span class="pl-ico tone-warning" aria-hidden="true"><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M8 6h12M8 12h12M8 18h12M4 6h.01M4 12h.01M4 18h.01"/></svg></span>
           <span class="pl-text"><span class="pl-title">{{ t('settings.featureBooklists') }}</span><span class="pl-desc">{{ t('settings.featureBooklistsDesc') }}</span></span>
           <span class="switch">
@@ -1326,7 +1339,20 @@ const APPEARANCE_OPTIONS = [
     <!-- 功能: 可选功能开关 (默认关) -->
     <section v-show="showSection('features')" id="settings-features" class="card section" aria-labelledby="settings-features-heading">
       <h2 id="settings-features-heading" tabindex="-1">{{ t('settings.features') }}</h2>
+      <label class="toggle-row">
+        <span class="toggle-text"><span class="row-title">{{ t('settings.papersNav') }}</span><span class="row-desc">{{ t('settings.papersNavDesc') }}</span></span>
+        <span class="switch"><input v-model="settings.features.papersNav" type="checkbox" role="switch" :aria-checked="settings.features.papersNav" :aria-label="t('settings.papersNav')" /><span class="switch-track" aria-hidden="true"></span></span>
+      </label>
+      <router-link v-if="!settings.features.papersNav" class="btn btn-sm" to="/papers">{{ t('nav.papers') }}</router-link>
       <p class="section-desc">{{ t('settings.featuresDesc') }}</p>
+      <div class="toggle-row">
+        <span class="row-title">{{ t('library.continueReading') }}</span>
+        <div class="segmented" role="group" :aria-label="t('library.continueReading')">
+          <button v-for="mode in (['full', 'cover', 'off'] as const)" :key="mode" type="button"
+            :class="{ active: settings.features.resumeCard === mode }" :aria-pressed="settings.features.resumeCard === mode"
+            @click="settings.features.resumeCard = mode">{{ t(`settings.resume.${mode}`) }}</button>
+        </div>
+      </div>
       <label class="toggle-row">
         <span class="toggle-text">
           <span class="row-title">{{ t('settings.featureBooklists') }}</span>

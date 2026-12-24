@@ -17,6 +17,8 @@ const MINIMAX_GLOBAL: &str = "https://api.minimax.io";
 const DOUBAO: &str = "https://openspeech.bytedance.com";
 const MINIMAX_PATH: &str = "/v1/t2a_v2";
 const DOUBAO_PATH: &str = "/api/v3/tts/unidirectional";
+const MIMO: &str = "https://api.xiaomimimo.com";
+const MIMO_PATH: &str = "/v1/chat/completions";
 const DOUBAO_OK: i64 = 20_000_000;
 /// 百炼的 DashScope 域名: 只凭 API Key 就能调用 (业务空间专属域名还要读者再填一个业务空间 ID)
 const BAILIAN_CN: &str = "https://dashscope.aliyuncs.com";
@@ -38,6 +40,7 @@ pub struct CloudTtsRequest {
     app_id: Option<String>,
     resource_id: Option<String>,
     proxy: Option<String>,
+    endpoint: Option<String>,
 }
 
 fn fail(code: &str, detail: impl std::fmt::Display) -> String {
@@ -76,6 +79,48 @@ fn minimax_body(req: &CloudTtsRequest) -> Value {
         "voice_setting": { "voice_id": req.voice, "speed": req.rate.clamp(0.5, 2.0) },
         "audio_setting": { "sample_rate": 32000, "bitrate": 128000, "format": "mp3", "channel": 1 },
     })
+}
+
+fn mimo_body(req: &CloudTtsRequest) -> Value {
+    json!({
+        "model": req.model.as_deref().unwrap_or("mimo-v2.5-tts"),
+        "messages": [
+            { "role": "user", "content": "请自然、清晰地朗读下面的文字。" },
+            { "role": "assistant", "content": req.text },
+        ],
+        "audio": { "format": "wav", "voice": req.voice },
+        "stream": false,
+    })
+}
+
+fn is_wav(bytes: &[u8]) -> bool {
+    bytes.len() > 44 && bytes.starts_with(b"RIFF") && &bytes[8..12] == b"WAVE"
+}
+
+fn custom_endpoint(req: &CloudTtsRequest) -> Result<reqwest::Url, String> {
+    let url = reqwest::Url::parse(req.endpoint.as_deref().unwrap_or_default())
+        .map_err(|_| fail("config", "invalid endpoint"))?;
+    if url.scheme() != "https" || !url.username().is_empty() || url.password().is_some()
+        || url.query().is_some() || url.fragment().is_some() || !url.path().ends_with("/audio/speech")
+        || req.voice.trim().is_empty() || req.model.as_deref().unwrap_or_default().trim().is_empty()
+    {
+        return Err(fail("config", "invalid speech settings"));
+    }
+    Ok(url)
+}
+
+fn custom_body(req: &CloudTtsRequest) -> Value {
+    json!({"model": req.model.as_deref().unwrap_or("tts-1"), "input": req.text, "voice": req.voice, "response_format": "wav", "speed": req.rate.clamp(0.5, 2.0)})
+}
+
+fn mimo_audio(body: &[u8]) -> Result<Vec<u8>, String> {
+    let value: Value = serde_json::from_slice(body).map_err(|e| fail("bad_response", format!("JSON: {e}")))?;
+    let data = value["choices"][0]["message"]["audio"]["data"].as_str()
+        .ok_or_else(|| fail("bad_response", "MiMo 未返回音频"))?;
+    let bytes = base64::engine::general_purpose::STANDARD.decode(data)
+        .map_err(|e| fail("bad_response", format!("MiMo 音频 base64 无效: {e}")))?;
+    if bytes.is_empty() { return Err(fail("bad_response", "MiMo 返回空音频")); }
+    Ok(bytes)
 }
 
 fn minimax_audio(body: &[u8]) -> Result<Vec<u8>, String> {
@@ -328,10 +373,13 @@ async fn bailian_synthesize(http: &reqwest::Client, req: &CloudTtsRequest, base:
     Ok(stretch::stretch_wav(raw, rate))
 }
 
-fn client(proxy: Option<&str>) -> Result<reqwest::Client, String> {
+fn client(proxy: Option<&str>, fixed_endpoint: bool) -> Result<reqwest::Client, String> {
     let mut builder = reqwest::Client::builder()
         .connect_timeout(Duration::from_secs(10))
         .timeout(Duration::from_secs(90));
+    if fixed_endpoint {
+        builder = builder.redirect(reqwest::redirect::Policy::none());
+    }
     if let Some(proxy) = proxy.map(str::trim).filter(|p| !p.is_empty()) {
         let proxy = reqwest::Proxy::all(proxy).map_err(|e| fail("network", format!("代理地址无效: {e}")))?;
         builder = builder.proxy(proxy);
@@ -370,8 +418,52 @@ async fn synthesize_at(req: &CloudTtsRequest, base: Option<&str>, cache: Option<
     if req.api_key.trim().is_empty() {
         return Err(fail("missing_key", ""));
     }
-    let http = client(req.proxy.as_deref())?;
+    let http = client(req.proxy.as_deref(), matches!(req.provider.as_str(), "custom" | "mimo"))?;
     match req.provider.as_str() {
+        "mimo" => {
+            let host = base.unwrap_or(MIMO);
+            let builder = http.post(format!("{host}{MIMO_PATH}")).header("api-key", req.api_key.trim());
+            let (status, bytes) = send(builder, &mimo_body(req)).await?;
+            if let Some(error) = status_error(status, "") {
+                return Err(error);
+            }
+            let wav = mimo_audio(&bytes)?;
+            if !is_wav(&wav) {
+                return Err(fail("bad_response", "invalid MiMo WAV"));
+            }
+            Ok(stretch::stretch_wav(wav, req.rate.clamp(0.5, 2.0) as f32))
+        }
+        "custom" => {
+            let endpoint = custom_endpoint(req)?;
+            // base 只由回环测试注入，不能从 IPC 指定。
+            let url = match base {
+                Some(host) => format!("{host}{}", endpoint.path()),
+                None => endpoint.to_string(),
+            };
+            let mut response = http.post(url).bearer_auth(req.api_key.trim())
+                .header("Content-Type", "application/json")
+                .body(custom_body(req).to_string()).send().await
+                .map_err(|_| fail("network", "speech request failed"))?;
+            if let Some(error) = status_error(response.status().as_u16(), "") {
+                return Err(error);
+            }
+            let mime = response.headers().get("content-type").and_then(|v| v.to_str().ok()).unwrap_or("");
+            if !mime.to_ascii_lowercase().starts_with("audio/") {
+                return Err(fail("bad_response", "expected audio"));
+            }
+            let mut body = Vec::new();
+            while let Some(chunk) = response.chunk().await.map_err(|_| fail("network", "speech response failed"))? {
+                if body.len() + chunk.len() > 32 * 1024 * 1024 {
+                    return Err(fail("bad_response", "audio too large"));
+                }
+                body.extend_from_slice(&chunk);
+            }
+            if !is_wav(&body) {
+                return Err(fail("bad_response", "expected WAV"));
+            }
+            // 服务端已处理 speed，不再在客户端二次变速。
+            Ok(body)
+        }
         "minimax" => {
             let host = base.unwrap_or(if req.region.as_deref() == Some("global") { MINIMAX_GLOBAL } else { MINIMAX_CN });
             let builder = http
@@ -398,7 +490,7 @@ async fn synthesize_at(req: &CloudTtsRequest, base: Option<&str>, cache: Option<
     }
 }
 
-/// 合成一段文本, 返回音频字节流 (MiniMax / 豆包是 mp3, 百炼是 wav)
+/// 合成一段文本, 返回音频字节流 (MiniMax / 豆包是 mp3, 百炼 / MiMo 是 wav)
 #[tauri::command]
 pub async fn cloud_tts_synthesize(app: tauri::AppHandle, request: CloudTtsRequest) -> Result<tauri::ipc::Response, String> {
     let cache = crate::local_llm::cloud_speech_cache_dir(&app).ok();
@@ -422,6 +514,7 @@ mod tests {
             app_id: None,
             resource_id: Some("seed-tts-2.0".into()),
             proxy: None,
+            endpoint: None,
         }
     }
 
@@ -451,7 +544,8 @@ mod tests {
                     }
                 }
             }
-            let head = format!("HTTP/1.1 {status}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n", body.len());
+            let mime = if is_wav(&body) { "audio/wav" } else { "application/json" };
+            let head = format!("HTTP/1.1 {status}\r\nContent-Type: {mime}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n", body.len());
             socket.write_all(head.as_bytes()).await.unwrap();
             socket.write_all(&body).await.unwrap();
             String::from_utf8_lossy(&data).into_owned()
@@ -657,6 +751,67 @@ mod tests {
         let download = audio_seen.await.unwrap();
         assert!(download.starts_with("GET /1d/ab/x.wav?Expires=1&Signature=sig "));
         assert!(!download.to_lowercase().contains("authorization"), "下载地址自带签名, 不把 Key 发给对象存储");
+    }
+
+    #[tokio::test]
+    async fn mimo_request_and_local_speed() {
+        let mut req = request("mimo");
+        req.model = None;
+        req.rate = 2.0;
+        let data = base64::engine::general_purpose::STANDARD.encode(wav(&vec![1; 24000]));
+        let reply = json!({"choices":[{"message":{"audio":{"data":data}}}]}).to_string();
+        let (base, seen) = serve_once("200 OK", reply).await;
+        let output = synthesize_at(&req, Some(&base), None).await.unwrap();
+        let (hz, samples) = stretch::parse_wav(&output).unwrap();
+        assert_eq!(hz, 24000);
+        assert!((9600..14400).contains(&samples.len()));
+        let raw = seen.await.unwrap();
+        let (headers, body) = raw.split_once("\r\n\r\n").unwrap();
+        assert!(headers.starts_with("POST /v1/chat/completions "));
+        assert!(headers.to_lowercase().contains("api-key: secret-key"));
+        assert!(!body.contains(&req.api_key));
+        let payload: Value = serde_json::from_str(body).unwrap();
+        assert_eq!(payload["model"], "mimo-v2.5-tts");
+        assert_eq!(payload["audio"]["voice"], req.voice);
+        assert_eq!(payload["messages"][1]["content"], req.text);
+    }
+
+    #[tokio::test]
+    async fn custom_rejects_unsafe_url_and_echoed_errors() {
+        let mut req = request("custom");
+        for url in ["http://example.org/audio/speech", "https://name:key@example.org/audio/speech", "https://example.org/audio/speech?key=x"] {
+            req.endpoint = Some(url.into());
+            assert!(custom_endpoint(&req).is_err());
+        }
+        req.endpoint = Some("https://example.org/v1/audio/speech".into());
+        for (status, code) in [("200 OK", "bad_response"), ("403 Forbidden", "auth")] {
+            let (base, seen) = serve_once(status, req.api_key.clone()).await;
+            let error = synthesize_at(&req, Some(&base), None).await.unwrap_err();
+            seen.await.unwrap();
+            assert!(error.starts_with(&format!("cloud_tts:{code}:")));
+            assert!(!error.contains(&req.api_key));
+        }
+    }
+
+    #[tokio::test]
+    async fn custom_openai_audio_speech_request() {
+        let audio = wav(&[1, 2, 3]);
+        let (base, seen) = serve_bytes("200 OK", audio.clone()).await;
+        let mut req = request("custom");
+        req.endpoint = Some("https://example.org/v1/audio/speech".into());
+        req.model = Some("tts-1".into());
+        req.voice = "alloy".into();
+        assert_eq!(synthesize_at(&req, Some(&base), None).await.unwrap(), audio);
+        let raw = seen.await.unwrap();
+        assert!(raw.starts_with("POST /v1/audio/speech "));
+        assert!(raw.to_lowercase().contains("authorization: bearer secret-key"));
+        let json: Value = serde_json::from_str(raw.split("\r\n\r\n").nth(1).unwrap()).unwrap();
+        assert!(!json.to_string().contains(&req.api_key));
+        assert_eq!(json["input"], req.text);
+        assert_eq!(json["speed"], req.rate);
+        assert_eq!(json["model"], "tts-1");
+        assert_eq!(json["voice"], "alloy");
+        assert_eq!(json["response_format"], "wav");
     }
 
     #[tokio::test]

@@ -341,3 +341,35 @@
 **性能**（每台目标机器各测一次：2 核低配 Windows、x86 无独显笔记本、M1/M 系列、NVIDIA 机器、K70 / K30 Pro）：冷启动加载时间、首块延迟、RTF（P50 / P95）、内存和显存峰值、朗读时 CPU 占用和 UI 卡顿次数、手机发热和每小时耗电。结果按 `docs/perf-ledger.md` 的格式记账。
 
 **通过线**（建议）：默认引擎各项平均 ≥ 3.5，第 1、2 段零错误（加了词典和 FST 之后），目标机器 RTF P95 ≤ 0.6。增强包要求自然度和语境贴合两项都比 Kokoro 高 ≥ 0.5 分，否则不值得用户多下 1–3GB。
+
+## 通用云 TTS 接口标准（2026-12）
+
+LightRead 的通用自定义 TTS 采用事实上的 OpenAI-compatible Audio Speech 规范，默认请求：
+
+```http
+POST {base_url}/v1/audio/speech
+Authorization: Bearer <api-key>
+Content-Type: application/json
+
+{
+  "model": "<provider-model>",
+  "input": "要朗读的文字",
+  "voice": "<voice-id>",
+  "response_format": "mp3",
+  "speed": 1.0
+}
+```
+
+成功响应应直接返回音频二进制（`audio/mpeg`、`audio/wav`、`audio/opus` 或 `audio/flac`）。兼容实现也可以返回 SSE / chunked 音频，但客户端必须明确声明，不把 JSON 当音频播放。错误响应应为 JSON，至少包含 `error.message`；HTTP 401/403、429、5xx 分别归类为鉴权、限流和服务端错误。
+
+### 兼容性边界
+
+- `base_url` 可以填写服务根地址或已经包含 `/v1` 的地址；客户端只补一次 `/v1/audio/speech`。
+- 只接受 HTTPS（本机地址可作为开发例外）；API Key 仅保存在本机，不同步明文。
+- `model`、`voice`、`response_format` 是必填配置；`speed` 由客户端限制在 0.5–2.0。
+- 返回 `audio/*` 才视为成功；JSON、HTML、空响应统一报 `bad_response`。
+- 供应商私有协议（豆包、MiniMax、百炼）继续使用各自适配器，不强行套这个标准。
+
+### MiMo
+
+MiMo TTS 已按官方 `v1/chat/completions` 音频协议接入，使用用户自有 API Key；设置页显示限时免费与注册入口。通用自定义 TTS 另按 `/v1/audio/speech` 标准接入。

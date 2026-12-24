@@ -20,6 +20,8 @@ const serviceOptions = computed(() => CLOUD_SERVICES.map(s => ({ value: s.value,
 
 const isDoubao = computed(() => settings.cloudTtsProvider === 'doubao')
 const isMinimax = computed(() => settings.cloudTtsProvider === 'minimax')
+const isMimo = computed(() => settings.cloudTtsProvider === 'mimo')
+const isCustom = computed(() => settings.cloudTtsProvider === 'custom')
 const apiKey = computed({
   get: () => settings[cloudKeyField(settings.cloudTtsProvider)],
   set: value => { settings[cloudKeyField(settings.cloudTtsProvider)] = value },
@@ -50,7 +52,7 @@ const modelOptions = MINIMAX_MODELS.map(m => ({ value: m, label: m }))
 
 watch(() => settings.cloudTtsProvider, () => { customMode.value = !inCatalog() })
 // 改了配置就重新尝试, 不沿用上一次配置失败后的回退状态
-watch([service, apiKey, voice, () => settings.minimaxModel, () => settings.doubaoAppId], () => resetEdgeFailure())
+watch([service, apiKey, voice, () => settings.customUrl, () => settings.customModel, () => settings.minimaxModel, () => settings.doubaoAppId], () => resetEdgeFailure())
 
 const auditioning = ref(false)
 async function audition() {
@@ -76,6 +78,9 @@ async function audition() {
       <span>{{ t('tts.cloudKey') }}</span>
       <input v-model="apiKey" class="input" type="password" autocomplete="new-password" :placeholder="t('tts.cloudKeyPh')" />
     </label>
+    <label v-if="isCustom" class="cloud-field"><span>{{ t('tts.cloudUrl') }}</span><input v-model.trim="settings.customUrl" type="url" autocomplete="off" spellcheck="false" class="input" placeholder="https://example.com" /></label>
+    <label v-if="isCustom" class="cloud-field"><span>{{ t('tts.cloudModel') }}</span><input v-model="settings.customModel" class="input" /></label>
+    <a v-if="isMimo" class="cloud-mimo-link" href="https://mimo.mi.com?ref=4FRQEQ" target="_blank" rel="noopener noreferrer">{{ t('tts.mimoRegister') }} ↗</a>
     <label v-if="isDoubao" class="cloud-field">
       <span>{{ t('tts.cloudAppId') }}</span>
       <input v-model="settings.doubaoAppId" class="input" autocomplete="off" :placeholder="t('tts.cloudAppIdPh')" />
@@ -95,7 +100,7 @@ async function audition() {
       <span>{{ t('tts.cloudVoiceId') }}</span>
       <input v-model="voice" class="input" autocomplete="off" spellcheck="false" :placeholder="t('tts.cloudVoiceIdPh')" />
     </label>
-    <p class="cloud-hint">{{ t(settings.cloudTtsProvider === 'bailian' ? 'tts.cloudHintBailian' : 'tts.cloudHint') }}</p>
+    <p class="cloud-hint">{{ t(isCustom ? 'tts.customServiceHint' : isMimo ? 'tts.mimoHint' : settings.cloudTtsProvider === 'bailian' ? 'tts.cloudHintBailian' : 'tts.cloudHint') }}</p>
   </div>
 </template>
 

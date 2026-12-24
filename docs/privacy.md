@@ -86,3 +86,8 @@
 ## 变更与联系
 
 这份政策变更时会更新上方日期，并在版本说明里提及。有问题请在 [GitHub Issues](https://github.com/yzfly/LightRead/issues) 提出，或在应用「关于」页加入读者群联系作者。
+
+
+### MiMo 语音
+
+启用小米 MiMo TTS 时，朗读文字会从设备直接发送到 Xiaomi MiMo 开放平台。API Key 由用户自行申请并仅保存在本机，轻阅不提供、代管或上传该 Key；轻阅服务器不接收朗读正文。
