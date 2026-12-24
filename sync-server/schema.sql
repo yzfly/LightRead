@@ -180,7 +180,7 @@ CREATE INDEX IF NOT EXISTS drops_expires ON drops(expires_at);
 CREATE TABLE IF NOT EXISTS feedback (
   id            TEXT    PRIMARY KEY,        -- crypto.randomUUID()
   created_at    INTEGER NOT NULL,
-  kind          TEXT    NOT NULL,           -- bug|feature|other
+  kind          TEXT    NOT NULL,           -- bug|feature|wish|other
   text          TEXT    NOT NULL,
   contact       TEXT    NOT NULL DEFAULT '',
   version       TEXT    NOT NULL DEFAULT '',
@@ -189,7 +189,10 @@ CREATE TABLE IF NOT EXISTS feedback (
   account_email TEXT,
   log_size      INTEGER NOT NULL DEFAULT 0,
   status        TEXT    NOT NULL DEFAULT 'new', -- new|seen|planned|done|wontfix
-  note          TEXT    NOT NULL DEFAULT ''     -- 维护者备注 (结论 / 对应提交)
+  note          TEXT    NOT NULL DEFAULT '',    -- 维护者备注 (结论 / 对应提交)
+  source        TEXT    NOT NULL DEFAULT 'app', -- app|email|agent|web
+  priority      TEXT    NOT NULL DEFAULT 'p2',  -- p0|p1|p2|p3
+  wish_id       TEXT                              -- 关联许愿箱会话
 );
 CREATE INDEX IF NOT EXISTS feedback_created ON feedback(created_at);
 CREATE INDEX IF NOT EXISTS feedback_status ON feedback(status, created_at);

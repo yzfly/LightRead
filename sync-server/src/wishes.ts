@@ -17,6 +17,7 @@ import {
   type Env,
 } from './index'
 import { agentCard, parseA2A, a2aResult } from './wishA2A'
+import { createFeedbackRecord, notifyCreatedFeedback } from './feedback'
 
 type FileRef = { id: string; name: string; size: number }
 type Message = { author: string; text: string; at: number; files: FileRef[] }
@@ -237,7 +238,7 @@ export async function routeWishes(req: Request, env: Env, path: string): Promise
 
 // Only the email event can create records with source=email. HTTP callers cannot
 // select this source, even with the scheduled collector's import credential.
-export function deliverEmail(env: Env, externalId: string, text: string, files: File[]) {
+export function deliverEmail(env: Env, externalId: string, text: string, files: File[], contact = '') {
   return writeWish(env, {
     action: 'send',
     actor: 'reader',
@@ -245,9 +246,44 @@ export function deliverEmail(env: Env, externalId: string, text: string, files: 
     row: null,
     source: 'email',
     importing: true,
-    fields: { externalId, text },
+    fields: { externalId, text, contact },
     files,
   })
+}
+
+async function publishCanonicalWishFeedback(
+  env: Env,
+  input: { wishId: string; text: string; source: string; contact?: string; createdAt: number },
+) {
+  try {
+    const record = await createFeedbackRecord(env.DB, {
+      kind: 'wish',
+      text: input.text,
+      contact: input.contact,
+      source: input.source,
+      priority: 'p2',
+      wishId: input.wishId,
+      createdAt: input.createdAt,
+    })
+    // Email already has its own attachment-preserving forward. App and Agent
+    // wishes need the same mailbox notification as ordinary feedback.
+    if (input.source !== 'email') {
+      await notifyCreatedFeedback(env, {
+        kind: 'wish',
+        text: input.text,
+        contact: input.contact,
+        source: input.source,
+        priority: 'p2',
+        wishId: input.wishId,
+        id: record.id,
+        createdAt: record.createdAt,
+      })
+    }
+  } catch (error) {
+    // The wish itself is already durable. A projection failure must not make
+    // the reader resend and create a duplicate wish.
+    console.warn('canonical wish feedback failed', error instanceof Error ? error.message : String(error))
+  }
 }
 
 type Write = {
@@ -330,7 +366,15 @@ async function writeWish(env: Env, { action, actor, owner, row, source, importin
           .bind(row.id, row.revision, parent.id, parent.revision + 1, payload),
       ])
       saved = !!change.meta.changes
-      return saved ? reply(201, { id: parent.id, state: next.state }) : fail(409, 'conflict')
+      if (!saved) return fail(409, 'conflict')
+      const sourceName = 'agent'
+      await publishCanonicalWishFeedback(env, {
+        wishId: parent.id,
+        text: next.messages.map((message) => message.text).join('\n\n'),
+        source: sourceName,
+        createdAt: now,
+      })
+      return reply(201, { id: parent.id, state: next.state })
     }
     const change = row
       ? db
@@ -347,6 +391,15 @@ async function writeWish(env: Env, { action, actor, owner, row, source, importin
     if (!saved) return importing ? reply(200, { id, duplicate: true }) : fail(409, 'conflict')
   } finally {
     if (!saved && stored.length) await env.DOCS.delete(stored)
+  }
+  if ((action === 'send' && !row || action === 'confirm' && row) && next.state === 'sent') {
+    await publishCanonicalWishFeedback(env, {
+      wishId: id,
+      text: next.messages.map((message) => message.text).join('\n\n'),
+      source: action === 'confirm' ? 'agent' : source,
+      contact: typeof fields.contact === 'string' ? fields.contact : undefined,
+      createdAt: now,
+    })
   }
   return reply(201, { id, state: next.state, ...(secret && { secret, expires: next.expires }) })
 }

@@ -207,7 +207,7 @@ footer { margin-top: 24px; color: var(--text-3); font-size: 12px; text-align: ce
       </section>
 
       <section class="card" style="margin-top:12px">
-        <h2>许愿箱 <small>只显示已投递的会话 · 附件请隔离查看</small></h2>
+        <h2>许愿箱 <small>会话与附件详情，已提交内容同时出现在统一反馈队列</small></h2>
         <div id="wish-list" class="fb-list"></div>
         <button class="btn" id="wish-prev" hidden>上一页</button>
         <button class="btn" id="wish-next" hidden>下一页</button>
@@ -607,7 +607,8 @@ footer { margin-top: 24px; color: var(--text-3); font-size: 12px; text-align: ce
   }
 
   // ---- 读者反馈 ----
-  var FB_KIND = { bug: '问题', feature: '建议', other: '其他' }
+  var FB_KIND = { bug: '问题', feature: '建议', wish: '许愿', other: '其他' }
+  var FB_SOURCE = { app: 'App', email: '邮件', agent: 'Agent', web: '网页' }
   var FB_STATUS = { new: '新的', seen: '已看', planned: '要做', done: '已做', wontfix: '不做' }
   var fbStatus = 'new'
   Array.prototype.forEach.call(document.querySelectorAll('#fb-filter button'), function (b) {
@@ -646,10 +647,13 @@ footer { margin-top: 24px; color: var(--text-3); font-size: 12px; text-align: ce
       }).join('')
       return '<div class="fb-item" data-id="' + esc(it.id) + '">' +
         '<div class="fb-head"><span class="fb-kind">' + esc(FB_KIND[it.kind] || it.kind) + '</span>' +
+        '<span>' + esc(FB_SOURCE[it.source] || it.source || 'App') + '</span>' +
+        '<span>优先级 ' + esc(it.priority || 'p2') + '</span>' +
         '<span>' + esc(new Date(it.createdAt).toLocaleString('zh-CN', { hour12: false })) + '</span>' +
         '<span>' + esc(it.platform || '?') + ' v' + esc(it.version || '?') + '</span>' +
         (it.contact ? '<span>联系：' + esc(it.contact) + '</span>' : '') +
         (it.accountEmail ? '<span>账号：' + esc(it.accountEmail) + '</span>' : '') +
+        (it.wishId ? '<span>许愿会话 #' + esc(it.wishId.slice(0, 8)) + '</span>' : '') +
         '<span>#' + esc(it.id.slice(0, 8)) + '</span></div>' +
         '<p class="fb-text">' + esc(it.text) + '</p>' +
         '<div class="fb-actions"><select aria-label="状态">' + opts + '</select>' +

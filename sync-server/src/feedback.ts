@@ -8,8 +8,10 @@
 import type { D1Database, Env, R2Bucket } from './index'
 import { bump, fail, ipRateKey, isObj, json, readBody } from './index'
 
-export const FEEDBACK_KINDS = ['bug', 'feature', 'other'] as const
+export const FEEDBACK_KINDS = ['bug', 'feature', 'wish', 'other'] as const
 export const FEEDBACK_STATUSES = ['new', 'seen', 'planned', 'done', 'wontfix'] as const
+export const FEEDBACK_SOURCES = ['app', 'email', 'agent', 'web'] as const
+export const FEEDBACK_PRIORITIES = ['p0', 'p1', 'p2', 'p3'] as const
 export type FeedbackKind = (typeof FEEDBACK_KINDS)[number]
 export type FeedbackStatus = (typeof FEEDBACK_STATUSES)[number]
 
@@ -24,7 +26,7 @@ const MAX_FEEDBACK_BODY = Math.ceil((MAX_FEEDBACK_LOG * 4) / 3) + 64 * 1024
 const FEEDBACK_IP_DAILY = 10
 const LOG_RETENTION_MS = 180 * 24 * 3600_000
 const ADMIN_LIST_MAX = 200
-const FEEDBACK_MAILBOX = 'lightread@inbox.jiangshu.ai'
+export const FEEDBACK_MAILBOX = 'lightread@inbox.jiangshu.ai'
 
 const logKey = (id: string) => `feedback/${id}.zip`
 const ID_RE = /^[0-9a-f-]{36}$/
@@ -36,6 +38,54 @@ export interface FeedbackInput {
   version: string
   platform: string
   log: Uint8Array | null
+}
+
+export type FeedbackRecordInput = {
+  kind: FeedbackKind
+  text: string
+  contact?: string
+  version?: string
+  platform?: string
+  accountId?: string | null
+  accountEmail?: string | null
+  logSize?: number
+  source?: string
+  priority?: string
+  wishId?: string | null
+  createdAt?: number
+}
+
+/** Create the canonical record shared by App feedback, email, Agent and wishes. */
+export async function createFeedbackRecord(db: D1Database, input: FeedbackRecordInput): Promise<{ id: string; createdAt: number }> {
+  const id = crypto.randomUUID()
+  const createdAt = input.createdAt ?? Date.now()
+  await db.prepare(
+    `INSERT INTO feedback(
+      id,created_at,kind,text,contact,version,platform,account_id,account_email,log_size,status,note,source,priority,wish_id
+    ) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+  ).bind(
+    id, createdAt, input.kind, input.text, input.contact ?? '', input.version ?? '', input.platform ?? '',
+    input.accountId ?? null, input.accountEmail ?? null, input.logSize ?? 0, 'new', '',
+    input.source ?? 'app', input.priority ?? 'p2', input.wishId ?? null,
+  ).run()
+  return { id, createdAt }
+}
+
+export async function notifyCreatedFeedback(env: Env, input: FeedbackRecordInput & { id: string; createdAt: number }): Promise<void> {
+  return notifyFeedback(env, {
+    id: input.id,
+    kind: input.kind,
+    text: input.text,
+    contact: input.contact ?? '',
+    version: input.version ?? '',
+    platform: input.platform ?? '',
+    accountEmail: input.accountEmail ?? null,
+    logSize: input.logSize ?? 0,
+    createdAt: input.createdAt,
+    source: input.source,
+    priority: input.priority,
+    wishId: input.wishId,
+  })
 }
 
 /**
@@ -54,19 +104,28 @@ export function feedbackNotificationText(input: {
   platform: string
   accountEmail: string | null
   logSize: number
+  createdAt?: number
+  source?: string
+  priority?: string
+  wishId?: string | null
 }): string {
-  const kindName = input.kind === 'bug' ? '问题' : input.kind === 'feature' ? '功能建议' : '其他'
+  const kindName = input.kind === 'bug' ? '问题' : input.kind === 'feature' ? '功能建议' : input.kind === 'wish' ? '许愿' : '其他'
+  const sourceName = input.source === 'email' ? '邮件' : input.source === 'agent' ? 'Agent' : input.source === 'web' ? '网页' : 'App'
+  const receivedAt = input.createdAt ? new Date(input.createdAt).toLocaleString('zh-CN', { timeZone: 'Asia/Shanghai', hour12: false }) : ''
   const lines = [
-    `轻阅收到新的读者反馈（${kindName}）`,
+    `轻阅收到新的读者反馈（${kindName} · ${sourceName}）`,
     '',
     input.text,
     '',
     `反馈 ID：${input.id}`,
+    ...(receivedAt ? [`收到时间（北京时间）：${receivedAt}`] : []),
+    ...(input.priority ? [`优先级：${input.priority}`] : []),
     `平台：${input.platform || '未填写'}    版本：${input.version || '未填写'}`,
   ]
   if (input.contact) lines.push(`联系邮箱：${input.contact}`)
   if (input.accountEmail && input.accountEmail !== input.contact) lines.push(`轻阅账号：${input.accountEmail}`)
   if (input.logSize > 0) lines.push(`诊断日志：已附在后台，可登录 https://sync.jiangshu.ai/admin 下载`)
+  if (input.wishId) lines.push(`许愿箱会话：${input.wishId}`)
   lines.push('', '后台入口：https://sync.jiangshu.ai/admin')
   return lines.join('\n')
 }
@@ -80,6 +139,10 @@ async function notifyFeedback(env: Env, input: {
   platform: string
   accountEmail: string | null
   logSize: number
+  createdAt?: number
+  source?: string
+  priority?: string
+  wishId?: string | null
 }): Promise<void> {
   if (!env.RESEND_API_KEY) return
   const text = feedbackNotificationText(input)
@@ -93,7 +156,7 @@ async function notifyFeedback(env: Env, input: {
       body: JSON.stringify({
         from: env.MAIL_FROM,
         to: [FEEDBACK_MAILBOX],
-        subject: `轻阅新读者反馈 · ${input.kind === 'bug' ? '问题' : input.kind === 'feature' ? '功能建议' : '其他'} · ${input.platform || '未填写'}`,
+        subject: `轻阅新读者反馈 · ${input.kind === 'bug' ? '问题' : input.kind === 'feature' ? '功能建议' : input.kind === 'wish' ? '许愿' : '其他'} · ${input.source || 'app'} · ${input.platform || '未填写'}`,
         text,
       }),
     })
@@ -170,8 +233,8 @@ export async function submitFeedback(
     await env.DOCS.put(logKey(id), input.log, { httpMetadata: { contentType: 'application/zip' } })
   }
   await env.DB.prepare(
-    'INSERT INTO feedback(id, created_at, kind, text, contact, version, platform, account_id, account_email, log_size, status, note) ' +
-      "VALUES(?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, 'new', '')",
+    'INSERT INTO feedback(id, created_at, kind, text, contact, version, platform, account_id, account_email, log_size, status, note, source, priority) ' +
+      "VALUES(?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, 'new', '', 'app', 'p2')",
   )
     .bind(id, now, input.kind, input.text, input.contact, input.version, input.platform,
       account?.id ?? null, account?.email ?? null, input.log?.length ?? 0)
@@ -185,6 +248,9 @@ export async function submitFeedback(
     platform: input.platform,
     accountEmail: account?.email ?? null,
     logSize: input.log?.length ?? 0,
+    createdAt: now,
+    source: 'app',
+    priority: 'p2',
   }))
   return json(201, { id })
 }
@@ -201,6 +267,9 @@ interface FeedbackRow {
   log_size: number
   status: string
   note: string
+  source: string
+  priority: string
+  wish_id: string | null
 }
 
 const toItem = (r: FeedbackRow) => ({
@@ -215,6 +284,9 @@ const toItem = (r: FeedbackRow) => ({
   logSize: Number(r.log_size),
   status: r.status,
   note: r.note,
+  source: r.source || 'app',
+  priority: r.priority || 'p2',
+  wishId: r.wish_id,
 })
 
 const NO_STORE = { 'cache-control': 'no-store' }
@@ -223,7 +295,7 @@ const NO_STORE = { 'cache-control': 'no-store' }
 export async function notifyNewFeedback(env: Env, db: D1Database): Promise<Response> {
   if (!env.RESEND_API_KEY) return json(503, { error: 'email_not_configured' }, NO_STORE)
   const rows = await db
-    .prepare("SELECT id, created_at, kind, text, contact, version, platform, account_email, log_size, status, note FROM feedback WHERE status = 'new' ORDER BY created_at DESC LIMIT 200")
+    .prepare("SELECT id, created_at, kind, text, contact, version, platform, account_email, log_size, status, note, source, priority, wish_id FROM feedback WHERE status = 'new' ORDER BY created_at DESC LIMIT 200")
     .all<FeedbackRow>()
   if (!rows.results.length) return json(200, { sent: false, count: 0 }, NO_STORE)
   const items = rows.results.map((row) => feedbackNotificationText({
@@ -235,6 +307,10 @@ export async function notifyNewFeedback(env: Env, db: D1Database): Promise<Respo
     platform: row.platform,
     accountEmail: row.account_email,
     logSize: Number(row.log_size),
+    createdAt: Number(row.created_at),
+    source: row.source,
+    priority: row.priority,
+    wishId: row.wish_id,
   }))
   const text = [
     `轻阅读者反馈待处理汇总（${items.length} 条）`,
