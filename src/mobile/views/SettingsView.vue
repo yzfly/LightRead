@@ -892,6 +892,16 @@ const APPEARANCE_OPTIONS = [
           <span class="pl-text"><span class="pl-title">{{ t('settings.pdfOpenAs') }}</span></span>
           <span class="pl-value">{{ settings.pdfReflowDefault === 'original' ? t('settings.pdfOpenOriginal') : t('settings.pdfOpenAuto') }}</span><svg class="pl-chev" viewBox="0 0 24 24" width="16" height="16" aria-hidden="true"><path fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" d="m9 6 6 6-6 6"/></svg>
         </button>
+        <label v-if="settings.syncSettings" class="pl-row">
+          <span class="pl-text">
+            <span class="pl-title">{{ t('sync.readingLayout') }}</span>
+            <span class="pl-desc">{{ t('sync.readingLayoutHint') }}</span>
+          </span>
+          <span class="switch">
+            <input v-model="settings.syncReadingLayout" type="checkbox" role="switch" :aria-checked="settings.syncReadingLayout" />
+            <span class="switch-track" aria-hidden="true"></span>
+          </span>
+        </label>
         <button type="button" class="pl-row" @click="resetTypographyConfirmed">
           <span class="pl-ico tone-gray" aria-hidden="true"><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 12a8 8 0 1 0 2.3-5.6M4 4v4h4"/></svg></span>
           <span class="pl-text"><span class="pl-title">{{ t('settings.resetTypography') }}</span><span class="pl-desc">{{ t('settings.resetTypographyDesc') }}</span></span>
@@ -1032,16 +1042,6 @@ const APPEARANCE_OPTIONS = [
             </span>
             <span class="switch">
               <input v-model="settings.syncSettings" type="checkbox" role="switch" :aria-checked="settings.syncSettings" />
-              <span class="switch-track" aria-hidden="true"></span>
-            </span>
-          </label>
-          <label v-if="settings.syncSettings" class="toggle-row toggle-sub">
-            <span class="toggle-text">
-              <span class="row-title">{{ t('sync.readingLayout') }}</span>
-              <span class="row-desc">{{ t('sync.readingLayoutHint') }}</span>
-            </span>
-            <span class="switch">
-              <input v-model="settings.syncReadingLayout" type="checkbox" role="switch" :aria-checked="settings.syncReadingLayout" />
               <span class="switch-track" aria-hidden="true"></span>
             </span>
           </label>
@@ -1306,6 +1306,16 @@ const APPEARANCE_OPTIONS = [
     <!-- 阅读 -->
     <section v-show="showSection('reading')" id="settings-reading" class="card section" aria-labelledby="settings-reading-heading">
       <h2 id="settings-reading-heading" tabindex="-1">{{ t('settings.reading') }}</h2>
+      <label v-if="!phone && settings.syncSettings" class="toggle-row">
+        <span class="toggle-text">
+          <span class="row-title">{{ t('sync.readingLayout') }}</span>
+          <span class="row-desc">{{ t('sync.readingLayoutHint') }}</span>
+        </span>
+        <span class="switch">
+          <input v-model="settings.syncReadingLayout" type="checkbox" role="switch" :aria-checked="settings.syncReadingLayout" />
+          <span class="switch-track" aria-hidden="true"></span>
+        </span>
+      </label>
       <div class="row">
         <div class="row-text">
           <div class="row-title">{{ t('settings.pdfRenderer') }}</div>
