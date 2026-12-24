@@ -109,6 +109,7 @@ export class TauriStorage implements LibraryStorage {
     ])
     this.fs = fs
     this.root = getLibraryRoot().replace(/\/+$/, '')
+    if (this.root) await this.libraryFile('library_restore_access', {})
     this.db = await Database.load(
       this.root ? `sqlite:${this.root}/lightread.db` : 'sqlite:lightread.db')
 

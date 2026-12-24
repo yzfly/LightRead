@@ -17,10 +17,12 @@ use crate::{backup_zip, library_files};
 
 fn app() -> WebviewWindow<MockRuntime> {
   let app = mock_builder()
+    .plugin(tauri_plugin_fs::init())
     .invoke_handler(tauri::generate_handler![
       library_files::library_file_rename,
       library_files::library_file_download,
       library_files::library_file_size,
+      library_files::library_restore_access,
       library_files::library_migrate,
       crate::http_upload::http_upload_file,
       crate::folder_scan::folder_scan,
@@ -355,4 +357,49 @@ fn epub_metadata_and_cover_match_frontend_payload() {
   std::fs::write(base.join("books/bad.epub"), b"not a zip").unwrap();
   assert!(call(&w, "epub_metadata", json!({ "root": root, "rel": "books/bad.epub" })).is_err());
   std::fs::remove_dir_all(&base).unwrap();
+}
+
+#[test]
+fn external_library_reopens_after_restart_with_only_book_and_cover_access() {
+  use tauri_plugin_fs::FsExt;
+  let base = std::env::temp_dir().join(format!("lr-scope-{}", uuid::Uuid::new_v4()));
+  let lib = base.join("书库 [a]");
+  std::fs::create_dir_all(&lib).unwrap();
+  let open = |w: &WebviewWindow<MockRuntime>, root: &Path| {
+    call(w, "library_restore_access", json!({ "root": root }))
+  };
+  let w = app();
+  assert!(open(&w, Path::new("relative")).is_err());
+  assert!(open(&w, &lib).is_err());
+  assert!(!lib.join("lightread.db").exists());
+  let db = rusqlite::Connection::open(lib.join("lightread.db")).unwrap();
+  db.execute("CREATE TABLE unrelated (name TEXT)", []).unwrap();
+  assert!(open(&w, &lib).is_err());
+  assert!(!w.fs_scope().is_allowed(lib.join("books")));
+  db.execute("CREATE TABLE books (id TEXT, title TEXT, file_name TEXT, format TEXT)", []).unwrap();
+  drop(db);
+  #[cfg(unix)]
+  {
+    let outside = base.join("outside");
+    std::fs::create_dir(&outside).unwrap();
+    std::os::unix::fs::symlink(&outside, lib.join("covers")).unwrap();
+    assert!(open(&w, &lib).is_err());
+    assert!(!w.fs_scope().is_allowed(&outside));
+    assert!(!w.fs_scope().is_allowed(lib.join("books")));
+    std::fs::remove_file(lib.join("covers")).unwrap();
+  }
+  for client in [w, app()] {
+    let scope = client.fs_scope();
+    assert!(!scope.is_allowed(lib.join("books")));
+    open(&client, &lib).unwrap();
+    open(&client, &lib).unwrap();
+    for name in ["books", "covers", "books/first.epub", "covers/first.jpg"] {
+      assert!(scope.is_allowed(lib.join(name)), "{name}");
+    }
+    for other in ["lightread.db", "downloads/misc", "books/subdir/other"] {
+      assert!(!scope.is_allowed(lib.join(other)), "{other}");
+    }
+    assert!(!scope.is_allowed(base.join("书库 a/books/first.epub")));
+  }
+  std::fs::remove_dir_all(base).unwrap();
 }

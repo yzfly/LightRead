@@ -721,3 +721,65 @@ test('2026-12-24 7a2cbcd0 关闭排版同步后忽略同步途中返回的旧设
   assert.equal(state.reader.flow, 'scrolled')
   assert.equal(state.layoutOverrides.reader.flow, false)
 })
+
+// 2026-11-22 和 12-09，重启后 F 盘书库不能同步，E 盘书库不能添加书籍。
+test('92367e0e / b12671ff 重新打开外置书库后能读取和写入，磁盘未连接时不能新建空库', async () => {
+  const root = 'F:\\读书 [副本]'
+  const events = []
+  const state = globalThis.__libraryScopeTest = {
+    root, mounted: false, allowed: false, events,
+    check(path) {
+      if (path.startsWith(root) && !this.allowed) throw new Error('forbidden path')
+      events.push(path)
+    },
+  }
+  const modules = {
+    '@tauri-apps/plugin-sql': `export default { load: async path => {
+      globalThis.__libraryScopeTest.events.push(path)
+      return { execute: async () => ({}), select: async () => [] }
+    }}`,
+    '@tauri-apps/plugin-fs': `const env = globalThis.__libraryScopeTest
+      export const BaseDirectory = { AppData: 1 }
+      export async function exists(path) { env.check(path); return true }
+      export async function writeFile(path) { env.check(path) }`,
+    '@tauri-apps/api/core': `export async function invoke(command, args) {
+      const env = globalThis.__libraryScopeTest
+      if (command !== 'library_restore_access' || args.root !== env.root) throw new Error('unexpected command')
+      if (!env.mounted) throw new Error('not mounted')
+      env.allowed = true
+    }`,
+    '../i18n': 'export const t = key => key',
+  }
+  const hooks = registerHooks({
+    resolve(spec, ctx, next) {
+      if (ctx.parentURL?.includes('/src/storage/tauri.ts') && modules[spec]) {
+        return { shortCircuit: true, url: 'data:text/javascript,' + encodeURIComponent(modules[spec]) }
+      }
+      return next(spec, ctx)
+    },
+  })
+  const saved = globalThis.localStorage
+  try {
+    globalThis.localStorage = { getItem: () => JSON.stringify({ libraryRoot: state.root }) }
+    const { TauriStorage } = await import('../src/storage/tauri.ts?external-library')
+    await assert.rejects(new TauriStorage().init(), /not mounted/)
+    assert.deepEqual(events, [], '先验证书库，未连接的磁盘不可打开或创建数据库')
+    state.mounted = true
+    for (let pass = 0; pass < 2; pass++) {
+      state.allowed = false
+      const storage = new TauriStorage()
+      await storage.init()
+      assert.deepEqual(await storage.listBooks(), [])
+      const id = await storage.addBook({ fileName: 'sample.txt', title: 'sample', tags: [] }, new Blob(['book']), new Blob(['cover']))
+      assert.ok(events.includes(root + '/books/' + id + '.txt'))
+      assert.ok(events.includes(root + '/covers/' + id + '.jpg'))
+    }
+    state.root = ''
+    await new TauriStorage().init()
+    assert.ok(events.includes('sqlite:lightread.db'))
+  } finally {
+    hooks.deregister()
+    globalThis.localStorage = saved
+    delete globalThis.__libraryScopeTest
+  }
+})
