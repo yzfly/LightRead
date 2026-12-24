@@ -285,6 +285,7 @@ pub fn run() {
       epub_meta::epub_metadata,
       book_stats::book_text_stats,
       epub_meta::epub_read_entry,
+      epub_meta::epub_read_range,
       calibre::calibre_read_file,
       local_llm::local_llm_status,
       local_llm::local_llm_download,

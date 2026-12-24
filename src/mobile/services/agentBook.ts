@@ -11,21 +11,20 @@ interface TextSource {
 async function openText(storage: LibraryStorage, book: BookMeta): Promise<TextSource> {
   const format = book.format
   const cached = format === 'txt' ? await storage.getTextEpub?.(book.id) : undefined
-  const blob = cached ?? await storage.getBookFile(book.id)
   if (format === 'pdf') {
     const { PdfiumDoc } = await import('../../services/pdfium')
-    const pdf = await PdfiumDoc.open(await blob.arrayBuffer())
+    const pdf = await PdfiumDoc.open(await (await storage.getBookFile(book.id)).arrayBuffer())
     return {
       count: pdf.pages.length, unit: 'page',
       read: async index => pdf.pageText(index),
       close: () => pdf.close(),
     }
   }
+  const { makeFoliateBook, storedEpub } = await import('../../services/foliateBook')
   const text = format === 'txt' || format === 'md' || format === 'html'
-  const file = text
-    ? new File([cached ?? (await (await import('../../services/textToEpub')).convertToEpub(blob, book.fileName, format)).epub], 'text.epub')
-    : new File([blob], book.fileName)
-  const { makeFoliateBook } = await import('../../services/foliateBook')
+  const file = format === 'epub' ? await storedEpub(storage, book) : text
+    ? new File([cached ?? (await (await import('../../services/textToEpub')).convertToEpub(await storage.getBookFile(book.id), book.fileName, format)).epub], 'text.epub')
+    : new File([await storage.getBookFile(book.id)], book.fileName)
   const fb = await makeFoliateBook(file)
   return {
     count: fb.sections.length, unit: 'section',
