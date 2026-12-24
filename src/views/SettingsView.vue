@@ -435,6 +435,9 @@ function confirmSecrets() {
 }
 
 // 打开「同步设置」后尽快同步一次 (遵循自动同步开关)
+watch(() => settings.syncReadingLayout, on => {
+  if (on && settings.syncSettings) requestAutoSync('settings')
+})
 watch(() => settings.syncSettings, on => {
   if (on) requestAutoSync('settings')
 })
@@ -1114,6 +1117,16 @@ const APPEARANCE_OPTIONS = [
             </span>
             <span class="switch">
               <input v-model="settings.syncSettings" type="checkbox" role="switch" :aria-checked="settings.syncSettings" />
+              <span class="switch-track" aria-hidden="true"></span>
+            </span>
+          </label>
+          <label v-if="settings.syncSettings" class="toggle-row toggle-sub">
+            <span class="toggle-text">
+              <span class="row-title">{{ t('sync.readingLayout') }}</span>
+              <span class="row-desc">{{ t('sync.readingLayoutHint') }}</span>
+            </span>
+            <span class="switch">
+              <input v-model="settings.syncReadingLayout" type="checkbox" role="switch" :aria-checked="settings.syncReadingLayout" />
               <span class="switch-track" aria-hidden="true"></span>
             </span>
           </label>

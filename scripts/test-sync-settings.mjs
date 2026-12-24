@@ -638,3 +638,41 @@ test('歌词高度迁移保留坐标含义，自定义行数和位置参与同�
     else globalThis.localStorage = previous
   }
 })
+
+test('7a2cbcd0 独立排版双向隔离，手机连续滚动、电脑双栏翻页，其余偏好继续同步', async () => {
+  const dav = createFakeDav()
+  const phone = await device('phone'), pc = await device('pc')
+  assert.equal(phone.settings.syncReadingLayout, true)
+  edit(pc, s => {
+    s.reader.maxColumnCount = 2
+    s.layoutOverrides.reader.maxColumnCount = true
+    s.reader.fontSize = 26
+    s.reader.theme = 'dark'
+  })
+  edit(phone, s => {
+    s.syncReadingLayout = false
+    s.reader.flow = 'scrolled'
+    s.reader.continuousScroll = true
+    s.layoutOverrides.reader.flow = true
+    s.pdf.fit = 'fitH'
+    s.ttsRate = 1.25
+  })
+  await sync(pc, dav.remote())
+  await sync(phone, dav.remote())
+  await sync(pc, dav.remote())
+  assert.equal(phone.settings.reader.maxColumnCount, 'auto')
+  assert.equal(phone.settings.layoutOverrides.reader.maxColumnCount, false)
+  assert.equal(phone.settings.reader.theme, 'auto')
+  assert.equal(pc.settings.reader.flow, 'paginated')
+  assert.equal(pc.settings.layoutOverrides.reader.flow, false)
+  assert.equal(pc.settings.reader.maxColumnCount, 2)
+  assert.equal(pc.settings.ttsRate, 1.25)
+  assert.equal(pc.settings.syncReadingLayout, true)
+  assert.equal(dav.readJson('devices/dev-phone.json').settings['reader.flow'], undefined)
+  tick()
+  edit(pc, s => { s.reader.fontSize = 29 })
+  edit(phone, s => { s.syncReadingLayout = true })
+  await sync(pc, dav.remote())
+  await sync(phone, dav.remote())
+  assert.equal(phone.settings.reader.fontSize, 29)
+})

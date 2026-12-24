@@ -327,6 +327,7 @@ export interface SettingsState {
   usageStats: boolean
   /** 设置随同步 (WebDAV / 轻阅账号) 带到其他设备; 设备相关项 (存储路径、代理、本机字体等) 不同步 */
   syncSettings: boolean
+  syncReadingLayout: boolean
   /** 同时同步密码与密钥 (WebDAV 应用密码、AI API Key): 会存到同步端, 默认关闭, 需用户显式开启 */
   syncSecrets: boolean
   aiProvider: string
@@ -469,6 +470,7 @@ const defaults: SettingsState = {
   oneHandTurn: true,
   usageStats: true,
   syncSettings: true,
+  syncReadingLayout: true,
   syncSecrets: false,
   aiProvider: 'trial',
   aiBaseUrl: 'https://lightread-ai.jiangshu.ai/v1',
