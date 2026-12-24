@@ -127,3 +127,10 @@ test('配置签名: 换音色或模型会变, 换 Key 不进缓存键', () => {
   assert.equal(cloudSignature({ ...bailian, bailianApiKey: 'other' }), cloudSignature(bailian))
   assert.ok(!cloudSignature(bailian).includes('bl-key'))
 })
+
+
+test('MiMo 请求: 使用官方音色、模型和本机 Key', () => {
+  const mimo = { ...base, cloudTtsProvider: 'mimo', mimoApiKey: ' mi-key ', mimoVoice: 'Chloe' }
+  const req = buildCloudRequest(mimo, '正文', 1.5)
+  assert.deepEqual(req, { provider: 'mimo', apiKey: 'mi-key', voice: 'Chloe', text: '正文', rate: 1.5, model: 'mimo-v2.5-tts', proxy: undefined })
+})

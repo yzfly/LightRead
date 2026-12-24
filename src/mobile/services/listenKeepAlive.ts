@@ -6,12 +6,14 @@
  * 播放器靠它继续排下一段音频 (services/audioQueue.ts 的 pumpListenTimers)。
  * 旧版原生壳、iOS、网页都没有这个桥: 全部空操作。
  */
+import { t } from '../../i18n/index.ts'
 import { pumpListenTimers } from '../../services/audioQueue.ts'
 
 /** caching: 不出声, 但本机语音还在往后提前缓存 (前台服务同样保住进程、处理器不休眠, 通知显示进度) */
 export type ListenKeepAliveState = 'playing' | 'paused' | 'caching' | 'stopped'
 
 interface ListenBridge {
+  setLabels?(prev: string, pause: string, play: string, next: string): void
   setState(state: string, title: string, text: string): void
 }
 
@@ -35,6 +37,9 @@ export function reportListenState(state: ListenKeepAliveState, title = '', text 
   if (key === last) return
   last = key
   host.__lightreadListenPump = pumpListenTimers
+  if (bridge.setLabels && (state === 'playing' || state === 'paused')) {
+    try { bridge.setLabels(t('tts.prevParagraph'), t('common.pause'), t('common.resume'), t('tts.nextParagraph')) } catch { /* 旧壳仍需上报状态 */ }
+  }
   try { bridge.setState(state, title, text) } catch { /* 旧版原生壳 */ }
 }
 

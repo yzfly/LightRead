@@ -1,3 +1,4 @@
+import { androidSpeech } from './androidSpeech.ts'
 /**
  * 听书播放器: 把阅读器给出的句子流变成连续不断的语音。
  *
@@ -175,7 +176,7 @@ export class ListenPlayer {
   play(feed: ListenFeed): void {
     this.halt()
     // 浏览器的系统语音暂停后, cancel 不会解除暂停 (Chrome): 新排的句子会一直静音, 先恢复
-    try { if (typeof speechSynthesis !== 'undefined' && speechSynthesis.paused) speechSynthesis.resume() } catch { /* 无系统语音 */ }
+    try { if (typeof speechSynthesis !== 'undefined' && speechSynthesis.paused) (androidSpeech() ?? speechSynthesis).resume() } catch { /* 无系统语音 */ }
     const session = this.session
     this.active = true
     this.source = new SentenceSource(feed)
@@ -191,7 +192,7 @@ export class ListenPlayer {
     this.paused = true
     this.ctx?.suspend().catch(() => {})
     this.element?.pause()
-    if (this.systemActive) speechSynthesis.pause()
+    if (this.systemActive) (androidSpeech() ?? speechSynthesis).pause()
     this.refresh()
   }
 
@@ -201,7 +202,7 @@ export class ListenPlayer {
     this.paused = false
     this.ctx?.resume().catch(() => {})
     this.element?.play().catch(() => {})
-    if (this.systemActive) speechSynthesis.resume()
+    if (this.systemActive) (androidSpeech() ?? speechSynthesis).resume()
     this.ticker.tick()
     this.refresh()
   }
@@ -317,7 +318,7 @@ export class ListenPlayer {
     this.elementDone?.()
     if (this.systemActive) {
       this.systemActive = false
-      speechSynthesis.cancel()
+      ;(androidSpeech() ?? speechSynthesis).cancel()
     }
     if (release && this.ctx?.state === 'running') this.ctx.suspend().catch(() => {})
     this.refresh()
@@ -672,14 +673,14 @@ export class ListenPlayer {
     }
     this.invalidateHook = hook
 
-    interface Pending { s: ListenSentence; u: SpeechSynthesisUtterance; started: boolean }
+    interface Pending { s: ListenSentence; started: boolean }
     const queue: Pending[] = []
     let errors = 0
     let voice: SpeechSynthesisVoice | undefined
     let voicePicked = false
     const cancelQueued = () => {
       dead = true
-      speechSynthesis.cancel()
+      ;(androidSpeech() ?? speechSynthesis).cancel()
       this.systemActive = false
       source.unshift(queue.map(q => q.s))
       queue.length = 0
@@ -689,21 +690,14 @@ export class ListenPlayer {
       if (i >= 0) queue.splice(i, 1)
     }
     const speakOne = (s: ListenSentence) => {
-      const u = new SpeechSynthesisUtterance(s.text)
-      if (voice) {
-        u.voice = voice
-        u.lang = voice.lang
-      }
-      u.rate = settings.ttsRate
-      const item: Pending = { s, u, started: false }
+      const item: Pending = { s, started: false }
       const start = () => {
         if (item.started || !live()) return
         item.started = true
         this.setWaiting(false)
         this.cb.onSentenceStart(s.key)
       }
-      u.onstart = start
-      u.onend = () => {
+      const done = () => {
         if (!live()) return
         start()
         errors = 0
@@ -712,16 +706,29 @@ export class ListenPlayer {
         if (invalidated) cancelQueued()
         notify()
       }
-      u.onerror = e => {
+      const failed = (error: string) => {
         if (!live()) return
-        if (e.error !== 'canceled' && e.error !== 'interrupted') errors++
+        if (error !== 'canceled' && error !== 'interrupted') errors++
         remove(item)
         notify()
       }
       queue.push(item)
       this.systemActive = true
+      const android = androidSpeech()
+      if (android) {
+        if (this.paused) android.pause()
+        android.enqueue(s.text, voice?.name ?? '', voice?.lang || (/[一-鿿]/.test(s.text) ? 'zh-CN' : 'en-US'),
+          settings.ttsRate, start, result => result === 'done' ? done() : failed(result === 'cancelled' ? 'canceled' : 'error'))
+        return
+      }
+      const u = new SpeechSynthesisUtterance(s.text)
+      if (voice) { u.voice = voice; u.lang = voice.lang }
+      u.rate = settings.ttsRate
+      u.onstart = start
+      u.onend = done
+      u.onerror = e => failed(e.error)
       speechSynthesis.speak(u)
-      if (this.paused) speechSynthesis.pause()
+      if (this.paused) (androidSpeech() ?? speechSynthesis).pause()
     }
 
     try {

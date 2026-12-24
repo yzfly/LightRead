@@ -44,6 +44,9 @@ import android.graphics.Color
 import android.media.MediaMetadata
 import android.media.session.MediaSession
 import android.media.session.PlaybackState
+import android.speech.tts.TextToSpeech
+import android.speech.tts.UtteranceProgressListener
+import java.util.Locale
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
@@ -96,6 +99,7 @@ class MainActivity : TauriActivity() {
 
   override fun onDestroy() {
     stopListenPump()
+    systemTts?.release()
     if (ListenService.onMediaKey === mediaKeyHandler) ListenService.onMediaKey = null
     ListenService.stop(this)
     super.onDestroy()
@@ -143,6 +147,11 @@ class MainActivity : TauriActivity() {
      * 个别系统不许此刻启动前台服务: 声音照常, 只是没有后台保护
      */
     @JavascriptInterface
+    fun setLabels(prev: String, pause: String, play: String, next: String) {
+      ListenService.labels = listOf(prev, pause, play, next).map { it.take(48) }
+    }
+
+    @JavascriptInterface
     fun setState(state: String, title: String, text: String) {
       val playing = state == "playing" || state == "caching"
       listenPlaying = playing
@@ -170,6 +179,48 @@ class MainActivity : TauriActivity() {
       if (!activityResumed) webView?.onResume()
       webView?.evaluateJavascript("window.__lightreadMediaKey?.('$key')", null)
     }
+  }
+
+  /** Android WebView 没有 Web Speech API 时，使用系统 TextToSpeech。 */
+  private inner class SystemTtsBridge : TextToSpeech.OnInitListener {
+    private var tts: TextToSpeech? = null
+    @Volatile private var ready = false
+    init { tts = TextToSpeech(this@MainActivity, this) }
+    override fun onInit(status: Int) {
+      if (status != TextToSpeech.SUCCESS || tts == null) return
+      tts?.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
+        override fun onStart(id: String) = callback(id, "start")
+        override fun onStop(id: String, interrupted: Boolean) = callback(id, "error")
+        override fun onDone(id: String) = callback(id, "done")
+        override fun onError(id: String) = callback(id, "error")
+      })
+      ready = true
+    }
+    private fun callback(id: String, state: String) {
+      val token = org.json.JSONObject.quote(id)
+      runOnUiThread { webView?.evaluateJavascript("window.__lightreadNativeTtsDone?.($token, '$state')", null) }
+    }
+    @JavascriptInterface fun available(): Boolean = ready
+    @JavascriptInterface fun voices(): String {
+      if (!ready) return "[]"
+      return tts?.voices?.joinToString(prefix = "[", postfix = "]") { v ->
+        "{\"name\":${org.json.JSONObject.quote(v.name)},\"lang\":${org.json.JSONObject.quote(v.locale.toLanguageTag())}}"
+      } ?: "[]"
+    }
+    @JavascriptInterface fun speak(text: String, voiceName: String, lang: String, rate: Float, id: String) {
+      val engine = tts
+      if (!ready || engine == null) return callback(id, "error")
+      val result = runCatching {
+        val voice = engine.voices?.firstOrNull { it.name == voiceName }
+        if (voice != null) engine.voice = voice
+        else engine.language = Locale.forLanguageTag(lang.ifBlank { "zh-CN" })
+        engine.setSpeechRate(rate.coerceIn(0.5f, 2f))
+        engine.speak(text, TextToSpeech.QUEUE_FLUSH, null, id)
+      }.getOrDefault(TextToSpeech.ERROR)
+      if (result != TextToSpeech.SUCCESS) callback(id, "error")
+    }
+    @JavascriptInterface fun stop() { tts?.stop() }
+    fun release() { ready = false; tts?.stop(); tts?.shutdown(); tts = null }
   }
 
   private inner class LifecycleBridge {
@@ -357,6 +408,7 @@ class MainActivity : TauriActivity() {
     }
   }
   private var webView: WebView? = null
+  private var systemTts: SystemTtsBridge? = null
 
   override fun onWebViewCreate(webView: WebView) {
     this.webView = webView
@@ -371,6 +423,10 @@ class MainActivity : TauriActivity() {
       override fun onViewDetachedFromWindow(v: View) {}
     })
     webView.addJavascriptInterface(UpdaterBridge(), "LightReadUpdater")
+    systemTts?.release()
+    val speechBridge = SystemTtsBridge()
+    systemTts = speechBridge
+    webView.addJavascriptInterface(speechBridge, "LightReadSystemTts")
     webView.addJavascriptInterface(LifecycleBridge(), "LightReadLifecycle")
     webView.addJavascriptInterface(ShareBridge(), "LightReadShare")
     webView.addJavascriptInterface(ListenBridge(), "LightReadListen")
@@ -694,6 +750,10 @@ class ListenService : Service() {
     private const val NOTIFY_ID = 4201
     private const val PAUSED_LINGER_MS = 15 * 60 * 1000L
     private const val WAKE_LIMIT_MS = 12 * 60 * 60 * 1000L
+    @Volatile var labels: List<String>? = null
+    private const val ACTION_PREV = "com.yzfly.lightread.listen.PREV"
+    private const val ACTION_TOGGLE = "com.yzfly.lightread.listen.TOGGLE"
+    private const val ACTION_NEXT = "com.yzfly.lightread.listen.NEXT"
 
     @Volatile
     private var instance: ListenService? = null
@@ -790,6 +850,11 @@ class ListenService : Service() {
   }
 
   override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+    if (state == "playing" || state == "paused") when (intent?.action) {
+      ACTION_PREV -> onMediaKey?.invoke("prev")
+      ACTION_TOGGLE -> onMediaKey?.invoke(if (state == "playing") "pause" else "play")
+      ACTION_NEXT -> onMediaKey?.invoke("next")
+    }
     refresh()
     // 被系统回收后不自动重启: 没有网页端就没有可播的内容
     return START_NOT_STICKY
@@ -797,6 +862,13 @@ class ListenService : Service() {
 
   private fun notification(): Notification {
     val open = packageManager.getLaunchIntentForPackage(packageName)
+    fun action(name: String, request: Int, icon: Int, label: String): NotificationCompat.Action {
+      val intent = PendingIntent.getService(
+        this, request, Intent(this, ListenService::class.java).setAction(name),
+        PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+      )
+      return NotificationCompat.Action.Builder(icon, label, intent).build()
+    }
     val pending = if (open == null) null else PendingIntent.getActivity(
       this, 0, open, PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
     )
@@ -811,6 +883,16 @@ class ListenService : Service() {
       .setContentTitle(title.ifEmpty { appLabel })
       .setContentText(text)
       .setContentIntent(pending)
+      .apply {
+        val names = labels
+        if (names != null && (state == "playing" || state == "paused")) {
+          val playing = state == "playing"
+          val icon = if (playing) android.R.drawable.ic_media_pause else android.R.drawable.ic_media_play
+          addAction(action(ACTION_PREV, 4202, android.R.drawable.ic_media_previous, names[0]))
+          addAction(action(ACTION_TOGGLE, 4203, icon, if (playing) names[1] else names[2]))
+          addAction(action(ACTION_NEXT, 4204, android.R.drawable.ic_media_next, names[3]))
+        }
+      }
       .setOngoing(busy())
       .setOnlyAlertOnce(true)
       .setSilent(true)

@@ -42,6 +42,8 @@ import type { BookMeta } from '../storage'
 import { t } from '../i18n'
 import { draftHasTag, parseTagDraft, toggleTagInDraft } from '../services/tagDraft'
 import { useSettings } from '../stores/settings'
+import BooklistMove from '../components/BooklistMove.vue'
+import { orderLists } from '../services/booklistOrder'
 
 const router = useRouter()
 const route = useRoute()
@@ -242,6 +244,8 @@ const kindBooks = computed(() =>
 
 const activeBooklist = computed(() =>
   library.booklists.find(item => item.id === activeBooklistId.value))
+const orderedBooklists = computed(() => orderLists(library.booklists, settings.booklistOrder))
+
 
 const inSeries = computed(() => !!activeBooklistId.value && settings.seriesIds.includes(activeBooklistId.value))
 // Number the complete series before applying search, tags or an alternate sort.
@@ -883,7 +887,7 @@ async function batchClearTags() {
           {{ t(paperMode ? 'library.paperCount' : 'library.bookCount', { count: kindBooks.length }) }}<template v-if="totalReadingTime && !phone"> · {{ t('library.totalReading', { time: totalReadingTime }) }}</template>
         </span>
         <router-link
-          v-if="!paperMode && (phone || !resumeBook)"
+          v-if="!paperMode && (phone || !resumeBook || settings.features.resumeCard !== 'full')"
           to="/stats"
           class="today-link hit"
           :class="{ done: todayDone }"
@@ -993,12 +997,12 @@ async function batchClearTags() {
     <p v-if="!phone && activeBooklist" class="add-books-hint">{{ t('library.addIntoBooklist', { name: activeBooklist.name }) }}</p>
 
     <!-- 手机: 继续阅读 (最近打开的书) -->
-    <section v-if="resumeBook" class="resume card" role="button" tabindex="0" :aria-label="`${t('library.continueReading')}: ${resumeBook.title}`" @click="openBook(resumeBook)" @keydown.enter.prevent="openBook(resumeBook)">
+    <section v-if="resumeBook && settings.features.resumeCard !== 'off'" class="resume card" :class="{ 'cover-only': settings.features.resumeCard === 'cover' }" role="button" tabindex="0" :aria-label="`${t('library.continueReading')}: ${resumeBook.title}`" @click="openBook(resumeBook)" @keydown.enter.prevent="openBook(resumeBook)">
       <div class="resume-cover" aria-hidden="true">
         <img v-if="library.coverUrls[resumeBook.id]" :src="library.coverUrls[resumeBook.id]" alt="" decoding="async" />
         <span v-else class="resume-cover-title">{{ shortTitle(resumeBook.title) }}</span>
       </div>
-      <div class="resume-info">
+      <div v-if="settings.features.resumeCard === 'full'" class="resume-info">
         <span class="resume-eyebrow">{{ t('library.continueReadingAgo', { time: agoText(resumeBook.lastReadAt!) }) }}</span>
         <span class="resume-title">{{ shortTitle(resumeBook.title) }}</span>
         <span class="resume-author">{{ (paperMode ? resumeBook.author : shortAuthor(resumeBook.author)) || t('common.anonymous') }}</span>
@@ -1009,7 +1013,7 @@ async function batchClearTags() {
         </span>
       </div>
       <!-- 桌面: 今日 / 本周时长并入继续阅读卡 (页头不再单独放今日入口) -->
-      <div v-if="!phone && !paperMode" class="resume-stats">
+      <div v-if="!phone && !paperMode && settings.features.resumeCard === 'full'" class="resume-stats">
         <router-link to="/stats" class="resume-stat" :title="t('stats.libraryTodayTitle', { m: todayMinutes })" @click.stop @keydown.enter.stop>
           <b>{{ todayMinutes }}<small>{{ goalMinutes > 0 ? t('library.statGoalMinutes', { goal: goalMinutes }) : t('library.statMinutes') }}</small></b>
           <span :class="{ done: todayDone }">{{ t('library.statToday') }}</span>
@@ -1038,7 +1042,7 @@ async function batchClearTags() {
           <span class="booklist-count">{{ kindBooks.length }}</span>
         </button>
         <button
-          v-for="item in library.booklists.filter(list => !settings.seriesIds.includes(list.id))"
+          v-for="item in orderedBooklists.filter(list => !settings.seriesIds.includes(list.id))"
           :key="item.id"
           class="booklist-chip"
           :class="{ active: activeBooklistId === item.id }"
@@ -1576,7 +1580,7 @@ async function batchClearTags() {
         </button>
         <div v-if="library.booklists.length" class="booklist-picker-list">
           <button
-            v-for="item in library.booklists"
+            v-for="item in orderedBooklists"
             :key="item.id"
             class="booklist-picker-row"
             :disabled="adding || !pendingBooks[item.id]?.length"
@@ -1629,7 +1633,7 @@ async function batchClearTags() {
         </div>
         <p class="modal-description">{{ t('library.manageBooklistsHint') }}</p>
         <div class="booklist-manage-list">
-          <div v-for="item in library.booklists" :key="item.id" class="booklist-manage-row">
+          <div v-for="(item, index) in orderedBooklists" :key="item.id" class="booklist-manage-row" :data-list-index="index">
             <input
               v-model="booklistRenames[item.id]"
               class="input"
@@ -1649,6 +1653,7 @@ async function batchClearTags() {
             <button class="btn btn-sm btn-danger" :disabled="deleting" @click="deleteBooklist(item.id)">
               {{ t('common.delete') }}
             </button>
+            <BooklistMove :lists="orderedBooklists" :index="index" />
           </div>
           <p v-if="!library.booklists.length" class="tag-manage-empty">
             {{ t('library.noBooklists') }}
@@ -3344,4 +3349,5 @@ async function batchClearTags() {
     background: var(--surface-2);
   }
 }
+.resume.cover-only { width: fit-content; padding: var(--space-2); }
 </style>

@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { useComicLayout } from '../composables/useComicLayout'
 import { enterBookLayout, gridAction, drawMargins, localCSS } from '../services/bookTypography'
 import { useWallpaper } from '../services/readerWallpaper'
 import { useReaderMedia } from '../services/readerMedia'
@@ -18,6 +19,7 @@ import { textViewForBook } from '../services/plainText'
 import { tapZone, turnDirection, zoneTurn, type TurnInput } from '../services/readerTapZone'
 import { getReaderCSS, resolveReaderColors, resolveReaderTheme, HIGHLIGHT_COLORS, listenMarkStyle, type ListenMarkStyle } from '../services/readerTheme'
 import { drawHighlight, storedHighlightStyle, type HighlightStyle } from '../services/highlightStyle'
+import HighlightChapters from '../components/HighlightChapters.vue'
 import HighlightStylePicker from '../components/HighlightStylePicker.vue'
 import { resolvedTheme, setPageTheme } from '../services/appearance'
 import { setPageBarsDark, setSystemBarsHidden, setKeepScreenOn } from '../services/systemBars'
@@ -56,6 +58,7 @@ import { searchBook, type SearchHit } from '../services/bookSearch'
 import { chooseAiService, readerSystemPrompt, explainPrompt } from '../services/ai'
 import { aiServiceLine } from '../services/aiChatCore'
 import type { AiPrompt } from '../services/aiPrompts'
+import AiFontPicker from '../components/AiFontPicker.vue'
 import AiPromptChips from '../components/AiPromptChips.vue'
 import { useReaderChat } from '../composables/useReaderChat'
 import ChatMarkdown from '../components/ChatMarkdown.vue'
@@ -436,6 +439,7 @@ const autoPaused = ref(false)
 let autoTimer: ReturnType<typeof setInterval> | undefined
 
 let view: any = null
+const prepareComic = useComicLayout(() => view, () => settings.readerPrefs)
 let Overlayer: any = null
 let saveTimer: ReturnType<typeof setTimeout> | undefined
 /** 节流中待保存的最新进度 */
@@ -1010,7 +1014,7 @@ function turnPage(dir: TurnInput) {
   interruptTTSForReposition()
   hideBars()
   if (!view) return
-  const bookRtl = settings.readerPrefs.writingMode === 'vertical' || view.book?.dir === 'rtl'
+  const bookRtl = (!view.isFixedLayout && settings.readerPrefs.writingMode === 'vertical') || view.book?.dir === 'rtl'
   // 固定版式 (漫画等) 的渲染器不报版面方向: 左右跟着书的翻页方向
   const layout = { ...(view.renderer?.layoutDirection ?? { vertical: false, rtl: bookRtl }), bookRtl }
   void (turnDirection(dir, layout) === 'next' ? view.next() : view.prev())
@@ -2087,7 +2091,7 @@ onBeforeUnmount(() => {
 // 换音色 / 倍速 / 引擎: 从正在读的这一句开头按新设置重读 (拖语速滑条时停手 0.4 秒再重读一次);
 // 暂停中改的, 继续时从这句开头读
 let settingsRestartTimer: ReturnType<typeof setTimeout> | undefined
-watch(() => [settings.ttsEngine, settings.ttsRate, settings.edgeVoice, settings.qwenVoice, localVoiceReady(), settings.ttsVoice, cloudSignature(settings), settings.sapiVoice, settings.minimaxApiKey, settings.doubaoApiKey, settings.doubaoAppId, settings.bailianApiKey], () => {
+watch(() => [settings.ttsEngine, settings.ttsRate, settings.edgeVoice, settings.qwenVoice, localVoiceReady(), settings.ttsVoice, cloudSignature(settings), settings.sapiVoice, settings.minimaxApiKey, settings.doubaoApiKey, settings.doubaoAppId, settings.bailianApiKey, settings.mimoApiKey, settings.customApiKey], () => {
   if (ttsState.value === 'stopped') return
   clearTimeout(settingsRestartTimer)
   if (ttsState.value === 'paused') {
@@ -2736,6 +2740,25 @@ async function toggleBookmark() {
   toast(t('reader.bookmarkAdded'), 'success')
 }
 
+const changingColor = ref(false)
+async function recolorHighlight(a: AnnotationRec, color: string) {
+  if (changingColor.value || a.color === color) return
+  changingColor.value = true
+  try {
+    const storage = await getStorage()
+    await storage.updateAnnotation(a.id, { color })
+    const item = annotations.value.find(y => y.id === a.id)
+    if (!item) return
+    item.color = a.color = color
+    await view?.addAnnotation({ value: a.cfi, color, style: a.style })
+  } catch (error) {
+    logEvent('warn', 'highlight', 'recolor failed', error)
+    toast(t('reader.highlightColorError'), 'error')
+  } finally {
+    changingColor.value = false
+  }
+}
+
 /** 改已有划线的风格; 同时记作新划线的默认风格 */
 async function restyleAnnotation(a: AnnotationRec, next: HighlightStyle) {
   settings.highlightStyle = next
@@ -3226,7 +3249,11 @@ onMounted(async () => {
     })
 
     const { makeFoliateBook } = await import('../services/foliateBook')
-    await view.open(await makeFoliateBook(file))
+    const foliateBook = await makeFoliateBook(file)
+    // 固定版式（漫画 / 版式 EPUB）在 renderer.open 前决定双页和阅读方向。
+    // 不改原书文件，只改变本设备的阅读呈现。
+    prepareComic(foliateBook)
+    await view.open(foliateBook)
     // 跨章连续滚动的渲染器事件 (view 不转发): 主章切换、远处分节卸载。旧版渲染器不会派发
     view.renderer?.addEventListener?.('section-change', onRendererSectionChange)
     view.renderer?.addEventListener?.('unload', onRendererUnload)
@@ -3616,6 +3643,9 @@ onBeforeUnmount(() => {
         <span class="hl-hint">{{ t('reader.highlightStyle') }}</span>
         <HighlightStylePicker :model-value="activeAnnotation.style" @update:model-value="restyleAnnotation(activeAnnotation!, $event)" />
       </div>
+      <div class="pop-colors" role="group" :aria-label="t('reader.highlightColorLabel')">
+        <button v-for="(hex, name) in HIGHLIGHT_COLORS" :key="name" type="button" class="hl-color" :disabled="changingColor" :class="{ current: activeAnnotation.color === name }" :style="{ background: hex }" :aria-label="t(`reader.highlightColor.${name}`)" :aria-pressed="activeAnnotation.color === name" @click="recolorHighlight(activeAnnotation!, name as string)"></button>
+      </div>
       <textarea
         v-model="noteDraft"
         class="note-input"
@@ -3830,9 +3860,8 @@ onBeforeUnmount(() => {
         </div>
         <div class="panel-body">
           <template v-if="annoTab === 'highlight'">
-            <template v-for="g in notes.highlightGroups" :key="g.items[0].id">
-              <div v-if="g.chapter" class="anno-chapter">{{ g.chapter }}</div>
-              <div v-for="a in g.items" :key="a.id" class="anno-item" @click="gotoAnnotation(a)">
+            <HighlightChapters v-if="notes.highlightGroups.length" v-slot="{ items }" :groups="notes.highlightGroups">
+              <div v-for="a in items" :key="a.id" class="anno-item" @click="gotoAnnotation(a)">
                 <span class="anno-dot" :style="{ background: HIGHLIGHT_COLORS[a.color] ?? a.color }" />
                 <span class="anno-body">
                   <span class="anno-text">{{ a.text }}</span>
@@ -3843,7 +3872,7 @@ onBeforeUnmount(() => {
                   <button class="icon-btn anno-act" :title="t('notes.makeCard')" :aria-label="t('notes.makeCard')" @click.stop="notes.cardFromAnnotation(a)"><svg viewBox="0 0 24 24" width="15" height="15" aria-hidden="true"><path fill="currentColor" d="M6 3h12a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2zm0 2v14h12V5H6zm2.6 3.2c.5-.6 1.3-1 2.1-1.1l.3 1.3c-.5.1-.9.4-1.1.8.9.2 1.5 1 1.5 1.9a2 2 0 0 1-2.1 2c-1.2 0-2-1-2-2.3 0-1 .4-1.9 1.3-2.6zm5 0c.5-.6 1.3-1 2.1-1.1l.3 1.3c-.5.1-.9.4-1.1.8.9.2 1.5 1 1.5 1.9a2 2 0 0 1-2.1 2c-1.2 0-2-1-2-2.3 0-1 .4-1.9 1.3-2.6zM8 15h8v2H8v-2z"/></svg></button>
                 </span>
               </div>
-            </template>
+            </HighlightChapters>
             <p v-if="!highlights.length" class="panel-empty">{{ t('reader.highlightEmptyHint') }}</p>
           </template>
           <template v-else>
@@ -3899,7 +3928,8 @@ onBeforeUnmount(() => {
           </div>
         </div>
         <template v-else>
-          <div ref="aiListEl" class="panel-body ai-list">
+          <AiFontPicker />
+          <div ref="aiListEl" class="panel-body ai-list" :data-ai-size="settings.aiFontSize">
             <p v-if="!aiTurns.length" class="panel-empty">{{ t('ai.intro') }}</p>
             <div v-for="turn in aiTurns" :key="turn.id" class="ai-msg" :class="turn.role">
               <div v-if="turn.role === 'user'" class="ai-bubble">
@@ -3983,6 +4013,8 @@ onBeforeUnmount(() => {
 </template>
 
 <style scoped>
+[data-ai-size="small"] { --ai-font-size: var(--fs-body); }
+[data-ai-size="large"] { --ai-font-size: var(--fs-title); }
 .reader-wallpaper { position: absolute; inset: 0; background: center / cover no-repeat; pointer-events: none; }
 .listen-ahead { display: flex; align-items: center; gap: var(--space-3); }
 .listen-ahead p { flex: 1; min-width: 0; margin: 0; color: var(--text-2); font-size: var(--fs-small); line-height: 1.5; }
@@ -4345,6 +4377,8 @@ onBeforeUnmount(() => {
   border: 2px solid #fff;
   box-shadow: 0 0 0 1px var(--border);
 }
+.pop-colors { display: flex; gap: var(--space-3); padding-block: var(--space-2); }
+.pop-colors .current { outline: 2px solid var(--text); outline-offset: 2px; }
 .annotation-pop {
   position: absolute;
   bottom: calc(60px + var(--safe-bottom));
@@ -4444,15 +4478,6 @@ onBeforeUnmount(() => {
   background: var(--bg);
   border-radius: 6px;
   padding: 6px 8px;
-}
-.anno-chapter {
-  margin: var(--space-3) var(--space-2) var(--space-1);
-  font-size: var(--fs-caption);
-  font-weight: 500;
-  color: var(--text-3);
-}
-.anno-chapter:first-child {
-  margin-top: 0;
 }
 .anno-acts {
   display: flex;
@@ -4912,7 +4937,7 @@ onBeforeUnmount(() => {
   max-width: 92%;
   padding: 8px 10px;
   border-radius: 10px;
-  font-size: 13px;
+  font-size: var(--ai-font-size, var(--fs-subtitle));
   line-height: 1.7;
   white-space: pre-wrap;
   word-break: break-word;

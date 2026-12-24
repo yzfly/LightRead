@@ -123,6 +123,8 @@ const service = computed<CloudService>({
 const serviceLabel = computed(() => t(SERVICES.find(s => s.value === service.value)!.label))
 const isDoubao = computed(() => settings.cloudTtsProvider === 'doubao')
 const isMinimax = computed(() => settings.cloudTtsProvider === 'minimax')
+const isMimo = computed(() => settings.cloudTtsProvider === 'mimo')
+const isCustom = computed(() => settings.cloudTtsProvider === 'custom')
 const apiKey = computed({
   get: () => settings[cloudKeyField(settings.cloudTtsProvider)],
   set: value => { settings[cloudKeyField(settings.cloudTtsProvider)] = value },
@@ -147,7 +149,7 @@ function pickCloud(id: string) {
   if (!hasKey.value) push('api')
 }
 // 改了 API 配置就重新尝试, 不沿用上一次配置失败后的回退状态
-watch([service, apiKey, cloudVoice, () => settings.minimaxModel, () => settings.doubaoAppId], () => resetEdgeFailure())
+watch([service, apiKey, cloudVoice, () => settings.customUrl, () => settings.customModel, () => settings.minimaxModel, () => settings.doubaoAppId], () => resetEdgeFailure())
 
 // ---- 试听: 一次只放一个, 再点同一个就停 ----
 const preview = ref<{ key: string; phase: 'loading' | 'playing' } | null>(null)
@@ -334,6 +336,10 @@ onBeforeUnmount(stopPreview)
               <span class="vp-text"><span class="vp-name">{{ t('tts.cloudSetup') }}</span><span class="vp-traits">{{ serviceLabel }} · {{ t(hasKey ? 'tts.cloudKeySet' : 'tts.cloudKeyMissing') }}</span></span>
               <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m9 5 7 7-7 7" /></svg>
             </button>
+            <div v-if="isCustom" class="vp-row">
+              <button class="vp-pick" :disabled="!hasKey || !cloudVoice" @click="pickCloud(cloudVoice)">{{ cloudVoice || t('tts.cloudVoiceId') }}</button>
+              <button class="btn btn-sm" :disabled="busy || !hasKey || !cloudVoice" @click="play('cloud', cloudVoice)">{{ t('tts.audition') }}</button>
+            </div>
             <template v-for="(rows, group) in cloudGroups" :key="group">
               <h3 class="vp-group">{{ t(group === 'female' ? 'tts.cloudGroupFemale' : 'tts.cloudGroupMale') }}</h3>
               <ul class="vp-list">
@@ -350,8 +356,8 @@ onBeforeUnmount(stopPreview)
                 </li>
               </ul>
             </template>
-            <h3 class="vp-group">{{ t('tts.cloudGroupOther') }}</h3>
-            <ul class="vp-list">
+            <h3 v-if="!isCustom" class="vp-group">{{ t('tts.cloudGroupOther') }}</h3>
+            <ul v-if="!isCustom" class="vp-list">
               <li class="vp-row" :class="{ current: isCurrent('cloud', cloudVoice) && cloudCustom }">
                 <button class="vp-pick" role="radio" :aria-checked="native ? settings.ttsEngine === 'cloud' && cloudCustom : cloudCustom" @click="openCustom">
                   <span class="vp-avatar" aria-hidden="true">ID</span>
@@ -377,6 +383,13 @@ onBeforeUnmount(stopPreview)
           <span>{{ t('tts.cloudKey') }}</span>
           <input v-model="apiKey" class="input" type="password" autocomplete="new-password" :placeholder="t('tts.cloudKeyPh')" />
         </label>
+        <label v-if="isCustom" class="vp-field"><span>{{ t('tts.cloudUrl') }}</span><input v-model.trim="settings.customUrl" type="url" autocomplete="off" spellcheck="false" class="input" placeholder="https://example.com" /></label>
+        <label v-if="isCustom" class="vp-field"><span>{{ t('tts.cloudModel') }}</span><input v-model="settings.customModel" class="input" /></label>
+        <label v-if="isCustom" class="vp-field">
+          <span>{{ t('tts.cloudVoiceId') }}</span>
+          <input v-model.trim="settings.customVoice" class="input" autocomplete="off" spellcheck="false" />
+        </label>
+        <a v-if="isMimo" class="vp-link" href="https://mimo.mi.com?ref=4FRQEQ" target="_blank" rel="noopener noreferrer">{{ t('tts.mimoRegister') }} ↗</a>
         <label v-if="isDoubao" class="vp-field">
           <span>{{ t('tts.cloudAppId') }}</span>
           <input v-model="settings.doubaoAppId" class="input" autocomplete="off" :placeholder="t('tts.cloudAppIdPh')" />
@@ -385,7 +398,7 @@ onBeforeUnmount(stopPreview)
           <span class="vp-text"><span class="vp-name">{{ t('tts.cloudModel') }}</span><span class="vp-traits">{{ settings.minimaxModel }}</span></span>
           <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m9 5 7 7-7 7" /></svg>
         </button>
-        <p class="vp-desc">{{ t(settings.cloudTtsProvider === 'bailian' ? 'tts.cloudHintBailian' : 'tts.cloudHint') }}</p>
+        <p class="vp-desc">{{ t(isCustom ? 'tts.customServiceHint' : isMimo ? 'tts.mimoHint' : settings.cloudTtsProvider === 'bailian' ? 'tts.cloudHintBailian' : 'tts.cloudHint') }}</p>
       </section>
 
       <!-- 第四级: MiniMax 模型 -->

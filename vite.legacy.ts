@@ -22,6 +22,22 @@ export const BROWSER_TARGET = ['chrome89', 'edge89', 'firefox89', 'safari15', 'i
  * 已直接写进 fork; 上游 paginator.js 不再被打包, 这些规则只在上游文件重新被引用时生效。
  */
 const LOOKBEHIND_REWRITES: { file: RegExp; from: string; to: string }[] = [
+  // 重新配对后即使跨页编号不变，也必须重新载入页面。定位跟随实际显示的那一侧。
+  {
+    file: /[\\/]foliate-js[\\/]fixed-layout\.js$/,
+    from: 'this.spread = rendition?.spread',
+    to: 'this.#index = -1; this.spread = rendition?.spread',
+  },
+  {
+    file: /[\\/]foliate-js[\\/]fixed-layout\.js$/,
+    from: "this.side === 'left'",
+    to: "this.#side === 'left'",
+  },
+  {
+    file: /[\\/]foliate-js[\\/]fixed-layout\.js$/,
+    from: 'if (index === this.#index) {',
+    to: 'if (index === this.#index) { this.#side = side;',
+  },
   {
     // foliate-js 去掉 -epub- 前缀: 前一个字符被捕获后原样放回, 结果与后行断言一致。
     file: /[\\/]foliate-js[\\/]paginator\.js$/,

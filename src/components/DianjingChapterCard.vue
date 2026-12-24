@@ -7,13 +7,13 @@ import { computed } from 'vue'
 import { t } from '../i18n'
 import type { Dianjing } from '../composables/useDianjing'
 
-const props = defineProps<{ dj: Dianjing }>()
+const props = defineProps<{ dj: Dianjing; mobile?: boolean }>()
 const data = computed(() => props.dj.chapterCard.value)
 const label = computed(() => t(data.value?.mode === 'recap' ? 'dianjing.chapterRecap' : 'dianjing.chapterGist'))
 </script>
 
 <template>
-  <aside v-if="data" class="dj-chapter" :aria-label="label">
+  <aside v-if="data" class="dj-chapter" :class="{ mobile }" :aria-label="label">
     <header class="dj-chapter-head">
       <span class="dj-chapter-label">{{ label }}<template v-if="data.mode === 'recap' && data.title"> · {{ data.title }}</template></span>
       <button type="button" class="btn btn-ghost btn-sm btn-icon" :aria-label="t('dianjing.collapse')" :title="t('dianjing.collapse')" @click="dj.collapseChapterCard()">
@@ -37,11 +37,24 @@ const label = computed(() => t(data.value?.mode === 'recap' ? 'dianjing.chapterR
   border-radius: var(--radius-lg);
   box-shadow: var(--shadow-md);
   padding: var(--space-3) var(--space-4);
-  width: min(560px, calc(100vw - 24px));
+  width: min(560px, calc(100vw - var(--lr-safe-left, 0px) - var(--lr-safe-right, 0px) - 16px));
+  box-sizing: border-box;
+  overflow-wrap: anywhere;
+  max-height: min(70vh, 520px);
+  overflow-y: auto;
   display: flex;
   flex-direction: column;
   gap: var(--space-2);
   color: var(--text);
+}
+.dj-chapter.mobile {
+  flex: none;
+  margin-left: var(--lr-safe-left);
+  margin-right: var(--lr-safe-right);
+  padding-bottom: calc(var(--space-3) + var(--lr-safe-bottom));
+  width: auto;
+  align-self: stretch;
+  max-height: 50%;
 }
 .dj-chapter-head {
   display: flex;

@@ -47,6 +47,8 @@ export const SETTINGS_SYNC_SPEC: SettingsSpec = {
     /** 字体名: 别的设备没有这个字体时按 CSS 回退, 照样同步 */
     fontFamily: SYNC,
     writingMode: SYNC,
+    comicSpread: SYNC,
+    comicDirection: SYNC,
     pageTurn: SYNC,
     followFinger: SYNC,
     tapGrid: SYNC,
@@ -75,6 +77,7 @@ export const SETTINGS_SYNC_SPEC: SettingsSpec = {
   customFonts: LOCAL,
   githubBookRepos: SYNC,
   seriesIds: SYNC,
+  booklistOrder: SYNC,
   autoReadSeconds: SYNC,
   volumeKeyTurn: SYNC,
   oneHandTurn: SYNC,
@@ -105,6 +108,12 @@ export const SETTINGS_SYNC_SPEC: SettingsSpec = {
   bailianRegion: SECRET,
   bailianVoice: SYNC,
   bailianApiKey: SECRET,
+  customApiKey: LOCAL,
+  customModel: LOCAL,
+  customVoice: LOCAL,
+  customUrl: LOCAL,
+  mimoApiKey: LOCAL,
+  mimoVoice: SYNC,
   /** 网络环境相关: 代理只对这台设备 / 这个浏览器有意义 */
   corsProxy: LOCAL,
   httpProxy: LOCAL,
@@ -126,6 +135,7 @@ export const SETTINGS_SYNC_SPEC: SettingsSpec = {
   aiExplainPrompt: SYNC,
   /** 存的提示词整组同步 (按最后一次修改) */
   aiPrompts: SYNC,
+  aiFontSize: LOCAL,
   translateTarget: SYNC,
   /** 模型按设备下载, 用不用也按设备 */
   localTranslate: LOCAL,
@@ -225,6 +235,8 @@ export const SETTINGS_SYNC_SPEC: SettingsSpec = {
   /** 可选功能开关 (书单推荐 / 互传) 是使用偏好, 随同步带到其他设备 */
   features: {
     recommendedBooklists: SYNC,
+    resumeCard: SYNC,
+    papersNav: SYNC,
     transfer: SYNC,
   },
   /** 新划线的风格 */

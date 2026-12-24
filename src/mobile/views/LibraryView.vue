@@ -45,6 +45,8 @@ import type { BookMeta } from '../../storage/index.ts'
 import { t } from '../../i18n/index.ts'
 import { draftHasTag, parseTagDraft, toggleTagInDraft } from '../../services/tagDraft.ts'
 import { useSettings } from '../../stores/settings.ts'
+import BooklistMove from '../../components/BooklistMove.vue'
+import { orderLists } from '../../services/booklistOrder.ts'
 
 const router = useRouter()
 const route = useRoute()
@@ -147,7 +149,7 @@ const tagDraft = ref('')
 const activeBooklistId = ref(paperMode.value ? '' : readerReturnBooklist ?? '')
 readerReturnBooklist = null
 const showBooklistOverview = ref(false)
-const visibleBooklists = computed(() => library.booklists.filter(list => !keyword.value.trim() || list.name.toLocaleLowerCase().includes(keyword.value.trim().toLocaleLowerCase())))
+const visibleBooklists = computed(() => orderedBooklists.value.filter(list => !keyword.value.trim() || list.name.toLocaleLowerCase().includes(keyword.value.trim().toLocaleLowerCase())))
 function showBooklists() { showBooklistOverview.value = true; activeBooklistId.value = ''; keyword.value = ''; tagFilter.value = ''; shelfStatus.value = 'all' }
 function openBooklist(id: string) { showBooklistOverview.value = false; activeBooklistId.value = id; keyword.value = ''; tagFilter.value = ''; shelfStatus.value = 'all' }
 const showBooklistCreate = ref(false)
@@ -245,6 +247,8 @@ const kindBooks = computed(() =>
 
 const activeBooklist = computed(() =>
   library.booklists.find(item => item.id === activeBooklistId.value))
+const orderedBooklists = computed(() => orderLists(library.booklists, settings.booklistOrder))
+
 
 const inSeries = computed(() => !!activeBooklistId.value && settings.seriesIds.includes(activeBooklistId.value))
 // Number the complete series before applying search, tags or an alternate sort.
@@ -694,7 +698,7 @@ const menuBook = computed(() => library.books.find(book => book.id === menuBookI
 
 /** 最近打开的书; 搜索 / 筛选 / 书单 / 选择时不显示 */
 const resumeBook = computed(() => {
-  if (!phone.value || manageMode.value) return undefined
+  if (!phone.value || manageMode.value || settings.features.resumeCard === 'off') return undefined
   if (keyword.value.trim() || tagFilter.value || activeBooklistId.value || paperStatus.value) return undefined
   let last: BookMeta | undefined
   for (const book of kindBooks.value) if (book.lastReadAt && (!last || book.lastReadAt > (last.lastReadAt ?? 0))) last = book
@@ -825,7 +829,7 @@ async function batchClearTags() {
       <div class="heading">
         <h1 class="library-tabs" :aria-label="t('library.title')">
           <router-link to="/library" replace>{{ t('library.books') }}</router-link>
-          <router-link to="/papers" replace>{{ t('nav.papers') }}</router-link>
+          <router-link v-if="settings.features.papersNav" to="/papers" replace>{{ t('nav.papers') }}</router-link>
         </h1>
         <span v-if="library.loaded" class="count">
           {{ t(paperMode ? 'library.paperCount' : 'library.bookCount', { count: kindBooks.length }) }}<template v-if="totalReadingTime && !phone"> · {{ t('library.totalReading', { time: totalReadingTime }) }}</template>
@@ -951,11 +955,11 @@ async function batchClearTags() {
     <p v-if="!phone" class="add-books-hint">{{ t(touchPrimary ? 'library.addFormatsHintTouch' : 'library.addFormatsHint') }}<span v-if="activeBooklist"> · {{ t('library.addIntoBooklist', { name: activeBooklist.name }) }}</span></p>
 
     <!-- 手机: 继续阅读 (最近打开的书) -->
-    <section v-if="resumeBook && !showBooklistOverview && !activeBooklistId" class="resume card" role="button" tabindex="0" :aria-label="`${t('library.continueReading')}: ${resumeBook.title}`" @click="openBook(resumeBook)" @keydown.enter.prevent="openBook(resumeBook)">
+    <section v-if="resumeBook && settings.features.resumeCard !== 'off' && !showBooklistOverview && !activeBooklistId" class="resume card" :class="{ 'cover-only': settings.features.resumeCard === 'cover' }" role="button" tabindex="0" :aria-label="`${t('library.continueReading')}: ${resumeBook.title}`" @click="openBook(resumeBook)" @keydown.enter.prevent="openBook(resumeBook)">
       <div class="resume-cover" aria-hidden="true">
         <BookCover :title="shortTitle(resumeBook.title)" :author="shortAuthor(resumeBook.author)" :src="library.coverUrls[resumeBook.id]" />
       </div>
-      <div class="resume-info">
+      <div v-if="settings.features.resumeCard === 'full'" class="resume-info">
         <span class="resume-eyebrow">{{ t('library.continueReadingAgo', { time: agoText(resumeBook.lastReadAt!) }) }}</span>
         <span class="resume-title">{{ shortTitle(resumeBook.title) }}</span>
         <span class="resume-author">{{ (paperMode ? resumeBook.author : shortAuthor(resumeBook.author)) || t('common.anonymous') }}</span>
@@ -1470,7 +1474,7 @@ async function batchClearTags() {
         </button>
         <div v-if="library.booklists.length" class="booklist-picker-list">
           <button
-            v-for="item in library.booklists"
+            v-for="item in orderedBooklists"
             :key="item.id"
             class="booklist-picker-row"
             :disabled="adding || !pendingBooks[item.id]?.length"
@@ -1519,7 +1523,7 @@ async function batchClearTags() {
         </div>
         <p class="modal-description">{{ t('library.manageBooklistsHint') }}</p>
         <div class="booklist-manage-list">
-          <div v-for="item in library.booklists" :key="item.id" class="booklist-manage-row">
+          <div v-for="(item, index) in orderedBooklists" :key="item.id" class="booklist-manage-row" :data-list-index="index">
             <input
               v-model="booklistRenames[item.id]"
               class="input"
@@ -1538,6 +1542,7 @@ async function batchClearTags() {
             <button class="btn btn-sm btn-danger" :disabled="deleting" @click="deleteBooklist(item.id)">
               {{ t('common.delete') }}
             </button>
+            <BooklistMove :lists="orderedBooklists" :index="index" />
           </div>
           <p v-if="!library.booklists.length" class="tag-manage-empty">
             {{ t('library.noBooklists') }}
@@ -3040,4 +3045,5 @@ async function batchClearTags() {
 .list-back { flex: none; white-space: nowrap; }
 @media (hover: hover) { .booklist-tile:hover { border-color: var(--brand); } }
 
+.resume.cover-only { width: fit-content; padding: var(--space-2); }
 </style>

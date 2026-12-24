@@ -532,3 +532,125 @@ test('桌面和 App 的自动提示与设置页共用更新检查，点击后重
   assert.match(update, /handleSidebarUpdate: \(\) => runUpdate\(\)/)
   assert.match(update, /await refresh\(true\)[\s\S]*?await downloadInstaller\(/)
 })
+
+// 2026-12-24 反馈复核：已保存的划线无法在网页改色，章节无法批量收起。
+test('1bb63251 已有划线改色并按章折叠，不影响全部导出', () => {
+  for (const root of ['src', 'src/mobile']) {
+    const view = read(`${root}/views/ReaderView.vue`)
+    assert.ok(view.includes('recolorHighlight('))
+    assert.ok(view.includes('<HighlightChapters'))
+  }
+  const groups = read('src/components/HighlightChapters.vue')
+  for (const key of ['notes.expandAll', 'notes.collapseAll', 'aria-expanded']) assert.ok(groups.includes(key))
+})
+// 2026-12-24 反馈复核：继续阅读卡无法隐藏；选区调整误翻页时无法在卡内修订。
+test('206d2210 继续阅读可隐藏；70c9deba 金句独立草稿', () => {
+  for (const root of ['src', 'src/mobile']) {
+    assert.ok(read(`${root}/views/LibraryView.vue`).includes("settings.features.resumeCard !== 'off'"))
+    assert.ok(read(`${root}/views/SettingsView.vue`).includes('settings.features.resumeCard'))
+  }
+  const card = read('src/components/QuoteCardDialog.vue')
+  assert.ok(card.includes('v-model="quoteDraft"') && card.includes('text: quoteDraft.value'))
+})
+
+test('cd54e404 / cdc0b507 论文入口可关闭且数据仍保留', () => {
+  for (const root of ['src', 'src/mobile']) {
+    const nav = read(root === 'src' ? 'src/App.vue' : 'src/mobile/views/LibraryView.vue')
+    assert.ok(nav.includes('/papers') && nav.includes('settings.features.papersNav'))
+    const settings = read(`${root}/views/SettingsView.vue`)
+    assert.match(settings, /settings\.features\.papersNav/)
+    assert.ok(settings.includes('to="/papers"'))
+  }
+  assert.match(read('src/stores/settings.ts'), /papersNav: true/)
+  assert.match(read('src/services/sync/settingsSync.ts'), /papersNav: SYNC/)
+})
+
+// 2026-12-24：AI 解读文字过小、手机横屏上文回顾只占左下角。
+test('190f998b 阅读助手可单独调字号，不覆盖正文', () => {
+  for (const file of ['src/views/ReaderView.vue', 'src/mobile/components/AiChatPanel.vue']) {
+    const panel = read(file)
+    assert.ok(panel.includes('<AiFontPicker') && panel.includes('settings.aiFontSize'))
+    assert.ok(panel.includes('font-size: var(--ai-font-size'))
+  }
+  assert.ok(read('src/services/sync/settingsSync.ts').includes('aiFontSize: LOCAL'))
+})
+test('428ad85c App 上文回顾跟随安全区，长文可滚动', () => {
+  const card = read('src/components/DianjingChapterCard.vue')
+  assert.ok(card.includes('overflow-y: auto') && card.includes('--lr-safe-left') && card.includes('--lr-safe-right'))
+  assert.ok(read('src/mobile/views/ReaderView.vue').includes('<DianjingChapterCard mobile'))
+})
+
+// 2026-12-24，88acb9cd：常用书单被新书单挤到后面，管理页无法移回前排。
+test('书单排序：手动顺序优先，未排序项保留原序，不重复或丢项', async () => {
+  const { orderLists, moveList } = await import('../src/services/booklistOrder.ts')
+  const lists = ['new', 'b', 'a'].map(id => ({ id }))
+  assert.deepEqual(orderLists(lists, []), lists)
+  const moved = moveList(lists, 'a', 'new')
+  assert.deepEqual(moved, ['a', 'new', 'b'])
+  assert.deepEqual(moveList(orderLists(lists, moved), 'a', 'b'), ['new', 'b', 'a'])
+  assert.deepEqual(orderLists(lists, ['deleted', 'a', 'a']).map(x => x.id), moved)
+  assert.deepEqual(lists.map(x => x.id), ['new', 'b', 'a'])
+  assert.equal(moveList(lists, 'unknown', 'a'), undefined)
+  assert.equal(moveList(lists, 'new', 'new'), undefined)
+})
+
+test('2026-12-24 复核 d9da861c：漫画切换方向与单双页，恢复原书排版且不影响流式书', async () => {
+  const { comicLayout } = await import('../src/services/comicLayout.ts')
+  const original = { dir: 'rtl', rendition: { layout: 'pre-paginated', spread: 'auto' } }
+  const apply = comicLayout(original)
+  apply({ comicSpread: 'double', comicDirection: 'ltr' })
+  assert.equal(original.dir, 'ltr')
+  assert.equal(original.rendition.spread, 'both')
+  apply({ comicSpread: 'single', comicDirection: 'rtl' })
+  assert.equal(original.rendition.spread, 'none')
+  apply({ comicSpread: 'original', comicDirection: 'original' })
+  assert.equal(original.dir, 'rtl')
+  assert.equal(original.rendition.spread, 'auto')
+  const flow = { rendition: { layout: 'reflowable' } }
+  comicLayout(flow)({ comicSpread: 'double', comicDirection: 'rtl' })
+  assert.deepEqual(flow, { rendition: { layout: 'reflowable' } })
+})
+
+test('2026-12-24 听书通知栏提供上一段、播放暂停、下一段操作', () => {
+  const kt = read('src-tauri/android/MainActivity.kt')
+  const service = kt.slice(kt.indexOf('class ListenService'))
+  assert.match(service, /ACTION_PREV/)
+  assert.match(service, /ACTION_TOGGLE/)
+  assert.match(service, /ACTION_NEXT/)
+  assert.match(service, /setAction\(name\)/)
+  assert.match(service, /onMediaKey\?\.invoke\("prev"\)/)
+  assert.match(service, /onMediaKey\?\.invoke\("next"\)/)
+  assert.match(service, /if \(state == "playing"\) "pause" else "play"/)
+})
+
+test('2026-12-24 反馈 21827965：自定义语音兼容 OpenAI Audio Speech，不复用其它厂商的 Key', async () => {
+  const { buildCloudRequest, cloudSignature } = await import('../src/services/cloudTts.ts')
+  const config = { cloudTtsProvider: 'custom', customApiKey: 'test-only', customVoice: 'speaker', customModel: 'model', customUrl: 'https://example.org/v1/' }
+  for (const url of ['https://example.org', config.customUrl, 'https://example.org/v1/audio/speech']) {
+    const r = buildCloudRequest({ ...config, customUrl: url }, 'sample', 1.5)
+    assert.equal(r.endpoint, 'https://example.org/v1/audio/speech')
+    assert.equal(r.provider, 'custom')
+    assert.equal(r.voice, 'speaker')
+    assert.equal(r.model, 'model')
+  }
+  assert.ok(!cloudSignature(config).includes(config.customApiKey))
+  for (const url of ['http://example.org', 'https://user:key@example.org', 'https://example.org?key=value']) {
+    assert.throws(() => buildCloudRequest({ ...config, customUrl: url }, 'sample', 1), /cloud_tts:config:/)
+  }
+})
+
+test('2026-12-24 反馈 cdc0b507：无 Web Speech 的手机上暂停、重读当前句、忽略迟到回调', async () => {
+  const { createAndroidSpeech } = await import('../src/services/androidSpeech.ts')
+  const events = [], calls = []
+  const player = createAndroidSpeech({ speak: (...args) => calls.push(args), stop: () => events.push('stop') })
+  const add = text => player.enqueue(text, 'voice', 'zh-CN', 1, () => events.push(text), result => events.push(result))
+  add('A'); add('B')
+  assert.equal(calls.length, 1)
+  player.event(calls[0][4], 'start'); player.pause(); player.resume()
+  player.event(calls[0][4], 'done')
+  assert.deepEqual(calls.map(c => c[0]), ['A', 'A'])
+  player.event(calls[1][4], 'done')
+  assert.equal(calls[2][0], 'B')
+  player.cancel(); player.event(calls[2][4], 'done')
+  assert.deepEqual(events, ['A', 'stop', 'done', 'stop', 'cancelled'])
+})
