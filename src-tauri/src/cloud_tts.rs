@@ -381,10 +381,10 @@ fn client(proxy: Option<&str>, fixed_endpoint: bool) -> Result<reqwest::Client, 
         builder = builder.redirect(reqwest::redirect::Policy::none());
     }
     if let Some(proxy) = proxy.map(str::trim).filter(|p| !p.is_empty()) {
-        let proxy = reqwest::Proxy::all(proxy).map_err(|e| fail("network", format!("代理地址无效: {e}")))?;
+        let proxy = reqwest::Proxy::all(proxy).map_err(|e| fail("config", format!("代理地址无效: {e}")))?;
         builder = builder.proxy(proxy);
     }
-    builder.build().map_err(|e| fail("network", e))
+    builder.build().map_err(|e| fail("config", e))
 }
 
 async fn send(builder: reqwest::RequestBuilder, body: &Value) -> Result<(u16, Vec<u8>), String> {

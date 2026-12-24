@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { useListeningSession } from '../../composables/useListeningSession'
 import AppSelect from '../../components/AppSelect.vue'
 import PdfPasswordPrompt from '../../components/PdfPasswordPrompt.vue'
 import { usePdfPassword } from '../../composables/usePdfPassword'
@@ -12,6 +13,7 @@ import { TTS_RATE_MAX, TTS_RATE_MIN, TTS_RATE_STOPS, rateText } from '../../serv
 import { pingUsage } from '../../services/usageStats'
 import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
 import { setVolumeKeyHandler } from '../../services/systemBars.ts'
+import { setListenMediaKeyHandler } from '../services/listenKeepAlive'
 import { useListenKeepAlive } from '../composables/useListenKeepAlive.ts'
 import { sleep } from '../../services/audioQueue.ts'
 import { useRoute, useRouter } from 'vue-router'
@@ -185,7 +187,10 @@ let resizeObserver: ResizeObserver | undefined
 let scrollScheduled = false
 let tocPositionScheduled = false
 
-const { pingAuto: pingReadingAuto } = useReadingTimer(bookId)
+const { pingAuto: pingReadingAuto } = useReadingTimer(bookId, {
+  foreground: () => readerVisible.value,
+  listening: () => ttsState.value === 'playing' && !reconnecting.value,
+})
 // 翻页 (含自动阅读、跳转) 算作在读
 // 页码变化也可能来自自动滚动, 按自动推进计; 手动滚动由 window 上的 wheel/touch 计入
 watch(currentPage, () => pingReadingAuto())
@@ -3338,7 +3343,43 @@ const voiceSheet = ref(false)
 const voiceSummary = useVoiceSummary()
 const unavailableVoice = computed(() => (settings.ttsEngine === 'system' || !edgeAvailable()) && !systemSpeechAvailable()
   ? t('tts.systemUnsupported') : '')
+watch(ttsState, state => {
+  setListenMediaKeyHandler(state === 'stopped' ? null : key => {
+    if (key === 'stop') stopTTS()
+    else if (key === 'play' || key === 'pause') {
+      if (ttsState.value === 'paused') resumeTTS()
+      else if (key === 'pause') pauseTTS()
+    } else {
+      const page = spokenPage.value + (key === 'next' ? 1 : -1)
+      if (page < 1 || page > pageCount.value) return
+      const paused = ttsState.value === 'paused'
+      gotoPage(page)
+      void startTTS(page)
+      if (paused) pauseTTS()
+    }
+  })
+}, { flush: 'sync' })
+onBeforeUnmount(() => setListenMediaKeyHandler(null))
 let ttsSession = 0
+const readerVisible = computed(() => route.path === '/read-paper/' + bookId)
+const reconnecting = ref(false)
+const spokenPage = ref(1)
+useListeningSession(ttsState, {
+  title: () => meta.value?.title ?? '',
+  detail: () => ttsState.value === 'paused' ? t('tts.paused') : reconnecting.value ? t('tts.reconnecting')
+    : t('library.paperPages', { current: spokenPage.value, total: pageCount.value }),
+  toggle: () => ttsState.value === 'paused' ? resumeTTS() : pauseTTS(),
+  stop: stopTTS,
+})
+watch(readerVisible, visible => {
+  if (!visible) {
+    ttsPanel.value = false
+    if (isFullscreen.value) void setFullscreen(false)
+  } else if (ttsState.value !== 'stopped') {
+    gotoPage(spokenPage.value)
+    ttsPanel.value = true
+  }
+}, { flush: 'post' })
 
 /** 长文本按标点切块, 避免超长 utterance 在部分引擎上卡死 */
 function splitChunks(text: string, max = 400): string[] {
@@ -3372,18 +3413,20 @@ async function openTTSPanel() {
   if (ttsPanel.value) autoPanel.value = false
 }
 
-async function startTTS() {
+async function startTTS(page = currentPage.value) {
   if (unavailableVoice.value) {
     toast(unavailableVoice.value, 'error')
     return
   }
   const session = ++ttsSession
+  reconnecting.value = false
+  spokenPage.value = page
   stopSpeech()
   resetEdgeFailure()
   stopAutoRead()
   ttsState.value = 'playing'
   try {
-    let pageNum = currentPage.value
+    let pageNum = page
     let spokeAnything = false
     while (session === ttsSession && !ttsStopped() && pageNum <= pageCount.value) {
       const text = await pageTextFor(pageNum)
@@ -3401,9 +3444,15 @@ async function startTTS() {
             if (session !== ttsSession || ttsStopped()) return
             upcoming.push(...nextPageChunks.slice(0, 2 - upcoming.length))
           }
-          const speaking = speakText(chunks[ci])
+          spokenPage.value = pageNum
+          const speaking = speakText(chunks[ci], waiting => {
+            if (session === ttsSession) reconnecting.value = waiting
+          })
           upcoming.forEach((next, i) => prefetchSpeech(next, i + 1))
-          await speaking
+          if (await speaking === 'cancelled') {
+            if (session === ttsSession) stopTTS()
+            return
+          }
           pingReadingAuto()
         }
       }
@@ -3435,6 +3484,7 @@ function resumeTTS() {
 
 function stopTTS() {
   ttsSession++
+  reconnecting.value = false
   ttsState.value = 'stopped'
   stopSpeech()
 }
@@ -3605,6 +3655,7 @@ function runPdfShortcutCommand(command: PdfReaderShortcutCommandId) {
 }
 
 function handleKeydown(e: KeyboardEvent) {
+  if (!readerVisible.value) return
   dispatchPdfReaderShortcut(e, isMacPlatform, {
     state: {
       isPaper: isPaper.value,
@@ -3636,7 +3687,7 @@ function closeTopPdfPanel() {
   else if (presentationMode.value) void exitPresentation()
   else if (isFullscreen.value) void setFullscreen(false)
 }
-const pdfSurfaceOpen = computed(() => !!(moreMenu.value || shortcutsOpen.value || typographyOpen.value
+const pdfSurfaceOpen = computed(() => readerVisible.value && !!(moreMenu.value || shortcutsOpen.value || typographyOpen.value
   || zoomMenu.value || selTr.value || selection.value || ttsPanel.value || autoPanel.value
   || drawerOpen.value || pdfSearchOpen.value || rightTab.value || presentationMode.value || isFullscreen.value))
 watch(pdfSurfaceOpen, (open, _previous, cleanup) => {
@@ -3777,7 +3828,7 @@ onMounted(async () => {
 })
 
 // 安卓音量键翻页 (设置在 EPUB 阅读器的排版面板里, 两边共用): 听书播放时照常调音量
-const volumeKeysActive = computed(() => settings.volumeKeyTurn && !loading.value && !error.value && ttsState.value !== 'playing')
+const volumeKeysActive = computed(() => readerVisible.value && settings.volumeKeyTurn && !loading.value && !error.value && ttsState.value !== 'playing')
 watch(volumeKeysActive, on => setVolumeKeyHandler(on ? key => (key === 'prev' ? prevPage() : nextPage()) : null), { immediate: true })
 
 onBeforeUnmount(() => {
@@ -5082,6 +5133,7 @@ onBeforeUnmount(() => clearTimeout(phoneBarsTimer))
 
     <!-- 听书控制条 (藏书 PDF) -->
     <div v-if="ttsPanel" class="tts-panel card">
+      <p v-if="reconnecting" role="status">{{ t('tts.reconnecting') }}</p>
       <div class="tts-row">
         <button
           class="btn btn-sm btn-primary"

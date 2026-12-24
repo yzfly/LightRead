@@ -1,4 +1,7 @@
 <script setup lang="ts">
+import ListenNetworkOption from '../components/ListenNetworkOption.vue'
+import { cloudErrorCode, cloudErrorTextKey } from '../services/cloudTts'
+import { useListeningSession } from '../composables/useListeningSession'
 import AppSelect from '../components/AppSelect.vue'
 import PdfPasswordPrompt from '../components/PdfPasswordPrompt.vue'
 import { usePdfPassword } from '../composables/usePdfPassword'
@@ -184,7 +187,10 @@ let resizeObserver: ResizeObserver | undefined
 let scrollScheduled = false
 let tocPositionScheduled = false
 
-const { pingAuto: pingReadingAuto } = useReadingTimer(bookId)
+const { pingAuto: pingReadingAuto } = useReadingTimer(bookId, {
+  foreground: () => readerVisible.value,
+  listening: () => ttsState.value === 'playing' && !reconnecting.value,
+})
 // 翻页 (含自动阅读、跳转) 算作在读
 // 页码变化也可能来自自动滚动, 按自动推进计; 手动滚动由 window 上的 wheel/touch 计入
 watch(currentPage, () => pingReadingAuto())
@@ -3551,6 +3557,25 @@ const ttsPanel = ref(false)
 const ttsState = ref<'stopped' | 'playing' | 'paused'>('stopped')
 const ttsVoices = ref<{ name: string; lang: string }[]>([])
 let ttsSession = 0
+const readerVisible = computed(() => route.path === '/read-paper/' + bookId)
+const reconnecting = ref(false)
+const spokenPage = ref(1)
+useListeningSession(ttsState, {
+  title: () => meta.value?.title ?? '',
+  detail: () => ttsState.value === 'paused' ? t('tts.paused') : reconnecting.value ? t('tts.reconnecting')
+    : t('library.paperPages', { current: spokenPage.value, total: pageCount.value }),
+  toggle: () => ttsState.value === 'paused' ? resumeTTS() : pauseTTS(),
+  stop: stopTTS,
+})
+watch(readerVisible, visible => {
+  if (!visible) {
+    ttsPanel.value = false
+    if (isFullscreen.value) void setFullscreen(false)
+  } else if (ttsState.value !== 'stopped') {
+    gotoPage(spokenPage.value)
+    ttsPanel.value = true
+  }
+}, { flush: 'post' })
 
 /** 长文本按标点切块, 避免超长 utterance 在部分引擎上卡死 */
 function splitChunks(text: string, max = 400): string[] {
@@ -3590,14 +3615,16 @@ async function openTTSPanel() {
   }
 }
 
-async function startTTS() {
+async function startTTS(page = currentPage.value) {
   const session = ++ttsSession
+  reconnecting.value = false
+  spokenPage.value = page
   stopSpeech()
   resetEdgeFailure()
   stopAutoRead()
   ttsState.value = 'playing'
   try {
-    let pageNum = currentPage.value
+    let pageNum = page
     let spokeAnything = false
     while (session === ttsSession && !ttsStopped() && pageNum <= pageCount.value) {
       const text = await pageTextFor(pageNum)
@@ -3615,9 +3642,15 @@ async function startTTS() {
             if (session !== ttsSession || ttsStopped()) return
             upcoming.push(...nextPageChunks.slice(0, 2 - upcoming.length))
           }
-          const speaking = speakText(chunks[ci])
+          spokenPage.value = pageNum
+          const speaking = speakText(chunks[ci], waiting => {
+            if (session === ttsSession) reconnecting.value = waiting
+          })
           upcoming.forEach((next, i) => prefetchSpeech(next, i + 1))
-          await speaking
+          if (await speaking === 'cancelled') {
+            if (session === ttsSession) stopTTS()
+            return
+          }
           pingReadingAuto()
         }
       }
@@ -3632,7 +3665,8 @@ async function startTTS() {
     }
   } catch (e) {
     console.error(e)
-    toast(t('tts.error'), 'error')
+    const code = cloudErrorCode(e)
+    toast(t(code ? cloudErrorTextKey(code, settings.cloudTtsProvider) : 'tts.error'), 'error')
   }
   if (session === ttsSession) ttsState.value = 'stopped'
 }
@@ -3649,6 +3683,7 @@ function resumeTTS() {
 
 function stopTTS() {
   ttsSession++
+  reconnecting.value = false
   ttsState.value = 'stopped'
   stopSpeech()
 }
@@ -3836,6 +3871,7 @@ function runPdfShortcutCommand(command: PdfReaderShortcutCommandId) {
 }
 
 function handleKeydown(e: KeyboardEvent) {
+  if (!readerVisible.value) return
   dispatchPdfReaderShortcut(e, isMacPlatform, {
     state: {
       isPaper: isPaper.value,
@@ -5102,6 +5138,7 @@ onBeforeUnmount(() => {
 
     <!-- 听书控制条 (藏书 PDF) -->
     <div v-if="ttsPanel" class="tts-panel card">
+      <p v-if="reconnecting" role="status">{{ t('tts.reconnecting') }}</p>
       <div class="tts-row">
         <button
           class="btn btn-sm btn-primary"
@@ -5135,6 +5172,7 @@ onBeforeUnmount(() => {
           <button v-if="sapiPlatform()" :class="{ active: settings.ttsEngine === 'sapi' }" :title="t('tts.engineSapiTitle')" @click="settings.ttsEngine = 'sapi'; resetEdgeFailure()">{{ t('tts.engineSapi') }}</button>
         </div>
       </div>
+      <ListenNetworkOption v-if="edgeAvailable() && (settings.ttsEngine === 'edge' || settings.ttsEngine === 'cloud')" />
       <div v-if="edgeAvailable() && settings.ttsEngine === 'edge'" class="tts-row">
         <label>{{ t('tts.voice') }}</label>
         <AppSelect v-model="settings.edgeVoice" class="input" :aria-label="t('tts.voice')">

@@ -4,7 +4,7 @@ import AppSelect from './AppSelect.vue'
 import { useSettings } from '../stores/settings'
 import { t } from '../i18n'
 import { toast } from '../services/toast'
-import { applyCloudService, CLOUD_SERVICES, cloudErrorCode, cloudErrorTextKey, cloudKeyField, cloudServiceOf, cloudSynthesize, cloudVoiceField, MINIMAX_MODELS, voicesOf, type CloudService } from '../services/cloudTts'
+import { updateSpeechUrl, applyCloudService, CLOUD_SERVICES, cloudErrorCode, cloudErrorTextKey, cloudKeyField, cloudServiceOf, cloudSynthesize, cloudVoiceField, MINIMAX_MODELS, voicesOf, type CloudService } from '../services/cloudTts'
 import { playAudio } from '../services/edgeTts'
 import { resetEdgeFailure } from '../services/tts'
 
@@ -22,6 +22,10 @@ const isDoubao = computed(() => settings.cloudTtsProvider === 'doubao')
 const isMinimax = computed(() => settings.cloudTtsProvider === 'minimax')
 const isMimo = computed(() => settings.cloudTtsProvider === 'mimo')
 const isCustom = computed(() => settings.cloudTtsProvider === 'custom')
+const speechUrl = computed({
+  get: () => settings.customUrl,
+  set: (value: string) => updateSpeechUrl(settings, value),
+})
 const apiKey = computed({
   get: () => settings[cloudKeyField(settings.cloudTtsProvider)],
   set: value => { settings[cloudKeyField(settings.cloudTtsProvider)] = value },
@@ -76,10 +80,10 @@ async function audition() {
     </label>
     <label class="cloud-field">
       <span>{{ t('tts.cloudKey') }}</span>
-      <input v-model="apiKey" class="input" type="password" autocomplete="new-password" :placeholder="t('tts.cloudKeyPh')" />
+      <input :disabled="busy && isCustom" v-model="apiKey" class="input" type="password" autocomplete="new-password" :placeholder="t('tts.cloudKeyPh')" />
     </label>
-    <label v-if="isCustom" class="cloud-field"><span>{{ t('tts.cloudUrl') }}</span><input v-model.trim="settings.customUrl" type="url" autocomplete="off" spellcheck="false" class="input" placeholder="https://example.com" /></label>
-    <label v-if="isCustom" class="cloud-field"><span>{{ t('tts.cloudModel') }}</span><input v-model="settings.customModel" class="input" /></label>
+    <label v-if="isCustom" class="cloud-field"><span>{{ t('tts.cloudUrl') }}</span><input :disabled="busy" v-model.trim="speechUrl" type="url" autocomplete="off" spellcheck="false" class="input" placeholder="https://example.com" /></label>
+    <label v-if="isCustom" class="cloud-field"><span>{{ t('tts.cloudModel') }}</span><input :disabled="busy" v-model="settings.customModel" class="input" /></label>
     <a v-if="isMimo" class="cloud-mimo-link" href="https://mimo.mi.com?ref=4FRQEQ" target="_blank" rel="noopener noreferrer">{{ t('tts.mimoRegister') }} ↗</a>
     <label v-if="isDoubao" class="cloud-field">
       <span>{{ t('tts.cloudAppId') }}</span>
@@ -92,13 +96,13 @@ async function audition() {
     <div class="cloud-field">
       <span>{{ t('tts.voice') }}</span>
       <div class="cloud-voice">
-        <AppSelect v-model="voiceChoice" :options="voiceOptions" :aria-label="t('tts.voice')" />
+        <AppSelect :disabled="busy && isCustom" v-model="voiceChoice" :options="voiceOptions" :aria-label="t('tts.voice')" />
         <button class="btn btn-sm" :disabled="busy || auditioning || !apiKey.trim()" @click="audition">{{ t('tts.audition') }}</button>
       </div>
     </div>
     <label v-if="customMode" class="cloud-field">
       <span>{{ t('tts.cloudVoiceId') }}</span>
-      <input v-model="voice" class="input" autocomplete="off" spellcheck="false" :placeholder="t('tts.cloudVoiceIdPh')" />
+      <input :disabled="busy && isCustom" v-model="voice" class="input" autocomplete="off" spellcheck="false" :placeholder="t('tts.cloudVoiceIdPh')" />
     </label>
     <p class="cloud-hint">{{ t(isCustom ? 'tts.customServiceHint' : isMimo ? 'tts.mimoHint' : settings.cloudTtsProvider === 'bailian' ? 'tts.cloudHintBailian' : 'tts.cloudHint') }}</p>
   </div>

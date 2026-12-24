@@ -86,6 +86,7 @@ export interface PrefetchOptions<T> {
    */
   warm?: (chunk: ListenChunk) => Promise<number>
   cacheSeconds?: number
+  allowWarm?: () => boolean
 }
 
 interface Slot<T> {
@@ -173,7 +174,8 @@ export class ChunkPrefetcher<T> {
    */
   get growing(): boolean {
     if (this.cancelled) return false
-    if (this.reading || this.slots.some(slot => slot.state === 'queued' || slot.state === 'running' || slot.state === 'loading')) return true
+    if (this.reading || this.slots.some(slot => slot.state === 'running' || slot.state === 'loading')) return true
+    if (this.slots.some((slot, i) => slot.state === 'queued' && this.isNear(i))) return true
     if (this.slots.some((slot, i) => slot.state === 'cached' && this.isNear(i))) return true
     const room = this.bufferedSeconds() < this.horizon() && (this.slots.length < this.opts.maxChunks || !!this.opts.warm)
     return room && (!this.sourceDone || this.pending.length > 0)
@@ -231,7 +233,7 @@ export class ChunkPrefetcher<T> {
 
   /** 预取到播放前多少秒: 有提前缓存时取两者中长的 */
   private horizon(): number {
-    const cache = this.opts.warm ? this.opts.cacheSeconds ?? 0 : 0
+    const cache = this.opts.warm && this.opts.allowWarm?.() !== false ? this.opts.cacheSeconds ?? 0 : 0
     return Math.max(this.opts.lookaheadSeconds, Number.isFinite(cache) ? cache : 0)
   }
 
@@ -256,7 +258,8 @@ export class ChunkPrefetcher<T> {
       if (near && slot.state === 'cached') this.load(slot)
       if (slot.state !== 'queued' || this.running >= o.concurrency) continue
       if (near) this.run(slot)
-      else this.cache(slot)
+      else if (o.allowWarm?.() !== false) this.cache(slot)
+      else break
     }
   }
 
@@ -425,7 +428,7 @@ interface PendingSleep { at: number; done: () => void }
 const pendingSleeps = new Set<PendingSleep>()
 const liveTickers = new Set<MarkTicker>()
 
-export const sleep = (ms: number) => new Promise<void>(resolve => {
+export function scheduleListenTimer(resolve: () => void, ms: number): () => void {
   const entry: PendingSleep = {
     at: performance.now() + ms,
     done: () => {
@@ -436,7 +439,13 @@ export const sleep = (ms: number) => new Promise<void>(resolve => {
   }
   pendingSleeps.add(entry)
   const timer = setTimeout(entry.done, ms)
-})
+  return () => {
+    pendingSleeps.delete(entry)
+    clearTimeout(timer)
+  }
+}
+
+export const sleep = (ms: number) => new Promise<void>(resolve => scheduleListenTimer(resolve, ms))
 
 /** 放行已到点的等待, 并让句子标记按时钟自检一次; 没有到点的什么都不做 */
 export function pumpListenTimers(): void {

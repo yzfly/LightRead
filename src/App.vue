@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import ListeningOutlet from './components/ListeningOutlet.vue'
 import { pingUsage } from './services/usageStats'
 import { localVoiceOffered, refreshLocalLlm } from './services/localLlm'
 import { withoutKokoro } from './services/retiredKokoro'
@@ -215,7 +216,7 @@ const settingsNav = { path: '/settings', labelKey: 'nav.settings', icon: 'M9 3h6
         </div>
       </aside>
       <main ref="mainEl" class="main">
-        <router-view :key="route.fullPath" />
+        <ListeningOutlet />
       </main>
       <BabeldocTaskStatus />
       <LibraryUploadStatus />

@@ -192,6 +192,7 @@ try {
     await p.keyboard.press('Escape'); assert.equal(await p.locator('[data-app-modal]').count(),0); assert.equal(await p.locator('.tts-panel').count(),1)
     await nextSpoken(() => p.evaluate(() => speechSynthesis.finish()))
     assert.equal((await spoken()).rate,1.5, 'next sentence uses selected rate')
+    assert.equal(await p.locator('.tts-buffering').count(), 0, 'system speech has already started')
     await p.locator('.listen-options button').nth(1).click()
     // 音色是分页的音色面板 (网页上只有「系统」一页)
     await p.locator('[data-app-modal]').last().getByRole('radio',{name:/QA Chinese/}).click()

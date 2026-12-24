@@ -231,6 +231,17 @@ export function isTransientCloudError(error: unknown): boolean {
   return code === 'network' || code === 'server' || code === 'rate'
 }
 
+export function updateSpeechUrl(settings: Pick<CloudTtsSettings, 'customUrl' | 'customApiKey'>, value: string) {
+  const previous = settings.customUrl.trim()
+  const next = value.trim()
+  if (previous && previous !== next) {
+    const before = speechEndpoint(previous)
+    const after = speechEndpoint(next)
+    if (!before || !after || new URL(before).origin !== new URL(after).origin) settings.customApiKey = ''
+  }
+  settings.customUrl = next
+}
+
 function speechEndpoint(raw: string): string | null {
   try {
     const url = new URL(raw.trim())

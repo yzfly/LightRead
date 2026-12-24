@@ -372,4 +372,4 @@ Content-Type: application/json
 
 ### MiMo
 
-MiMo TTS 已按官方 `v1/chat/completions` 音频协议接入，使用用户自有 API Key；设置页显示限时免费与注册入口。通用自定义 TTS 另按 `/v1/audio/speech` 标准接入。
+MiMo TTS 已按官方 `v1/chat/completions` 音频协议接入，使用用户自有 API Key；设置页提供申请入口，费用以服务商页面为准。通用自定义 TTS 另按 `/v1/audio/speech` 标准接入。
