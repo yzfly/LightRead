@@ -1169,6 +1169,7 @@ export default {
   'reader.clearAndClose': "Clear and close",
   'reader.fontSize': 'Size',
   'reader.lineHeight': "Line spacing",
+  'reader.paragraphSpacing': 'Paragraph spacing',
   'reader.margin': 'Margin',
   'reader.font': 'Font',
   'reader.fontDefault': 'Default',

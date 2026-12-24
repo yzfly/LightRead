@@ -37,6 +37,7 @@ export const SETTINGS_SYNC_SPEC: SettingsSpec = {
   reader: {
     fontSize: SYNC,
     lineHeight: SYNC,
+    paragraphSpacing: SYNC,
     gap: SYNC,
     theme: SYNC,
     flow: SYNC,

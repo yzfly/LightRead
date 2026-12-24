@@ -25,6 +25,7 @@ registerHooks({
 const { textBookTitle } = await import('../src/services/textToEpub.ts')
 const { ACCEPT_APP, APP_BOOK_MIME_TYPES } = await import('../src/services/plainText.ts')
 const { SUPPORTED_EXTS } = await import('../src/services/format.ts')
+const { detectFormat } = await import('../src/services/format.ts')
 const { draftHasTag, parseTagDraft, toggleTagInDraft } = await import('../src/services/tagDraft.ts')
 const { EXTRA_OPEN_MIME_TYPES, patchManifest } = await import('./patch-android-project.mjs')
 
@@ -50,6 +51,40 @@ test('Markdown 书名取文件名, 不取正文第一个标题', () => {
   const src = read('src/services/textToEpub.ts')
   const mdBranch = src.slice(src.indexOf("} else if (format === 'md') {"), src.indexOf('} else {', src.indexOf("} else if (format === 'md') {")))
   assert.doesNotMatch(mdBranch, /title\s*=/, 'Markdown 分支又在改书名')
+})
+
+// 2026-12-23 反馈中把 EPUB 写成 ePUP 的文件无法导入。
+test('ePUP 扩展名按 EPUB 导入，并出现在桌面与 App 文件筛选器', () => {
+  assert.equal(detectFormat('我的书.ePUP'), 'epub')
+  assert.ok(SUPPORTED_EXTS.includes('epup'))
+  assert.match(read('src-tauri/src/lib.rs'), /"epub", "epup",/)
+})
+
+// 2026-12-23 反馈要求可调段落间距，桌面与 App 使用同一持久化字段和 CSS。
+test('段落间距在桌面与 App 排版面板可调，并写入阅读 CSS', () => {
+  for (const path of ['src/components/TypographyPanel.vue', 'src/mobile/components/TypographyPanel.vue']) {
+    assert.match(read(path), /reader\.paragraphSpacing/)
+  }
+  for (const path of ['src/services/readerTheme.ts', 'src/mobile/services/readerTheme.ts']) {
+    assert.match(read(path), /prefs\.paragraphSpacing/)
+  }
+  assert.match(read('src/services/sync/settingsSync.ts'), /paragraphSpacing: SYNC/)
+})
+
+// 2026-12-23 自定义 API「测试通过」但助手 / 点睛实际请求失败时，常见原因是把完整端点再次拼成 /chat/completions。
+test('自定义 AI 接受 /v1 基址和完整 chat/completions 地址，助手与点睛共用规范化地址', () => {
+  const ai = read('src/services/ai.ts')
+  assert.match(ai, /export function chatCompletionsUrl\(/)
+  assert.match(ai, /chatCompletionsUrl\(cloud\.baseUrl\)/)
+  const dj = read('src/services/dianjing/client.ts')
+  assert.match(dj, /chatCompletionsUrl\(base\)/)
+})
+
+// 2026-12-23 Android PDF 菜单入口不能只依赖双击呼出沉浸式顶栏。
+test('手机 PDF 顶栏收起后仍有明确的菜单浮动入口', () => {
+  const view = read('src/mobile/views/PaperReaderView.vue')
+  assert.match(view, /class="phone-menu-fab"/)
+  assert.match(view, /@click="showPhoneMenu"/)
 })
 
 // 2026-11-23 Android: azw / azw3 选不上, 改名成 .epub 才能导入

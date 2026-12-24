@@ -232,6 +232,11 @@ let systemFontsLoading = false
         <span class="tp-value">{{ reader.lineHeight.toFixed(1) }}</span>
       </div>
       <div class="set-row">
+        <span class="tp-label">{{ t('reader.paragraphSpacing') }}</span>
+        <input v-model.number="reader.paragraphSpacing" type="range" min="0" max="2" step="0.1" :aria-label="t('reader.paragraphSpacing')" />
+        <span class="tp-value">{{ reader.paragraphSpacing.toFixed(1) }}em</span>
+      </div>
+      <div class="set-row">
         <span class="tp-label">{{ t('reader.margin') }}</span>
         <input v-model.number="reader.gap" type="range" min="2" max="16" step="1" :aria-label="t('reader.margin')" />
         <span class="tp-value">{{ reader.gap }}%</span>

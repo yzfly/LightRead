@@ -12,7 +12,7 @@ export function restoredBookName(name: string, bytes: Uint8Array): string {
   else return name
   const current = detectFormat(name)
   if (current === ext || (ext === 'mobi' && (current === 'azw' || current === 'azw3'))) return name
-  const stem = name.trim().replace(/\.(?:bin|dat|file|zip|txt|pdf|epub|mobi|djvu)$/i, '')
+  const stem = name.trim().replace(/\.(?:bin|dat|file|zip|txt|pdf|epub|epup|mobi|djvu)$/i, '')
     .replace(new RegExp('\\.' + ext + '(?=\\s*(?:[（(]\\d+[）)])?$)', 'i'), '').trim()
   return (stem || 'book') + '.' + ext
 }

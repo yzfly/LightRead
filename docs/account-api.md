@@ -185,6 +185,7 @@ drops     (id TEXT PK, code TEXT UNIQUE, account_id TEXT NULL, owner_hash TEXT, 
 | `GET /v1/admin/feedback?status=new&since=<ms>&limit=100` | `ADMIN_TOKEN`；`status` 为 `new / seen / planned / done / wontfix / all`（默认 all），`limit` ≤200，新的在前 | `200 { items, counts }` | `401`；`400 invalid_status / invalid_since` |
 | `GET /v1/admin/feedback/<id>/log` | `ADMIN_TOKEN` | `200` zip | `401`；`404 not_found` |
 | `POST /v1/admin/feedback/<id>` | `ADMIN_TOKEN`；`{ status?, note? }`（备注 ≤2000 字） | `200` 更新后的条目 | `401`；`400 invalid_status / invalid_note / invalid_body`；`404` |
+| `POST /v1/admin/feedback/notify-new` | 作者会话或 `ADMIN_TOKEN`；把当前 `new` 反馈汇总发到作者邮箱 | `200 { sent, count }` | `401`；`502 email_failed` |
 
 - `kind`：`bug | feature | other`；`text` 去首尾空白后 1–4000 字；`contact` ≤200 字（默认填账号邮箱，可清空）；`version` / `platform` ≤32 字
 - `log`：用户勾选「同时提交诊断日志」（默认勾选）时附上的诊断包 zip（与「导出诊断日志」同一份，写入与导出各脱敏一次），base64，解码后 ≤2.5 MB 且以 `PK` 开头；客户端超过 2.4 MB 时只带当前日志 `lightread.log`

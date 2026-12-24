@@ -1134,6 +1134,7 @@ export default {
   'reader.clearAndClose': '清除并关闭',
   'reader.fontSize': '字号',
   'reader.lineHeight': '行距',
+  'reader.paragraphSpacing': '段落间距',
   'reader.margin': '边距',
   'reader.font': '字体',
   'reader.fontDefault': '默认',

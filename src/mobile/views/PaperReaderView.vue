@@ -3860,6 +3860,12 @@ function hidePhoneBars() {
   if (!phoneOverlayOpen()) phoneBars.value = false
 }
 
+/** 即使沉浸式顶栏已收起，也保留一个明确的 PDF 菜单入口。 */
+function showPhoneMenu() {
+  showPhoneBars()
+  phoneMore.value = true
+}
+
 function closePhoneSheets() {
   closeDrawer()
   displaySheet.value = false
@@ -5213,6 +5219,17 @@ onBeforeUnmount(() => clearTimeout(phoneBarsTimer))
           </button>
         </nav>
       </footer>
+      <button
+        v-if="!phoneBars && !phoneSheetOpen"
+        type="button"
+        class="phone-menu-fab"
+        :title="t('reader.moreActions')"
+        :aria-label="t('reader.moreActions')"
+        @click="showPhoneMenu"
+      >
+        <svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true"><path fill="currentColor" d="M6 10a2 2 0 1 1 0 4 2 2 0 0 1 0-4zm6 0a2 2 0 1 1 0 4 2 2 0 0 1 0-4zm6 0a2 2 0 1 1 0 0 0-4 0 2 2 0 0 1 4 0z"/></svg>
+        <span>{{ t('reader.moreActions') }}</span>
+      </button>
 
       <!-- 跳页: 输入页码 -->
       <form v-if="phoneJump" class="phone-jump card" role="dialog" :aria-label="t('reader.jumpTo')" @submit.prevent="confirmPhoneJump">
@@ -7577,6 +7594,23 @@ onBeforeUnmount(() => clearTimeout(phoneBarsTimer))
     transform: translateY(100%);
     opacity: 0;
     pointer-events: none;
+  }
+  .phone-menu-fab {
+    position: absolute;
+    right: max(12px, var(--lr-safe-right));
+    bottom: calc(16px + var(--lr-safe-bottom));
+    z-index: 51;
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    min-height: 42px;
+    padding: 0 13px;
+    border: 1px solid var(--border);
+    border-radius: var(--radius-pill);
+    background: color-mix(in srgb, var(--card) 92%, transparent);
+    box-shadow: var(--shadow-md);
+    color: var(--text);
+    font-size: 13px;
   }
   .phone-progress {
     display: flex;

@@ -22,7 +22,7 @@ import { routeWishes, expireWishes } from './wishes'
 import ADMIN_HTML from './admin.html'
 import { MAX_STATS_DAYS, beijingDay, computeStats, djRollupStatements, parsePing, recordPing, rollupStatements } from './stats'
 import { accountTransferCleanup, cleanupExpired, isTransferRoute, routeDrops, routeTransfers } from './transfer'
-import { cleanupFeedbackLogs, feedbackLog, listFeedback, submitFeedback, updateFeedback } from './feedback'
+import { cleanupFeedbackLogs, feedbackLog, listFeedback, notifyNewFeedback, submitFeedback, updateFeedback } from './feedback'
 
 // ---- 运行时类型 (只声明用到的部分, 免装 @cloudflare/workers-types) ----
 
@@ -652,7 +652,7 @@ function adminPage(): Response {
 
 // ---- 路由 ----
 
-async function route(request: Request, env: Env): Promise<Response> {
+async function route(request: Request, env: Env, waitUntil: (promise: Promise<unknown>) => void = () => undefined): Promise<Response> {
   const { pathname, search } = new URL(request.url)
   const method = request.method
 
@@ -681,11 +681,12 @@ async function route(request: Request, env: Env): Promise<Response> {
     // 登录可选: 带了有效 token 就记下账号, 无效 token 当匿名处理
     const session = await authenticate(request, env)
     const now = Date.now()
-    return submitFeedback(request, env, session?.account ?? null, beijingDay(now), secondsToBeijingMidnight(now))
+    return submitFeedback(request, env, session?.account ?? null, beijingDay(now), secondsToBeijingMidnight(now), waitUntil)
   }
   if (pathname === '/v1/admin/feedback' || pathname.startsWith('/v1/admin/feedback/')) {
     if (!(await isAdmin(request, env))) return json(401, { error: 'unauthorized' }, NO_STORE)
     if (method === 'GET' && pathname === '/v1/admin/feedback') return listFeedback(env.DB, search)
+    if (method === 'POST' && pathname === '/v1/admin/feedback/notify-new') return notifyNewFeedback(env, env.DB)
     const log = /^\/v1\/admin\/feedback\/([^/]+)\/log$/.exec(pathname)
     if (log && method === 'GET') return feedbackLog(env.DOCS, log[1])
     const one = /^\/v1\/admin\/feedback\/([^/]+)$/.exec(pathname)
@@ -721,9 +722,9 @@ async function route(request: Request, env: Env): Promise<Response> {
 
 export default {
   email: receiveWishMail,
-  async fetch(request: Request, env: Env): Promise<Response> {
+  async fetch(request: Request, env: Env, ctx: ExecutionContext): Promise<Response> {
     try {
-      return await route(request, env)
+      return await route(request, env, (promise) => ctx.waitUntil(promise))
     } catch (e) {
       console.error('unhandled', e)
       return fail(500, 'internal')

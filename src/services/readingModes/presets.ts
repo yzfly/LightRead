@@ -114,7 +114,7 @@ export function releasePreset(
   return { records: next, writes, custom }
 }
 
-const TYPOGRAPHY_KEYS = new Set(['reader.fontSize', 'reader.lineHeight', 'reader.letterSpacing', 'reader.gap', 'reader.fontFamily', 'reader.justify'])
+const TYPOGRAPHY_KEYS = new Set(['reader.fontSize', 'reader.lineHeight', 'reader.paragraphSpacing', 'reader.letterSpacing', 'reader.gap', 'reader.fontFamily', 'reader.justify'])
 
 /** 记录表里谁在管这个键 (最上层); 没有返回 null */
 export function holderOf(records: PresetRecords, key: string): string | null {
