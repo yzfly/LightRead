@@ -234,6 +234,46 @@ pub struct MigrateProgress {
 const DB_FILES: [&str; 3] = ["lightread.db", "lightread.db-wal", "lightread.db-shm"];
 const LIBRARY_DIRS: [&str; 2] = ["books", "covers"];
 
+/// 文件选择器的授权只在当前进程有效。重启后先只读验证书库，再授权数据子目录。
+#[tauri::command]
+pub async fn library_restore_access<R: tauri::Runtime>(app: tauri::AppHandle<R>, root: String) -> Result<(), String> {
+  let dirs = tauri::async_runtime::spawn_blocking(move || library_dirs(Path::new(&root)))
+    .await
+    .map_err(|e| format!("file: {e}"))??;
+  let scope = app.fs_scope();
+  for dir in dirs {
+    scope.allow_directory(dir, false).map_err(|e| format!("file: {e}"))?;
+  }
+  Ok(())
+}
+
+fn library_dirs(root: &Path) -> Result<Vec<std::path::PathBuf>, String> {
+  let invalid = || "file: 书库不可用，请检查存储位置是否已连接".to_string();
+  if !root.is_absolute() || root.components().any(|c| c == std::path::Component::ParentDir) {
+    return Err(invalid());
+  }
+  let base = root.canonicalize().map_err(|_| invalid())?;
+  let db = base.join("lightread.db");
+  if !db.is_file() || db.canonicalize().map_err(|_| invalid())? != db {
+    return Err(invalid());
+  }
+  let conn = rusqlite::Connection::open_with_flags(&db, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY)
+    .map_err(|_| invalid())?;
+  conn.prepare("SELECT id, title, file_name, format FROM books LIMIT 0").map_err(|_| invalid())?;
+  let mut dirs = Vec::new();
+  for name in LIBRARY_DIRS {
+    let dir = base.join(name);
+    if !dir.exists() {
+      std::fs::create_dir(&dir).map_err(|e| format!("file: {e}"))?;
+    }
+    if !dir.is_dir() || dir.canonicalize().map_err(|_| invalid())? != dir {
+      return Err(invalid());
+    }
+    dirs.push(root.join(name));
+  }
+  Ok(dirs)
+}
+
 /// 把书库复制到 `dest`: `db_dir` 里的 SQLite 主库 (含 WAL), `data_dir` 下 books/ covers/ 的文件 (不递归).
 /// 返回复制的字节数. 与 Tauri 无关, 便于单测.
 pub fn copy_library(
@@ -301,10 +341,6 @@ pub async fn library_migrate<R: tauri::Runtime>(
   if dest == data_dir {
     return Err("file: 新文件夹就是当前书库".into());
   }
-  // The directory picker grants a temporary scope, but a migrated library is
-  // used by the sync worker after the page reloads. Grant the selected root
-  // before copying so fs commands can continue to access it on Windows.
-  app.fs_scope().allow_directory(&dest, true).map_err(|e| format!("file: 无法授权书库目录: {e}"))?;
   tauri::async_runtime::spawn_blocking(move || {
     copy_library(&data_dir, &db_dir, &dest, |p| {
       let _ = on_progress.send(p);
