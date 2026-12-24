@@ -1,0 +1,21 @@
+export type ReadingWidth = 'auto' | 'wide' | 'full'
+
+export function readerWidth(choice: ReadingWidth, defaultWidth: number) {
+  if (choice === 'full') return 8192
+  if (choice === 'wide') return Math.max(1200, defaultWidth)
+  return defaultWidth
+}
+
+export function paperPalette(hex?: string) {
+  if (!hex || !/^#[a-f\d]{6}$/i.test(hex)) return
+  const linear = (start: number) => {
+    const c = Number.parseInt(hex.slice(start, start + 2), 16) / 255
+    return c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4
+  }
+  const light = 0.2126 * linear(1) + 0.7152 * linear(3) + 0.0722 * linear(5)
+  const dark = light < 0.179
+  return {
+    theme: dark ? 'dark' as const : 'light' as const,
+    colors: { bg: hex, fg: dark ? '#ffffff' : '#000000', link: dark ? '#d2edff' : '#003668' },
+  }
+}

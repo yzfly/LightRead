@@ -263,7 +263,7 @@ let systemFontsLoading = false
       </div>
       <div class="set-row">
         <span class="tp-label">{{ t('reader.margin') }}</span>
-        <input v-model.number="reader.gap" type="range" min="2" max="16" step="1" :aria-label="t('reader.margin')" />
+        <input v-model.number="reader.gap" type="range" min="0" max="20" step="1" :aria-label="t('reader.margin')" />
         <span class="tp-value">{{ reader.gap }}%</span>
       </div>
       <template v-if="fixedLayout">
@@ -362,12 +362,12 @@ let systemFontsLoading = false
             :key="choice.name"
             type="button"
             class="theme-btn"
-            :class="{ active: reader.theme === choice.name }"
+            :class="{ active: !reader.pageColor && reader.theme === choice.name }"
             :style="{ background: choice.bg, color: choice.fg }"
             :title="themeLabel(choice.name)"
             :aria-label="themeLabel(choice.name)"
-            :aria-pressed="reader.theme === choice.name"
-            @click="reader.theme = choice.name"
+            :aria-pressed="!reader.pageColor && reader.theme === choice.name"
+            @click="reader.pageColor = ''; reader.theme = choice.name"
           >{{ t('reader.themeSample') }}</button>
         </div>
       </div>

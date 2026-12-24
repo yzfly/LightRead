@@ -39,6 +39,8 @@ export const SETTINGS_SYNC_SPEC: SettingsSpec = {
     lineHeight: SYNC,
     paragraphSpacing: SYNC,
     gap: SYNC,
+    pageColor: SYNC,
+    readingWidth: SYNC,
     theme: SYNC,
     flow: SYNC,
     maxColumnCount: SYNC,
