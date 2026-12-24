@@ -33,6 +33,7 @@ await ctx.addInitScript(() => {
     const url = String(input?.url ?? input)
     if (!decodeURIComponent(url).includes('qa-ai.test')) return realFetch(input, init)
     qa.requests.push(JSON.parse(init.body))
+    if (qa.empty) return new Response('data: [DONE]\n\n', { headers: { 'content-type': 'text/event-stream' } })
     const enc = new TextEncoder()
     const body = `data: ${JSON.stringify({ choices: [{ delta: { content: '好的，这一章有三个要点。' } }] })}\n\ndata: [DONE]\n\n`
     return new Response(new ReadableStream({ start(c) { c.enqueue(enc.encode(body)); c.close() } }), { status: 200, headers: { 'content-type': 'text/event-stream' } })
@@ -84,6 +85,20 @@ async function openChat() {
 }
 
 try {
+  await step('custom service must return real text and invalidate stale test results', async () => {
+    await p.goto(base + (mobile ? '/#/settings?page=ai' : '/#/settings?section=ai'))
+    const probe = p.locator('#settings-ai .ai-actions button.btn-primary')
+    await p.evaluate(() => { window.__qa.empty = true })
+    await probe.click()
+    await p.locator('#settings-ai .ai-result.error').waitFor()
+    await p.evaluate(() => { window.__qa.empty = false })
+    await probe.click()
+    await p.locator('#settings-ai .ai-result:not(.error)').waitFor()
+    await p.locator('#ai-model').fill('qa-model-changed')
+    assert.equal(await p.locator('#settings-ai .ai-result').count(), 0)
+    await p.locator('#ai-model').fill('qa-model')
+  })
+
   await step('settings → AI: create a prompt (empty fields cannot be saved)', async () => {
     await p.goto(base + (mobile ? '/#/settings?page=ai' : '/#/settings?section=ai'))
     const list = p.getByTestId('ai-prompts')
@@ -124,6 +139,14 @@ try {
     const bubble = mobile ? '.aichat-user .aichat-bubble' : '.ai-msg.user .ai-bubble'
     await p.locator(bubble, { hasText: '本章要点' }).waitFor()
     await p.getByText('好的，这一章有三个要点。').waitFor()
+    if (mobile) {
+      const center = async selector => {
+        const box = await p.locator(selector).boundingBox()
+        return box.y + box.height / 2
+      }
+      const offset = await center('.aichat-head button') - await center('.reader-panel-close')
+      assert.ok(Math.abs(offset) < 2, 'AI delete and close icon offset ' + offset)
+    }
     assert.equal(await lastUserContent(), '用三条要点总结这一章，每条不超过 30 字。')
     await shot('chat-sent')
   })

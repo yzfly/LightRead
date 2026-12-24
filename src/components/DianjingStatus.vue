@@ -20,6 +20,8 @@ const message = computed(() => {
   if (status.value === 'offline') return t('dianjing.statusOffline')
   if (status.value === 'error') {
     if (code === 'config') return t('dianjing.statusConfig')
+    if (code === 'providerRate') return t('dianjing.providerRate')
+    if (code === 'format') return t('dianjing.badFormat')
     if (code === 'auth') return t('dianjing.statusAuth')
     return t('dianjing.statusError')
   }

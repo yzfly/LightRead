@@ -28,7 +28,7 @@ import { fetchRemote } from '../../services/net.ts'
 import { toast } from '../../services/toast.ts'
 import { useSavedTranslations } from '../../composables/useBookTranslate.ts'
 import { formatBytes } from '../../services/bookInfoCore.ts'
-import { errorText, redactUrls } from '../../services/errorText.ts'
+import { errorText } from '../../services/errorText.ts'
 import { useAppUpdate } from '../../composables/useAppUpdate'
 import {
   CURRENT_VERSION, RELEASES_URL, REPO_URL, ISSUES_URL,
@@ -36,8 +36,8 @@ import {
   openInstallPermission,
 } from '../../services/updater.ts'
 import { t } from '../../i18n/index.ts'
-import { aiServiceId, chooseAiService, providerById, chatStream } from '../../services/ai.ts'
-import { explainAiError } from '../../services/aiErrorCore.ts'
+import { aiServiceId, chooseAiService, providerById } from '../../services/ai.ts'
+import { useAiConnectionTest } from '../../composables/useAiConnectionTest.ts'
 import AiProviderPicker from '../../components/settings/AiProviderPicker.vue'
 import AiPromptList from '../../components/AiPromptList.vue'
 import AiExplainPromptField from '../../components/AiExplainPromptField.vue'
@@ -583,9 +583,7 @@ onMounted(async () => {
 })
 
 // ---- AI 助手 ----
-const aiTesting = ref(false)
-const aiTestResult = ref('')
-const aiTestFailed = ref(false)
+const { aiTesting, aiTestResult, aiTestFailed, testAi } = useAiConnectionTest()
 
 /** 离线 AI 只记在这台设备, 不改随同步的联网服务设置 (services/ai.ts 的 chooseAiService) */
 function pickAiProvider(id: string) {
@@ -682,33 +680,6 @@ async function choosePaperAgentExecutable(engine: PaperAgentEngine) {
   if (typeof picked !== 'string') return
   settings.paperAgentExecutables[engine] = picked
   await refreshPaperAgentStatuses()
-}
-
-async function testAi() {
-  if (aiTesting.value) return
-  aiTesting.value = true
-  aiTestResult.value = ''
-  try {
-    let got = ''
-    const timeout = new Promise<never>((_, reject) => setTimeout(() => reject(new Error(aiLocal.value ? 'timeout 90s' : 'timeout 20s')), aiLocal.value ? 90000 : 20000))
-    await Promise.race([
-      (async () => {
-        for await (const delta of chatStream([{ role: 'user', content: '请回复: OK' }])) {
-          got += delta
-          if (got.length >= 2) break
-        }
-      })(),
-      timeout,
-    ])
-    aiTestFailed.value = false
-    aiTestResult.value = t('settings.aiTestOk', { reply: got.slice(0, 20) })
-  } catch (e: any) {
-    const info = explainAiError(e)
-    aiTestFailed.value = true
-    aiTestResult.value = info.key ? t(info.key, info.params) : t('settings.aiTestFailed', { msg: redactUrls(info.detail) })
-  } finally {
-    aiTesting.value = false
-  }
 }
 
 // ---- 版本与更新 ----

@@ -308,7 +308,7 @@ const offlineText = computed(() => {
 }
 .aichat-head {
   display: flex;
-  align-items: center;
+  align-items: flex-start;
   gap: var(--space-2);
   min-height: 44px;
   /* 右上角留给面板的关闭键 */
