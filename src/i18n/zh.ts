@@ -631,6 +631,8 @@ export default {
   'sync.targets': '同步到 {targets}',
   'sync.targetSep': '、',
   'sync.settings': '同步设置',
+  'sync.readingLayout': '同步阅读排版',
+  'sync.readingLayoutHint': '关闭后，字号、颜色、翻页、分栏和 PDF 排版只在本机生效。书籍、进度和其他设置仍会同步。',
   'sync.settingsHint': '其他设备沿用阅读、外观和听书等偏好',
   'sync.secrets': '同时同步密码与密钥',
   'sync.secretsHint': '换设备后不用重填网盘密码和 API Key',

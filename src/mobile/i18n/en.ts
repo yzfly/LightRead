@@ -650,6 +650,8 @@ export default {
   'sync.targets': 'Syncing with {targets}',
   'sync.targetSep': ', ',
   'sync.settings': 'Sync settings',
+  'sync.readingLayout': 'Sync reading layout',
+  'sync.readingLayoutHint': 'Turn off to keep text size, colors, page turns, columns and PDF layout on this device. Books, progress and other settings still sync.',
   'sync.settingsHint': "Keep reading, appearance and listening settings the same across devices",
   'sync.secrets': 'Also sync passwords and keys',
   'sync.secretsHint': "Use your connected services on your other devices without entering passwords again",

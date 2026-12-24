@@ -708,3 +708,16 @@ test('206d2210 离开阅读页仍可播放，桌面和手机有返回听书入�
     assert.match(read(dir + '/views/ReaderView.vue'), /useListeningSession/)
   }
 })
+
+test('2026-12-24 7a2cbcd0 关闭排版同步后忽略同步途中返回的旧设置', async () => {
+  const { createSettingsSyncPort, readSyncedSettings, initSettingsMeta } = await import('../src/services/sync/settingsSync.ts')
+  const state = { syncReadingLayout: true, reader: { flow: 'scrolled' }, layoutOverrides: { reader: { flow: false } }, ttsRate: 1 }
+  const values = readSyncedSettings(state)
+  const meta = initSettingsMeta(null, values, values, 1)
+  const port = createSettingsSyncPort({ state: () => state, meta, includeSecrets: false })
+  port.read()
+  state.syncReadingLayout = false
+  port.apply([{ path: 'reader.flow', value: 'paginated', changed: true, stamp: { t: 42, d: 'desktop' } }])
+  assert.equal(state.reader.flow, 'scrolled')
+  assert.equal(state.layoutOverrides.reader.flow, false)
+})
