@@ -98,7 +98,10 @@ test('Windows 窗口: 无系统标题栏与阴影边框 (自绘标题栏 + 圆�
   const win = read('tauri.windows.conf.json').app.windows
   // 平台配置按 JSON Merge Patch 合并, 数组整个替换: 必须带齐通用配置的每一项
   assert.equal(win.length, 1)
-  assert.deepEqual({ ...win[0], decorations: undefined, shadow: undefined }, { ...base, decorations: undefined, shadow: undefined })
+  // 只有 Windows 需要的一项: 关掉 WebView2 自带的媒体键处理 (媒体键由 media_controls.rs 接管); 前三项是 wry 的默认值
+  const { additionalBrowserArgs, ...shared } = win[0]
+  assert.equal(additionalBrowserArgs, '--disable-features=msWebOOUI,msPdfOOUI,msSmartScreenProtection,HardwareMediaKeyHandling')
+  assert.deepEqual({ ...shared, decorations: undefined, shadow: undefined }, { ...base, decorations: undefined, shadow: undefined })
   assert.equal(win[0].decorations, false)
   assert.equal(win[0].shadow, false)
   const caps = read('capabilities/default.json').permissions
