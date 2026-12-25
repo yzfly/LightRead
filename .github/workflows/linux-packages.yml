@@ -69,7 +69,18 @@ jobs:
           for exe in /usr/bin/lightread squashfs-root/usr/bin/lightread; do
             test "$(LC_ALL=C readelf -h "$exe" | awk -F: '/Machine:/ {print $2}')" = "$machine"
           done
-          dbus-run-session -- xvfb-run -a sh -ec 'lightread & pid=$!; trap "kill $pid || true" EXIT; timeout 60 xdotool search --sync --all --onlyvisible --pid "$pid" --name LightRead'
+          # 启动时会有窗口一闪而过, xdotool 遍历到已消失的窗口就报 BadWindow 退出, 所以逐次重试; 应用退出或 60 秒没出现主窗口才算失败
+          cat > launch-check.sh <<'SH'
+          lightread & pid=$!
+          trap 'kill $pid 2>/dev/null || true' EXIT
+          for _ in $(seq 60); do
+            kill -0 $pid || { echo "LightRead exited during startup"; exit 1; }
+            if xdotool search --all --onlyvisible --pid $pid --name LightRead; then exit 0; fi
+            sleep 1
+          done
+          echo "LightRead window did not appear"; exit 1
+          SH
+          dbus-run-session -- xvfb-run -a bash launch-check.sh
           mkdir packages
           cp "$deb" "$rpm" "$image" packages/
       - uses: actions/upload-artifact@v4
