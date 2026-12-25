@@ -1,0 +1,8 @@
+#!/bin/sh
+# 删掉提交信息里的 AI 署名行 (CLAUDE.md「署名」)。真人的 Co-authored-by 不动。
+exec perl -0777 -CSD -i -pe '
+  my $ai = qr/claude|anthropic|copilot|codex|openai|chatgpt|gemini|cursoragent|cursor\.com|devin-ai/i;
+  s/^[ \t]*co-authored-by:[^\n]*$ai[^\n]*(?:\n|\z)//gmi;
+  s/^[^\n]*generated (?:with|by) [^\n]*$ai[^\n]*(?:\n|\z)//gmi;
+  s/\n{2,}\z/\n/;
+' "$1"
