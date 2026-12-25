@@ -138,9 +138,10 @@ try {
     await select('记录与阅读', 0, 0)
     await p.locator('.highlight-bar .hl-color').nth(3).click()
     await openNotesPanel()
-    await p.waitForFunction(() => document.querySelectorAll('.anno-chapter').length >= 2)
+    // 新划线的章节名异步查出, 等它落定; 名字后面是该章的条数
+    await p.locator('.anno-chapter', { hasText: '第二章 重逢' }).waitFor()
     const chapters = await p.locator('.anno-chapter').allInnerTexts()
-    assert.deepEqual(chapters.map(c => c.trim()).slice(0, 2), ['第一章 初见', '第二章 重逢'])
+    assert.deepEqual(chapters.map(c => c.trim().replace(/\s*\(\d+\)$/, '')).slice(0, 2), ['第一章 初见', '第二章 重逢'])
     const items = await p.locator('.anno-item .anno-text').allInnerTexts()
     assert.ok(items[0].startsWith('窗前的树叶') && items.at(-1).startsWith('记录与阅读'), 'book order')
     await noOverflow('panel')

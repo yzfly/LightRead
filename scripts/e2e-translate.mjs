@@ -127,7 +127,7 @@ try {
     // 换目标语言会重新翻译
     translateStatus = 429
     await sheet.getByRole('button', { name: '重新翻译', exact: true }).click()
-    await sheet.getByText('今天的免费翻译次数已用完', { exact: false }).waitFor()
+    await sheet.getByText('今天的免费翻译次数用完了', { exact: false }).waitFor()
     translateStatus = 200
     await p.keyboard.press('Escape')
   })
