@@ -22,9 +22,12 @@ const emit = defineEmits<{ close: [] }>()
 const items = ref<WishSummary[]>([])
 const more = ref(false)
 const item = ref<Wish>()
-const text = ref('')
-const files = ref<File[]>(props.shared || [])
+const saved = drafts.get('')
+const text = ref(saved?.text ?? '')
+const files = ref<File[]>(props.shared?.length ? props.shared : saved?.files ?? [])
 const busy = ref(false)
+const sending = ref(false)
+const loaded = ref(false)
 const error = ref('')
 const invitation = ref('')
 const waiting = ref('')
@@ -33,10 +36,15 @@ let timer: ReturnType<typeof setInterval> | undefined
 let disposed = false
 watch(
   () => accountState.token,
-  () => emit('close'),
+  () => {
+    clear()
+    drafts.clear()
+    emit('close')
+  },
 )
 onUnmounted(() => {
   disposed = true
+  stash()
   clearInterval(timer)
 })
 
@@ -57,43 +65,51 @@ async function refresh(append = false) {
   items.value = append ? [...items.value, ...result.items] : result.items
   more.value = result.more
 }
-onMounted(() => run(() => refresh()))
-function reset() {
-  clearInterval(timer)
-  waiting.value = invitation.value = text.value = ''
+onMounted(() => run(() => refresh()).finally(() => { loaded.value = true }))
+function clear() {
+  text.value = ''
   files.value = []
-  item.value = undefined
+}
+/** 没发出去的文字和附件按会话留着, 切换会话或关掉窗口都能接着写 */
+function stash() {
+  const id = item.value?.id ?? ''
+  if (text.value.trim() || files.value.length) drafts.set(id, { text: text.value, files: files.value })
+  else drafts.delete(id)
+}
+function show(next?: Wish) {
+  if (!waiting.value) stash()
+  clearInterval(timer)
+  waiting.value = invitation.value = ''
+  item.value = next
+  const draft = drafts.get(next?.id ?? '')
+  text.value = draft?.text ?? (next?.state === 'draft' ? next.messages[0]!.text : '')
+  files.value = draft?.files ?? []
 }
 async function open(id: string) {
   const result = await getWish(id)
   const parent = result.state === 'draft' && result.parent ? await getWish(result.parent) : undefined
-  reset()
-  item.value = result
-  if (result.state === 'draft') {
-    text.value = result.messages[0]!.text
-    if (parent) {
-      result.messages.unshift(...parent.messages.map((m) => ({ ...m, files: [] })))
-    }
-  }
+  show(result)
+  if (parent) result.messages.unshift(...parent.messages.map((m) => ({ ...m, files: [] })))
 }
 async function checkDraft() {
-  if (!waiting.value) return
-  const current = await getWish(waiting.value)
-  if (current.state !== 'waiting') await open(current.id)
+  const id = waiting.value
+  if (!id) return
+  const current = await getWish(id)
+  if (waiting.value === id && current.state !== 'waiting') await open(id)
 }
 async function invite() {
   const parent = item.value?.id
   const grant = await inviteAgent(parent)
   if (disposed) return
-  reset()
+  show()
   waiting.value = grant.id
   invitation.value = t('wish.prompt', { url: wishUrl() + '/draft', secret: grant.secret })
   if (parent) invitation.value += ' ' + t('wish.context', { url: wishUrl() + '/draft' })
   timer = setInterval(() => {
     if (Date.now() >= grant.expires) {
-      reset()
+      show()
       void run(() => refresh())
-    } else if (!document.hidden) void run(checkDraft)
+    } else if (!document.hidden) void checkDraft().catch(() => {}) // 下一轮再试
   }, 8000)
   await copy()
 }
@@ -107,14 +123,21 @@ async function copy() {
 }
 async function cancelDraft() {
   await discard(waiting.value || item.value!.id)
-  reset()
+  if (!waiting.value) clear()
+  show()
   await refresh()
 }
 async function send() {
-  const sent = await sendWish(text.value, files.value, item.value)
-  reset()
-  toast(t('feedback.sent'), 'success')
-  await open(sent.id)
+  sending.value = true
+  try {
+    const sent = await sendWish(text.value, files.value, item.value)
+    clear()
+    show()
+    toast(t('feedback.sent'), 'success')
+    await open(sent.id)
+  } finally {
+    sending.value = false
+  }
 }
 function add(list: FileList | null) {
   const all = [...files.value, ...Array.from(list || [])]
@@ -130,11 +153,16 @@ function add(list: FileList | null) {
   }
   if (picker.value) picker.value.value = ''
 }
-const date = (ms: number) => new Date(ms).toLocaleString()
+const date = (ms: number) => new Date(ms).toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' })
+</script>
+
+<script lang="ts">
+/** 只在内存里保留, 换账号时清空 */
+const drafts = new Map<string, { text: string; files: File[] }>()
 </script>
 
 <template>
-  <AppModal :title="t('wish.title')" :description="t('wish.desc')" @close="!busy && emit('close')">
+  <AppModal :title="t('wish.title')" :description="t('wish.desc')" @close="!sending && emit('close')">
     <div class="box" :aria-busy="busy">
       <div v-if="item" class="bar">
         <button
@@ -142,18 +170,19 @@ const date = (ms: number) => new Date(ms).toLocaleString()
           :disabled="busy"
           @click="
             run(async () => {
-              reset()
+              show()
               await refresh()
             })
           "
         >
-          ‹ {{ t('wish.mine') }}
+          <svg viewBox="0 0 20 20" width="16" height="16" aria-hidden="true"><path d="m12 5-5 5 5 5" /></svg>
+          {{ t('wish.mine') }}
         </button>
-        <strong>{{ t('wish.' + item.state) }}</strong>
+        <span class="state" :class="item.state">{{ t('wish.' + item.state) }}</span>
         <button
           v-if="item.state !== 'draft'"
-          class="file"
-          :disabled="busy || !!text || !!files.length"
+          class="link"
+          :disabled="busy"
           @click="run(() => open(item!.id))"
         >
           {{ t('wish.refresh') }}
@@ -186,7 +215,8 @@ const date = (ms: number) => new Date(ms).toLocaleString()
             :disabled="busy"
             @click="run(() => downloadWish(item!.id, f))"
           >
-            ↓ {{ f.name }} · {{ Math.ceil(f.size / 1024) }} KB
+            <svg viewBox="0 0 20 20" width="16" height="16" aria-hidden="true"><path d="M10 3v10m-4-4 4 4 4-4M4 17h12" /></svg>
+            <span>{{ f.name }}</span><small>{{ Math.ceil(f.size / 1024) }} KB</small>
           </button>
         </article>
         <p v-if="item?.state === 'draft'">{{ t('wish.review') }}</p>
@@ -194,7 +224,7 @@ const date = (ms: number) => new Date(ms).toLocaleString()
           <textarea
             v-model="text"
             class="input"
-            :disabled="busy"
+            :disabled="sending"
             required
             maxlength="4000"
             :placeholder="t(item ? 'wish.replyHint' : 'wish.hint')"
@@ -215,18 +245,20 @@ const date = (ms: number) => new Date(ms).toLocaleString()
               :key="i"
               type="button"
               class="file"
-              :disabled="busy"
+              :disabled="sending"
+              :aria-label="t('common.delete') + ' ' + f.name"
               @click="files.splice(i, 1)"
             >
-              {{ f.name }} ×
+              <span>{{ f.name }}</span>
+              <svg viewBox="0 0 20 20" width="16" height="16" aria-hidden="true"><path d="m5 5 10 10M15 5 5 15" /></svg>
             </button>
             <small>{{ t('wish.limit') }}</small>
           </template>
           <button
             v-if="item && item.state !== 'draft'"
             type="button"
-            class="file"
-            :disabled="busy || !!text || !!files.length"
+            class="link"
+            :disabled="busy"
             @click="run(invite)"
           >
             {{ t('wish.follow') }}
@@ -241,14 +273,15 @@ const date = (ms: number) => new Date(ms).toLocaleString()
             >
               {{ t('wish.discard') }}
             </button>
-            <button v-else type="button" class="btn btn-sm" :disabled="busy" @click="picker?.click()">
-              ＋ {{ t('wish.attach') }}
+            <button v-else type="button" class="btn btn-sm" :disabled="sending" @click="picker?.click()">
+              <svg viewBox="0 0 20 20" width="16" height="16" aria-hidden="true"><path d="M4 10h12M10 4v12" /></svg>
+              {{ t('wish.attach') }}
             </button>
             <button
               v-if="!item"
               type="button"
               class="btn btn-sm"
-              :disabled="busy || !!text || !!files.length"
+              :disabled="busy"
               @click="run(invite)"
             >
               {{ t('wish.agent') }}
@@ -259,24 +292,18 @@ const date = (ms: number) => new Date(ms).toLocaleString()
           </div>
         </form>
         <button v-else class="btn" :disabled="busy" @click="run(cancelDraft)">{{ t('wish.cancel') }}</button>
-        <section v-if="!item">
+        <section v-if="!item" class="mine">
           <div class="bar">
             <h3>{{ t('wish.mine') }}</h3>
-            <button class="file" :disabled="busy" @click="run(() => refresh())">{{ t('wish.refresh') }}</button>
+            <button class="link" :disabled="busy" @click="run(() => refresh())">{{ t('wish.refresh') }}</button>
           </div>
-          <p v-if="!items.length && !busy && !error">{{ t('wish.empty') }}</p>
-          <button
-            v-for="w in items"
-            :key="w.id"
-            class="row"
-            :disabled="busy || !!text || !!files.length"
-            @click="run(() => open(w.id))"
-          >
-            <span
-              >{{ w.title || t('wish.waiting') }}<small>{{ date(w.updated) }}</small></span
-            >
-            <strong>{{ t('wish.' + w.state) }}</strong>
-          </button>
+          <p v-if="!items.length && !error">{{ t(loaded ? 'wish.empty' : 'common.loading') }}</p>
+          <div v-if="items.length" class="rows">
+            <button v-for="w in items" :key="w.id" class="row" :disabled="busy" @click="run(() => open(w.id))">
+              <span class="name">{{ w.title || t('wish.waiting') }}<small>{{ date(w.updated) }}</small></span>
+              <span class="state" :class="w.state">{{ t('wish.' + w.state) }}</span>
+            </button>
+          </div>
           <button v-if="more" class="btn" :disabled="busy" @click="run(() => refresh(true))">
             {{ t('wish.next') }}
           </button>
@@ -287,18 +314,15 @@ const date = (ms: number) => new Date(ms).toLocaleString()
   </AppModal>
 </template>
 <style scoped>
-.box,
-form,
-section,
-article {
+.box, form, section, article {
   display: grid;
-  gap: 12px;
+  gap: var(--space-3);
   min-width: 0;
   grid-template-columns: minmax(0, 1fr);
 }
 .box {
-  padding: 18px;
-  gap: 20px;
+  padding: var(--space-4) var(--space-5) var(--space-5);
+  gap: var(--space-5);
   font-size: var(--fs-body);
   line-height: 1.6;
   overflow-wrap: anywhere;
@@ -307,76 +331,109 @@ textarea.input {
   width: 100%;
   min-height: 112px;
   resize: vertical;
-  padding: 12px;
+  padding: var(--space-3);
   font: inherit;
   box-sizing: border-box;
 }
-.bar,
-.row {
+svg {
+  flex: none;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.7;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+.bar, .row {
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: var(--space-2);
   justify-content: space-between;
-  flex-wrap: wrap;
 }
-.bar .btn-primary {
-  margin-left: auto;
-}
-.row,
-.file {
-  text-align: left;
+.bar { flex-wrap: wrap; }
+form .bar { justify-content: flex-start; }
+.bar .btn-primary { margin-inline-start: auto; }
+.row, .file, .link {
+  text-align: start;
   font: inherit;
   border: 0;
   background: none;
+  color: inherit;
   cursor: pointer;
-  padding: 6px 0;
-  color: var(--text);
 }
-.row {
-  border-top: 1px solid var(--border);
-  padding: 12px 0;
-  flex-wrap: nowrap;
+.link {
+  justify-self: start;
+  min-height: 36px;
+  padding: 0;
+  color: var(--brand);
+  font-size: var(--fs-small);
 }
-.row span {
+.file {
+  display: flex;
+  align-items: center;
+  justify-self: start;
+  gap: var(--space-2);
+  max-width: 100%;
+  min-height: 36px;
+  padding: 0 var(--space-3);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: var(--card);
+  font-size: var(--fs-small);
+}
+.file span, .name {
   min-width: 0;
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
 }
-small,
-p {
+.file small { flex: none; }
+.file:hover:enabled { border-color: var(--brand); color: var(--brand); }
+.mine { padding-top: var(--space-4); border-top: 1px solid var(--border); }
+.rows { border: 1px solid var(--border); border-radius: var(--radius); overflow: hidden; }
+.row { width: 100%; min-height: 60px; padding: var(--space-2) var(--space-3); }
+.row + .row { border-top: 1px solid var(--border); }
+.row:hover:enabled { background: var(--surface-2); }
+.row:focus-visible, .file:focus-visible, .link:focus-visible { outline: 2px solid var(--brand); outline-offset: -2px; border-radius: var(--radius-sm); }
+small, p {
   color: var(--text-3);
   font-size: var(--fs-caption);
   display: block;
   margin: 0;
 }
 h3 {
-  font-size: var(--fs-md);
+  font-size: var(--fs-body);
+  font-weight: var(--fw-semibold);
   margin: 0;
 }
-strong,
-.file {
-  color: var(--brand);
-  font-size: var(--fs-small);
+.state {
   flex: none;
+  padding: 2px var(--space-2);
+  border-radius: var(--radius-pill);
+  background: var(--surface-2);
+  color: var(--text-2);
+  font-size: var(--fs-caption);
+  font-weight: var(--fw-medium);
 }
+.state.draft, .state.more { background: var(--warning-soft); color: var(--warning); }
+.state.planned { background: var(--brand-light); color: var(--brand); }
+.state.done { background: var(--success-soft); color: var(--success); }
 article {
   background: var(--surface-2);
-  padding: 12px;
+  border: 1px solid transparent;
+  padding: var(--space-3);
   border-radius: var(--radius);
-  gap: 6px;
+  gap: var(--space-2);
 }
-article.author {
-  border-left: 3px solid var(--brand);
+article.author { background: var(--card); border-color: var(--border-strong); }
+.author > small { color: var(--brand); }
+.body { white-space: pre-wrap; }
+button:disabled { opacity: 0.55; cursor: default; }
+[role='alert'] { color: var(--danger); font-size: var(--fs-small); }
+@media (pointer: coarse) {
+  .link, .file, .bar .btn { min-height: 44px; }
 }
-.body {
-  white-space: pre-wrap;
-}
-button:disabled {
-  opacity: 0.55;
-  cursor: default;
-}
-[role='alert'] {
-  color: var(--danger, #ba4235);
+@media (max-width: 720px) {
+  /* 16px 以下 iOS 聚焦时会放大页面 */
+  textarea.input { font-size: var(--fs-subtitle); }
 }
 </style>

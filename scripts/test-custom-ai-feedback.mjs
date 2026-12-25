@@ -123,3 +123,11 @@ test('54e8de31 个人初始提示词和阅读上下文同时保留，清空后�
   await streamDianjing(req, own, () => {})
   assert.ok(!JSON.stringify(calls[0].body.messages).includes('LR_QA_INITIAL'))
 })
+
+test('接口在正文里报错时转述原因，地址缺协议时说明怎么填', async () => {
+  for (const error of [{ message: '余额不足' }, '余额不足']) {
+    provider(() => new Response(JSON.stringify({ error }), { headers: { 'content-type': 'application/json' } }))
+    await assert.rejects(Array.fromAsync(chatStream([{ role: 'user', content: '问' }])), { message: '余额不足' })
+  }
+  assert.throws(() => chatCompletionsUrl('api.example.test/v1'), { message: 'ai.badUrl' })
+})

@@ -7,7 +7,7 @@ import { useListenCountdown } from '../composables/useListenCountdown'
 import { useComicLayout } from '../composables/useComicLayout'
 import { enterBookLayout, gridAction, drawMargins, localCSS } from '../services/bookTypography'
 import { useWallpaper } from '../services/readerWallpaper'
-import { useReaderMedia } from '../services/readerMedia'
+import { imagesArePages, useReaderMedia } from '../services/readerMedia'
 import ReaderMedia from '../components/ReaderMedia.vue'
 import AppSelect from '../components/AppSelect.vue'
 import { pingUsage } from '../services/usageStats'
@@ -718,7 +718,7 @@ function layoutSignature(per: number, scrolled: boolean) {
   const p = settings.readerPrefs
   const rect = container.value?.getBoundingClientRect()
   const q = (n = 0) => Math.round(n / 8)
-  return [p.fontSize, p.lineHeight, p.gap, p.fontFamily, p.writingMode, p.letterSpacing, p.customCSS, p.justify ? 1 : 0, scrolled ? 's' : 'p', per, q(rect?.width), q(rect?.height)].join('|')
+  return [p.fontSize, p.lineHeight, p.paragraphSpacing, p.gap, p.readingWidth, p.fontFamily, p.writingMode, p.letterSpacing, p.customCSS, p.justify ? 1 : 0, scrolled ? 's' : 'p', per, q(rect?.width), q(rect?.height)].join('|')
 }
 
 async function buildTocAnchors() {
@@ -1436,7 +1436,13 @@ useListeningSession(ttsState, {
   toggle: () => ttsState.value === 'paused' ? resumeTTS() : pauseTTS(),
   stop: stopTTS,
 })
+/** 沉浸时隐藏系统栏并保持常亮；边听边回书架时要还给系统 */
+function holdScreen(on: boolean) {
+  setSystemBarsHidden(on)
+  void setKeepScreenOn(on)
+}
 watch(readerVisible, async visible => {
+  if (settings.readingMode.immersive.enabled) holdScreen(visible)
   if (!visible) {
     closeOverlays()
     if (isFullscreen.value) toggleFullscreen()
@@ -2620,7 +2626,7 @@ function onContentClick(clientX: number, doc: Document, target?: Element | null,
   const sel = doc.getSelection()
   if (sel && !sel.isCollapsed) return
   if (target?.closest?.('a[href]')) return
-  if (zoom(target)) return
+  if (!autoReading.value && !imagesArePages(view) && zoom(target)) return
   // 点到划线: 只弹划线工具条 (foliate 随后的 click 派发 show-annotation), 不翻页也不切换工具栏
   if (hitsAnnotation(view, doc, clientX, clientY)) return
   // 点睛: 点到概念 / 注释时弹出解释卡, 不翻页
@@ -3054,8 +3060,7 @@ const modes = useReadingModes({
   beforePanelOpen: closeOverlays,
   // 沉浸: 安卓隐藏系统栏 + 常亮 (网页 / 桌面用 Wake Lock), 并收起工具栏
   onImmersiveChange: on => {
-    setSystemBarsHidden(on)
-    void setKeepScreenOn(on)
+    if (readerVisible.value || !on) holdScreen(on)
     // 开着沉浸打开书时, 这里在 useReadingModes() 返回前就被调用 (immediate watch); hideBars 要读 modes / dj,
     // 此时还没初始化 (TDZ: Cannot access before initialization, 2026-11-15 Windows 诊断日志), 等本轮 setup 结束再收
     if (on) void nextTick(hideBars)
@@ -4392,10 +4397,15 @@ onBeforeUnmount(() => {
   width: 22px;
   height: 22px;
   border-radius: 50%;
-  border: 2px solid #fff;
+  border: 2px solid var(--card);
   box-shadow: 0 0 0 1px var(--border);
 }
 .pop-colors { display: flex; gap: var(--space-3); padding-block: var(--space-2); }
+@media (hover: none) {
+  .hl-color { position: relative; width: 28px; height: 28px; }
+  .hl-color::after { content: ''; position: absolute; inset: -10px; }
+  .pop-colors { gap: var(--space-4); }
+}
 .pop-colors .current { outline: 2px solid var(--text); outline-offset: 2px; }
 .annotation-pop {
   position: absolute;

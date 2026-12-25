@@ -471,6 +471,10 @@ export class DianjingEngine {
     } catch (e) {
       const err = e instanceof DjError ? e : new DjError('http', String(e))
       if (err.code === 'aborted') { c.status = 'idle'; return }
+      if (err.code === 'format' && attempt === 0) {
+        this.#controllers.delete(ctrl)
+        return this.#request(s, c, 1)
+      }
       c.status = 'error'
       c.failedAt = Date.now()
       c.error = err

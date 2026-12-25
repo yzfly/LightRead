@@ -1,4 +1,5 @@
-import { bookLayout, setBookLayout, changeBookLayout, type GridAction, type MarginField } from '../services/bookTypography.ts'
+import { holderOf, releasePreset } from '../services/readingModes/presets.ts'
+import { bookLayout, setBookLayout, changeBookLayout, layoutUnderModes, readerWithoutModes, type GridAction, type MarginField } from '../services/bookTypography.ts'
 import { normalizeFocusLines, normalizeLyricAnchor } from '../services/readingModes/lyric.ts'
 import { defineStore } from 'pinia'
 import { onScopeDispose, watch } from 'vue'
@@ -268,7 +269,9 @@ export interface SettingsState {
   customFonts: CustomFontRec[]
   /** 用户自行添加的 GitHub 书库仓库 (owner/repo); 社区清单另行远程拉取 */
   githubBookRepos: string[]
-  seriesIds: string[]
+  /** 2.23 及以前的合集, 书库载入时移进书单记录后清掉 (services/series.ts adoptLegacySeries) */
+  seriesIds?: string[]
+  seriesTones?: Record<string, string>
   /** 书单的显示顺序；旧存档为空时沿用创建顺序 */
   booklistOrder: string[]
   /** 自动阅读速度: 秒/页 (EPUB 与 PDF 共用) */
@@ -404,7 +407,6 @@ const defaults: SettingsState = {
   customFonts: [],
   layoutOverrides: emptyLayoutOverrides(),
   githubBookRepos: [],
-  seriesIds: [],
   booklistOrder: [],
   reader: {
     fontSize: 18,
@@ -753,7 +755,9 @@ export const useSettings = defineStore('settings', {
     screenPreset: () => screenLayout(readingViewport.value),
     readerPrefs(): ReaderPrefs {
       const own = bookLayout()
-      return resolveReaderPrefs(own?.reader ?? this.reader, own?.manual ?? this.layoutOverrides.reader, this.screenPreset, this.readingMode.presets)
+      const shared = { reader: this.reader, manual: this.layoutOverrides.reader }
+      const layout = own ? layoutUnderModes(own, shared, this.readingMode.presets) : shared
+      return resolveReaderPrefs(layout.reader, layout.manual, this.screenPreset, this.readingMode.presets)
     },
     pdfPrefs(): PdfPrefs {
       return resolvePdfPrefs(this.pdf, this.layoutOverrides.pdf, this.screenPreset, this.reader.portraitScroll)
@@ -761,10 +765,20 @@ export const useSettings = defineStore('settings', {
   },
   actions: {
     toggleBookLayout() {
-      setBookLayout(bookLayout() ? undefined : { reader: { ...this.reader }, manual: { ...this.layoutOverrides.reader } })
+      setBookLayout(bookLayout() ? undefined : { reader: readerWithoutModes(this.reader, this.readingMode.presets), manual: { ...this.layoutOverrides.reader } })
     },
     setReaderPreference<K extends keyof ReaderPrefs>(key: K, value: ReaderPrefs[K]) {
-      if (changeBookLayout(key, value)) return
+      if (bookLayout()) {
+        let holder = holderOf(this.readingMode.presets, `reader.${key}`)
+        // 给这本书挑了别的配色：退出夜间 / 护眼，其他书的配色还原
+        while (key === 'theme' && holder) {
+          const { records, writes } = releasePreset(this.readingMode.presets, holder, path => this.reader[path.slice(7) as keyof ReaderPrefs])
+          for (const [path, before] of Object.entries(writes)) (this.reader as any)[path.slice(7)] = before
+          this.readingMode.presets = records
+          holder = holderOf(records, 'reader.theme')
+        }
+        if (!holder && changeBookLayout(key, value)) return
+      }
       this.reader[key] = value
       if (key in this.layoutOverrides.reader) this.layoutOverrides.reader[key as ReaderLayoutKey] = true
     },

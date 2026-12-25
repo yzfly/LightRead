@@ -1250,3 +1250,23 @@ test('手机发热时只准备近期播放内容，降温后恢复远处缓存',
     queue.cancel()
   }
 })
+
+test('提前缓存时手机发热先歇着，降温后不用等播放也能接着缓存', async () => {
+  let hot = true, cached = 0
+  const queue = new ChunkPrefetcher({
+    source: new SentenceSource(makeFeed(book(60))), profile: CHUNK_PROFILES.qwenPhone,
+    concurrency: 1, lookaheadSeconds: 0, maxChunks: 0, rate: 1, cacheSeconds: 120,
+    synth: () => Promise.reject(new Error('cache only')), seconds: () => 0, warm: async () => { cached++; return 15 },
+    allowWarm: () => !hot,
+  })
+  queue.start()
+  try {
+    await until(() => !queue.growing)
+    assert.equal(cached, 0)
+    hot = false
+    queue.start()
+    await until(() => cached > 0)
+  } finally {
+    queue.cancel()
+  }
+})

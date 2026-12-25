@@ -2,6 +2,7 @@
 import ReaderOptions from '../components/ReaderOptions.vue'
 import { bookLayout } from '../services/bookTypography'
 import AppSelect from './AppSelect.vue'
+import ReaderSegment from './ReaderSegment.vue'
 /**
  * 「排版」面板 (docs/reader-panels.md §3.1): 书页长什么样 —— 字和颜色的值只在这里调。
  * 桌面为顶栏下的浮层卡片, 手机为底部抽屉 (遮罩由 ReaderView 的 sheet-scrim 提供)。
@@ -65,6 +66,14 @@ const THEME_LABEL_KEYS: Record<string, string> = {
   light: 'reader.themeLight', sepia: 'reader.themeSepia', green: 'reader.themeGreen', dark: 'reader.themeDark', auto: 'reader.themeAuto',
 }
 const themeLabel = (name: string) => (THEME_LABEL_KEYS[name] ? t(THEME_LABEL_KEYS[name]) : name)
+
+const choices = <T extends string | boolean>(...pairs: [T, string][]) => computed(() => pairs.map(([value, key]) => ({ value, label: t(key) })))
+const WRITING = choices<ReaderPrefs['writingMode']>(['original', 'reader.writingOriginal'], ['horizontal', 'reader.writingHorizontal'], ['vertical', 'layout.vertical'])
+const JUSTIFY = choices<boolean>([true, 'reader.justifyOn'], [false, 'reader.justifyOff'])
+const SPREADS = choices<ReaderPrefs['comicSpread']>(['original', 'reader.writingOriginal'], ['single', 'reader.comicSingle'], ['double', 'reader.comicDouble'])
+const DIRECTIONS = choices<ReaderPrefs['comicDirection']>(['original', 'reader.writingOriginal'], ['ltr', 'reader.comicLtr'], ['rtl', 'reader.comicRtl'])
+const PROGRESS = choices<ReaderPrefs['progressDisplay']>(['both', 'reader.progressBoth'], ['page', 'reader.progressPage'], ['percent', 'reader.progressPercent'])
+const ZH = choices<typeof settings.zhConvert>(['off', 'reader.zhConvertOff'], ['t2s', 'reader.zhConvertT2s'], ['s2t', 'reader.zhConvertS2t'])
 
 // ---- 文字 ----
 function setFontSize(raw: string | number) {
@@ -198,7 +207,7 @@ let systemFontsLoading = false
       <span>{{ t('layout.own') }}<small>{{ t(bookLayout() ? 'layout.ownHint' : 'layout.globalHint') }}</small></span>
       <button type="button" class="tp-switch" role="switch" :aria-checked="!!bookLayout()" :aria-label="t('layout.own')" @click="settings.toggleBookLayout()"><span aria-hidden="true" /></button>
     </div>
-    <p v-if="reader.portraitScroll" class="set-note tp-adaptive" role="note">{{ t(settings.screenPreset.orientation === 'portrait' ? 'reader.portraitPreset' : 'reader.landscapePreset') }} · {{ t('reader.manualFirst') }}</p>
+    <p v-if="reader.portraitScroll && !fixedLayout" class="set-note tp-adaptive" role="note">{{ t(settings.screenPreset.orientation === 'portrait' ? 'reader.portraitPreset' : 'reader.landscapePreset') }} · {{ t('reader.manualFirst') }}</p>
 
     <!-- 开着的场景: 关闭后恢复原来的排版 -->
     <p v-if="sceneNames" class="tp-scenes" role="note">
@@ -207,7 +216,7 @@ let systemFontsLoading = false
     </p>
 
     <!-- 文字 -->
-    <section class="tp-group" data-section="text" :aria-label="t('reader.groupText')">
+    <section v-if="!fixedLayout" class="tp-group" data-section="text" :aria-label="t('reader.groupText')">
       <h3 class="tp-title">{{ t('reader.groupText') }}</h3>
       <div class="set-row">
         <span class="tp-label">{{ t('reader.fontSize') }}</span>
@@ -241,32 +250,7 @@ let systemFontsLoading = false
         <input v-model.number="reader.gap" type="range" min="0" max="20" step="1" :aria-label="t('reader.margin')" />
         <span class="tp-value">{{ reader.gap }}%</span>
       </div>
-      <template v-if="fixedLayout">
-        <div class="set-row">
-          <span class="tp-label">{{ t('reader.comicSpread') }}</span>
-          <div class="seg" role="group" :aria-label="t('reader.comicSpread')">
-            <button type="button" :class="{ active: reader.comicSpread === 'original' }" :aria-pressed="reader.comicSpread === 'original'" @click="reader.comicSpread = 'original'">{{ t('reader.writingOriginal') }}</button>
-            <button type="button" :class="{ active: reader.comicSpread === 'single' }" :aria-pressed="reader.comicSpread === 'single'" @click="reader.comicSpread = 'single'">{{ t('reader.comicSingle') }}</button>
-            <button type="button" :class="{ active: reader.comicSpread === 'double' }" :aria-pressed="reader.comicSpread === 'double'" @click="reader.comicSpread = 'double'">{{ t('reader.comicDouble') }}</button>
-          </div>
-        </div>
-        <div class="set-row">
-          <span class="tp-label">{{ t('reader.comicDirection') }}</span>
-          <div class="seg" role="group" :aria-label="t('reader.comicDirection')">
-            <button type="button" :class="{ active: reader.comicDirection === 'original' }" :aria-pressed="reader.comicDirection === 'original'" @click="reader.comicDirection = 'original'">{{ t('reader.writingOriginal') }}</button>
-            <button type="button" :class="{ active: reader.comicDirection === 'ltr' }" :aria-pressed="reader.comicDirection === 'ltr'" @click="reader.comicDirection = 'ltr'">{{ t('reader.comicLtr') }}</button>
-            <button type="button" :class="{ active: reader.comicDirection === 'rtl' }" :aria-pressed="reader.comicDirection === 'rtl'" @click="reader.comicDirection = 'rtl'">{{ t('reader.comicRtl') }}</button>
-          </div>
-        </div>
-      </template>
-      <div v-if="!fixedLayout" class="set-row">
-        <span class="tp-label">{{ t('reader.writingMode') }}</span>
-        <div class="seg" role="group" :aria-label="t('reader.writingMode')">
-          <button type="button" :class="{ active: reader.writingMode === 'original' }" :aria-pressed="reader.writingMode === 'original'" @click="reader.writingMode = 'original'">{{ t('reader.writingOriginal') }}</button>
-          <button type="button" :class="{ active: reader.writingMode === 'horizontal' }" :aria-pressed="reader.writingMode === 'horizontal'" @click="reader.writingMode = 'horizontal'">{{ t('reader.writingHorizontal') }}</button>
-          <button type="button" :class="{ active: reader.writingMode === 'vertical' }" :aria-pressed="reader.writingMode === 'vertical'" @click="reader.writingMode = 'vertical'">{{ t('layout.vertical') }}</button>
-        </div>
-      </div>
+      <ReaderSegment v-model="reader.writingMode" class="set-row" :label="t('reader.writingMode')" :options="WRITING" />
       <div class="set-row">
         <span class="tp-label">{{ t('reader.font') }}</span>
         <AppSelect v-model="reader.fontFamily" class="input" :aria-label="t('reader.font')">
@@ -299,13 +283,7 @@ let systemFontsLoading = false
             />
             <span class="tp-value">{{ reader.letterSpacing.toFixed(2) }}em</span>
           </div>
-          <div class="set-row">
-            <span class="tp-label">{{ t('reader.justify') }}</span>
-            <div class="seg" role="group" :aria-label="t('reader.justify')">
-              <button type="button" :class="{ active: reader.justify }" :aria-pressed="reader.justify" @click="reader.justify = true">{{ t('reader.justifyOn') }}</button>
-              <button type="button" :class="{ active: !reader.justify }" :aria-pressed="!reader.justify" @click="reader.justify = false">{{ t('reader.justifyOff') }}</button>
-            </div>
-          </div>
+          <ReaderSegment v-model="reader.justify" class="set-row" :label="t('reader.justify')" :options="JUSTIFY" />
           <div v-if="desktop" class="set-row">
             <span class="tp-label"></span>
             <button type="button" class="btn btn-sm" @click="importFont">{{ t('reader.importFont') }}</button>
@@ -313,7 +291,7 @@ let systemFontsLoading = false
           </div>
         </div>
       </details>
-      <ReaderOptions v-if="!fixedLayout" section="text" :paged="effectiveFlow === 'paginated'" />
+      <ReaderOptions section="text" :paged="effectiveFlow === 'paginated'" />
     </section>
 
     <!-- 配色 -->
@@ -357,7 +335,11 @@ let systemFontsLoading = false
     <!-- 页面: 版式设置只在这里修改 -->
     <section class="tp-group" data-section="page" :aria-label="t('reader.groupPage')">
       <h3 class="tp-title">{{ t('reader.groupPage') }}</h3>
-      <template v-if="!fixedLayout">
+      <template v-if="fixedLayout">
+        <ReaderSegment v-model="reader.comicSpread" class="set-row" :label="t('reader.comicSpread')" :options="SPREADS" />
+        <ReaderSegment v-model="reader.comicDirection" class="set-row" :label="t('reader.comicDirection')" :options="DIRECTIONS" />
+      </template>
+      <template v-else>
         <div class="tp-flows" role="group" :aria-label="t('reader.flow')">
           <button v-for="flow in flows" :key="flow" type="button" :class="{ active: flowChoice === flow }" :aria-pressed="flowChoice === flow" @click="setFlow(flow)">
             <svg width="44" height="30" viewBox="0 0 44 30" fill="none" stroke="currentColor" aria-hidden="true">
@@ -391,21 +373,9 @@ let systemFontsLoading = false
           <button type="button" class="tp-switch" role="switch" :aria-checked="reader.portraitScroll" :aria-label="t('reader.portraitSwitch')" @click="reader.portraitScroll = !reader.portraitScroll"><span aria-hidden="true" /></button>
         </div>
       </template>
-      <div class="set-row">
-        <span class="tp-label">{{ t('reader.progressDisplay') }}</span>
-        <div class="seg" role="group" :aria-label="t('reader.progressDisplay')">
-          <button type="button" :class="{ active: reader.progressDisplay === 'both' }" :aria-pressed="reader.progressDisplay === 'both'" @click="reader.progressDisplay = 'both'">{{ t('reader.progressBoth') }}</button>
-          <button type="button" :class="{ active: reader.progressDisplay === 'page' }" :aria-pressed="reader.progressDisplay === 'page'" @click="reader.progressDisplay = 'page'">{{ t('reader.progressPage') }}</button>
-          <button type="button" :class="{ active: reader.progressDisplay === 'percent' }" :aria-pressed="reader.progressDisplay === 'percent'" @click="reader.progressDisplay = 'percent'">{{ t('reader.progressPercent') }}</button>
-        </div>
-      </div>
+      <ReaderSegment v-model="reader.progressDisplay" class="set-row" :label="t('reader.progressDisplay')" :options="PROGRESS" />
       <ReaderOptions v-if="!fixedLayout" section="page" :paged="effectiveFlow === 'paginated'" />
-      <div class="set-row">
-        <span class="tp-label">{{ t('reader.zhConvert') }}</span>
-        <div class="seg" role="group" :aria-label="t('reader.zhConvert')">
-          <button v-for="mode in (['off', 't2s', 's2t'] as const)" :key="mode" type="button" :class="{ active: settings.zhConvert === mode }" :aria-pressed="settings.zhConvert === mode" @click="settings.zhConvert = mode">{{ t(mode === 'off' ? 'reader.zhConvertOff' : mode === 't2s' ? 'reader.zhConvertT2s' : 'reader.zhConvertS2t') }}</button>
-        </div>
-      </div>
+      <ReaderSegment v-model="settings.zhConvert" class="set-row" :label="t('reader.zhConvert')" :options="ZH" />
       <p v-if="settings.zhConvert !== 'off'" class="set-note" role="note">{{ t('reader.zhConvertHint') }}</p>
       <!-- 正文翻译: 固定版式 (漫画、版式 EPUB) 没有可重排的段落; 设备一个翻译模型都用不了时不出现 -->
       <template v-if="trCtl && !fixedLayout && offer.kind !== 'hidden'">
@@ -492,6 +462,7 @@ let systemFontsLoading = false
   color: var(--text-3);
 }
 .settings-pop {
+  --tp-label: 56px;
   position: absolute;
   top: calc(52px + var(--safe-top, 0px));
   right: 12px;
@@ -581,7 +552,7 @@ let systemFontsLoading = false
   font-size: 13px;
 }
 .tp-label {
-  width: 40px;
+  width: var(--tp-label);
   flex-shrink: 0;
   color: var(--text-2);
   overflow-wrap: anywhere;
@@ -614,7 +585,7 @@ let systemFontsLoading = false
   height: 32px;
 }
 .set-note {
-  margin: -4px 0 0 50px;
+  margin: -4px 0 0 66px;
   font-size: 12px;
   line-height: 1.5;
   color: var(--text-3);
@@ -785,7 +756,7 @@ let systemFontsLoading = false
   gap: 4px;
   width: fit-content;
   min-height: 28px;
-  padding-left: 50px;
+  padding-left: 66px;
   list-style: none;
   cursor: pointer;
   font-size: 12px;

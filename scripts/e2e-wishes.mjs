@@ -97,6 +97,7 @@ try {
         animations: 'disabled',
       })
   }
+  await box.locator('textarea').fill('还没写完的愿望')
   await box.getByText('请 Agent 起草').click()
   const prompt = await box.locator('textarea[readonly]').inputValue()
   const env = { ...process.env, LIGHTREAD_WISH_ORIGIN: api, LIGHTREAD_WISH_TOKEN: prompt.match(/wish_[\w-]{43}/)[0] }
@@ -133,6 +134,8 @@ try {
   await a.getByText('发送回复').click()
   await a.locator('#wish-list summary', { hasText: '待补充' }).waitFor()
   await box.getByText('我的愿望').click()
+  assert.equal(await box.locator('textarea').inputValue(), '还没写完的愿望')
+  console.log('PASS unfinished wish survives agent draft and thread switching')
   await box.locator('.row', { hasText: '待补充' }).click()
   await box.getByText('请提供复现步骤').waitFor()
   await shot('reply')

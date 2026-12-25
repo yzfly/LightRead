@@ -8,6 +8,7 @@ import {
   normalizeIsbn, parseCuratedIndex, parseShareMarkdown, parseShareText, planAutoLink, planListImport, sameEntry,
   shareFileName, shareToJson, shareToMarkdown, titleKey, titlesMatch, validateCuratedList, yearLabel,
 } from '../src/services/booklists.ts'
+import { SERIES_TONES, freshTone, seriesProgress, seriesTone } from '../src/services/seriesCore.ts'
 
 const DATA_DIR = new URL('../src/data/booklists/', import.meta.url).pathname
 const book = (id, title, author, extra = {}) => ({ id, title, author, kind: 'book', addedAt: 1, ...extra })
@@ -248,4 +249,23 @@ test('bundled curated lists: index matches files, every list validates without l
       if (b.wikidata !== undefined) assert.match(b.wikidata, /^Q\d+$/)
     }
   }
+})
+
+// ---- 合集 ----
+
+test('合集配色: 选过的优先，没选过的固定不变，未知颜色回退，新合集避开已用颜色', () => {
+  assert.equal(seriesTone('a', 'rose'), 'rose')
+  assert.equal(seriesTone('a'), seriesTone('a', 'neon'))
+  assert.equal(freshTone(['pine', 'mist', 'pine']), 'clay')
+  assert.equal(freshTone([...SERIES_TONES, 'pine']), 'mist')
+})
+
+test('合集进度: 接着最近读的那册，读完往后找，跳过已读，全部读完就停', () => {
+  const at = books => { const { state, next } = seriesProgress(books); return [state, next] }
+  assert.deepEqual(at([]), ['empty', -1])
+  assert.deepEqual(at([{}, {}]), ['start', 0])
+  assert.deepEqual(at([{ progress: 0.3, lastReadAt: 1 }, { progress: 0.1, lastReadAt: 2 }]), ['continue', 1])
+  assert.deepEqual(at([{ progress: 1, lastReadAt: 2 }, { progress: 1 }, {}]), ['next', 2])
+  assert.deepEqual(at([{}, { progress: 1, lastReadAt: 2 }]), ['next', 0])
+  assert.deepEqual(at([{ progress: 1 }, { progress: 0.995, lastReadAt: 3 }]), ['done', -1])
 })

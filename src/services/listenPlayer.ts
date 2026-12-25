@@ -877,21 +877,25 @@ export class AheadCache {
       seconds: () => 0,
       warm: chunk => prefetcher.isCancelled ? Promise.reject(new DOMException('aborted', 'AbortError')) : warm(chunk.text),
       cacheSeconds: this.target,
+      allowWarm: engine.allowWarm,
     })
     this.prefetcher = prefetcher
     this.cancelEngine = engine.cancel
     prefetcher.start()
     this.onChange()
-    void this.watch(prefetcher)
+    void this.watch(prefetcher, engine.allowWarm)
     return true
   }
 
   /** 每秒报一次进度, 合成完就结束 (sleep 在安卓后台由原生层推进, 见 pumpListenTimers) */
-  private async watch(prefetcher: ChunkPrefetcher<never>) {
+  private async watch(prefetcher: ChunkPrefetcher<never>, allowWarm?: () => boolean) {
     while (this.prefetcher === prefetcher) {
       await sleep(1000)
       if (this.prefetcher !== prefetcher) return
-      if (!prefetcher.growing) {
+      // 手机发热时先歇着，凉下来接着缓存
+      const cool = allowWarm?.() !== false
+      if (cool) prefetcher.start()
+      if (cool && !prefetcher.growing) {
         this.done = prefetcher.cachedSeconds()
         this.prefetcher = null
       }

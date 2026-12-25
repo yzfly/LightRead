@@ -7,7 +7,10 @@ const page = await browser.newPage({ viewport: { width: 392, height: 872 }, hasT
 page.setDefaultTimeout(20000)
 const clickHighlight = async () => {
   const highlight = page.locator('.p-hl-rect').first()
-  await highlight.scrollIntoViewIfNeeded()
+  await highlight.waitFor()
+  // Keep the highlight clear of the bottom dock, which would take the tap.
+  await highlight.evaluate(el => el.scrollIntoView({ block: 'center' }))
+  await page.waitForTimeout(300)
   const r = await highlight.boundingBox()
   // Highlight geometry has pointer-events:none; the canvas handles coordinate hit testing.
   await page.mouse.click(r.x + r.width / 2, r.y + r.height / 2)

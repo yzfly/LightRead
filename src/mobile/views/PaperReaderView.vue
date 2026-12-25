@@ -5313,7 +5313,7 @@ onBeforeUnmount(() => clearTimeout(phoneBarsTimer))
         :aria-label="t('reader.moreActions')"
         @click="showPhoneMenu"
       >
-        <svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true"><path fill="currentColor" d="M6 10a2 2 0 1 1 0 4 2 2 0 0 1 0-4zm6 0a2 2 0 1 1 0 4 2 2 0 0 1 0-4zm6 0a2 2 0 1 1 0 0 0-4 0 2 2 0 0 1 4 0z"/></svg>
+        <svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true"><path fill="currentColor" d="M6 10a2 2 0 1 1 0 4 2 2 0 0 1 0-4zm6 0a2 2 0 1 1 0 4 2 2 0 0 1 0-4zm6 0a2 2 0 1 1 0 4 2 2 0 0 1 0-4z"/></svg>
         <span>{{ t('reader.moreActions') }}</span>
       </button>
 
@@ -6190,7 +6190,7 @@ onBeforeUnmount(() => clearTimeout(phoneBarsTimer))
   border-bottom-width: 2px;
   border-radius: 6px;
   background: var(--bg);
-  color: var(--text-1);
+  color: var(--text);
   font: 600 11px/1.35 ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
   text-align: center;
   white-space: nowrap;
@@ -7689,7 +7689,7 @@ onBeforeUnmount(() => clearTimeout(phoneBarsTimer))
     display: inline-flex;
     align-items: center;
     gap: 6px;
-    min-height: 42px;
+    min-height: 44px;
     padding: 0 13px;
     border: 1px solid var(--border);
     border-radius: var(--radius-pill);

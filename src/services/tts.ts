@@ -100,7 +100,7 @@ import { t } from '../i18n'
 import {
   edgeAvailable, edgePause, edgeResume, edgeStop, edgeSynthesize, playAudio,
 } from './edgeTts'
-import { cloudChunkProfile, cloudErrorCode, cloudErrorTextKey, cloudSignature, cloudSynthesize, isTransientCloudError } from './cloudTts.ts'
+import { cloudChunkProfile, cloudErrorCode, cloudErrorTextKey, cloudSignature, cloudSynthesize, customServiceUnproven, isTransientCloudError } from './cloudTts.ts'
 import type { ChunkProfile } from './listenPlan.ts'
 import { prepareSpeech } from './speechText.ts'
 import { loadZhConverter } from './zhConvert.ts'
@@ -178,6 +178,8 @@ export interface NeuralEngine {
   local: boolean
   /** 失败后值得重试一次 (网络抖动、限流) */
   retryable?: (error: unknown) => boolean
+  /** 自填的服务还没成功过一次：连不上按配置错误处理，不无限等网络 */
+  unproven?: () => boolean
   /** 分块尺寸不用 CHUNK_PROFILES[kind] 时给出 (单次请求字数上限更小的 API 服务商) */
   profile?: ChunkProfile
   /** 这次朗读结束 (停止 / 跳转): 放弃已发出、还没合成完的请求 */
@@ -207,6 +209,7 @@ export function neuralEngine(): NeuralEngine | null {
       kind: 'cloud',
       local: false,
       retryable: isTransientCloudError,
+      unproven: () => customServiceUnproven(settings),
       profile: cloudChunkProfile(settings),
       synth: text => cloudSynthesize(settings, text, settings.ttsRate),
     }
@@ -428,7 +431,7 @@ export async function speakText(text: string, waiting: (offline: boolean) => voi
       for (; index < parts.length; index++) {
         const initial = entries[index].promise
         let first = true
-        const blob = !engine.local && settings.ttsWaitForNetwork
+        const blob = !engine.local
           ? await synthWithRetry(() => {
               if (!first) return engine.synth(parts[index])
               first = false

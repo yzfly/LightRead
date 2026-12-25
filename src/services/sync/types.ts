@@ -81,6 +81,11 @@ export interface SyncDoc {
   annotations: Record<string, Reg<AnnotationVal>>
   /** 键: 书单 id */
   booklists: Record<string, Reg<BooklistVal>>
+  /**
+   * 键: 书单 id, 值: 合集配色名, 空串 = 不是合集. 单独一个寄存器: 改名与换配色互不覆盖, 旧客户端改名也不会抹掉.
+   * 可选: 旧客户端写的文档没有此字段, 合并时由它设置里的合集补上 (merge.seedLegacySeries)
+   */
+  booklistSeries?: Record<string, Reg<string>>
   /** 键: `${booklistId}|${bookHash}` */
   booklistItems: Record<string, Reg<BooklistItemVal>>
   /** 键: 待找条目 id. 可选: 旧客户端写的文档没有此字段 */
@@ -143,6 +148,8 @@ export interface LocalState {
   /** 键: 标注 id; 只含所属书在 books 里的标注 */
   annotations: Record<string, AnnotationVal>
   booklists: Record<string, BooklistVal>
+  /** 键: 书单 id; 只含标过或取消过合集的书单. 缺省视为空 */
+  booklistSeries?: Record<string, string>
   /** 键: `${booklistId}|${bookHash}` */
   booklistItems: Record<string, BooklistItemVal>
   /** 键: 待找条目 id; 只含所属书单在 booklists 里的条目. 缺省视为空 */
@@ -183,6 +190,7 @@ export type ApplyOp =
   | { op: 'deleteAnnotation'; id: string }
   | { op: 'addBooklist'; id: string; value: BooklistVal }
   | { op: 'renameBooklist'; id: string; name: string }
+  | { op: 'setBooklistSeries'; id: string; series: string }
   | { op: 'deleteBooklist'; id: string }
   | { op: 'addBooklistItem'; booklistId: string; hash: string }
   | { op: 'removeBooklistItem'; booklistId: string; hash: string }

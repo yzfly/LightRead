@@ -10,6 +10,8 @@
 
 个人书单原有两张表：`booklists { id, name, createdAt, updatedAt }`、`booklist_items { booklistId, bookId, addedAt }`（只能引用藏书里的书）。
 
+合集也是书单：`booklists.series` 存配色名（`src/services/seriesCore.ts`），空串表示取消过合集，缺省为普通书单。用 `setBooklistSeries` 修改，同步规则见 `docs/sync.md`「合集标记」。
+
 新增第三张表 **`booklist_wanted`（待找条目）**，向后兼容（旧表不动，旧版本应用看不到这张表、也不会报错）：
 
 ```ts
@@ -72,10 +74,10 @@ interface BooklistWantedRec {
 
 ```json
 { "format": "org.lightread.booklists", "version": 1,
-  "lists": [{ "id", "name", "createdAt", "items": [{ "bookId", "addedAt" }], "wanted": [BooklistWantedRec] }] }
+  "lists": [{ "id", "name", "createdAt", "series"?, "items": [{ "bookId", "addedAt" }], "wanted": [BooklistWantedRec] }] }
 ```
 
-导入时 `bookId` 按恢复后的新 id 映射；同 id 的书单已存在则合并，否则同名书单合并，否则新建；待找条目按 id / 去重键幂等。
+导入时 `bookId` 按恢复后的新 id 映射；同 id 的书单已存在则合并，否则同名书单合并，否则新建；待找条目按 id / 去重键幂等。`series` 只写给新建的书单或从未设过合集的书单，不改已有的配色。
 
 ## 推荐书单
 

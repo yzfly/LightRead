@@ -194,7 +194,7 @@ await step('书单支持移除、批量加入与持久化', async () => {
 
   await page.getByRole('button', { name: /全部藏书/ }).click()
   await page.getByRole('button', { name: '全选', exact: true }).click()
-  await page.getByRole('button', { name: '加入书单或系列', exact: true }).click()
+  await page.getByRole('button', { name: '加入书单或合集', exact: true }).click()
   await page.locator('.booklist-picker-row:has-text("产品精读")').click()
   await page.locator('.booklist-chip:has-text("产品精读")').click()
   await page.waitForFunction(() => document.querySelectorAll('.book-card').length === 2)

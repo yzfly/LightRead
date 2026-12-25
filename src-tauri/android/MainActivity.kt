@@ -765,6 +765,9 @@ class ListenService : Service() {
     private var instance: ListenService? = null
     @Volatile
     private var state = "stopped"
+    /** 已请求以前台方式启动、还没真正转到前台: 此时停掉服务, 系统会让应用崩溃 */
+    @Volatile
+    private var starting = false
     @Volatile
     private var title = ""
     @Volatile
@@ -784,14 +787,16 @@ class ListenService : Service() {
       if (running != null) {
         running.handler.post { running.refresh() }
       } else if (next == "playing" || next == "caching" || next == "pausedCaching") {
+        starting = true
         try {
           ContextCompat.startForegroundService(context, Intent(context, ListenService::class.java))
-        } catch (e: Exception) { /* 系统不许此刻启动: 没有后台保护 */ }
+        } catch (e: Exception) { starting = false /* 系统不许此刻启动: 没有后台保护 */ }
       }
     }
 
     fun stop(context: Context) {
       state = "stopped"
+      if (starting) return // 等它转到前台后由 refresh() 退出
       try { context.stopService(Intent(context, ListenService::class.java)) } catch (e: Exception) { /* 没在运行 */ }
     }
   }
@@ -917,12 +922,19 @@ class ListenService : Service() {
 
   /** 按当前状态更新通知与唤醒锁 */
   fun refresh() {
-    if (state == "stopped") { stopSelf(); return }
+    if (state == "stopped" && !starting) { stopSelf(); return }
     try {
       val type = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) android.content.pm.ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK else 0
       ServiceCompat.startForeground(this, NOTIFY_ID, notification(), type)
+      starting = false
     } catch (e: Exception) {
       // 系统不许此刻转前台 (极少见): 退出, 听书照常但没有后台保护
+      starting = false
+      stopSelf()
+      return
+    }
+    if (state == "stopped") {
+      ServiceCompat.stopForeground(this, ServiceCompat.STOP_FOREGROUND_REMOVE)
       stopSelf()
       return
     }
@@ -956,6 +968,7 @@ class ListenService : Service() {
     session?.release()
     session = null
     instance = null
+    starting = false
     super.onDestroy()
   }
 }

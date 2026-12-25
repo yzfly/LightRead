@@ -308,9 +308,19 @@ export function cloudSignature(s: CloudTtsSettings): string {
   return `minimax|${s.minimaxRegion}|${s.minimaxModel}|${s.minimaxVoice}`
 }
 
+/** 本次运行里成功合成过的自填地址 */
+const workingEndpoints = new Set<string>()
+
+/** 联网时自填的地址一次都没通过：多半是填错了，一直等网络恢复没有意义 */
+export function customServiceUnproven(s: CloudTtsSettings): boolean {
+  return s.cloudTtsProvider === 'custom' && !workingEndpoints.has(speechEndpoint(s.customUrl) ?? '')
+    && globalThis.navigator?.onLine !== false
+}
+
 export async function cloudSynthesize(s: CloudTtsSettings, text: string, rate: number): Promise<Blob> {
   const request = buildCloudRequest(s, text, rate)
   const { invoke } = await import('@tauri-apps/api/core')
   const bytes = await invoke<ArrayBuffer>('cloud_tts_synthesize', { request })
+  if (request.endpoint) workingEndpoints.add(request.endpoint)
   return new Blob([bytes], { type: request.provider === 'bailian' || request.provider === 'mimo' || request.provider === 'custom' ? 'audio/wav' : 'audio/mpeg' })
 }

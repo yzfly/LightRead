@@ -74,6 +74,7 @@ try {
     const storage = await getStorage()
     const [book] = await storage.listBooks()
     const id = await storage.createBooklist('包内书单', { id: 'bl-archive', createdAt: 1 })
+    await storage.setBooklistSeries(id, 'rose')
     await storage.addBooksToBooklist(id, [book.id], { addedAt: 2 })
     await storage.putBooklistWanted([{ id: 'w-archive', booklistId: id, title: '瓦尔登湖', author: '梭罗', year: 1854, addedAt: 3 }])
   })
@@ -145,12 +146,12 @@ try {
     const storage = await getStorage()
     const lists = await storage.listBooklists()
     return {
-      lists: lists.map(list => list.name),
+      lists: lists.map(list => `${list.name}:${list.series}`),
       items: lists.length ? (await storage.listBooklistBookIds(lists[0].id)).length : 0,
       wanted: (await storage.listBooklistWanted()).map(w => `${w.booklistId}:${w.title}:${w.year}`),
     }
   })
-  if (JSON.stringify(restoredLists) !== JSON.stringify({ lists: ['包内书单'], items: 1, wanted: ['bl-archive:瓦尔登湖:1854'] })) {
+  if (JSON.stringify(restoredLists) !== JSON.stringify({ lists: ['包内书单:rose'], items: 1, wanted: ['bl-archive:瓦尔登湖:1854'] })) {
     throw new Error(`书单未随藏书包恢复 (重复导入须幂等): ${JSON.stringify(restoredLists)}`)
   }
   await targetContext.close()

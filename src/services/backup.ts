@@ -849,6 +849,7 @@ async function buildBackupEntries(
           id: list.id,
           name: list.name,
           createdAt: list.createdAt,
+          series: list.series,
           items: await storage.listBooklistItems(list.id),
           wanted: wanted.filter(entry => entry.booklistId === list.id),
         })
@@ -1107,6 +1108,8 @@ async function importBooklists(bytes: Uint8Array, idMap: Map<string, string>): P
       existing.push({ id: listId, name, createdAt: optionalNumber(raw.createdAt) ?? Date.now(), updatedAt: Date.now() })
       count++
     }
+    const series = optionalString(raw.series)
+    if (series && target?.series === undefined) await storage.setBooklistSeries(listId, series)
     const items = Array.isArray(raw.items) ? raw.items.filter(isRecord) : []
     for (const item of items) {
       const bookId = idMap.get(String(item.bookId ?? ''))

@@ -5,9 +5,10 @@ import { test } from 'node:test'
 import {
   BAILIAN_MODEL, BAILIAN_VOICES, CLOUD_SERVICES, CloudTtsError, DEFAULT_BAILIAN_VOICE, DEFAULT_DOUBAO_VOICE, DEFAULT_MINIMAX_VOICE,
   DOUBAO_VOICES, MINIMAX_MODELS, MINIMAX_VOICES,
-  applyCloudService, buildCloudRequest, cloudChunkProfile, cloudErrorCode, cloudErrorTextKey, cloudKeyField, cloudServiceOf, cloudSignature, cloudVoiceField,
+  applyCloudService, cloudSynthesize, customServiceUnproven, buildCloudRequest, cloudChunkProfile, cloudErrorCode, cloudErrorTextKey, cloudKeyField, cloudServiceOf, cloudSignature, cloudVoiceField,
   defaultCloudVoice, doubaoResourceId, isTransientCloudError, voicesOf,
 } from '../src/services/cloudTts.ts'
+import { onlineRetryPolicy } from '../src/services/listenRecovery.ts'
 import { CHUNK_PROFILES } from '../src/services/listenPlan.ts'
 
 const base = {
@@ -146,4 +147,21 @@ test('更换自定义语音服务地址时清除旧站点的凭据，同一站�
   settings.customApiKey = 'second'
   updateSpeechUrl(settings, '')
   assert.equal(settings.customApiKey, '')
+})
+
+test('自填地址没成功过时连不上就报错，成功过一次后断网才一直等', async () => {
+  const s = { ...base, cloudTtsProvider: 'custom', customUrl: 'https://voice.test/v1', customModel: 'tts-1', customVoice: 'alloy', customApiKey: 'k' }
+  const policy = onlineRetryPolicy({ kind: 'cloud', retryable: isTransientCloudError, unproven: () => customServiceUnproven(s) })
+  const offline = new Error('cloud_tts:network: refused')
+  assert.equal(policy.retryable(offline), true)
+  assert.equal(policy.recoverable(offline), false)
+  globalThis.window = { __TAURI_INTERNALS__: { invoke: async () => new Uint8Array([1]).buffer } }
+  try {
+    await cloudSynthesize(s, '一句话', 1)
+  } finally {
+    delete globalThis.window
+  }
+  assert.equal(policy.recoverable(offline), true)
+  assert.equal(customServiceUnproven({ ...s, customUrl: 'https://other.test' }), true)
+  assert.equal(customServiceUnproven(base), false)
 })

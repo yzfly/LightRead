@@ -115,10 +115,12 @@ async fn synthesize_inner(text: &str, voice: &str, rate_percent: i32) -> Result<
         .map_err(|e| format!("发送合成请求失败: {e}"))?;
 
     let mut audio: Vec<u8> = Vec::new();
+    let mut finished = false;
     while let Some(frame) = ws.next().await {
         match frame.map_err(|e| format!("接收音频失败: {e}"))? {
             Message::Text(text_frame) => {
                 if text_frame.contains("Path:turn.end") {
+                    finished = true;
                     break;
                 }
             }
@@ -143,6 +145,10 @@ async fn synthesize_inner(text: &str, voice: &str, rate_percent: i32) -> Result<
 
     if audio.is_empty() {
         return Err("语音服务未返回音频".into());
+    }
+    // 连接中途断开时只收到前半段，当成功返回会漏读后面的句子
+    if !finished {
+        return Err("接收音频失败: 音频不完整".into());
     }
     Ok(audio)
 }

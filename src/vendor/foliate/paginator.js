@@ -1267,8 +1267,9 @@ export class Paginator extends HTMLElement {
         this.#touchState = null
         const cancel = e.type === 'touchcancel' || state.pinched
         if (cancel) {
+            const target = this.#slide?.target ?? this.#scrollBounds[0]
             this.#clearFold()
-            this.#scrollTo(this.#scrollBounds[0], 'snap')
+            this.#scrollTo(target, 'snap')
             return
         }
         if (this.hasAttribute('no-follow')) {

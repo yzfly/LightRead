@@ -89,6 +89,7 @@ export function createFakeStorage() {
       return bid
     },
     async renameBooklist(bid, name) { const b = booklists.get(bid); if (b) b.name = name },
+    async setBooklistSeries(bid, series) { const b = booklists.get(bid); if (b) b.series = series },
     async deleteBooklist(bid) {
       for (const [k, it] of items) if (it.booklistId === bid) items.delete(k)
       for (const [k, w] of wanted) if (w.booklistId === bid) wanted.delete(k)

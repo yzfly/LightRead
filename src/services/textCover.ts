@@ -1,29 +1,7 @@
 import type { BookMeta, LibraryStorage } from '../storage/types'
-import { isUsableCoverBytes } from './coverRepair.ts'
+import { encodeJpeg, photoToJpeg } from './imageFile.ts'
 
-function jpeg(canvas: HTMLCanvasElement) {
-  return new Promise<Blob>((resolve, reject) =>
-    canvas.toBlob(blob => blob?.size ? resolve(blob) : reject(new Error('cover encoding failed')), 'image/jpeg', 0.88))
-}
-
-export async function photoCover(file: File) {
-  if (file.size > 10 * 1024 * 1024 || !/^image\/(png|jpeg|webp)$/.test(file.type)
-    || !isUsableCoverBytes(new Uint8Array(await file.slice(0, 16).arrayBuffer()))) throw new Error('invalid cover')
-  const image = new Image()
-  image.src = URL.createObjectURL(file)
-  try {
-    await image.decode()
-    const canvas = document.createElement('canvas')
-    const scale = Math.min(1, 1200 / Math.max(image.naturalWidth, image.naturalHeight))
-    canvas.width = Math.max(1, Math.round(image.naturalWidth * scale))
-    canvas.height = Math.max(1, Math.round(image.naturalHeight * scale))
-    const ctx = canvas.getContext('2d')!
-    ctx.fillStyle = '#fff'
-    ctx.fillRect(0, 0, canvas.width, canvas.height)
-    ctx.drawImage(image, 0, 0, canvas.width, canvas.height)
-    return await jpeg(canvas)
-  } finally { URL.revokeObjectURL(image.src) }
-}
+export const photoCover = (file: File) => photoToJpeg(file, 1200)
 
 export async function titleCover(title: string, author: string) {
   const canvas = document.createElement('canvas')
@@ -60,7 +38,7 @@ export async function titleCover(title: string, author: string) {
   ctx.fillStyle = '#eadbc3'
   ctx.font = '28px serif'
   ctx.fillText(author || 'TXT', 58, 594, 364)
-  return jpeg(canvas)
+  return encodeJpeg(canvas)
 }
 
 export async function saveTextCover(

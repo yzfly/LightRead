@@ -920,9 +920,10 @@ const APPEARANCE_OPTIONS = [
           <span class="pl-value">{{ settings.pdfReflowDefault === 'original' ? t('settings.pdfOpenOriginal') : t('settings.pdfOpenAuto') }}</span><svg class="pl-chev" viewBox="0 0 24 24" width="16" height="16" aria-hidden="true"><path fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" d="m9 6 6 6-6 6"/></svg>
         </button>
         <label v-if="settings.syncSettings" class="pl-row">
+          <span class="pl-ico tone-brand" aria-hidden="true"><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 11a8 8 0 0 1 13.7-4.6L20 8.5M20 4v4.5h-4.5M20 13a8 8 0 0 1-13.7 4.6L4 15.5M4 20v-4.5h4.5"/></svg></span>
           <span class="pl-text">
             <span class="pl-title">{{ t('sync.readingLayout') }}</span>
-            <span class="pl-desc">{{ t('sync.readingLayoutHint') }}</span>
+            <span class="pl-desc wrap">{{ t('sync.readingLayoutHint') }}</span>
           </span>
           <span class="switch">
             <input v-model="settings.syncReadingLayout" type="checkbox" role="switch" :aria-checked="settings.syncReadingLayout" />
@@ -953,12 +954,16 @@ const APPEARANCE_OPTIONS = [
       <div class="pl-label">{{ t('settings.features') }}</div>
       <div class="pl-group">
         <label class="pl-row">
+          <span class="pl-ico tone-danger" aria-hidden="true"><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8zM14 3v5h5M9 13h6M9 17h4"/></svg></span>
           <span class="pl-text"><span class="pl-title">{{ t('settings.papersNav') }}</span><span class="pl-desc">{{ t('settings.papersNavDesc') }}</span></span>
         <span class="switch"><input v-model="settings.features.papersNav" type="checkbox" role="switch" :aria-checked="settings.features.papersNav" :aria-label="t('settings.papersNav')" /><span class="switch-track" aria-hidden="true"></span></span>
         </label>
-        <router-link v-if="!settings.features.papersNav" class="pl-row" to="/papers">{{ t('nav.papers') }}</router-link>
+        <router-link v-if="!settings.features.papersNav" class="pl-row pl-sub" to="/papers">
+          <span class="pl-text"><span class="pl-title">{{ t('nav.papers') }}</span></span><svg class="pl-chev" viewBox="0 0 24 24" width="16" height="16" aria-hidden="true"><path fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" d="m9 6 6 6-6 6"/></svg>
+        </router-link>
         <div class="pl-row">
-          <span class="row-title">{{ t('library.continueReading') }}</span>
+          <span class="pl-ico tone-ink" aria-hidden="true"><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 5h16v14H4zM8 5v14M12 9h5M12 13h3"/></svg></span>
+          <span class="pl-text"><span class="pl-title">{{ t('library.continueReading') }}</span></span>
           <div class="segmented" role="group" :aria-label="t('library.continueReading')">
             <button v-for="mode in (['full', 'cover', 'off'] as const)" :key="mode" type="button"
               :class="{ active: settings.features.resumeCard === mode }" :aria-pressed="settings.features.resumeCard === mode"
@@ -1294,12 +1299,12 @@ const APPEARANCE_OPTIONS = [
     <!-- 功能: 可选功能开关 (默认关) -->
     <section v-show="showSection('features')" id="settings-features" class="card section" aria-labelledby="settings-features-heading">
       <h2 id="settings-features-heading" tabindex="-1">{{ t('settings.features') }}</h2>
+      <p class="section-desc">{{ t('settings.featuresDesc') }}</p>
       <label class="toggle-row">
         <span class="toggle-text"><span class="row-title">{{ t('settings.papersNav') }}</span><span class="row-desc">{{ t('settings.papersNavDesc') }}</span></span>
         <span class="switch"><input v-model="settings.features.papersNav" type="checkbox" role="switch" :aria-checked="settings.features.papersNav" :aria-label="t('settings.papersNav')" /><span class="switch-track" aria-hidden="true"></span></span>
       </label>
       <router-link v-if="!settings.features.papersNav" class="btn btn-sm" to="/papers">{{ t('nav.papers') }}</router-link>
-      <p class="section-desc">{{ t('settings.featuresDesc') }}</p>
       <div class="toggle-row">
         <span class="row-title">{{ t('library.continueReading') }}</span>
         <div class="segmented" role="group" :aria-label="t('library.continueReading')">
@@ -1368,7 +1373,7 @@ const APPEARANCE_OPTIONS = [
           <div class="row-title">{{ t('settings.resetTypography') }}</div>
           <div class="row-desc">{{ t('settings.resetTypographyDesc') }}</div>
         </div>
-        <button class="btn" @click="settings.resetReader(); toast(t('settings.resetDone'), 'success')">{{ t('settings.restoreDefault') }}</button>
+        <button class="btn" @click="resetTypographyConfirmed">{{ t('settings.restoreDefault') }}</button>
       </div>
     </section>
 
@@ -3012,6 +3017,7 @@ h2:focus {
 @media (max-width: 720px) {
   .settings {
     --nav-h: 56px;
+    --seg-h: 44px;
   }
   h1 {
     margin: 2px 0 4px;
@@ -3021,7 +3027,7 @@ h2:focus {
     padding: 10px var(--page-x);
   }
   .nav-chip {
-    height: 36px;
+    height: 44px;
     padding: 0 14px;
     font-size: 13.5px;
   }
@@ -3052,7 +3058,7 @@ h2:focus {
   .row .segmented button {
     flex: 1;
     justify-content: center;
-    height: 36px;
+    height: 44px;
     padding: 0 8px;
     font-size: 14px;
   }
@@ -3063,7 +3069,7 @@ h2:focus {
   }
   .row-actions .btn,
   .row.row-inline > .btn {
-    height: 40px;
+    height: 44px;
   }
   .toggle-row {
     padding: 14px 0;
@@ -3084,7 +3090,9 @@ h2:focus {
     flex: 1;
     height: 44px;
   }
-  .ai-actions .link-btn,
+  .ai-actions .link-btn {
+    min-height: 44px;
+  }
   .field-hint .link-btn {
     min-height: 36px;
   }
@@ -3115,14 +3123,14 @@ h2:focus {
   }
   .conn-actions .btn {
     flex: 1;
-    height: 36px;
+    height: 44px;
   }
   .more-body .action-row {
     display: grid;
     grid-template-columns: 1fr;
   }
   .more-body .action-row .btn {
-    height: 40px;
+    height: 44px;
   }
   .dav-provider {
     min-height: 56px;
@@ -3154,7 +3162,7 @@ h2:focus {
   }
   .agent-path-row .input,
   .agent-path-row .btn {
-    height: 40px;
+    height: 44px;
   }
   .agent-path-row .input {
     font-size: 14px;
@@ -3166,7 +3174,7 @@ h2:focus {
   }
   .about-actions .btn {
     flex: 1;
-    height: 40px;
+    height: 44px;
   }
   .star-callout {
     align-items: flex-start;
@@ -3174,12 +3182,12 @@ h2:focus {
   }
   .star-action {
     width: 100%;
-    height: 40px;
+    height: 44px;
   }
   .about-links a {
     display: inline-flex;
     align-items: center;
-    min-height: 36px;
+    min-height: 44px;
   }
 }
 /* ================= 手机: 分组列表 + 二级页 ================= */
@@ -3306,6 +3314,9 @@ h2:focus {
   height: 1px;
   background: var(--border);
 }
+.pl-row .segmented button {
+  min-height: 44px;
+}
 .pl-row:active {
   background: var(--surface-2);
 }
@@ -3351,6 +3362,7 @@ h2:focus {
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+.pl-desc.wrap { white-space: normal; }
 .pl-value {
   flex-shrink: 0;
   max-width: 40%;

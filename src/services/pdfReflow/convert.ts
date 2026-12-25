@@ -11,6 +11,7 @@ import { extractOutline, extractPage, renderRegion } from './extract.ts'
 import { layoutBook, lineText } from './layout.ts'
 import { readScanPage, type ScanSession } from './ocr.ts'
 import type { Block, RawPage } from './types.ts'
+import { isWasmCrash } from '../wasmCrash.ts'
 
 /** 版面规则版本: 改了会生成不同的章节 / 块, 旧缓存作废, 旧划线位置可能偏移, 改动要谨慎 */
 export const REFLOW_VERSION = 1
@@ -121,10 +122,12 @@ export async function convertDocToReflow(
   for (let i = 0; i < pageCount; i++) {
     check()
     let page: RawPage
+    let broken = false
     try {
       page = extractPage(mupdf, doc, i)
     } catch (e) {
-      if (scan) throw e
+      if (scan && isWasmCrash(e)) throw e
+      broken = true
       console.warn('[pdf-reflow] page', i, e)
       page = { index: i, w: 595, h: 842, lines: [], vectors: [], images: [] }
     }
@@ -138,7 +141,12 @@ export async function convertDocToReflow(
           source.destroy()
         }
       }
-      pages.push(await readScanPage(page, render, scan))
+      pages.push(broken ? page : await readScanPage(page, render, scan))
+      // 已存过识别结果的页不会真正等待，不让步的话取消和进度都轮不到
+      if (Date.now() - last > 40) {
+        await yieldNow()
+        last = Date.now()
+      }
       check()
       continue
     }

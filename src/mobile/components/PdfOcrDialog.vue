@@ -10,7 +10,7 @@ const emit = defineEmits<{ close: []; ready: [] }>()
 const settings = useSettings()
 type Phase =
   | { kind: 'checking' }
-  | { kind: 'failed' }
+  | { kind: 'failed'; step: 'check' | 'download' }
   | { kind: 'offer'; pack: PdfOcrPack }
   | { kind: 'downloading'; received: number; total: number }
 const phase = ref<Phase>({ kind: 'checking' })
@@ -19,6 +19,9 @@ const percent = computed(() => {
   return s.kind === 'downloading' ? Math.min(100, Math.floor(s.received * 100 / s.total)) : 0
 })
 let closed = false
+/** 多数情况一瞬间就查完，过一会儿还没好才显示，免得窗口闪一下 */
+const slow = ref(false)
+const slowTimer = setTimeout(() => { slow.value = true }, 350)
 
 async function check() {
   phase.value = { kind: 'checking' }
@@ -30,7 +33,7 @@ async function check() {
     if (cached) emit('ready')
     else phase.value = { kind: 'offer', pack }
   } catch {
-    if (!closed) phase.value = { kind: 'failed' }
+    if (!closed) phase.value = { kind: 'failed', step: 'check' }
   }
 }
 onMounted(check)
@@ -46,7 +49,7 @@ async function start() {
       })
       phase.value = { kind: 'checking' }
     } catch {
-      if (!closed) phase.value = { kind: 'failed' }
+      if (!closed) phase.value = { kind: 'failed', step: 'download' }
       return
     }
   }
@@ -54,6 +57,7 @@ async function start() {
 }
 
 function cancel() {
+  clearTimeout(slowTimer)
   if (closed) return
   closed = true
   if (phase.value.kind === 'downloading') void cancelPdfOcrDownload().catch(() => {})
@@ -68,9 +72,10 @@ onBeforeUnmount(cancel)
 </script>
 
 <template>
-  <AppModal v-if="phase.kind !== 'checking'" :title="t('pdfOcr.title')" @close="close">
+  <AppModal v-if="phase.kind !== 'checking' || slow" :title="t('pdfOcr.title')" @close="close">
     <div class="ocr-info">
-      <p v-if="phase.kind === 'failed'" role="alert">{{ t('pdfOcr.failed') }}</p>
+      <p v-if="phase.kind === 'failed'" role="alert">{{ t(phase.step === 'check' ? 'pdfOcr.checkFailed' : 'pdfOcr.failed') }}</p>
+      <p v-else-if="phase.kind === 'checking'" role="status">{{ t('pdfOcr.checking') }}</p>
       <template v-else-if="phase.kind === 'offer'">
         <p>{{ t('pdfOcr.explain', { pages }) }}</p>
         <p v-if="!phase.pack.installed" class="ocr-detail">{{ t('pdfOcr.pack', { size: ocrMegabytes(phase.pack.bytes) }) }}</p>

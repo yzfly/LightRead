@@ -87,7 +87,14 @@ export function playAudio(blob: Blob): Promise<'end' | 'cancelled'> {
     currentAudio = { audio, cancel: () => finish('cancelled'), fail }
     audio.onended = () => finish('end')
     audio.onerror = () => fail(new Error(audio.error?.message || 'Audio playback failed'))
-    audio.play().catch(fail)
+    start(audio, fail)
+  })
+}
+
+/** 还没出声就按了暂停，play() 会以 AbortError 结束；那是读者的操作，不是播放失败 */
+function start(audio: HTMLAudioElement, fail: (error: unknown) => void) {
+  audio.play().catch(error => {
+    if (!(audio.paused && (error as Error)?.name === 'AbortError')) fail(error)
   })
 }
 
@@ -96,7 +103,7 @@ export function edgePause() {
 }
 
 export function edgeResume() {
-  currentAudio?.audio.play().catch(currentAudio.fail)
+  if (currentAudio) start(currentAudio.audio, currentAudio.fail)
 }
 
 export function edgeStop() {

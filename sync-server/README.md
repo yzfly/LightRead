@@ -2,7 +2,7 @@
 
 Cloudflare Worker（`https://sync.jiangshu.ai`）：邮箱验证码登录 + 按设备存取同步文档（`SyncDoc`）+ 互传。同步只存同步记录，不长期存书籍文件；互传的文件临时存（账号 7 天、取件码 ≤ 1 小时）。接口约定见 [`docs/account-api.md`](../docs/account-api.md)，文档格式见 [`docs/sync.md`](../docs/sync.md)。
 
-- [许愿箱](../docs/wish-box.md) 使用 D1 表 `wishes` 和 R2 前缀 `u/<owner>/wishes/`。已有库部署前依次执行 `migrations/0004_wishes.sql` 和 `migrations/0005_author_sessions.sql`，配置 `AUTHOR_EMAIL` 和 `WISH_IMPORT_TOKEN` 两项独立 secret。作者后台只接受指定作者邮箱验证码。
+- [许愿箱](../docs/wish-box.md) 使用 D1 表 `wishes` 和 R2 前缀 `u/<owner>/wishes/`。已有库部署前依次执行 `migrations/0004_wishes.sql`、`0005_author_sessions.sql`、`0006_feedback_center.sql` 和 `0007_backfill_wishes_feedback.sql`，配置 `AUTHOR_EMAIL` 和 `WISH_IMPORT_TOKEN` 两项独立 secret。作者后台只接受指定作者邮箱验证码。
 - D1 `lightread-sync`：账号、验证码、会话、按 UTC 日的限流计数（`schema.sql`）
 - R2 `lightread-sync`：每台设备的文档，键 `u/<userId>/devices/<deviceId>.json`
 - 发信：Resend REST API，发件人见 `wrangler.jsonc` 的 `MAIL_FROM`

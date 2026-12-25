@@ -23,6 +23,7 @@ watch([router.currentRoute, session], ([route, player]) => {
     <router-view :route="reader" :key="reader.fullPath" />
   </div>
   <router-view v-if="!reading" :key="router.currentRoute.value.fullPath" />
+  <div v-if="reader && session && !reading" class="dock-space" aria-hidden="true" />
   <aside v-if="reader && session && !reading" class="listening-dock" :aria-label="t('tts.title')">
     <button class="listening-return" :title="t('tts.returnToBook')" @click="router.push(session.path)">
       <strong>{{ session.title }}</strong>
@@ -42,11 +43,13 @@ watch([router.currentRoute, session], ([route, player]) => {
 <style scoped>
 .reader-host { display: contents; }
 .listening-background { position: fixed; inset: 0; visibility: hidden; pointer-events: none; overflow: hidden; }
+/* 滚到底时让最后一行避开浮在上面的听书条 */
+.dock-space { height: 80px; }
 .listening-dock {
   position: fixed; z-index: 15; right: 16px; bottom: calc(16px + var(--lr-safe-bottom, 0px));
   display: flex; align-items: center; width: min(340px, calc(100% - 32px)); padding: 6px 8px;
   border: 1px solid var(--border); border-radius: var(--radius-lg); background: var(--card); color: var(--text);
-  box-shadow: var(--shadow-md);
+  box-shadow: var(--shadow-2);
 }
 button { display: grid; place-items: center; min-width: 44px; min-height: 44px; color: inherit; background: none; border: 0; cursor: pointer; }
 button:hover { background: var(--surface-2); }

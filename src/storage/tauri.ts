@@ -151,7 +151,8 @@ export class TauriStorage implements LibraryStorage {
         id TEXT PRIMARY KEY,
         name TEXT NOT NULL,
         created_at INTEGER NOT NULL,
-        updated_at INTEGER NOT NULL
+        updated_at INTEGER NOT NULL,
+        series TEXT
       );
       CREATE TABLE IF NOT EXISTS booklist_items (
         booklist_id TEXT NOT NULL,
@@ -200,6 +201,7 @@ export class TauriStorage implements LibraryStorage {
       'ALTER TABLE books ADD COLUMN no_sync INTEGER NOT NULL DEFAULT 0',
       'ALTER TABLE books ADD COLUMN cloud_hash TEXT',
       'ALTER TABLE books ADD COLUMN local_file_removed INTEGER NOT NULL DEFAULT 0',
+      'ALTER TABLE booklists ADD COLUMN series TEXT',
     ]) {
       await this.db.execute(ddl).catch(() => { /* 列已存在 */ })
     }
@@ -554,12 +556,14 @@ export class TauriStorage implements LibraryStorage {
       name: string
       created_at: number
       updated_at: number
+      series: string | null
     }>>('SELECT * FROM booklists ORDER BY created_at DESC')
     return rows.map((row): BooklistRec => ({
       id: row.id,
       name: row.name,
       createdAt: row.created_at,
       updatedAt: row.updated_at,
+      series: row.series ?? undefined,
     }))
   }
 
@@ -576,6 +580,12 @@ export class TauriStorage implements LibraryStorage {
     await this.db.execute(
       'UPDATE booklists SET name = $1, updated_at = $2 WHERE id = $3',
       [name, Date.now(), id])
+  }
+
+  async setBooklistSeries(id: string, series: string) {
+    await this.db.execute(
+      'UPDATE booklists SET series = $1, updated_at = $2 WHERE id = $3',
+      [series, Date.now(), id])
   }
 
   async deleteBooklist(id: string) {

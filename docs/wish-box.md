@@ -47,7 +47,9 @@ node scripts/wishes/agent.mjs mcp
 
 ## 作者操作
 
-打开 [作者后台](https://sync.jiangshu.ai/admin)，输入指定作者邮箱并收取验证码。验证码 10 分钟有效，使用一次后失效，最多尝试 5 次。登录后只在当前标签页保存 8 小时的会话。退出会撤销该会话。普通读者登录、旧统计令牌和收件任务凭据都不能打开许愿箱。
+打开 [作者后台](https://sync.jiangshu.ai/admin)，输入指定作者邮箱并收取验证码。验证码 10 分钟有效，使用一次后失效，最多尝试 5 次。登录后只在当前标签页保存 8 小时的会话。退出会撤销该会话。普通读者登录、管理员令牌和收件任务凭据都不能打开许愿箱后台。
+
+愿望会同时进入统一的反馈列表，作者持有的管理员令牌（`ADMIN_TOKEN`）可以经 `GET /v1/admin/feedback` 读到愿望正文，用于每三天一次的反馈处理。读者只能看到自己的愿望。愿望原文、联系方式和附件只留在作者的后台、邮箱和本机报告里，不写进提交、代码、测试、文档、issue、PR 或 Release 说明。
 
 网页和管理 CLI 使用同一套独立接口。先向 `/v1/admin/auth/code` POST 邮箱 email，再向 `/v1/admin/auth/verify` POST email 和 code。通过后用返回的 token 作 Bearer，向 `/v1/admin/auth/logout` POST 可撤销。CLI 登录凭据保存在本机 `~/.config/lightread/author-session.json`，退出时删除。列表与详情包含私人信息。发送前核实目标和最新版本号。外部来源的回复只保存到轻阅后台。
 
@@ -84,6 +86,6 @@ systemctl --user show lightread-wishes.service -p Result -p ExecMainExitTimestam
 
 Rust 核心位于 `wasm/wishes`，负责角色、状态转换和内容校验。修改后在构建机运行 `cargo test --locked --manifest-path wasm/wishes/Cargo.toml` 和 `sh wasm/wishes/build.sh`，一并更新 Worker 导入的 `sync-server/src/wishes.wasm`。Worker 负责认证、限流、版本冲突和存储。D1 存会话，R2 存附件，账号注销清理该账号的两类数据。外部反馈独立保存。
 
-已有账号库先依次执行 `sync-server/migrations/0004_wishes.sql` 和 `0005_author_sessions.sql`，设置 Worker 密钥 `AUTHOR_EMAIL`（唯一允许的作者邮箱，使用小写）和 `WISH_IMPORT_TOKEN`（独立于统计和作者登录的只写凭据），再按 [账号服务说明](../sync-server/README.md) 部署。回退时先停收件计时器，再恢复同样限制作者登录的版本，不要回退至允许统计令牌读取许愿箱的版本，保留表和附件，避免丢失已投递记录。旧版不处理许愿箱数据，回退期间如有账号注销需补做清理。
+已有账号库先依次执行 `sync-server/migrations/0004_wishes.sql`、`0005_author_sessions.sql`、`0006_feedback_center.sql` 和 `0007_backfill_wishes_feedback.sql`，设置 Worker 密钥 `AUTHOR_EMAIL`（唯一允许的作者邮箱，使用小写）和 `WISH_IMPORT_TOKEN`（独立于统计和作者登录的只写凭据），再按 [账号服务说明](../sync-server/README.md) 部署。回退时先停收件计时器，再恢复同样限制作者登录的版本，保留表和附件，避免丢失已投递记录。旧版不处理许愿箱数据，回退期间如有账号注销需补做清理。
 
 隔离验收使用本地 workerd、D1、R2 和 Playwright。在构建机生成 site-dist 和对应平台的 dist 后，同一平台环境下运行 `node scripts/e2e-wishes.mjs`。桌面和 Android 各运行一次。验收包括读者登录、授权、作者回复、跟进、外部导入和匿名网页。另在 Windows 与 Android 真机检查窗口控件、附件、返回书库及 Android 系统分享。

@@ -153,7 +153,7 @@ function evidenceLines(row: Evidence): string[] {
 .access h2 { font-size: 21px; }
 .access p, .access label { color: var(--text-2); font-size: 15px; }
 .access label { display: flex; align-items: center; gap: 10px; min-height: 44px; }
-.access input { width: 18px; height: 18px; accent-color: var(--brand); }
+.access input { width: 24px; height: 24px; flex-shrink: 0; accent-color: var(--brand); }
 .access button { flex: none; min-height: 46px; }
 .scope {
   flex: none; align-self: flex-start; min-height: 44px;

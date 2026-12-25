@@ -3,6 +3,8 @@ import { bump, sha256Hex, today, type Env } from './index'
 import { deliverEmail } from './wishes'
 import { formatBeijingDateTime } from './wishMailTime'
 
+/** 每天最多收多少封。发件地址可以随意伪造，按人限流之外还要有总量 */
+const DAILY_MAIL_LIMIT = 300
 export const WISH_MAILBOX = 'lightread@inbox.jiangshu.ai'
 
 const extensions = new Map([
@@ -85,6 +87,10 @@ export async function receiveWishMail(message: IncomingMail, env: Env) {
   } catch {
     return message.setReject('Invalid email. Send a plain text message.')
   }
+  // 自己发出的通知若被转回来，再入库会再发通知，形成循环
+  const own = (/<([^>]+)>/.exec(env.MAIL_FROM)?.[1] ?? env.MAIL_FROM).trim().toLowerCase()
+  if (mail.from?.address?.toLowerCase() === own) return
+
   const files: File[] = []
   let size = 0
   for (const part of mail.attachments) {
@@ -104,8 +110,9 @@ export async function receiveWishMail(message: IncomingMail, env: Env) {
   if (text.length > 4000) return message.setReject('Message too long. Shorten the text or use a ZIP attachment.')
 
   const day = today()
-  const senderId = await sha256Hex(day + ':' + sender.toLowerCase())
-  if ((await bump(env.DB, 'wish-mail:' + senderId, day)) > 40) return message.setReject('Daily limit exceeded')
+  const senderId = await sha256Hex(day + ':' + message.from.toLowerCase())
+  if ((await bump(env.DB, 'wish-mail:' + senderId, day)) > 40 || (await bump(env.DB, 'wish-mail:all', day)) > DAILY_MAIL_LIMIT)
+    return message.setReject('Daily limit exceeded')
   const id =
     mail.messageId ||
     JSON.stringify([
