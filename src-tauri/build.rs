@@ -20,6 +20,7 @@ fn main() {
       }
       println!("cargo:rustc-link-lib=objc");
     }
+    "macos" => println!("cargo:rustc-link-lib=framework=Foundation"),
     _ => {}
   }
   if std::env::var_os("CARGO_FEATURE_LOCAL_LLM").is_some() && matches!(target_os.as_str(), "macos" | "windows" | "android") {

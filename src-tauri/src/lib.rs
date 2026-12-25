@@ -27,7 +27,6 @@ mod media_controls;
 mod legacy_kokoro;
 mod local_llm;
 mod model_download;
-#[cfg(any(mobile, test))]
 mod pdf_ocr;
 mod diagnostics;
 mod sys_info;
@@ -299,17 +298,11 @@ pub fn run() {
       local_llm::local_llm_speak,
       local_llm::local_llm_cancel,
       local_llm::local_llm_unload,
-      #[cfg(mobile)]
       pdf_ocr::native::pdf_ocr_status,
-      #[cfg(mobile)]
       pdf_ocr::native::pdf_ocr_install,
-      #[cfg(mobile)]
       pdf_ocr::native::pdf_ocr_cancel,
-      #[cfg(mobile)]
       pdf_ocr::native::pdf_ocr_remove,
-      #[cfg(mobile)]
       pdf_ocr::native::pdf_ocr_recognize,
-      #[cfg(mobile)]
       pdf_ocr::native::pdf_ocr_release,
       babeldoc::babeldoc_status,
       babeldoc::babeldoc_translate,

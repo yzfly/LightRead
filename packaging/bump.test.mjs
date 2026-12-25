@@ -65,3 +65,11 @@ test('解析 SHA256SUMS', () => {
   assert.equal(sums.get('LightRead_1.0.0_x64.dmg'), 'a'.repeat(64))
   assert.equal(sums.size, 2)
 })
+
+test('Flatpak 离线取的扫描识别引擎与 scripts/ocr-sdk.mjs 是同一份', () => {
+  const script = readFileSync(join(here, '../scripts/ocr-sdk.mjs'), 'utf8')
+  const manifest = readFileSync(join(here, 'flatpak/io.github.yzfly.LightRead.yml'), 'utf8')
+  const tag = script.match(/const tag = '([^']+)'/)[1]
+  const sha256 = script.match(/'linux-x86_64': '(\w{64})'/)[1]
+  assert.ok(manifest.includes(`/${tag}/${tag}-linux-x86_64.tar.gz\n        sha256: ${sha256}`))
+})

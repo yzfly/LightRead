@@ -106,7 +106,8 @@ gh workflow run distribute.yml -R yzfly/LightRead --ref main -f tag=vX.Y.Z -f ch
 
 - **应用 ID `io.github.yzfly.LightRead`**：Flathub 要求 ID 对应你能证明控制的域名或代码托管账号。`com.yzfly.lightread`（Tauri 的 identifier）需要控制 yzfly.com，`ai.jiangshu.*` 需要在 jiangshu.ai 放验证文件；`io.github.yzfly` 用 GitHub 登录就能验证，最省事。ID 上架后不能随便改。
 - **从源码构建**：开源应用必须从源码构建，不接受重打 deb。清单检出 tag，`npm ci --offline` + `npm run build` 构建前端，`cargo build --release --offline --no-default-features --features tauri/custom-protocol,portal-dialog` 编译 Rust。构建时不能联网，所以 npm 和 cargo 依赖都要预先列成 `node-sources.json`、`cargo-sources.json`（`generate-sources.sh` 用 flatpak-builder-tools 生成，固定了工具的提交）。
-- **运行时用 GNOME 51**，扩展 node22、rust-stable。GNOME 运行时提供 GTK 3、WebKitGTK 4.1 和 libsoup 3 等依赖。
+- **扫描识别引擎 MNN 目前链接上游预编译的静态库**（`scripts/ocr-sdk.mjs` 按 SHA-256 取用，清单里列为同一份 file 源）。Flathub 审核可能要求从源码编译，提交前要先改成源码模块或取得例外。
+- **运行时用 GNOME 51**，扩展 node22、rust-stable、llvm22（bindgen 要用 libclang）。GNOME 运行时提供 GTK 3、WebKitGTK 4.1 和 libsoup 3 等依赖。
 - **metainfo** 写了英文与中文简介、截图（指向 tag 下的 `docs/screenshots/*.png`）、发布记录；`appstreamcli validate` 通过。
 - **已实际构建过（2026-12-18）**：用 Flathub 官方构建镜像（GNOME 51）离线构建 v2.15.0 源码成功，导出包约 17 MB；装上后在 Xvfb 里启动，藏书页正常显示。`flatpak-builder-lint` 对构建结果只报截图没有镜像到 Flathub（`appstream-external-screenshot-url`），这一项由 Flathub 自己的构建流程处理，本地构建都会报。
 - 应用数据在沙箱里：`~/.var/app/io.github.yzfly.LightRead/data/com.yzfly.lightread/`。从 deb / AppImage 换到 Flatpak 的读者要先用「藏书包」导出、再导入（或用同步）。

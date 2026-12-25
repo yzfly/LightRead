@@ -13,7 +13,7 @@
 
 ## 分支与版本（2026-12-23 全端统一版本号，保留两个发布渠道）
 
-- **`main` 是唯一开发主干**，桌面与 App 共用。共享层（存储、同步、阅读引擎、全部 Rust）一处修改两端生效。App 专属界面在 `src/mobile/`，由构建平台选择（`vite.platform.ts`），不按窗口宽度切换产品；桌面借鉴 App 设计时改桌面自己的文件，不直接引用 `src/mobile/`（见 `src/mobile/README.md`）。PDF 重排等 App 功能的入口留在 `src/mobile/`，引擎可放共享服务。
+- **`main` 是唯一开发主干**，桌面与 App 共用。共享层（存储、同步、阅读引擎、全部 Rust）一处修改两端生效。App 专属界面在 `src/mobile/`，由构建平台选择（`vite.platform.ts`），不按窗口宽度切换产品；桌面借鉴 App 设计时改桌面自己的文件，不直接引用 `src/mobile/`（见 `src/mobile/README.md`）。文字版 PDF 重排等 App 功能的入口留在 `src/mobile/`，引擎可放共享服务；扫描版 PDF 识别三端都有（2026-12-25 用户要求）。
 - 只有在给已发布版本打补丁、而 `main` 已有未发布改动时，才从对应 tag 拉 `release/desktop-X.Y` 或 `release/app-X.Y`；修复先进 `main` 再 cherry-pick。
 - 只读历史分支：`archive/main-1.x`（1.x 桌面旧主干）、`release/1.20.0`（1.x 全平台最终版）。原 `Dev` 已并入 `main`。
 - **全端交付（2026-12-23 用户要求）**。许愿箱、系列管理、更新检查等共同功能和修复，默认同批更新 Windows、macOS、Linux、网页版、Android 和 iOS。从 2.20.0 起，全端使用相同的 X.Y.Z 版本号和同一份已验收源码。发布前先核对功能覆盖，再同步更新下表中的所有版本文件。同一提交分别打桌面和 App 标签。iOS 通过 TestFlight 更新，Flatpak 由包管理器更新。
@@ -133,7 +133,10 @@ E2E_BASE=http://localhost:<端口> node scripts/e2e-page-turn.mjs   # 翻页动�
 E2E_BASE=http://localhost:<端口> node scripts/e2e-reopen-position.mjs   # 重新打开书停在原处: 翻页 / 滚动 / 跨章连续滚动 × 手机视口与字号行距, 反复打开离开, 保存的位置与屏幕首行都不能变, 改字号转屏后读到的那行仍在屏幕上; BOOK=<书> 换书。格式语料关卡会带着跑
 npm run e2e:continuous-scroll   # 跨章连续滚动: 逐帧触摸 + 惯性跨章, 无回跳 / 预载 / 插入上方不跳 (设计见 docs/continuous-scroll.md)
 npm run test:plain-text      # 通用纯文本: 源码/配置/日志/无扩展名文件识别 · 内容嗅探 · 代码视图 (行号/分块), 按 txt 入库 (src/services/plainText.ts)
-npm run test:pdf-reflow / e2e:pdf-reflow # App PDF 重排契约／双形态浏览器测试（App 预览加 E2E_MOBILE=1）
+npm run test:pdf-reflow / e2e:pdf-reflow # PDF 重排契约（两端共用）／App 双形态浏览器测试（用 LIGHTREAD_UI=mobile 构建的预览）
+npm run test:pdf-ocr-web     # 扫描 PDF 网页识别: 检测框 / 裁行 / 解码 / 识别包校验; 真实模型见 docs/testing/scan-ocr.md
+E2E_BASE=http://localhost:<端口> npm run e2e:scan-ocr   # 扫描 PDF 全流程: 下载识别包 → 识别 → 暂停续转 → 阅读 → 删除识别包 → 重开 → 切回原版; E2E_MOBILE=1 测 App
+node scripts/ocr-sdk.mjs     # 直接跑 cargo 前先放好 MNN 静态库 (tauri dev / build 会自动运行); 构建另需 libclang
 npm run test:pdf-render     # PDF 页面渲染: Worker 里栅格化 (services/pdfRender, 桌面与 App 共用) 的排队 / 插队 / 崩溃后回退 PDFium + 位图内存预算 (放大后少留页)
 npm run test:pdf-text-size   # PDF 文字的字号算上文字矩阵缩放 (字号 1 + 矩阵放大的 PDF 不再取出乱序文字; 真实 PDFium wasm + 手写 PDF)
 npm run test:convert-epub    # 格式转换: MOBI/AZW3/FB2/TXT → EPUB 3 (OPF/nav/资源改写)

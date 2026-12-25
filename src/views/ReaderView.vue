@@ -78,6 +78,10 @@ import TranslateSheet from '../components/TranslateSheet.vue'
 import { isWholeParagraph, paragraphRange } from '../services/selectParagraph'
 import { zhConvertController } from '../services/zhConvert'
 import { useBookTranslate } from '../composables/useBookTranslate'
+import PdfConvertProgress from '../components/PdfConvertProgress.vue'
+import { usePdfEbook } from '../composables/usePdfEbook'
+import type { ReflowBook } from '../services/pdfReflow/client'
+import { pdfViewChoice } from '../services/pdfReflow/viewMode'
 import ListenCapsule from '../components/ListenCapsule.vue'
 import AmbientPanel from '../components/AmbientPanel.vue'
 import ReadingModeLayer from '../components/ReadingModeLayer.vue'
@@ -456,6 +460,18 @@ let saveTimer: ReturnType<typeof setTimeout> | undefined
 /** 节流中待保存的最新进度 */
 let pendingProgress: { cfi: string; frac: number } | null = null
 
+const ebook = usePdfEbook(bookId, meta)
+const { isPdf, conversion, recognizing } = ebook
+const backTarget = computed(() => (meta.value?.kind === 'paper' ? '/papers' : '/library'))
+const backLabel = computed(() => (meta.value?.kind === 'paper' ? t('paper.backToPapers') : t('reader.backToLibrary')))
+
+async function switchToOriginal() {
+  clearTimeout(saveTimer)
+  saveTimer = undefined
+  pendingProgress = null
+  await ebook.switchToOriginal(view?.lastLocation?.range, fraction.value)
+}
+
 const appDark = computed(() => resolvedTheme.value === 'dark')
 // 自动预设先与手动偏好合并; 页码、手势等统一读取生效版式。
 const portraitView = usePortraitView()
@@ -625,8 +641,9 @@ function onRelocate(e: CustomEvent) {
   if (tocAuto.value) syncSmartTocPosition()
   updatePages(e.detail)
   updateMarginals()
+  const loc = isPdf.value && cfi ? ebook.locate(cfi, e.detail.range) : cfi
   // 节流而非防抖: 连续 / 自动滚动时 relocate 每 250ms 一次, 防抖会一直等到停下才保存
-  if (cfi) pendingProgress = { cfi, frac: frac ?? 0 }
+  if (loc) pendingProgress = { cfi: loc, frac: frac ?? 0 }
   if (!saveTimer) {
     saveTimer = setTimeout(() => {
       saveTimer = undefined
@@ -3211,7 +3228,8 @@ onMounted(async () => {
       error.value = t('reader.bookNotFound')
       return
     }
-    if (meta.value.format === 'pdf') {
+    // PDF: 扫描版识别后可用电子书形态 (在原版里切换), 其余走 PDF 阅读器
+    if (isPdf.value && pdfViewChoice(bookId) !== 'reflow') {
       router.replace(`/read-paper/${bookId}`)
       return
     }
@@ -3219,10 +3237,16 @@ onMounted(async () => {
       router.replace(`/read-djvu/${bookId}`)
       return
     }
-    annotations.value = await storage.listAnnotations(bookId)
+    // PDF 的原版批注 (页内坐标) 与电子书划线 (CFI) 各自显示
+    const stored = await storage.listAnnotations(bookId)
+    annotations.value = isPdf.value ? stored.filter(a => a.cfi.startsWith('epubcfi(')) : stored
 
-    let file: File
-    if (isTextLike(meta.value.format)) {
+    let file: File | null = null
+    let pdfBook: ReflowBook | null = null
+    if (isPdf.value) {
+      pdfBook = await ebook.open(await storage.getBookFile(bookId))
+      if (!pdfBook) return
+    } else if (isTextLike(meta.value.format)) {
       // 桌面正文类 TXT: 原生转换一次并缓存 (src-tauri/src/txt_epub.rs, 与 convertToEpub 逐字节一致);
       // 代码视图 TXT、Markdown、HTML 与其它平台在前端转换
       const native = meta.value.format === 'txt' && textViewForBook(meta.value.fileName) === 'prose'
@@ -3273,12 +3297,16 @@ onMounted(async () => {
       }
     })
 
-    const { makeFoliateBook } = await import('../services/foliateBook')
-    const foliateBook = await makeFoliateBook(file)
-    // 固定版式（漫画 / 版式 EPUB）在 renderer.open 前决定双页和阅读方向。
-    // 不改原书文件，只改变本设备的阅读呈现。
-    prepareComic(foliateBook)
-    await view.open(foliateBook)
+    if (pdfBook) {
+      await view.open(pdfBook.book)
+    } else {
+      const { makeFoliateBook } = await import('../services/foliateBook')
+      const foliateBook = await makeFoliateBook(file!)
+      // 固定版式（漫画 / 版式 EPUB）在 renderer.open 前决定双页和阅读方向。
+      // 不改原书文件，只改变本设备的阅读呈现。
+      prepareComic(foliateBook)
+      await view.open(foliateBook)
+    }
     // 跨章连续滚动的渲染器事件 (view 不转发): 主章切换、远处分节卸载。旧版渲染器不会派发
     view.renderer?.addEventListener?.('section-change', onRendererSectionChange)
     view.renderer?.addEventListener?.('unload', onRendererUnload)
@@ -3295,8 +3323,12 @@ onMounted(async () => {
     if (isTextLike(meta.value.format) && meta.value.location) {
       try { staleTextLocation = localStorage.getItem(layoutKey) !== TEXT_EPUB_LAYOUT } catch { /* 存储不可用时按新版式处理 */ }
     }
+    if (pdfBook) {
+      const start = ebook.start()
+      await view.init(start.cfi ? { lastLocation: start.cfi } : {})
+      if (start.href) await view.goTo(start.href)
     // 只有进度比例、没有位置的书 (如由 MOBI 等转换来的 EPUB): 按比例定位
-    if (staleTextLocation || (!meta.value.location && meta.value.progress)) {
+    } else if (staleTextLocation || (!meta.value.location && meta.value.progress)) {
       await view.init({})
       if (meta.value.progress) await view.goToFraction(meta.value.progress)
     } else {
@@ -3377,8 +3409,8 @@ onBeforeUnmount(() => {
     </button>
 
     <!-- 顶栏 -->
-    <header class="bar top" :class="{ hidden: !barsVisible }" @mouseenter="cancelBarsTimer">
-      <button class="icon-btn" :title="t('reader.backToLibrary')" @click="router.push('/library')">
+    <header class="bar top" :class="{ hidden: !barsVisible && !recognizing }" @mouseenter="cancelBarsTimer">
+      <button class="icon-btn" :title="backLabel" @click="router.push(backTarget)">
         <svg viewBox="0 0 24 24" width="18" height="18"><path fill="currentColor" d="M14.7 5.3a1 1 0 0 1 0 1.4L9.42 12l5.3 5.3a1 1 0 0 1-1.42 1.4l-6-6a1 1 0 0 1 0-1.4l6-6a1 1 0 0 1 1.42 0z"/></svg>
       </button>
       <div class="book-title">
@@ -3395,7 +3427,12 @@ onBeforeUnmount(() => {
         @back="returnToListening"
         @stop="stopTTS()"
       />
-      <div class="bar-actions">
+      <div v-if="!recognizing" class="bar-actions">
+        <button v-if="isPdf" class="pdf-switch" :title="t('reader.pdfToOriginalTitle')" :aria-label="t('reader.pdfToOriginal')" @click="switchToOriginal">
+          <svg viewBox="0 0 24 24" width="15" height="15" aria-hidden="true"><path fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8zM14 3v5h5M9 13h6M9 17h4"/></svg>
+          <span class="pdf-switch-long">{{ t('reader.pdfToOriginal') }}</span>
+          <span class="pdf-switch-short">{{ t('reader.pdfToOriginalShort') }}</span>
+        </button>
         <button class="icon-btn desk-only" :title="t('reader.toc')" @click="togglePanel('toc')">
           <svg viewBox="0 0 24 24" width="18" height="18"><path fill="currentColor" d="M4 6a1 1 0 0 1 1-1h1a1 1 0 0 1 0 2H5a1 1 0 0 1-1-1zm5 0a1 1 0 0 1 1-1h9a1 1 0 1 1 0 2h-9a1 1 0 0 1-1-1zM4 12a1 1 0 0 1 1-1h1a1 1 0 1 1 0 2H5a1 1 0 0 1-1-1zm5 0a1 1 0 0 1 1-1h9a1 1 0 1 1 0 2h-9a1 1 0 0 1-1-1zM4 18a1 1 0 0 1 1-1h1a1 1 0 1 1 0 2H5a1 1 0 0 1-1-1zm5 0a1 1 0 0 1 1-1h9a1 1 0 1 1 0 2h-9a1 1 0 0 1-1-1z"/></svg>
         </button>
@@ -3459,10 +3496,13 @@ onBeforeUnmount(() => {
     <div v-if="wallpaper && !modes.einkActive.value && !stealth" class="reader-wallpaper" :style="{ backgroundImage: 'url(' + wallpaper + ')', opacity: settings.readerPrefs.wallpaperOpacity / 100 }" />
     <div ref="container" class="content" :style="{ colorScheme: readerDark ? 'dark' : 'light' }" />
 
-    <div v-if="loading" class="state">{{ t('reader.opening') }}</div>
+    <div v-if="loading" class="state">
+      <PdfConvertProgress v-if="conversion" :progress="conversion" @original="ebook.viewOriginalNow" />
+      <template v-else>{{ t('reader.opening') }}</template>
+    </div>
     <div v-if="error" class="state">
       <p>{{ error }}</p>
-      <button class="btn" @click="router.push('/library')">{{ t('reader.backToLibrary') }}</button>
+      <button class="btn" @click="router.push(backTarget)">{{ backLabel }}</button>
     </div>
 
     <!-- 翻页按钮 -->
@@ -3474,7 +3514,7 @@ onBeforeUnmount(() => {
     </button>
 
     <!-- 底栏: 章节跳转 + 进度; 手机端下方再加一排常用入口 (目录 / 笔记 / 听书 / 自动 / 排版) -->
-    <footer class="bar bottom" :class="{ hidden: !barsVisible }" @mouseenter="cancelBarsTimer">
+    <footer v-if="!recognizing" class="bar bottom" :class="{ hidden: !barsVisible }" @mouseenter="cancelBarsTimer">
       <div class="progress-row">
         <button class="icon-btn chapter-btn" :title="t('reader.prevChapter')" :aria-label="t('reader.prevChapter')" @click="gotoChapter(-1)">
           <svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><path fill="currentColor" d="M18.7 5.3a1 1 0 0 1 0 1.4L13.42 12l5.3 5.3a1 1 0 0 1-1.42 1.4l-6-6a1 1 0 0 1 0-1.4l6-6a1 1 0 0 1 1.42 0zM7 5a1 1 0 0 1 1 1v12a1 1 0 1 1-2 0V6a1 1 0 0 1 1-1z"/></svg>
@@ -4167,6 +4207,30 @@ onBeforeUnmount(() => {
 .bar-actions {
   display: flex;
   gap: 4px;
+}
+.pdf-switch {
+  flex: none;
+  align-self: center;
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
+  height: 30px;
+  margin-right: var(--space-1);
+  padding: 0 var(--space-3);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-pill);
+  background: transparent;
+  color: var(--text-2);
+  font-size: var(--fs-small);
+  white-space: nowrap;
+  cursor: pointer;
+}
+.pdf-switch:hover {
+  background: var(--bg);
+  color: var(--brand);
+}
+.pdf-switch-short {
+  display: none;
 }
 .icon-btn {
   width: var(--icon-btn);
@@ -5106,6 +5170,12 @@ onBeforeUnmount(() => {
 }
 
 @media (max-width: 720px) {
+  .pdf-switch-long {
+    display: none;
+  }
+  .pdf-switch-short {
+    display: inline;
+  }
   /* 手机页眉留白较窄 (见 applyPrefs 的 margin) */
   .tts-mini {
     --head-band: 36px;

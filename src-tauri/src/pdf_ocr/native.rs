@@ -110,3 +110,30 @@ pub async fn pdf_ocr_recognize(app: AppHandle, png_base64: String) -> Result<Vec
         session.read(&page)
     }).await.map_err(|_| "OCR_INFERENCE")?
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// 真实模型识别一组页面 PNG, 结果写成同名 .json, 供 scripts/test-pdf-ocr-web.mjs 与网页版对照。
+    /// LIGHTREAD_OCR_MODELS=<识别包目录> LIGHTREAD_OCR_PAGES=<PNG 目录> cargo test pdf_ocr -- --ignored
+    #[test]
+    #[ignore = "需要已下载的识别包和页面图片"]
+    fn real_model_reads_pages() {
+        let session = Session::open(Path::new(&std::env::var("LIGHTREAD_OCR_MODELS").unwrap())).unwrap();
+        let mut total = 0;
+        for entry in std::fs::read_dir(std::env::var("LIGHTREAD_OCR_PAGES").unwrap()).unwrap() {
+            let path = entry.unwrap().path();
+            if path.extension().is_none_or(|ext| ext != "png") {
+                continue;
+            }
+            let page = image::open(&path).unwrap();
+            let started = std::time::Instant::now();
+            let lines = session.read(&page).unwrap();
+            println!("{}: {} 行, {:?}", path.display(), lines.len(), started.elapsed());
+            std::fs::write(path.with_extension("json"), serde_json::to_vec(&lines).unwrap()).unwrap();
+            total += lines.len();
+        }
+        assert!(total > 0);
+    }
+}

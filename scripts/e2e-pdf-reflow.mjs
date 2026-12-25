@@ -1,11 +1,10 @@
-// Run against either desktop or App preview. PDF_FIXTURE optionally supplies a long local text PDF.
+// App 预览 (LIGHTREAD_UI=mobile): 文字版 PDF 默认按电子书打开; 扫描版见 e2e-scan-ocr.mjs。PDF_FIXTURE optionally supplies a long local text PDF.
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { chromium } from 'playwright'
 import * as mupdf from 'mupdf'
 
 const base = process.env.E2E_BASE ?? 'http://localhost:4173'
-const mobile = process.env.E2E_MOBILE === '1'
 function pdf(draw) {
   const buffer = new mupdf.Buffer()
   const writer = new mupdf.DocumentWriter(buffer, 'pdf', '')
@@ -32,8 +31,8 @@ const fixture = process.env.PDF_FIXTURE ? readFileSync(process.env.PDF_FIXTURE) 
 const browser = await chromium.launch()
 try {
   const context = await browser.newContext({
-    viewport: mobile ? { width: 392, height: 850 } : { width: 1280, height: 860 },
-    isMobile: mobile, hasTouch: mobile, serviceWorkers: 'block', locale: 'zh-CN',
+    viewport: { width: 392, height: 850 },
+    isMobile: true, hasTouch: true, serviceWorkers: 'block', locale: 'zh-CN',
   })
   const page = await context.newPage()
   page.setDefaultTimeout(30000)
@@ -86,9 +85,9 @@ try {
   await page.locator('.book-card').filter({ hasText: 'reflow-scan' }).click()
   await page.locator('.p-holder canvas').first().waitFor()
   assert.match(page.url(), /#\/read-paper\//, 'scanned PDF retains its original layout')
-  assert.equal(await page.locator('.pdf-view-switch').isDisabled(), true)
+  assert.equal(await page.locator('.pdf-view-switch').isEnabled(), true, 'scanned PDF offers on-device recognition')
   assert.deepEqual(errors, [])
-  console.log(`PASS ${mobile ? 'App' : 'desktop'} PDF defaults, progress navigation, view switching, reload persistence and scanned PDF fallback`)
+  console.log(`PASS App PDF defaults, progress navigation, view switching, reload persistence and scanned PDF fallback`)
 } finally {
   await browser.close()
 }

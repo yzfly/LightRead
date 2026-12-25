@@ -32,6 +32,23 @@ function foliatePaginatorFork(): Plugin {
   }
 }
 
+/**
+ * 网页版扫描识别的推理程序 (14.8MB) 随识别包按需下载 (src/services/pdfOcr/webPack.ts)。
+ * onnxruntime-web 里的 `new URL('*.wasm', import.meta.url)` 会让 Vite 把它打进产物并被 PWA 预缓存, 换成普通字符串。
+ */
+function onDemandOrtWasm(): Plugin {
+  return {
+    name: 'lightread:on-demand-ort-wasm',
+    enforce: 'pre',
+    transform(code, id) {
+      if (!/[\\/]onnxruntime-web[\\/]dist[\\/]/.test(id)) return null
+      const out = code.replace(/new URL\(("ort-wasm[\w.-]+\.wasm"),\s*import\.meta\.url\)\.href/g, '$1')
+      if (/new URL\(["']ort-wasm[^)]*\.wasm/.test(out)) this.error('onnxruntime-web 换了 wasm 地址写法, 更新 onDemandOrtWasm')
+      return { code: out, map: null }
+    },
+  }
+}
+
 export default defineConfig({
   define: {
     __APP_VERSION__: JSON.stringify(mobile ? mobileVersion : pkg.version),
@@ -109,6 +126,7 @@ export default defineConfig({
   worker: {
     // 模块 Worker (重点词、PDF 重排、PDF 页面渲染) 与主包同一构建目标, 输出 ES 模块
     format: 'es',
+    plugins: () => [onDemandOrtWasm()],
   },
   // 开发模式不预构建 foliate-js: 预构建产物里 view.js 的 ./paginator.js 不经过上面的 fork 重定向
   optimizeDeps: {

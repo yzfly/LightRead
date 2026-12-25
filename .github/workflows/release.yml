@@ -119,6 +119,10 @@ jobs:
 
       - run: npm ci
 
+      # 直接跑 cargo 时没有 tauri 的 beforeBuildCommand, 先把扫描识别要链接的 MNN 静态库放好
+      - name: 准备扫描识别引擎库
+        run: node scripts/ocr-sdk.mjs
+
       - name: 验证桌面拖放与文件夹导入
         run: |
           npm run test:native-drop
@@ -192,7 +196,7 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y libwebkit2gtk-4.1-dev libappindicator3-dev \
-            librsvg2-dev patchelf libasound2-dev cmake rpm
+            librsvg2-dev patchelf libasound2-dev cmake libclang-dev rpm
 
       - uses: actions/setup-node@v4
         with:
@@ -231,11 +235,13 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y libwebkit2gtk-4.1-dev libappindicator3-dev \
-            librsvg2-dev patchelf libasound2-dev cmake
+            librsvg2-dev patchelf libasound2-dev cmake libclang-dev
       - uses: dtolnay/rust-toolchain@1.87.0
       - uses: swatinem/rust-cache@v2
         with:
           workspaces: src-tauri
+      - name: 准备扫描识别引擎库
+        run: node scripts/ocr-sdk.mjs
       - name: 检查声明的 Rust 最低版本
         run: cargo check --locked --manifest-path src-tauri/Cargo.toml
 
