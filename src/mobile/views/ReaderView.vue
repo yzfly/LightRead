@@ -100,9 +100,11 @@ import { HIGHLIGHT_TEXT_MAX, hitsAnnotation } from '../../services/annotationCon
 import { useNotesTools } from '../../composables/useNotesTools.ts'
 import NotesExportDialog from '../../components/NotesExportDialog.vue'
 import QuoteCardDialog from '../../components/QuoteCardDialog.vue'
-import { pdfOpenView, setPdfViewChoice } from '../../services/pdfReflow/viewMode'
+import { cachedPdfKind, pdfOpenView, setPdfViewChoice } from '../../services/pdfReflow/viewMode'
 import { anchorForPage } from '../../services/pdfReflow/book'
 import type { ReflowBook } from '../../services/pdfReflow/client'
+import type { ReflowProgress } from '../../services/pdfReflow/convert'
+import { localPdfOcr, supportsPdfOcr } from '../services/pdfOcr'
 
 const route = useRoute()
 const router = useRouter()
@@ -405,8 +407,8 @@ let pendingProgress: { cfi: string; frac: number } | null = null
 
 // ---- PDF 的电子书形态 (重排, docs/plans/pdf-reflow.md) ----
 const isPdf = computed(() => meta.value?.format === 'pdf')
-/** 首次转换的进度 0-1; null 表示没在转换 */
-const convertFraction = ref<number | null>(null)
+const conversion = shallowRef<ReflowProgress | null>(null)
+const convertPercent = computed(() => Math.round((conversion.value?.fraction ?? 0) * 100))
 let reflow: ReflowBook | null = null
 let reflowAbort: AbortController | null = null
 /** 当前读到的原版位置 (页码从 1 起, y 为页内比例) */
@@ -457,25 +459,34 @@ function reflowStart(): { cfi?: string; href?: string } {
 /** 转换 / 读取重排包; 失败或没有文字时退回原版并记下, 返回 null */
 async function openPdfEbook(blob: Blob): Promise<ReflowBook | null> {
   const { openReflowBook, ReflowEmptyError } = await import('../../services/pdfReflow/client')
+  if (leaving) return null
+  const scan = cachedPdfKind(bookId) === 'scan' && supportsPdfOcr()
   reflowAbort = new AbortController()
   try {
+    const ocr = scan ? await localPdfOcr() : undefined
+    if (reflowAbort.signal.aborted) return null
     reflow = await openReflowBook({
       bookId,
       file: blob,
       meta: { bookId, title: meta.value!.title, author: meta.value!.author, language: meta.value!.language },
-      onProgress: p => { convertFraction.value = p.fraction },
+      ocr,
+      onProgress: p => { conversion.value = p },
       signal: reflowAbort.signal,
     })
+    if (reflowAbort.signal.aborted) {
+      reflow.dispose()
+      reflow = null
+    }
     return reflow
   } catch (e: any) {
-    if (e?.name === 'AbortError') return null
+    if (reflowAbort.signal.aborted || e?.name === 'AbortError') return null
     console.warn('[pdf-reflow]', e)
     setPdfViewChoice(bookId, 'original')
-    toast(e instanceof ReflowEmptyError ? t('reader.pdfNoText') : t('reader.pdfConvertFailed'))
+    toast(e instanceof ReflowEmptyError ? t('reader.pdfNoText') : scan ? t('pdfOcr.interrupted') : t('reader.pdfConvertFailed'))
     void router.replace(`/read-paper/${bookId}`)
     return null
   } finally {
-    convertFraction.value = null
+    conversion.value = null
   }
 }
 
@@ -3605,7 +3616,7 @@ onBeforeUnmount(() => {
         @back="returnToListening"
         @stop="stopTTS()"
       />
-      <div class="bar-actions">
+      <div v-if="conversion?.stage !== 'ocr'" class="bar-actions">
         <button v-if="isPdf" class="pdf-switch" :title="t('reader.pdfToOriginalTitle')" :aria-label="t('reader.pdfToOriginal')" @click="switchToOriginal">
           <svg viewBox="0 0 24 24" width="15" height="15" aria-hidden="true"><path fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8zM14 3v5h5"/></svg>
           <span class="pdf-switch-long">{{ t('reader.pdfToOriginal') }}</span>
@@ -3672,13 +3683,14 @@ onBeforeUnmount(() => {
     <div ref="container" class="content" />
 
     <div v-if="loading" class="state">
-      <template v-if="convertFraction !== null">
-        <p class="convert-text">{{ t('reader.pdfConverting', { pct: Math.round(convertFraction * 100) }) }}</p>
-        <div class="convert-bar" role="progressbar" :aria-valuenow="Math.round(convertFraction * 100)" aria-valuemin="0" aria-valuemax="100">
-          <span :style="{ width: `${Math.round(convertFraction * 100)}%` }" />
+      <template v-if="conversion">
+        <p v-if="conversion.stage === 'ocr'" class="convert-text">{{ t('pdfOcr.reading', { page: conversion.page, total: conversion.total }) }}</p>
+        <p v-else class="convert-text">{{ t('reader.pdfConverting', { pct: convertPercent }) }}</p>
+        <div class="convert-bar" role="progressbar" :aria-label="t('reader.pdfToEbook')" :aria-valuenow="convertPercent" aria-valuemin="0" aria-valuemax="100">
+          <span :style="{ width: `${convertPercent}%` }" />
         </div>
-        <p class="convert-hint">{{ t('reader.pdfConvertHint') }}</p>
-        <button class="btn" @click="viewOriginalNow">{{ t('reader.pdfViewOriginalNow') }}</button>
+        <p class="convert-hint">{{ conversion.stage === 'ocr' ? t('pdfOcr.resumeHint') : t('reader.pdfConvertHint') }}</p>
+        <button class="btn" @click="viewOriginalNow">{{ conversion.stage === 'ocr' ? t('pdfOcr.pause') : t('reader.pdfViewOriginalNow') }}</button>
       </template>
       <template v-else>{{ t('reader.opening') }}</template>
     </div>
@@ -3696,7 +3708,7 @@ onBeforeUnmount(() => {
     </button>
 
     <!-- 底栏: 章节跳转 + 进度; 手机端下方再加一排常用入口 (目录 / 笔记 / 听书 / 自动 / 排版) -->
-    <footer class="bar bottom" :class="{ hidden: !barsVisible }" @mouseenter="cancelBarsTimer">
+    <footer v-if="conversion?.stage !== 'ocr'" class="bar bottom" :class="{ hidden: !barsVisible }" @mouseenter="cancelBarsTimer">
       <div class="progress-meta"><span class="progress-chapter">{{ chapterLabel || meta?.title }}</span>        <button
           class="percent progress-label"
           :class="{ active: jumpOpen }"

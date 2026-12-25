@@ -16,6 +16,7 @@ import { execFileSync } from 'node:child_process'
 import { chmodSync, cpSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { ocrSdk } from './ocr-sdk.mjs'
 import { pngHasAlpha } from './build-ios-icons.mjs'
 
 if (process.platform !== 'darwin') throw new Error('iOS 构建只能在 macOS 上进行')
@@ -39,7 +40,7 @@ else delete env.LIGHTREAD_E2E_DRIVER
 //  - 未签名真机包用 xcconfig 关掉签名 (见下)。
 const xcode = '/Applications/Xcode.app/Contents/Developer'
 const selected = execFileSync('xcode-select', ['-p'], { encoding: 'utf8' }).trim()
-const exported = {}
+const exported = ocrSdk(ipa || appStore ? 'ios-arm64' : 'ios-arm64-sim')
 if (!selected.includes('.app/') && existsSync(xcode)) exported.DEVELOPER_DIR = xcode
 if (ipa) {
   exported.XCODE_XCCONFIG_FILE = join(tmpdir(), 'lightread-ios-unsigned.xcconfig')
@@ -56,7 +57,7 @@ if (Object.keys(exported).length) {
   const dir = join(tmpdir(), 'lightread-xcode-tools')
   rmSync(dir, { recursive: true, force: true })
   mkdirSync(dir, { recursive: true })
-  const exports = Object.entries(exported).map(([key, value]) => `export ${key}='${value}'\n`).join('')
+  const exports = Object.entries(exported).map(([key, value]) => `export ${key}='${value.replaceAll("'", "'\\''")}'\n`).join('')
   for (const tool of ['xcodebuild', 'xcrun', 'xcode-select']) {
     writeFileSync(join(dir, tool), `#!/bin/sh\n${exports}exec /usr/bin/${tool} "$@"\n`)
     chmodSync(join(dir, tool), 0o755)

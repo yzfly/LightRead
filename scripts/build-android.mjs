@@ -19,8 +19,9 @@
 //  - 打完立即跑 verifyApkLayout / verifyNativeLibraries / verifyApkIcons, 不合格直接失败。
 import { execFileSync } from 'node:child_process'
 import { copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs'
+import { ocrSdk } from './ocr-sdk.mjs'
 import { homedir } from 'node:os'
-import { dirname, join } from 'node:path'
+import { delimiter, dirname, join } from 'node:path'
 import { androidIconFiles, apkAllowsWebviewDebug, verifyApkIcons, verifyApkLayout, verifyNativeLibraries, verifyLlamaLibraries } from './apk-layout.mjs'
 import { QTTS_ANDROID, verifyQttsEnginePin } from './build-qtts-android.mjs'
 
@@ -33,14 +34,16 @@ const env = {
 }
 const sdk = join(homedir(), 'android-sdk')
 if (!env.ANDROID_HOME && existsSync(sdk)) env.ANDROID_HOME = env.ANDROID_SDK_ROOT = sdk
-if (!env.LIBCLANG_PATH) {
-  // NDK 的 LLVM 工具链自带 libclang (bindgen 用); 取已装的最新一版
-  const ndkRoot = env.NDK_HOME || env.ANDROID_NDK_HOME || (env.ANDROID_HOME && existsSync(join(env.ANDROID_HOME, 'ndk'))
-    ? join(env.ANDROID_HOME, 'ndk', readdirSync(join(env.ANDROID_HOME, 'ndk')).sort((a, b) => a.localeCompare(b, undefined, { numeric: true })).at(-1) ?? '')
-    : '')
-  const prebuilt = ndkRoot && existsSync(join(ndkRoot, 'toolchains/llvm/prebuilt')) ? readdirSync(join(ndkRoot, 'toolchains/llvm/prebuilt'))[0] : ''
-  const lib = prebuilt ? join(ndkRoot, 'toolchains/llvm/prebuilt', prebuilt, 'lib') : ''
-  if (lib && existsSync(lib)) env.LIBCLANG_PATH = lib
+// NDK 的 LLVM 工具链自带 libclang (bindgen 用); 取已装的最新一版
+const ndkRoot = env.NDK_HOME || env.ANDROID_NDK_HOME || (env.ANDROID_HOME && existsSync(join(env.ANDROID_HOME, 'ndk'))
+  ? join(env.ANDROID_HOME, 'ndk', readdirSync(join(env.ANDROID_HOME, 'ndk')).sort((a, b) => a.localeCompare(b, undefined, { numeric: true })).at(-1) ?? '')
+  : '')
+const prebuilt = ndkRoot && existsSync(join(ndkRoot, 'toolchains/llvm/prebuilt')) ? readdirSync(join(ndkRoot, 'toolchains/llvm/prebuilt'))[0] : ''
+const toolchain = prebuilt && join(ndkRoot, 'toolchains/llvm/prebuilt', prebuilt)
+if (toolchain) {
+  env.LIBCLANG_PATH ||= join(toolchain, 'lib')
+  env.ANDROID_NDK_HOME ||= ndkRoot
+  env.PATH = join(toolchain, 'bin') + delimiter + env.PATH
 }
 if (!env.LIGHTREAD_ANDROID_KEYSTORE) {
   const key = join(homedir(), '.config/lightread/signing/lightread-android.jks')
@@ -78,6 +81,7 @@ verifyQttsEnginePin()
 for (const file of ['tauri.settings.gradle', 'app/tauri.build.gradle.kts']) {
   if (!existsSync(join(project, file))) writeFileSync(join(project, file), '// tauri android build 会重写\n')
 }
+Object.assign(env, ocrSdk('android-arm64-v8a', toolchain))
 run(join(project, 'gradlew'), ['-q', '-p', project, ':app:clean'])
 run('npx', ['tauri', 'android', 'build', '--apk', '--target', 'aarch64'])
 

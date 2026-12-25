@@ -9,6 +9,7 @@ import { planBook, type PageAnchors } from './book.ts'
 import { buildReflowFiles, type FigureRef, type ReflowFiles } from './epub.ts'
 import { extractOutline, extractPage, renderRegion } from './extract.ts'
 import { layoutBook, lineText } from './layout.ts'
+import { readScanPage, type ScanSession } from './ocr.ts'
 import type { Block, RawPage } from './types.ts'
 
 /** 版面规则版本: 改了会生成不同的章节 / 块, 旧缓存作废, 旧划线位置可能偏移, 改动要谨慎 */
@@ -24,11 +25,9 @@ export interface ReflowMeta {
   language?: string
 }
 
-export interface ReflowProgress {
-  /** 0-1 */
-  fraction: number
-  stage: 'read' | 'layout'
-}
+export type ReflowProgress =
+  | { fraction: number; stage: 'read' | 'layout' }
+  | { fraction: number; stage: 'ocr'; page: number; total: number }
 
 export interface ReflowPackage extends ReflowFiles {
   version: number
@@ -93,10 +92,11 @@ export async function convertPdfToReflow(
   meta: ReflowMeta,
   onProgress?: (p: ReflowProgress) => void,
   shouldStop?: () => boolean,
+  scan?: ScanSession,
 ): Promise<ReflowPackage> {
   const doc = openPdf(mupdf, data)
   try {
-    return await convertDocToReflow(mupdf, doc, meta, onProgress, shouldStop)
+    return await convertDocToReflow(mupdf, doc, meta, onProgress, shouldStop, scan)
   } finally {
     doc.destroy?.()
   }
@@ -109,22 +109,40 @@ export async function convertDocToReflow(
   meta: ReflowMeta,
   onProgress?: (p: ReflowProgress) => void,
   shouldStop?: () => boolean,
+  scan?: ScanSession,
 ): Promise<ReflowPackage> {
   const yieldNow = () => new Promise<void>(resolve => setTimeout(resolve, 0))
   const check = () => {
-    if (shouldStop?.()) throw new DOMException('Aborted', 'AbortError')
+    if (shouldStop?.() || scan?.signal?.aborted) throw new DOMException('Aborted', 'AbortError')
   }
   const pageCount = doc.countPages()
   const pages: RawPage[] = []
   let last = Date.now()
   for (let i = 0; i < pageCount; i++) {
     check()
+    let page: RawPage
     try {
-      pages.push(extractPage(mupdf, doc, i))
+      page = extractPage(mupdf, doc, i)
     } catch (e) {
+      if (scan) throw e
       console.warn('[pdf-reflow] page', i, e)
-      pages.push({ index: i, w: 595, h: 842, lines: [], vectors: [], images: [] })
+      page = { index: i, w: 595, h: 842, lines: [], vectors: [], images: [] }
     }
+    if (scan) {
+      onProgress?.({ fraction: 0.85 * i / pageCount, stage: 'ocr', page: i + 1, total: pageCount })
+      const render = (scale: number) => {
+        const source = doc.loadPage(i)
+        try {
+          return renderRegion(mupdf, source, { x0: 0, y0: 0, x1: page.w, y1: page.h }, scale, false)
+        } finally {
+          source.destroy()
+        }
+      }
+      pages.push(await readScanPage(page, render, scan))
+      check()
+      continue
+    }
+    pages.push(page)
     if (Date.now() - last > 40) {
       onProgress?.({ fraction: (0.85 * (i + 1)) / pageCount, stage: 'read' })
       await yieldNow()
@@ -134,10 +152,10 @@ export async function convertDocToReflow(
   onProgress?.({ fraction: 0.86, stage: 'layout' })
   await yieldNow()
   check()
-  const cover = isCoverPage(pages[0]) && pageCount > 1
+  const cover = isCoverPage(pages[0]) && pageCount > 1 && (!scan || !pages[0].lines.length)
   const { blocks, metrics } = layoutBook(pages, cover ? { skipPages: new Set([0]) } : {})
   const chars = blocks.reduce((n, b) => n + (b.kind === 'figure' ? 0 : lineText(b).replace(/\s/g, '').length), 0)
-  if (chars < MIN_REFLOW_CHARS) throw new ReflowEmptyError()
+  if (chars < (scan ? 1 : MIN_REFLOW_CHARS)) throw new ReflowEmptyError()
   const plan = planBook(blocks, extractOutline(doc), pageCount, meta.title)
   const language = meta.language || guessLanguage(blocks)
   const files = buildReflowFiles(blocks, plan, {

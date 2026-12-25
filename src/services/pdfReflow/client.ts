@@ -6,18 +6,23 @@
  * Worker 不可用 (旧 WebView、构建产物加载失败) 时在主线程做同样的事.
  */
 import { initMupdf } from '../mupdf.ts'
-import { getReflowFigure, getReflowPackage, putReflowFigure, putReflowPackage, reflowKey } from './cache.ts'
+import { sha256Blob } from '../sync/hash.ts'
+import {
+  getReflowFigure, getReflowPackage, hasPackageKey, openScanCheckpoint, putReflowFigure, putReflowPackage, reflowKey,
+} from './cache.ts'
 import { classifyPdf } from './classify.ts'
 import {
-  convertDocToReflow, openPdf, renderFigure, ReflowEmptyError, REFLOW_VERSION,
+  convertDocToReflow, convertPdfToReflow, openPdf, renderFigure, ReflowEmptyError, REFLOW_VERSION,
   type ReflowMeta, type ReflowPackage, type ReflowProgress,
 } from './convert.ts'
 import { figureMediaType, type FigureRef } from './epub.ts'
 import { samplePdf } from './extract.ts'
 import { setCachedPdfKind } from './viewMode.ts'
 import type { PdfKind } from './types.ts'
+import type { ScanOcr } from './ocr.ts'
 
 export { ReflowEmptyError }
+export type { ScanOcr }
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 
@@ -137,11 +142,38 @@ export interface OpenReflowOptions {
   meta: ReflowMeta
   onProgress?: (p: ReflowProgress) => void
   signal?: AbortSignal
+  ocr?: ScanOcr
+}
+
+const ocrPrefix = (bookId: string, size: number, version: string) =>
+  `${reflowKey(bookId, size, REFLOW_VERSION)}:ocr:${encodeURIComponent(version)}:`
+
+const ocrKey = async (bookId: string, file: Blob, version: string) =>
+  ocrPrefix(bookId, file.size, version) + await sha256Blob(file)
+
+export async function hasOcrReflow(bookId: string, file: Blob, version: string): Promise<boolean> {
+  if (typeof IDBKeyRange === 'undefined') return false
+  const prefix = ocrPrefix(bookId, file.size, version)
+  if (!await hasPackageKey(IDBKeyRange.bound(prefix, prefix + '\uffff'))) return false
+  return hasPackageKey(await ocrKey(bookId, file, version))
+}
+
+async function convertScan(o: OpenReflowOptions, key: string, ocr: ScanOcr) {
+  const checkpoint = await openScanCheckpoint(o.bookId, key)
+  const mupdf = await initMupdf()
+  const bytes = await o.file.arrayBuffer()
+  try {
+    return await convertPdfToReflow(mupdf, bytes, o.meta, o.onProgress, undefined, { ocr, checkpoint, signal: o.signal })
+  } finally {
+    await ocr.release()
+  }
 }
 
 /** 打开 PDF 的电子书形态. 没有可重排文字时抛 ReflowEmptyError */
 export async function openReflowBook(o: OpenReflowOptions): Promise<ReflowBook> {
-  const key = reflowKey(o.bookId, o.file.size, REFLOW_VERSION)
+  const key = o.ocr
+    ? await ocrKey(o.bookId, o.file, o.ocr.version)
+    : reflowKey(o.bookId, o.file.size, REFLOW_VERSION)
   let engine: ReflowEngine | null = null
   let disposed = false
   const getEngine = async () => {
@@ -151,13 +183,15 @@ export async function openReflowBook(o: OpenReflowOptions): Promise<ReflowBook> 
   let pkg = await getReflowPackage(key)
   if (!pkg) {
     try {
-      pkg = await (await getEngine()).convert(o.meta, o.onProgress, o.signal)
+      pkg = o.ocr
+        ? await convertScan(o, key, o.ocr)
+        : await (await getEngine()).convert(o.meta, o.onProgress, o.signal)
     } catch (e) {
       ;(engine as ReflowEngine | null)?.dispose()
-      if (e instanceof ReflowEmptyError) setCachedPdfKind(o.bookId, 'sparse')
+      if (!o.ocr && e instanceof ReflowEmptyError) setCachedPdfKind(o.bookId, 'sparse')
       throw e
     }
-    await putReflowPackage(key, o.bookId, pkg)
+    await putReflowPackage(key, o.bookId, pkg, !!o.ocr)
   }
   const files = pkg.files
   const figures = pkg.figures

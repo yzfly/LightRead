@@ -4,6 +4,8 @@ import AppSelect from '../../components/AppSelect.vue'
 import PdfPasswordPrompt from '../../components/PdfPasswordPrompt.vue'
 import { usePdfPassword } from '../../composables/usePdfPassword'
 import AppModal from '../components/AppModal.vue'
+import PdfOcrDialog from '../components/PdfOcrDialog.vue'
+import { supportsPdfOcr } from '../services/pdfOcr'
 import { AutoScrollClock, ScrollAccumulator } from '../../services/autoScroll'
 import { AUTO_SPEED_LEVELS, AUTO_SPEED_STEPS, speedPosition, secondsAtPosition } from '../../services/autoReadSpeed'
 import LevelSlider from '../../components/LevelSlider.vue'
@@ -199,9 +201,10 @@ const aiReady = computed(() => aiConfigured())
 /** 归属: 论文/藏书 (藏书 PDF 也走本阅读器, 返回目标随归属) */
 // kind 缺省是历史藏书记录；只有显式标记为 paper 才进入论文功能集。
 const isPaper = computed(() => meta.value?.kind === 'paper')
-/** 自动判定的 PDF 类型: 扫描版不能切换为电子书 */
 const pdfKind = ref(cachedPdfKind(bookId))
-const ebookSwitchable = computed(() => canReflow(pdfKind.value))
+const ebookSwitchable = computed(() => canReflow(pdfKind.value) || supportsPdfOcr())
+const scanDialog = ref<Blob | null>(null)
+const checkingScan = ref(false)
 const backTarget = computed(() => (isPaper.value ? '/papers' : '/library'))
 const backLabel = computed(() => (isPaper.value ? t('paper.backToPapers') : t('reader.backToLibrary')))
 /** 幻灯片放映 (整页翻页 + 全屏); 放映时不受竖屏单页滚动约束 */
@@ -952,9 +955,32 @@ function currentPageYFraction(): number {
   return Math.min(1, Math.max(0, (el.scrollTop - pageTop(page)) / h))
 }
 
-/** 切换为电子书形态 (重排), 按书记住 */
 async function switchToEbook() {
-  if (!ebookSwitchable.value) return
+  if (!ebookSwitchable.value || checkingScan.value || !sourcePdfBlob) return
+  // “总是原版”和论文在打开时跳过了类型检测，用户主动切换时才检查。
+  if (!pdfKind.value && supportsPdfOcr()) {
+    checkingScan.value = true
+    try {
+      const { detectPdfKind } = await import('../../services/pdfReflow/client')
+      pdfKind.value = await detectPdfKind(bookId, await sourcePdfBlob.arrayBuffer())
+    } catch {
+      if (readerAlive && readerVisible.value) toast(t('reader.pdfConvertFailed'), 'error')
+      return
+    } finally {
+      checkingScan.value = false
+    }
+  }
+  if (!readerAlive || !readerVisible.value) return
+  if (pdfKind.value === 'scan') scanDialog.value = sourcePdfBlob
+  else await enterEbook()
+}
+
+async function enterEbook() {
+  if (scanDialog.value) {
+    scanDialog.value = null
+    await nextTick()
+  }
+  if (!readerAlive || !readerVisible.value) return
   setPdfViewChoice(bookId, 'reflow')
   const page = currentPage.value
   const y = currentPageYFraction()
@@ -4117,7 +4143,7 @@ onBeforeUnmount(() => clearTimeout(phoneBarsTimer))
             class="icon-btn pdf-view-switch"
             :title="ebookSwitchable ? t('reader.pdfToEbookTitle') : t('reader.pdfScanNoEbook')"
             :aria-label="t('reader.pdfToEbook')"
-            :disabled="!pageCount || !ebookSwitchable"
+            :disabled="!pageCount || !ebookSwitchable || checkingScan"
             @click="switchToEbook"
           >
             <svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true"><path fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" d="M4 5.5A1.5 1.5 0 0 1 5.5 4H11v16H5.5A1.5 1.5 0 0 1 4 18.5zM13 4h5.5A1.5 1.5 0 0 1 20 5.5v13a1.5 1.5 0 0 1-1.5 1.5H13M15.5 8h2M15.5 12h2M15.5 16h2"/></svg>
@@ -4178,7 +4204,7 @@ onBeforeUnmount(() => clearTimeout(phoneBarsTimer))
           <button
             class="btn btn-sm context-action pdf-view-switch"
             :title="ebookSwitchable ? t('reader.pdfToEbookTitle') : t('reader.pdfScanNoEbook')"
-            :disabled="!pageCount || !ebookSwitchable"
+            :disabled="!pageCount || !ebookSwitchable || checkingScan"
             @click="switchToEbook"
           >
             <svg viewBox="0 0 24 24" width="15" height="15" aria-hidden="true"><path fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" d="M4 5.5A1.5 1.5 0 0 1 5.5 4H11v16H5.5A1.5 1.5 0 0 1 4 18.5zM13 4h5.5A1.5 1.5 0 0 1 20 5.5v13a1.5 1.5 0 0 1-1.5 1.5H13M15.5 8h2M15.5 12h2M15.5 16h2"/></svg>
@@ -5117,6 +5143,14 @@ onBeforeUnmount(() => clearTimeout(phoneBarsTimer))
 
     </AppModal>
 
+    <PdfOcrDialog
+      v-if="scanDialog"
+      :book-id="bookId"
+      :file="scanDialog"
+      :pages="pageCount"
+      @close="scanDialog = null"
+      @ready="enterEbook"
+    />
     <NotesExportDialog
       v-if="notes.exportOpen && meta"
       :book="notes.book"
