@@ -6,6 +6,10 @@ import AppSelect from '../components/AppSelect.vue'
 import PdfPasswordPrompt from '../components/PdfPasswordPrompt.vue'
 import { usePdfPassword } from '../composables/usePdfPassword'
 import AppModal from '../components/AppModal.vue'
+import PdfOcrDialog from '../components/PdfOcrDialog.vue'
+import { usePdfEbookEntry } from '../composables/usePdfEbook'
+import { supportsPdfOcr } from '../services/pdfOcr'
+import { pdfViewChoice } from '../services/pdfReflow/viewMode'
 import { AutoScrollClock, ScrollAccumulator } from '../services/autoScroll'
 import { AUTO_SPEED_LEVELS, AUTO_SPEED_STEPS, speedPosition, secondsAtPosition } from '../services/autoReadSpeed'
 import LevelSlider from '../components/LevelSlider.vue'
@@ -199,6 +203,15 @@ const aiReady = computed(() => aiConfigured())
 /** 归属: 论文/藏书 (藏书 PDF 也走本阅读器, 返回目标随归属) */
 // kind 缺省是历史藏书记录；只有显式标记为 paper 才进入论文功能集。
 const isPaper = computed(() => meta.value?.kind === 'paper')
+// 桌面与网页只给扫描版提供电子书形态; 文字版的字号、主题与听书在原版阅读器里已有
+const { kind: pdfKind, scanFile, detect: detectKind, switchToEbook, enter: enterEbook } = usePdfEbookEntry({
+  bookId,
+  file: () => sourcePdfBlob,
+  pages: () => pageCount.value,
+  position: () => ({ page: currentPage.value, y: currentPageYFraction() }),
+  active: () => readerAlive && readerVisible.value,
+})
+const scanEbook = computed(() => pdfKind.value === 'scan' && supportsPdfOcr())
 const backTarget = computed(() => (isPaper.value ? '/papers' : '/library'))
 const backLabel = computed(() => (isPaper.value ? t('paper.backToPapers') : t('reader.backToLibrary')))
 /** 幻灯片放映 (整页翻页 + 全屏); 放映时不受竖屏单页滚动约束 */
@@ -1089,6 +1102,15 @@ async function onPdfOpenPicked(event: Event) {
   } finally {
     openingPdf = false
   }
+}
+
+/** 当前页内阅读到的高度 (占页高的比例), 供切到电子书形态时对齐到段 */
+function currentPageYFraction(): number {
+  const el = scroller.value
+  if (!el || bookPaged.value) return 0
+  const page = currentPage.value
+  const h = (pageDims.value[page - 1]?.h ?? 0) * curScale.value
+  return h ? Math.min(1, Math.max(0, (el.scrollTop - pageTop(page)) / h)) : 0
 }
 
 async function openDocumentFolder() {
@@ -3913,6 +3935,10 @@ onMounted(async () => {
       error.value = t('reader.bookNotFound')
       return
     }
+    if (pdfViewChoice(bookId) === 'reflow') {
+      void router.replace(`/read/${bookId}`)
+      return
+    }
     const storedAnnotations = await storage.listAnnotations(bookId)
     annotations.value = storedAnnotations.filter(a => decodeLoc(a.cfi))
     const blob = await storage.getBookFile(bookId)
@@ -3957,7 +3983,9 @@ onMounted(async () => {
       curScale.value = typeof zoom.value === 'number' ? fixedZoomScale(zoom.value) : fitScale(zoom.value)
       attachScrollListener()
       await nextTick()
-      if (currentPage.value > 1) scrollGoto(currentPage.value)
+      // 从电子书形态切回来时带着页内位置 (段落所在高度)
+      const yOffset = Math.max(0, (Number(route.query.pdfY) || 0) * (pageDims.value[currentPage.value - 1]?.h ?? 0) * curScale.value - 24)
+      if (currentPage.value > 1 || yOffset) scrollGoto(currentPage.value, false, yOffset)
       updateViewport()
     }
     markLaidOut()
@@ -3979,6 +4007,9 @@ onMounted(async () => {
     observeActiveViewport()
     // 设置了「打开图书时自动进入摸鱼模式」
     autoEnterStealth()
+    if (!pdfKind.value && supportsPdfOcr()) {
+      void detectKind(sourcePdfBlob).catch(e => console.warn('[pdf-reflow] detect', e))
+    }
   } catch (e: any) {
     console.error(e)
     pdfEngineCrashed.value = e instanceof PdfEngineError || isWasmCrash(e)
@@ -4204,6 +4235,18 @@ onBeforeUnmount(() => {
               <span class="top-label">{{ autoReading ? t('reader.autoReading') : t('reader.autoRead') }}</span>
             </button>
           </template>
+          <button
+            v-if="scanEbook"
+            type="button"
+            class="top-btn pdf-view-switch"
+            :title="t('reader.pdfToEbookTitle')"
+            :aria-label="t('reader.pdfToEbook')"
+            :disabled="!pageCount"
+            @click="switchToEbook"
+          >
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 5.5A1.5 1.5 0 0 1 5.5 4H11v16H5.5A1.5 1.5 0 0 1 4 18.5zM13 4h5.5A1.5 1.5 0 0 1 20 5.5v13a1.5 1.5 0 0 1-1.5 1.5H13M15.5 8h2M15.5 12h2M15.5 16h2" /></svg>
+            <span class="top-label">{{ t('reader.pdfToEbook') }}</span>
+          </button>
           <span class="topbar-sep" aria-hidden="true" />
           <button
             type="button"
@@ -5122,6 +5165,14 @@ onBeforeUnmount(() => {
       </div>
     </div>
 
+    <PdfOcrDialog
+      v-if="scanFile"
+      :book-id="bookId"
+      :file="scanFile"
+      :pages="pageCount"
+      @close="scanFile = null"
+      @ready="enterEbook"
+    />
     <NotesExportDialog
       v-if="notes.exportOpen && meta"
       :book="notes.book"

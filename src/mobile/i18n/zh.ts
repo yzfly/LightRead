@@ -971,6 +971,8 @@ export default {
   'pdfOcr.failed': '识别包没有下载完，已下载的部分会保留。请检查网络和剩余空间后重试。',
   'pdfOcr.reading': '正在识别第 {page} / {total} 页',
   'pdfOcr.resumeHint': '已完成的页面会保存在本机。下次切换为电子书时可继续。',
+  'pdfOcr.remaining': '大约还需 {minutes} 分钟',
+  'pdfOcr.remainingSoon': '不到 1 分钟就好',
   'pdfOcr.pause': '暂停并看原版',
   'pdfOcr.interrupted': '识别中断，已返回原版。可再次切换为电子书以重试。',
   'pdfOcr.storage': '占用 {size} MB，用于将扫描版 PDF 转为电子书。',

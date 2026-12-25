@@ -15,4 +15,4 @@
 
 更新器：App 取版本最高、带 Android APK 与 `SHA256SUMS` 的 Release，兼容 `app-vX.Y.Z` 与 v2.2.0–v2.2.5 统一发版时的 `vX.Y.Z`；历史 `app-v2.0.0` 的 tag 与资产保留（该 APK 只识别 `app-v2.x`）。
 
-PDF 双形态（原版 / 重排）只属于 App：路由经 `services/readerRoute.ts` 覆盖，阅读页与设置入口都在 `src/mobile/`；桌面使用原版 PDF 阅读器，不加入重排入口。
+文字版 PDF 的双形态（原版 / 重排）只属于 App：默认打开方式经 `services/readerRoute.ts` 覆盖，设置入口在 `src/mobile/`。扫描版 PDF 识别成电子书三端都有（2026-12-25 用户要求）：流程、对话框、进度和识别包占用共用 `src/composables/usePdfEbook.ts`、`usePdfOcrStorage.ts`、`src/components/PdfOcrDialog.vue`、`PdfConvertProgress.vue`，两端阅读页只各放自己的按钮。

@@ -178,6 +178,8 @@ PDF bytes ─► Worker(pdfReflow.worker.ts)
 
 ## 6. 扫描版 PDF（第三期）
 
+> 2026-12-25 已改为全平台统一用 PP-OCRv6 Small：桌面与 App 走原生 MNN，网页版走 onnxruntime-web，做法与实测见 `docs/testing/scan-ocr.md`。下表是当初的设想，未采用。
+
 微信读书在这块也不稳定，轻阅分平台渐进：
 
 | 平台 | OCR 方案 |
@@ -235,6 +237,6 @@ OCR 结果按行带 bbox 进入同一个 IR，后续管线不变。竖排繁体�
 
 ### App 发布接入（app-v2.1.0）
 
-2026-10-20 用户确认本功能仅属于 App，与桌面无关。App 使用 `src/mobile/` 的阅读／设置页面和中英文案，PDF 路由由 `src/mobile/services/readerRoute.ts` 经覆盖清单启用，缓存删除在 App 的书库 store 中处理；引擎与设置 schema 可共用。桌面／默认 Web 的阅读页、设置页与 PDF 路由恢复原样，桌面发布基线及 latest 继续为 v2.0.0。
+2026-10-20 用户确认本功能仅属于 App，与桌面无关。App 使用 `src/mobile/` 的阅读／设置页面和中英文案，PDF 路由由 `src/mobile/services/readerRoute.ts` 经覆盖清单启用，缓存删除在 App 的书库 store 中处理；引擎与设置 schema 可共用。（2026-12-25 起扫描版 PDF 的电子书形态扩展到桌面和网页，文字版仍只在 App。）桌面／默认 Web 的阅读页、设置页与 PDF 路由恢复原样，桌面发布基线及 latest 继续为 v2.0.0。
 
 `npm run e2e:pdf-reflow` 覆盖文字版自动打开、进度跳转、双形态往返、刷新记忆及扫描版原版回退；默认生成自制 PDF，`PDF_FIXTURE` 可指定本机公开授权长书，在 App 预览加 `E2E_MOBILE=1`。发布记录见 `docs/releases/2.1.0/README.md`。
