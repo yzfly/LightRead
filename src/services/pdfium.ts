@@ -13,6 +13,7 @@ import wasmUrl from '@embedpdf/pdfium/pdfium.wasm?url'
 import { isMathChar, type TextItem } from './paperText'
 import { logEvent } from './diagnostics'
 import { isWasmCrash } from './wasmCrash'
+import { isPdfSource, type PdfSource } from './pdfSource.ts'
 
 let modPromise: Promise<WrappedPdfiumModule> | null = null
 let currentMod: WrappedPdfiumModule | null = null
@@ -65,6 +66,16 @@ export class PdfEngineError extends Error {
   constructor(message: string, options?: { cause?: unknown }) {
     super(message, options)
     this.name = 'PdfEngineError'
+  }
+}
+
+/** 引擎的内存装不下这个文件 */
+export class PdfTooLargeError extends PdfEngineError {
+  readonly size: number
+  constructor(size: number, heap: number) {
+    super(`PDFium out of memory: file ${size} bytes, heap ${heap}MB`)
+    this.name = 'PdfTooLargeError'
+    this.size = size
   }
 }
 
@@ -137,22 +148,23 @@ export class PdfiumDoc {
     return this.m.pdfium as any
   }
 
-  static async open(data: ArrayBuffer, password = ''): Promise<PdfiumDoc> {
-    const bytes = new Uint8Array(data)
-    logEvent('info', 'pdf', `open start ${Math.round(bytes.length / 1024)}KB`)
+  static async open(data: ArrayBuffer | PdfSource, password = ''): Promise<PdfiumDoc> {
+    const size = isPdfSource(data) ? data.size : data.byteLength
+    logEvent('info', 'pdf', `open start ${Math.round(size / 1024)}KB${isPdfSource(data) ? ' in chunks' : ''}`)
     // 第一次失败可能只因实例已被之前的崩溃或占满的堆拖累 (导入取封面的崩溃是被吞掉的),
     // 换干净实例再试一次; 再失败才是文件或设备本身的问题。
     for (let attempt = 1; ; attempt++) {
       const m = await pdfiumModule()
       try {
-        const d = PdfiumDoc.load(m, bytes, password)
+        const d = await PdfiumDoc.load(m, data, size, password)
         logEvent('info', 'pdf', `open ok pages=${d.pages.length} heap=${heapMb(m)}MB attempt=${attempt}`)
         return d
       } catch (error) {
         if (error instanceof PdfEngineError || isWasmCrash(error)) {
-          logEvent('error', 'pdf', `open crashed attempt=${attempt} size=${Math.round(bytes.length / 1024)}KB heap=${heapMb(m)}MB`, error)
+          logEvent('error', 'pdf', `open crashed attempt=${attempt} size=${Math.round(size / 1024)}KB heap=${heapMb(m)}MB`, error)
           retireModule(m)
           if (attempt < 2) continue
+          if (error instanceof PdfTooLargeError) throw error
           throw error instanceof PdfEngineError ? error : new PdfEngineError(String((error as Error)?.message ?? error), { cause: error })
         }
         logEvent('warn', 'pdf', 'open failed', error)
@@ -161,14 +173,31 @@ export class PdfiumDoc {
     }
   }
 
-  private static load(m: WrappedPdfiumModule, bytes: Uint8Array, password: string): PdfiumDoc {
+  private static async load(m: WrappedPdfiumModule, data: ArrayBuffer | PdfSource, bytes: number, password: string): Promise<PdfiumDoc> {
     const d = new PdfiumDoc(m)
     // PDFium 要求文档存续期间源缓冲有效, filePtr 在 close 时才释放
-    d.filePtr = m.pdfium.wasmExports.malloc(bytes.length)
+    // 超过 2 GB 的地址按有符号数返回, 转回无符号才能当下标用
+    d.filePtr = m.pdfium.wasmExports.malloc(bytes) >>> 0
     // 堆长不动时 malloc 返回 0; 这时再写入会从地址 0 起覆盖引擎自身的数据, 必须先拦下
-    if (!d.filePtr) throw new PdfEngineError(`PDFium out of memory: file ${bytes.length} bytes, heap ${heapMb(m)}MB`)
-    ;(m.pdfium as any).HEAPU8.set(bytes, d.filePtr)
-    d.doc = m.FPDF_LoadMemDocument(d.filePtr, bytes.length, password)
+    if (!d.filePtr) throw new PdfTooLargeError(bytes, heapMb(m))
+    if (isPdfSource(data)) {
+      try {
+        for (let offset = 0; offset < bytes;) {
+          const length = Math.min(data.chunk, bytes - offset)
+          const part = await data.read(offset, length)
+          if (part.length !== length) throw new Error('PDF read incomplete')
+          // 等待期间别的文档可能让堆长大, 视图每次重新取
+          ;(m.pdfium as any).HEAPU8.set(part, d.filePtr + offset)
+          offset += length
+        }
+      } catch (error) {
+        m.pdfium.wasmExports.free(d.filePtr)
+        throw error
+      }
+    } else {
+      ;(m.pdfium as any).HEAPU8.set(new Uint8Array(data), d.filePtr)
+    }
+    d.doc = m.FPDF_LoadMemDocument(d.filePtr, bytes, password)
     if (!d.doc) {
       m.pdfium.wasmExports.free(d.filePtr)
       const code = m.FPDF_GetLastError?.()

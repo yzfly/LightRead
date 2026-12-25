@@ -64,7 +64,7 @@ InfiniCLOUD 每个账号的 WebDAV 节点不同（`https://<节点>.teracloud.jp
 - **stamp = 修改时间，不是同步时间**：`settingsTracker` 深度监听可同步的值，变化时记 `t = max(现在, 已知 t + 1)`（时钟偏慢也能盖过刚收到的值），存 localStorage `lightread-settings-sync`。第一次见到某项时：与默认值相同记 0（从没改过，不写进文档，任何设备的值都能盖过它），否则记 1（改过但不知何时：胜过默认值，输给之后的任何修改）。不依赖基线，所以关掉再打开「同步设置」、换远端都按修改时间收敛。
 - **本机文档** = 基线里已知的设置 ∪ 本机各项（修改时间 > 0 的，`stamp.d` 为本机；从别处收到的沿用来源的 stamp，与来源文档完全一致）。
 - **落地**：只落白名单路径，且合并结果的 stamp 新于本机的修改时间、值的类型与本机相符。落地时同时更新本机的修改时间与快照，所以收到的值不会被当成本机修改再发出去（不会来回打架）。同步前一刻还没被监听记下的修改，端口 `read()` 会先补记。
-- **密钥**（`webdavPass`、`aiApiKey`）：只有发送方开启 `syncSecrets` 时才写进文档。**缺席表示不变**：合并是按路径取并集的 LWW，没带密钥的设备不会删掉远端已有的值（它写自己的文档时还会原样转写）。接收方不论自己是否开启，远端有且更新就落地；本机改了却没发出去的密钥修改时间更晚，不会被远端旧值盖回。密钥在同步端是明文（WebDAV 文件 / 账号服务的 R2），所以默认关闭。关掉 `syncSecrets` 不会抹掉已经发出去的旧值。
+- **密钥**（`webdavPass`、`aiApiKey`、`aiProfiles`）：只有发送方开启 `syncSecrets` 时才写进文档。**缺席表示不变**：合并是按路径取并集的 LWW，没带密钥的设备不会删掉远端已有的值（它写自己的文档时还会原样转写）。接收方不论自己是否开启，远端有且更新就落地；本机改了却没发出去的密钥修改时间更晚，不会被远端旧值盖回。密钥在同步端是明文（WebDAV 文件 / 账号服务的 R2），所以默认关闭。关掉 `syncSecrets` 不会抹掉已经发出去的旧值。
 - **预设**（大字 / 夜间 / 护眼 / 歌词 / 墨水屏，`readingMode.presets`）临时改的键按开启前的值同步：被预设管着（当前值等于最上层预设写入的值）的 `reader.*` / `readingMode.typewriter.*` 读最底层预设的 `before`，落地时也写进这个 `before`，预设关闭时恢复到同步来的值。开关预设、夜间定时都不算修改设置，不会传到别的设备。
 - **登录新设备**：`syncNow` 先同步账号，**之后**才判断 WebDAV 是否可用，所以账号带来的 WebDAV 配置在同一次同步里就能用上。`webdavSyncConfigured()` 要求地址已填，且填了账号时也有密码——发送方没开 `syncSecrets` 时只来了地址和账号，此时不去连 WebDAV（不报认证失败），等用户在本机补上密码。
 - WebDAV 配置是普通同步项：在一台设备上换了服务商 / 地址 / 账号，其它设备随之改变（LWW）。**断开只影响本机**：本机 `webdavUrl` 为空时，WebDAV 连接的几项（地址、账号、服务商、密码）都不写进文档，别的设备照常使用；之后别处换了新配置仍会过来。地址换了时连接的几项**整组落地**（远端有的账号 / 服务商 / 密码跟着新地址一起，即使本机修改时间更晚），免得新地址配上本机的旧账号。换到另一个 WebDAV 地址时基线对它作废，按首次同步处理（只并集）。
@@ -77,7 +77,7 @@ InfiniCLOUD 每个账号的 WebDAV 节点不同（`https://<节点>.teracloud.jp
 | 归类 | 设置 |
 |---|---|
 | 同步 | `language`、`appearance`；`reader.*`（字号、行距、页边距、主题、排版方式、栏数、字体名、两端对齐、字距、进度显示）；`pdf.*`；`githubBookRepos`；`autoReadSeconds`；`ttsRate`、`edgeVoice`、`localVoiceId`；`aiProvider`、`aiBaseUrl`、`aiModel`；`webdavUrl`、`webdavUser`、`webdavProvider`；`dailyGoalMinutes`；`dianjing` 的 `level`（点睛阅读选的版本）、`enabled`、`consentAll`、`density`、`kinds`、`channel`、`chapterCard`；`readingMode` 的 `typewriter.*`、`lyric.*`、`wordGuide.*`、`immersive.*`、`eyeCare.*`、`night.*`；`ambient.*` |
-| 密钥（仅 `syncSecrets`） | `webdavPass`、`aiApiKey`；API 语音的 `cloudTtsProvider`、`minimaxRegion`、`bailianRegion`、`minimaxApiKey`、`doubaoApiKey`、`doubaoAppId`、`bailianApiKey`、`mimoApiKey`、`customUrl`、`customModel`、`customVoice`、`customApiKey` |
+| 密钥（仅 `syncSecrets`） | `webdavPass`、`aiApiKey`、`aiProfiles`（各家 AI 服务填过的地址、名称和 Key，整组同步）；API 语音的 `cloudTtsProvider`、`minimaxRegion`、`bailianRegion`、`minimaxApiKey`、`doubaoApiKey`、`doubaoAppId`、`bailianApiKey`、`mimoApiKey`、`customUrl`、`customModel`、`customVoice`、`customApiKey` |
 | 只属于本机 | `version`；`customFonts`（字体文件在本机）；`libraryRoot`、`calibrePath`（本机路径）；`httpProxy`、`corsProxy`（网络环境）；`paperAgentEngine`、`paperAgentExecutables`（本机安装的引擎）；`ttsEngine`（本地离线音色要下载模型，网页没有）、`ttsVoice`（系统音色因系统而异）；`usageStats`（关掉的设备不会被别处打开）；`syncSettings`、`syncSecrets`；`webdavSyncAuto`、`webdavSyncFiles`、`webdavFileDownload`（自动同步、是否传书籍文件、全部下载还是打开时下载，都按设备）；`dianjing.perBook`、`dianjing.fiction`（键是本机书 id）；`readingMode.presets`、`readingMode.largeText`、`readingMode.eink`（预设开关与快照） |
 
 书源（含 OPDS 账号密码）是书库记录，不属于设置，一直随 `sources` 同步，不受 `syncSecrets` 控制（理由见下一节）。

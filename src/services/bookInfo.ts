@@ -80,7 +80,8 @@ async function computeStats(book: BookMeta): Promise<StatsState> {
   if (hit) return { status: 'ready', size, stats: hit }
   const started = performance.now()
   try {
-    const stats = (await storage.getNativeBookStats?.(book.id)) ?? await statsInJs(book, await storage.getBookFile(book.id))
+    const stats = (await storage.getNativeBookStats?.(book.id)) 
+      ?? (book.format === 'pdf' ? await pdfStats(book) : await statsInJs(book, await storage.getBookFile(book.id)))
     if (sig) writeCache(book.id, { sig, stats })
     logEvent('info', 'book-info', 'stats', book.format, `${Math.round(performance.now() - started)}ms`)
     return { status: 'ready', size, stats }
@@ -100,21 +101,23 @@ function tocLeaves(items: Array<{ subitems?: unknown[] }> | undefined): number {
   return n
 }
 
+async function pdfStats(book: BookMeta): Promise<BookTextStats> {
+  const { PdfiumDoc } = await import('./pdfium')
+  const { storedPdfData } = await import('./pdfSource')
+  const doc = await PdfiumDoc.open(await storedPdfData(await getStorage(), book))
+  try {
+    return { cjk: 0, words: 0, pages: doc.pages.length }
+  } finally {
+    try { doc.close() } catch { /* 已崩溃的实例 */ }
+  }
+}
+
 async function statsInJs(book: BookMeta, blob: Blob): Promise<BookTextStats> {
   const f = book.format
   if (f === 'txt' || f === 'md' || f === 'html') {
     const { decodeText } = await import('./textToEpub')
     const text = await decodeText(blob)
     return f === 'html' ? countHtml(text) : countText(text)
-  }
-  if (f === 'pdf') {
-    const { PdfiumDoc } = await import('./pdfium')
-    const doc = await PdfiumDoc.open(await blob.arrayBuffer())
-    try {
-      return { cjk: 0, words: 0, pages: doc.pages.length }
-    } finally {
-      try { doc.close() } catch { /* 已崩溃的实例 */ }
-    }
   }
   if (f === 'djvu') {
     const { openDjvu } = await import('./djvu')

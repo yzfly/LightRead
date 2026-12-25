@@ -91,6 +91,7 @@ const themeLabel = (name: string) => (THEME_LABEL_KEYS[name] ? t(THEME_LABEL_KEY
 
 const choices = <T extends string | boolean>(...pairs: [T, string][]) => computed(() => pairs.map(([value, key]) => ({ value, label: t(key) })))
 const WRITING = choices<ReaderPrefs['writingMode']>(['original', 'reader.writingOriginal'], ['horizontal', 'reader.writingHorizontal'], ['vertical', 'layout.vertical'])
+const INDENT = choices<ReaderPrefs['firstLineIndent']>(['original', 'reader.indentOriginal'], ['two', 'reader.indentTwo'])
 const JUSTIFY = choices<boolean>([true, 'reader.justifyOn'], [false, 'reader.justifyOff'])
 const SPREADS = choices<ReaderPrefs['comicSpread']>(['original', 'reader.writingOriginal'], ['single', 'reader.comicSingle'], ['double', 'reader.comicDouble'])
 const DIRECTIONS = choices<ReaderPrefs['comicDirection']>(['original', 'reader.writingOriginal'], ['ltr', 'reader.comicLtr'], ['rtl', 'reader.comicRtl'])
@@ -273,6 +274,7 @@ let systemFontsLoading = false
         <input v-model.number="reader.paragraphSpacing" type="range" min="0" max="2" step="0.1" :aria-label="t('reader.paragraphSpacing')" />
         <span class="tp-value">{{ reader.paragraphSpacing.toFixed(1) }}em</span>
       </div>
+      <ReaderSegment v-model="reader.firstLineIndent" class="set-row" :label="t('reader.firstLineIndent')" :options="INDENT" />
       <div class="set-row">
         <span class="tp-label">{{ t('reader.margin') }}</span>
         <input v-model.number="reader.gap" type="range" min="0" max="20" step="1" :aria-label="t('reader.margin')" />

@@ -13,7 +13,14 @@ import type { TranslateTarget } from '../services/translateCore.ts'
 import { BOOK_RECORDS_KEY, TRANSLATE_VIEWS, parseBookRecords, type TranslateView } from '../services/bookTranslateCore.ts'
 import { BASIC_MARK_DEFAULT, migrateLevel, normalizeLevel, savedBasicMark, type BasicMark, type DjLevel } from '../services/dianjing/level.ts'
 import { LOCAL_AI_PROVIDER } from '../services/localChatCore.ts'
+import type { FirstLineIndent } from '../services/firstLineIndent.ts'
 import { normalizeAiPrompts, type AiPrompt } from '../services/aiPrompts.ts'
+
+export interface AiProfile {
+  baseUrl: string
+  model: string
+  apiKey: string
+}
 
 export interface ReaderPrefs {
   pageColor: string
@@ -22,6 +29,8 @@ export interface ReaderPrefs {
   lineHeight: number
   /** 段落之间的额外间距 (em) */
   paragraphSpacing: number
+  /** 段首缩进: 书籍原样 / 给没有缩进的正文段落补两字 (services/firstLineIndent.ts) */
+  firstLineIndent: FirstLineIndent
   /** 页边距百分比 */
   gap: number
   /** 阅读主题; auto 跟随界面外观在浅色/夜间间切换 */
@@ -340,6 +349,8 @@ export interface SettingsState {
   aiBaseUrl: string
   aiApiKey: string
   aiModel: string
+  /** 各家 AI 服务上次填的地址 / AI 名称 / Key, 换回来时填上 (services/ai.ts 的 chooseAiService); 含 Key, 按密钥同步 */
+  aiProfiles: Record<string, AiProfile>
   /** 划词「AI 解读」的自定义提示词; 空白用默认 (services/ai.ts 的 explainPrompt) */
   aiExplainPrompt: string
   aiInitialPrompt: string
@@ -412,6 +423,7 @@ const defaults: SettingsState = {
     fontSize: 18,
     lineHeight: 1.8,
     paragraphSpacing: 0.6,
+    firstLineIndent: 'original',
     gap: 6,
     pageColor: '',
     readingWidth: 'auto',
@@ -485,6 +497,7 @@ const defaults: SettingsState = {
   aiBaseUrl: 'https://lightread-ai.jiangshu.ai/v1',
   aiApiKey: '',
   aiModel: 'deepseek-ai/DeepSeek-V4-Flash',
+  aiProfiles: {},
   aiExplainPrompt: '',
   aiInitialPrompt: '',
   aiPrompts: [],
@@ -648,6 +661,7 @@ function load(): SettingsState {
     if (!['codex', 'claude', 'pi'].includes(merged.paperAgentEngine)) merged.paperAgentEngine = 'pi'
     if (!['system', 'light', 'dark'].includes(merged.appearance)) merged.appearance = 'system'
     merged.aiPrompts = normalizeAiPrompts(merged.aiPrompts)
+    merged.aiProfiles = normalizeAiProfiles(merged.aiProfiles)
     if (typeof merged.aiInitialPrompt !== 'string') merged.aiInitialPrompt = ''
     for (const engine of ['codex', 'claude', 'pi'] as const) {
       if (typeof merged.paperAgentExecutables[engine] !== 'string') merged.paperAgentExecutables[engine] = ''
@@ -747,6 +761,17 @@ function load(): SettingsState {
   } catch {
     return structuredClone(defaults)
   }
+}
+
+function normalizeAiProfiles(value: unknown): Record<string, AiProfile> {
+  const out: Record<string, AiProfile> = {}
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return out
+  for (const [id, p] of Object.entries(value as Record<string, Partial<AiProfile> | null>)) {
+    if (typeof p?.baseUrl === 'string' && typeof p.model === 'string' && typeof p.apiKey === 'string') {
+      out[id] = { baseUrl: p.baseUrl, model: p.model, apiKey: p.apiKey }
+    }
+  }
+  return out
 }
 
 export const useSettings = defineStore('settings', {

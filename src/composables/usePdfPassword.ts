@@ -4,6 +4,7 @@
  */
 import { ref } from 'vue'
 import { PdfiumDoc, PdfPasswordError } from '../services/pdfium'
+import type { PdfSource } from '../services/pdfSource'
 import { getStorage } from '../storage'
 import { pdfCoverBlob } from '../services/importer'
 import { useLibrary } from '../stores/library'
@@ -45,7 +46,7 @@ export function usePdfPassword(bookId: string) {
   let answer: ((value: Answer) => void) | null = null
 
   /** 打开文档; 要密码时一直等到读者输对为止。返回的 password 要交给 MuPDF 渲染 */
-  async function open(data: ArrayBuffer): Promise<{ doc: PdfiumDoc; password: string }> {
+  async function open(data: ArrayBuffer | PdfSource): Promise<{ doc: PdfiumDoc; password: string }> {
     let password = savedPassword(bookId)
     let remember = true
     let typed = false

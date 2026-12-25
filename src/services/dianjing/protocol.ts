@@ -40,12 +40,37 @@ const rank = (v: unknown): 1 | 2 | 3 => {
 
 // ---- NDJSON 流式解析 ----
 
+/** 一个对象最多攒这么长, 再长就是没闭合的坏输出 */
+const MAX_OBJECT_CHARS = 4000
+
+/** 从 text 里取出顶层花括号配平的片段; rest 是最后一个没配平的开头 (没有为空串) */
+function balancedObjects(text: string): { objects: string[]; rest: string } {
+  const objects: string[] = []
+  let depth = 0
+  let start = 0
+  let quoted = false
+  for (let i = 0; i < text.length; i++) {
+    const c = text[i]
+    if (quoted) {
+      if (c === '\\') i++
+      else if (c === '"') quoted = false
+    } else if (c === '"' && depth) quoted = true
+    else if (c === '{') { if (!depth++) start = i }
+    else if (c === '}' && depth && !--depth) objects.push(text.slice(start, i + 1))
+  }
+  return { objects, rest: depth ? text.slice(start) : '' }
+}
+
 /**
- * 增量 NDJSON 解析器: feed() 喂入任意切片, 返回其中完整的 JSON 对象行。
- * 容忍模型偶尔输出的代码块围栏、空行、行首的 "- " 与行尾逗号; 坏行计入 bad 并跳过。
+ * 增量 NDJSON 解析器: feed() 喂入任意切片, 返回其中完整的 JSON 对象。
+ * 约定是每行一个对象; 不少模型会改写成一行数组、排版过的多行 JSON 或包一层 {"items":[…]}, 一并认 (反馈 c76afcb3)。
+ * 代码块围栏、空行、数组括号和 <think> 思考段跳过; 坏行计入 bad。
  */
 export class NdjsonParser {
   #buf = ''
+  /** 跨行还没配平的对象 */
+  #open = ''
+  #thinking = false
   good = 0
   bad = 0
 
@@ -60,27 +85,69 @@ export class NdjsonParser {
   flush(): RawItem[] {
     const rest = this.#buf
     this.#buf = ''
-    return this.#parse([rest])
+    const out = this.#parse([rest])
+    if (this.#open) { this.#open = ''; this.bad++ }
+    return out
   }
 
   #parse(lines: string[]): RawItem[] {
     const out: RawItem[] = []
     for (const raw of lines) {
-      let line = raw.trim()
+      const line = this.#skipThinking(raw).trim()
       if (!line || line.startsWith('```')) continue
-      line = line.replace(/^[-*]\s+/, '').replace(/,\s*$/, '')
-      const a = line.indexOf('{')
-      const b = line.lastIndexOf('}')
-      if (a < 0 || b <= a) { this.bad++; continue }
-      try {
-        const v = JSON.parse(line.slice(a, b + 1))
-        if (v && typeof v === 'object' && !Array.isArray(v)) {
-          out.push(v as RawItem)
-          this.good++
-        } else this.bad++
-      } catch { this.bad++ }
+      const own = balancedObjects(line)
+      if (this.#open) {
+        // 新的一行自己就是完整条目: 前面攒的是断掉的坏行, 不能把后面的好行也吞进去
+        if (own.objects.some(o => this.#read(o)?.some(v => 't' in v))) {
+          this.#open = ''
+          this.bad++
+        } else {
+          const joined = balancedObjects(`${this.#open} ${line}`)
+          this.#open = joined.rest
+          this.#collect(joined.objects, out)
+          if (this.#open.length > MAX_OBJECT_CHARS) { this.#open = ''; this.bad++ }
+          continue
+        }
+      }
+      this.#collect(own.objects, out)
+      this.#open = own.rest
+      if (!own.objects.length && !own.rest && !/^[\s[\]{},]*$/.test(line)) this.bad++
     }
     return out
+  }
+
+  #skipThinking(line: string): string {
+    if (this.#thinking) {
+      const end = line.indexOf('</think>')
+      if (end < 0) return ''
+      this.#thinking = false
+      return this.#skipThinking(line.slice(end + 8))
+    }
+    const start = line.indexOf('<think>')
+    if (start < 0) return line
+    this.#thinking = true
+    return line.slice(0, start) + this.#skipThinking(line.slice(start + 7))
+  }
+
+  #collect(objects: string[], out: RawItem[]) {
+    for (const text of objects) {
+      const items = this.#read(text)
+      if (!items) { this.bad++; continue }
+      out.push(...items)
+      this.good += items.length
+    }
+  }
+
+  /** 一个对象文本 → 条目; 外面包了一层数组字段时拆开。不是合法 JSON 返回 null */
+  #read(text: string): RawItem[] | null {
+    try {
+      const v = JSON.parse(text) as RawItem
+      if (!('t' in v)) {
+        const list = Object.values(v).find(Array.isArray)
+        if (list) return list.filter((x): x is RawItem => !!x && typeof x === 'object' && !Array.isArray(x))
+      }
+      return [v]
+    } catch { return null }
   }
 }
 

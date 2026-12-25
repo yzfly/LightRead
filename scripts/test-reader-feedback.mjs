@@ -892,3 +892,6 @@ test('e3faa8bc Android 阅读 ZIP 只取当前章节所需片段，损坏目录�
 
 // 2026-12-23 自定义服务测试显示成功，但助手与点睛都没有可用结果。
 import './test-custom-ai-feedback.mjs'
+
+// 2026-12-25 大 PDF、书库地址填成网站、段首缩进。
+import './test-feedback-20261225.mjs'

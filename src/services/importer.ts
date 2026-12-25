@@ -58,7 +58,11 @@ async function extractPdfMeta(file: File) {
 /** 解析失败时抛出, 由调用方决定兜底 */
 async function readPdfMeta(file: File) {
   const { PdfiumDoc } = await import('./pdfium')
-  const doc = await PdfiumDoc.open(await file.arrayBuffer())
+  const { blobPdfData } = await import('./pdfSource')
+  return pdfMeta(await PdfiumDoc.open(await blobPdfData(file)))
+}
+
+async function pdfMeta(doc: PdfiumDoc) {
   try {
     const title = doc.meta('Title')
     const author = doc.meta('Author')
@@ -95,9 +99,13 @@ export async function regenerateCover(book: BookMeta): Promise<Blob | undefined>
       ?? await (await import('./comic')).cbrToCbz(new File([await storage.getBookFile(book.id)], book.fileName))
     return (await extractFoliateMeta(new File([cbz], 'cover.cbz'))).cover
   }
-  if (book.format !== 'pdf' && book.format !== 'djvu' && !isFoliateNative(book.format)) return undefined
+  if (book.format === 'pdf') {
+    const { PdfiumDoc } = await import('./pdfium')
+    const { storedPdfData } = await import('./pdfSource')
+    return (await pdfMeta(await PdfiumDoc.open(await storedPdfData(storage, book)))).cover
+  }
+  if (book.format !== 'djvu' && !isFoliateNative(book.format)) return undefined
   const file = new File([await storage.getBookFile(book.id)], book.fileName)
-  if (book.format === 'pdf') return (await readPdfMeta(file)).cover
   if (book.format === 'djvu') return (await import('./djvu')).djvuCover(file)
   return (await extractFoliateMeta(file)).cover
 }
