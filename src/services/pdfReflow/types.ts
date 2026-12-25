@@ -44,6 +44,7 @@ export interface RawPage {
   w: number
   h: number
   lines: RLine[]
+  recognized?: boolean
   vectors: RVector[]
   images: Rect[]
 }
@@ -102,6 +103,7 @@ export interface PdfSampleStats {
   badChars: number
   /** 竖排行的字符数 */
   verticalChars: number
-  /** 抽样页里大图 (≥ 页面 50%) 的页数 */
+  /** 位图覆盖至少半页的页数，其中缺少正文文本层的计入 scanPages */
   imagePages: number
+  scanPages: number
 }

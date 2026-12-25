@@ -311,6 +311,9 @@ test('打开方式: 文字版默认电子书, 扫描版 / 论文 / 「总是原�
   assert.equal(pdfOpenView({ id: 'b1', kind: 'paper' }, 'original', kv), 'reflow', '论文也能手动切到电子书')
   assert.equal(defaultPdfView(book, 'auto', 'scan'), 'original')
   assert.equal(defaultPdfView(book, 'auto', 'sparse'), 'original')
+  mem.set('lightread-pdf-kind:b1', 'v1:sparse')
+  assert.equal(cachedPdfKind('b1', kv), undefined)
+  assert.equal(pdfViewChoice('b1', kv), 'reflow', '重新判定不清除手动选择')
   mem.set('lightread-pdf-kind:b2', 'v0:text')
   assert.equal(cachedPdfKind('b2', kv), undefined, '旧版判定结果作废')
   forgetPdfView('b1', kv)
@@ -444,4 +447,120 @@ test('真实 PDF: 只有几个字的页面判为字少, 转换报没有可重排
   const doc = mupdf.Document.openDocument(bytes, 'application/pdf')
   assert.equal(classifyPdf(samplePdf(doc)), 'sparse')
   await assert.rejects(convertPdfToReflow(mupdf, bytes, { bookId: 't', title: 'x', author: '' }), ReflowEmptyError)
+})
+
+function imagePage(dev) {
+  const pix = new mupdf.Pixmap(mupdf.ColorSpace.DeviceRGB, [0, 0, 16, 16], false)
+  pix.clear(220)
+  const image = new mupdf.Image(pix)
+  dev.fillImage(image, [595, 0, 0, 842, 0, 0], 1)
+  image.destroy()
+  pix.destroy()
+}
+
+function scanSession(recognize) {
+  const pages = new Map()
+  return {
+    ocr: { version: 'fixture', recognize, release: async () => {} },
+    checkpoint: {
+      read: async i => pages.get(i),
+      write: async (i, lines) => pages.set(i, lines),
+    },
+  }
+}
+
+const scanMeta = { bookId: 'scan', title: '扫描测试', author: '' }
+const chapterText = pkg => Object.entries(pkg.files)
+  .filter(([name]) => /Text\/c\d+\.xhtml$/.test(name)).map(([, html]) => html).join('\n')
+
+test('扫描 PDF 在暂停后继续，首张正文不当封面，有文本的页面不重复识别', async () => {
+  const font = new mupdf.Font('Helvetica')
+  const bytes = makePdf([imagePage, dev => show(dev, font, 14, [{ text: 'Native PDF text', x: 80, y: 200 }]), imagePage, imagePage])
+  const controller = new AbortController()
+  let calls = 0
+  const session = scanSession(async png => {
+    assert.deepEqual([...png.slice(1, 4)], [80, 78, 71])
+    assert.equal(new DataView(png.buffer, png.byteOffset).getUint32(20), 1280)
+    calls++
+    if (calls === 1) controller.abort()
+    if (calls === 3) return []
+    return [{ text: calls === 1 ? '首页正文' : '第三页正文', score: 0.99, box: [80, 200, 300, 240] }]
+  })
+  await assert.rejects(convertPdfToReflow(mupdf, bytes, scanMeta, undefined, undefined, { ...session, signal: controller.signal }), { name: 'AbortError' })
+  assert.equal(calls, 1)
+  const progress = []
+  const pkg = await convertPdfToReflow(mupdf, bytes, scanMeta, p => progress.push(p), undefined, session)
+  assert.equal(calls, 3)
+  assert.match(chapterText(pkg), /首页正文[\s\S]*Native PDF text[\s\S]*第三页正文/)
+  assert.deepEqual(Object.values(pkg.figures).map(f => f.page), [3], '没识别到文字的保留原图')
+  assert.deepEqual(progress.filter(p => p.stage === 'ocr').map(p => [p.page, p.total]), [[1, 4], [2, 4], [3, 4], [4, 4]])
+  assert.equal(progress.at(-1).fraction, 1)
+  const again = await convertPdfToReflow(mupdf, bytes, scanMeta, undefined, undefined, session)
+  assert.equal(chapterText(again), chapterText(pkg))
+  assert.equal(calls, 3)
+})
+
+test('扫描 PDF 将两栏逐栏接读，行框高度波动不产生虚假标题', async () => {
+  const bytes = makePdf([imagePage])
+  const lines = [{ text: '第一章 两栏阅读', score: 1, box: [50, 40, 300, 75] }]
+  for (let i = 0; i < 8; i++) {
+    const y = 130 + i * 45
+    for (const x of [50, 490]) {
+      const text = (x === 50 ? '左栏' : '右栏') + i + '这一行包含足够的正文'
+      lines.push({ text, score: 0.98, box: [x, y, x + 365, y + (i % 2 ? 27 : 36)] })
+    }
+  }
+  const pkg = await convertPdfToReflow(mupdf, bytes, scanMeta, undefined, undefined, scanSession(async () => lines))
+  const html = chapterText(pkg)
+  assert.match(html, /左栏0[\s\S]*左栏7[\s\S]*右栏0[\s\S]*右栏7/)
+  assert.equal(html.match(/<h[1-3] /g)?.length, 1)
+  assert.ok(html.match(/<p /g).length <= 2)
+})
+
+test('扫描 PDF 识别失败不能静默漏页，已成功的页可复用', async () => {
+  const bytes = makePdf([imagePage, imagePage])
+  let calls = 0
+  const session = scanSession(async () => {
+    calls++
+    if (calls === 2) throw new Error('offline OCR unavailable')
+    return [{ text: '第' + calls + '张图的正文', score: 1, box: [50, 50, 290, 100] }]
+  })
+  const convert = () => convertPdfToReflow(mupdf, bytes, scanMeta, undefined, undefined, session)
+  await assert.rejects(convert(), /offline OCR unavailable/)
+  const pkg = await convert()
+  assert.equal(calls, 3)
+  assert.match(chapterText(pkg), /第1张图的正文[\s\S]*第3张图的正文/)
+  await assert.rejects(convertPdfToReflow(mupdf, bytes, scanMeta, undefined, undefined, scanSession(async () => [])), ReflowEmptyError)
+})
+
+test('扫描 PDF 拼接条带按覆盖区域判定，混合书只识别扫描页且保留独立插图', async () => {
+  const font = new mupdf.Font('Helvetica')
+  const text = dev => show(dev, font, 11, [120, 150, 180, 210].map(y => ({ text: 'Native chapter with selectable text and four lines of prose.', x: 50, y })))
+  function strips(dev, overlap = false) {
+    const pix = new mupdf.Pixmap(mupdf.ColorSpace.DeviceRGB, [0, 0, 50, 25], false)
+    pix.clear(200)
+    const image = new mupdf.Image(pix)
+    for (let i = 0; i < 4; i++) dev.fillImage(image, [595, 0, 0, 180, 0, overlap ? 0 : 180 * i], 1)
+    dev.fillImage(image, [100, 0, 0, 65, 220, 750], 1)
+    image.destroy()
+    pix.destroy()
+  }
+  const sample = bytes => {
+    const doc = mupdf.Document.openDocument(bytes, 'application/pdf')
+    try { return classifyPdf(samplePdf(doc)) } finally { doc.destroy() }
+  }
+  assert.equal(sample(makePdf([dev => strips(dev, true)])), 'sparse')
+  assert.equal(sample(makePdf([strips])), 'scan')
+  assert.equal(sample(makePdf([text, imagePage, text, text])), 'text')
+  const pdf = makePdf([strips, text, strips, text])
+  assert.equal(sample(pdf), 'scan')
+  let calls = 0
+  const session = scanSession(async () => {
+    calls++
+    return [100, 375, 645, 945].map((y, i) => ({ text: '扫描条带' + i, score: 0.98, box: [55, y, 520, y + 30] }))
+  })
+  const pkg = await convertPdfToReflow(mupdf, pdf, scanMeta, undefined, undefined, session)
+  assert.equal(calls, 2)
+  assert.equal(chapterText(pkg).match(/扫描条带/g)?.length, 8)
+  assert.deepEqual(Object.values(pkg.figures).map(f => f.page), [0, 2])
 })

@@ -8,6 +8,20 @@ fn main() {
   println!("cargo:rustc-check-cfg=cfg(llm_engine)");
   println!("cargo:rustc-check-cfg=cfg(qtts_engine)");
   let target_os = std::env::var("CARGO_CFG_TARGET_OS").unwrap_or_default();
+  // ocr-rs 的外部静态 MNN 需要由应用补齐目标平台依赖。
+  match target_os.as_str() {
+    "android" => {
+      println!("cargo:rustc-link-lib=static=c++abi");
+      println!("cargo:rustc-link-lib=android");
+    }
+    "ios" => {
+      for framework in ["Foundation", "CoreFoundation", "UIKit", "Metal", "MetalPerformanceShaders"] {
+        println!("cargo:rustc-link-lib=framework={framework}");
+      }
+      println!("cargo:rustc-link-lib=objc");
+    }
+    _ => {}
+  }
   if std::env::var_os("CARGO_FEATURE_LOCAL_LLM").is_some() && matches!(target_os.as_str(), "macos" | "windows" | "android") {
     println!("cargo:rustc-cfg=llm_engine");
     // 本机语音引擎 (src/local_llm/qtts.rs, 运行时加载的动态库): Android 的 libqtts.so、Windows x64 的 qtts.dll、

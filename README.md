@@ -70,7 +70,7 @@ Windows · macOS · Linux · Android · iOS（TestFlight 测试版）· 网页 P
 <details>
 <summary>翻译与 AI 的使用条件</summary>
 
-逐页和划词翻译使用配置的 AI 服务。BabelDOC 仅限桌面端，需额外安装运行环境与模型，并配置个人模型服务；可能产生服务商费用。论文 Agent 需安装并配置 Pi、Codex 或 Claude Code 中的一个引擎。扫描 PDF 可显示，但选文与文字分析需要文本层；目前不内置 OCR。
+逐页和划词翻译使用配置的 AI 服务。BabelDOC 仅限桌面端，需额外安装运行环境与模型，并配置个人模型服务；可能产生服务商费用。论文 Agent 需安装并配置 Pi、Codex 或 Claude Code 中的一个引擎。手机 App 打开扫描版 PDF 后，点「电子书」可按需下载约 15.7 MB 的离线识别包。文字识别在本机完成，保留原版 PDF。
 
 </details>
 

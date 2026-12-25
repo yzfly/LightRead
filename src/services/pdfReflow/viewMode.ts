@@ -18,7 +18,7 @@ interface KV {
 const choiceKey = (id: string) => `lightread-pdf-view:${id}`
 const kindKey = (id: string) => `lightread-pdf-kind:${id}`
 /** 判定规则版本: 阈值改了就重新抽样 */
-const KIND_VERSION = 1
+const KIND_VERSION = 2
 
 const KINDS: PdfKind[] = ['text', 'scan', 'sparse', 'garbled', 'image', 'vertical']
 

@@ -1,0 +1,73 @@
+import { MIN_LAYER_CHARS } from './classify.ts'
+import { hasScanRaster, isBadChar } from './extract.ts'
+import { lineText } from './layout.ts'
+import type { RawPage, RLine } from './types.ts'
+
+export interface ScanOcr {
+  version: string
+  recognize(png: Uint8Array, signal?: AbortSignal): Promise<Array<{ text: string; score: number; box: number[] }>>
+  release(): Promise<void>
+}
+
+export interface ScanCheckpoint {
+  read(index: number): Promise<RLine[] | undefined>
+  write(index: number, lines: RLine[]): Promise<void>
+}
+
+export interface ScanSession {
+  ocr: ScanOcr
+  checkpoint: ScanCheckpoint
+  signal?: AbortSignal
+}
+
+function hasText(page: RawPage, scan: boolean): boolean {
+  const text = page.lines.map(lineText).join('').replace(/\s/g, '')
+  if (!text || [...text].filter(isBadChar).length > text.length * 0.05) return false
+  return text.length >= MIN_LAYER_CHARS || !scan
+}
+
+/** 扫描倾斜会拉高长行的外接框。用同页正文行的中位高度统一字号，避免整页变标题。 */
+function normalizeSizes(lines: RLine[], width: number) {
+  const body = lines.filter(l => l.x1 - l.x0 >= width * 0.32)
+  if (body.length < 3) return
+  const sizes = body.map(l => l.size).sort((a, b) => a - b)
+  const normal = sizes[Math.floor(sizes.length / 2)]
+  for (const line of lines) {
+    const short = line.x1 - line.x0 < width * 0.75
+    const heading = short && (line.size >= normal * 1.25 || /^第[0-9零〇一二三四五六七八九十百千]+[章回卷节節]/.test(lineText(line)))
+    line.size = heading ? normal * 1.35 : normal
+  }
+}
+
+function withoutScanBackground(page: RawPage, lines: RLine[]): RawPage {
+  const images = page.images.filter(r => !lines.some(l =>
+    l.x0 < r.x1 && l.x1 > r.x0 && l.y0 < r.y1 && l.y1 > r.y0,
+  ))
+  return { ...page, images, lines }
+}
+
+/** 识别结果使用位图像素，重排、目录和批注锚点共用 PDF 点。 */
+export async function readScanPage(
+  page: RawPage, render: (scale: number) => Uint8Array, session: ScanSession,
+): Promise<RawPage> {
+  const scan = hasScanRaster(page.images, page.w, page.h)
+  if (hasText(page, scan)) return scan ? withoutScanBackground(page, page.lines) : page
+  const { checkpoint, ocr, signal } = session
+  let lines = await checkpoint.read(page.index)
+  if (signal?.aborted) throw new DOMException('Aborted', 'AbortError')
+  if (!lines) {
+    const scale = 1280 / Math.max(page.w, page.h)
+    const result = await ocr.recognize(render(scale), signal)
+    lines = []
+    for (const { box, text } of result) {
+      if (!text.trim() || box.length !== 4 || !box.every(Number.isFinite)) continue
+      const [x0, y0, x1, y1] = box.map((v, i) => Math.max(0, Math.min(i % 2 ? page.h : page.w, v / scale)))
+      if (x1 <= x0 || y1 <= y0) continue
+      lines.push({ x0, y0, x1, y1, size: y1 - y0, spans: [{ text: text.trim() }], mono: false, bold: false })
+    }
+    normalizeSizes(lines, page.w)
+    await checkpoint.write(page.index, lines)
+  }
+  if (lines.length) return withoutScanBackground({ ...page, recognized: true }, lines)
+  return page
+}

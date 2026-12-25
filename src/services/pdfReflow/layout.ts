@@ -749,14 +749,14 @@ export interface LayoutOptions {
 export function layoutBook(pages: RawPage[], opts: LayoutOptions = {}): { blocks: Block[]; metrics: BookMetrics } {
   const prepared = pages.map(p => ({ ...p, lines: mergeRowFragments(p.lines.filter(l => !l.vertical && lineText(l).trim())) }))
   const removed = findRunningHeads(prepared)
-  const m = bookMetrics(prepared, removed)
+  const metrics = bookMetrics(prepared, removed)
   const blocks: Block[] = []
   let open: Open | null = null
   let pendingFigures: Block[] = []
 
   const flush = () => {
     if (open) {
-      const spans = open.kind === 'pre' ? codeSpans(open.lines, m) : open.spans
+      const spans = open.kind === 'pre' ? codeSpans(open.lines, metrics) : open.spans
       if (spans.some(s => s.text.trim())) {
         blocks.push({
           kind: open.kind,
@@ -783,6 +783,7 @@ export function layoutBook(pages: RawPage[], opts: LayoutOptions = {}): { blocks
     // 目录页: 一大半是带引导线的行, 电子书有自己的目录, 整页略过 (先于图表识别: 目录的「标题 … 页码」会像表格)
     const tocLines = lines.filter(l => TOC_LINE_RE.test(lineText(l).trim())).length
     if (tocLines >= 5 && tocLines >= lines.length * 0.4) continue
+    const m = p.recognized ? bookMetrics([p], removed) : metrics
     const a = analyzePage(p, lines, m)
     const flow = lines.filter(l => !a.consumed.has(l))
 
@@ -791,6 +792,13 @@ export function layoutBook(pages: RawPage[], opts: LayoutOptions = {}): { blocks
       ? { left: pageLeft(body), right: pageRight(body) }
       : prevPageCtx ?? { left: Math.min(...flow.map(l => l.x0), p.w * 0.1), right: Math.max(...flow.map(l => l.x1), p.w * 0.9) }
     const items = joinRowItems(readingOrder(p, flow, a.figures, m))
+    const columns = new Map<number, PageCtx>()
+    if (p.recognized && items.some(it => it.col === 2)) {
+      for (const col of [1, 2]) {
+        const column = items.flatMap(it => it.col === col && it.line ? [it.line] : [])
+        if (column.length) columns.set(col, { left: pageLeft(column), right: pageRight(column) })
+      }
+    }
     let firstText = true
     let prevLine: RLine | null = open ? (open as Open).lines[(open as Open).lines.length - 1] : null
     let prevCol = 0
@@ -807,6 +815,7 @@ export function layoutBook(pages: RawPage[], opts: LayoutOptions = {}): { blocks
         continue
       }
       const l = it.line!
+      const bounds = columns.get(it.col) ?? ctx
       let kind: LineKind = classify(l, m, a, a.figures)
       if (kind === 'leader') continue
       const quote = a.quoted.has(l) || (a.boxed.has(l) && !l.mono)
@@ -820,11 +829,11 @@ export function layoutBook(pages: RawPage[], opts: LayoutOptions = {}): { blocks
       if (kind === 'bh') {
         // 整行粗体的短行: 独立成行才是标题 (文本框里的不算)
         const standalone: boolean = !a.boxed.has(l) && (!cur || !prevLine || newPage || colChange
-          || l.y0 - prevLine.y0 > m.pitch * 1.3 || isShort(prevLine, ctx))
+          || l.y0 - prevLine.y0 > m.pitch * 1.3 || isShort(prevLine, bounds))
         kind = standalone ? 'h' : 'p'
       }
 
-      if (cur && prevLine && continues(cur, prevLine, l, kind, ctx, m, newPage || colChange, quote, small)) {
+      if (cur && prevLine && continues(cur, prevLine, l, kind, bounds, m, newPage || colChange, quote, small)) {
         cur.lines.push(l)
         if (kind !== 'pre') cur.spans = joinSpans(cur.spans, tidySpans(stripMarker(l, kind, a, true)))
         prevLine = l
@@ -848,7 +857,7 @@ export function layoutBook(pages: RawPage[], opts: LayoutOptions = {}): { blocks
     prevPageCtx = ctx
   }
   flush()
-  return { blocks, metrics: m }
+  return { blocks, metrics }
 }
 
 /** 行没到右边界 (段落最后一行) */

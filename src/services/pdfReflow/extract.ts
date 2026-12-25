@@ -3,6 +3,7 @@
  * 同时收集矢量与位图的外框 (图表区域、列表圆点、引用竖线).
  * 只依赖传入的 mupdf 模块对象, 主线程与 Worker 通用.
  */
+import { MIN_LAYER_CHARS } from './classify.ts'
 import type { OutlineNode, PdfSampleStats, RawPage, Rect, RLine, RSpan, RVector } from './types.ts'
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
@@ -237,13 +238,24 @@ export function renderRegion(mupdf: Mupdf, page: MPage, r: Rect, scale: number, 
   }
 }
 
-/**
- * 抽样统计 (判定文字版 / 扫描版用): 均匀取最多 n 页 (页数多于 3 时跳过封面),
- * 只看文本层与大图, 不收集矢量, 很快.
- */
+/** 用固定网格统计位图并集，拼接的扫描条带一并计算，重复覆盖同一位置只算一次。 */
+export function hasScanRaster(images: Rect[], w: number, h: number): boolean {
+  if (!images.length || w <= 0 || h <= 0) return false
+  const side = 64
+  const grid = new Uint8Array(side * side)
+  const cell = (n: number) => Math.min(side, Math.max(0, Math.round(n * side)))
+  for (const r of images) {
+    const left = cell(r.x0 / w), right = cell(r.x1 / w)
+    const top = cell(r.y0 / h), bottom = cell(r.y1 / h)
+    for (let y = top; y < bottom; y++) grid.fill(1, y * side + left, y * side + right)
+  }
+  return grid.reduce((sum, bit) => sum + bit, 0) >= grid.length / 2
+}
+
+/** 短文档逐页判定，长文档跳过封面后均匀抽样。 */
 export function samplePdf(doc: MDocument, n = 6): PdfSampleStats {
   const pages = doc.countPages()
-  const from = pages > 3 ? 1 : 0
+  const from = pages > n ? 1 : 0
   const span = pages - from
   const picks = new Set<number>()
   const count = Math.min(n, span)
@@ -252,18 +264,18 @@ export function samplePdf(doc: MDocument, n = 6): PdfSampleStats {
   let badChars = 0
   let verticalChars = 0
   let imagePages = 0
+  let scanPages = 0
   for (const index of picks) {
     const page = doc.loadPage(index)
     try {
       const [x0, y0, x1, y1] = page.getBounds()
-      const pageArea = Math.max(1, (x1 - x0) * (y1 - y0))
       const st = page.toStructuredText('preserve-images')
       let chars = 0
-      let imageArea = 0
+      const images: Rect[] = []
       let vertical = false
       try {
         st.walk({
-          onImageBlock(b: number[]) { imageArea = Math.max(imageArea, (b[2] - b[0]) * (b[3] - b[1])) },
+          onImageBlock(b: number[]) { images.push(rectOf(b)) },
           beginLine(_b: number[], wmode: number) { vertical = wmode === 1 },
           onChar(c: string) {
             if (!c.trim()) return
@@ -276,10 +288,13 @@ export function samplePdf(doc: MDocument, n = 6): PdfSampleStats {
         st.destroy?.()
       }
       perPage.push(chars)
-      if (imageArea >= pageArea * 0.5) imagePages++
+      if (hasScanRaster(images, x1 - x0, y1 - y0)) {
+        imagePages++
+        if (chars < MIN_LAYER_CHARS) scanPages++
+      }
     } finally {
       page.destroy?.()
     }
   }
-  return { pages, perPage, badChars, verticalChars, imagePages }
+  return { pages, perPage, badChars, verticalChars, imagePages, scanPages }
 }

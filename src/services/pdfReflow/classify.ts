@@ -6,12 +6,15 @@ import type { PdfKind, PdfSampleStats } from './types.ts'
 
 /** 每页至少这么多字才算有正文 (幻灯片、海报、绘本的字很少, 保留原版) */
 export const MIN_TEXT_CHARS = 150
+export const MIN_LAYER_CHARS = 30
 
 export function classifyPdf(s: PdfSampleStats): PdfKind {
   const sampled = s.perPage.length
   if (!sampled) return 'scan'
   const chars = s.perPage.reduce((a, b) => a + b, 0)
-  const withText = s.perPage.filter(n => n >= 30).length
+  // 一本书只有一张插图时仍优先沿用原有文本层。
+  if (s.scanPages >= 2 && s.scanPages >= sampled * 0.4) return 'scan'
+  const withText = s.perPage.filter(n => n >= MIN_LAYER_CHARS).length
   if (withText <= sampled * 0.3) return s.imagePages >= sampled * 0.5 ? 'scan' : 'sparse'
   if (s.badChars > chars * 0.05) return 'garbled'
   if (s.verticalChars > chars * 0.3) return 'vertical'

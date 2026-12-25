@@ -28,6 +28,7 @@ import { fetchRemote } from '../../services/net.ts'
 import { toast } from '../../services/toast.ts'
 import { useSavedTranslations } from '../../composables/useBookTranslate.ts'
 import { formatBytes } from '../../services/bookInfoCore.ts'
+import { ocrMegabytes, pdfOcrStatus, removePdfOcr, supportsPdfOcr } from '../services/pdfOcr'
 import { errorText } from '../../services/errorText.ts'
 import { useAppUpdate } from '../../composables/useAppUpdate'
 import {
@@ -702,6 +703,32 @@ async function download(url: string) {
 
 // ---- 正文翻译存的译文 (数据): 统计与一次清除 ----
 const { total: savedTranslations, busy: clearingTranslations, clear: clearSavedTranslations } = useSavedTranslations()
+
+const ocrBytes = ref(0)
+const removingOcr = ref(false)
+watch(() => showSection('data'), async visible => {
+  if (!visible || !supportsPdfOcr()) return
+  try {
+    const pack = await pdfOcrStatus()
+    ocrBytes.value = pack.installed ? pack.bytes : pack.downloaded
+  } catch {
+    ocrBytes.value = 0
+  }
+}, { immediate: true })
+
+async function clearOcrPack() {
+  if (!await askConfirm(t('pdfOcr.removeConfirm'), { title: t('pdfOcr.name'), confirmLabel: t('common.delete'), danger: true })) return
+  removingOcr.value = true
+  try {
+    await removePdfOcr()
+    ocrBytes.value = 0
+    toast(t('pdfOcr.removed'), 'success')
+  } catch {
+    toast(t('pdfOcr.removeFailed'), 'error')
+  } finally {
+    removingOcr.value = false
+  }
+}
 
 // ---- 存储位置 (桌面端) ----
 const migrating = ref('')
@@ -1525,6 +1552,15 @@ const APPEARANCE_OPTIONS = [
         </div>
       </div>
       <div v-if="busy && busyScope === 'local'" class="busy">{{ busy }}</div>
+      <div v-if="ocrBytes > 0" class="row">
+        <div class="row-text">
+          <div class="row-title">{{ t('pdfOcr.name') }}</div>
+          <div class="row-desc">{{ t('pdfOcr.storage', { size: ocrMegabytes(ocrBytes) }) }}</div>
+        </div>
+        <div class="row-actions">
+          <button class="btn" :disabled="removingOcr" @click="clearOcrPack">{{ t('common.delete') }}</button>
+        </div>
+      </div>
       <!-- 正文翻译在本机存的译文: 有才显示 -->
       <div v-if="savedTranslations?.count" class="row">
         <div class="row-text">
