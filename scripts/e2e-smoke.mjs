@@ -85,6 +85,11 @@ await page.addInitScript(() => {
     }] },
   }))
   // 缓存只用于启动时的临时提示。
+  Object.defineProperty(navigator, 'userAgentData', {
+    configurable: true,
+    value: { getHighEntropyValues: async () => ({ architecture: 'x86', bitness: '64' }) },
+  })
+  // 固定一个缓存中的新版，避免 UI 回归测试依赖 GitHub 网络。
   localStorage.setItem('lightread-update-check', JSON.stringify({
     at: Date.now(),
     info: {
@@ -97,7 +102,7 @@ await page.addInitScript(() => {
         { name: 'LightRead_99.0.0_aarch64.dmg', url: 'about:blank#lightread-aarch64.dmg', size: 1024 },
         { name: 'LightRead_99.0.0_x64.dmg', url: 'about:blank#lightread-x64.dmg', size: 1024 },
         { name: 'LightRead_99.0.0_setup.exe', url: 'about:blank#lightread-setup.exe', size: 1024 },
-        { name: 'LightRead_99.0.0.AppImage', url: 'about:blank#lightread.AppImage', size: 1024 },
+        { name: 'LightRead_99.0.0_amd64.AppImage', url: 'about:blank#lightread.AppImage', size: 1024 },
       ],
     },
   }))

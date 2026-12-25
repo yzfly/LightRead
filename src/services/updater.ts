@@ -8,6 +8,7 @@
  *    (src-tauri/src/app_update.rs), 校验后经 MainActivity 的 window.LightReadUpdater 拉起系统安装器
  *  - 网页版下载安装包前快速探测 GitHub, 慢或不通就打开 GitCode 镜像
  */
+import { detectPlatform, downloadArch, LINUX_PACKAGES } from './aboutLinks.ts'
 import { isTauri } from '../storage/types'
 import { fetchRemote, remoteProxy } from './net'
 import { t } from '../i18n'
@@ -84,7 +85,9 @@ export function compareVersions(a: string, b: string): number {
 const checker = createUpdateCheck({
   key: 'lightread-update-check', mobile: false, current: CURRENT_VERSION,
   enabled: () => !updatesManagedBy(), compare: compareVersions,
-  complete: info => !!pickRecommendedDownload(info.assets),
+  // 网页版常认不出处理器架构 (Safari / Firefox), 没有推荐项不代表这一版没传完
+  complete: info => !!pickRecommendedDownload(info.assets)
+    || (!isTauri() && !isAndroid() && !downloadArch(navigator.userAgent, __APP_ARCH__) && pickDownloads(info.assets).length > 0),
   github: fetchGithubRelease, mirror: fetchMirrorRelease, manifest: fetchJson,
   timeouts: SOURCE_TIMEOUTS, remember: rememberSource, failed: () => new Error(t('update.checkFailed')),
 })
@@ -325,14 +328,14 @@ export interface DownloadOption {
 }
 
 /** 按运行平台挑出对应的安装包, 推荐项排在前面 */
-export function pickDownloads(assets: ReleaseAsset[], ua = navigator.userAgent): DownloadOption[] {
-  // WebView2 and WKWebView can report Intel even when running on Arm.
-  const windowsArm = __APP_ARCH__ ? __APP_ARCH__ === 'aarch64' : /arm64|aarch64/i.test(ua)
+export function pickDownloads(assets: ReleaseAsset[], ua = navigator.userAgent, arch = downloadArch(ua, __APP_ARCH__)): DownloadOption[] {
+  // 应用里用编译时的处理器架构 (WebView2 / WKWebView 在 Arm 上也可能自称 Intel); 网页版认不出架构时不推荐, 不猜
+  const os = detectPlatform(ua)
   const platform =
-    /Android/i.test(ua) ? 'android'
-    : /Mac/i.test(ua) ? (__APP_ARCH__ === 'x86_64' ? 'mac-x64' : 'mac-arm64')
-    : /Win/i.test(ua) ? (windowsArm ? 'windows-arm64' : 'windows-x64')
-    : linuxPackage ?? 'appimage'
+    os === 'android' ? os
+    : !os || !arch ? ''
+    : os === 'linux' ? (linuxPackage ?? 'appimage') + (arch === 'arm64' ? 'Arm64' : '')
+    : `${os}-${arch}`
 
   const rules: Array<{ kind: string; match: RegExp; label: string; on: string }> = [
     { kind: 'mac-arm64', match: /aarch64\.dmg$/, label: 'macOS (Apple Silicon)', on: 'mac-arm64' },
@@ -340,9 +343,9 @@ export function pickDownloads(assets: ReleaseAsset[], ua = navigator.userAgent):
     { kind: 'windows-arm64', match: /_arm64-installer\.exe$/i, label: `${t('update.windowsInstaller')} (ARM64)`, on: 'windows-arm64' },
     { kind: 'windows-x64', match: /^(?!.*(?:arm64|aarch64)).*setup\.exe$/i, label: `${t('update.windowsInstaller')} (x64)`, on: 'windows-x64' },
     { kind: 'msi', match: /^(?!.*(?:arm64|aarch64)).*\.msi$/i, label: 'Windows (MSI)', on: 'windows-x64' },
-    { kind: 'appimage', match: /\.AppImage$/, label: 'Linux (AppImage)', on: 'appimage' },
-    { kind: 'deb', match: /\.deb$/, label: 'Linux (deb)', on: 'deb' },
-    { kind: 'rpm', match: /\.rpm$/, label: 'Linux (rpm)', on: 'rpm' },
+    ...LINUX_PACKAGES.map(({ kind, match, arch, format }) => ({
+      kind, match, label: `Linux (${format}, ${arch === 'arm64' ? 'ARM64' : 'x64'})`, on: kind,
+    })),
     { kind: 'apk', match: /\.apk$/, label: 'Android (arm64)', on: 'android' },
   ]
 
@@ -355,8 +358,8 @@ export function pickDownloads(assets: ReleaseAsset[], ua = navigator.userAgent):
 }
 
 /** 当前平台没有产物时交给发布页；绝不推荐其他系统的安装包。 */
-export function pickRecommendedDownload(assets: ReleaseAsset[], ua = navigator.userAgent): DownloadOption | null {
-  return pickDownloads(assets, ua).find(item => item.recommended) ?? null
+export function pickRecommendedDownload(assets: ReleaseAsset[], ua = navigator.userAgent, arch = downloadArch(ua, __APP_ARCH__)): DownloadOption | null {
+  return pickDownloads(assets, ua, arch).find(item => item.recommended) ?? null
 }
 
 /** 网页版: 安装包下载前探测 GitHub 的时限; 超过就改开 GitCode 镜像 */

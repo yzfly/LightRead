@@ -8,11 +8,12 @@ import { t } from '../../i18n'
 import { isTauri } from '../../storage/types'
 import { MIRROR_RELEASES_URL, RELEASES_URL, copyLink, openDownload } from '../../services/updater'
 import { toast } from '../../services/toast'
-import { AUTHOR_WECHAT, detectPlatform, iosDownload, type PackageKind, type PlatformDownload, type PlatformId, type WechatGroup } from '../../services/aboutLinks'
+import { AUTHOR_WECHAT, detectPlatform, preferredPackage, iosDownload, type PackageKind, type PlatformDownload, type PlatformId, type WechatGroup } from '../../services/aboutLinks'
 import { loadCommunity, loadPlatformDownloads } from '../../services/aboutLinksLoad'
 import { SITE_URL } from '../../services/siteLinks'
 import { consumeCommunityFocus } from '../../services/diagnostics'
 import { isIosApp } from '../../services/iosShell'
+import { useDownloadArch } from '../../composables/useDownloadArch'
 import DiagnosticsPanel from './DiagnosticsPanel.vue'
 
 const PLATFORM_LABEL: Record<PlatformId, string> = {
@@ -30,6 +31,9 @@ const PKG_KEY: Record<PackageKind, string> = {
   appimage: 'settings.pkgAppImage',
   deb: 'settings.pkgDeb',
   rpm: 'settings.pkgRpm',
+  appimageArm64: 'settings.pkgAppImageArm64',
+  debArm64: 'settings.pkgDebArm64',
+  rpmArm64: 'settings.pkgRpmArm64',
   apk: 'settings.pkgApk',
   testflight: 'settings.pkgTestflight',
 }
@@ -37,6 +41,8 @@ const PKG_KEY: Record<PackageKind, string> = {
 /** iPadOS 的 Safari 与 WKWebView 都自称 Macintosh, 靠多点触控区分 (与官网下载区同一判断) */
 const iPadAsMac = /Macintosh/.test(navigator.userAgent) && navigator.maxTouchPoints > 1
 const thisPlatform: PlatformId | null = isIosApp() || iPadAsMac ? 'ios' : detectPlatform(navigator.userAgent)
+const arch = useDownloadArch()
+const preferred = computed(() => preferredPackage(thisPlatform, arch.value))
 /** 手机 / 平板上无法用本机扫本机的码, 提示截图后从相册识别 */
 const onPhone = /Android|iPhone|iPad|iPod/i.test(navigator.userAgent) || thisPlatform === 'ios'
 
@@ -123,7 +129,11 @@ onMounted(async () => {
               class="btn btn-sm"
               :title="p.name"
               @click="open(p.url)"
-            >{{ t(PKG_KEY[p.kind]) }}<span class="size">{{ fmtSize(p.size) }}</span></button>
+            >
+              {{ t(PKG_KEY[p.kind]) }}
+              <span v-if="d.platform === thisPlatform && p.kind === preferred" class="chip chip-brand">{{ t('settings.downloadsRecommended') }}</span>
+              <span class="size">{{ fmtSize(p.size) }}</span>
+            </button>
           </div>
         </div>
       </div>
