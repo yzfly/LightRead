@@ -37,6 +37,17 @@ test('iOS 启用 Tao 的场景生命周期，让系统能创建首个窗口', ()
   assert.match(plist, /<key>UIApplicationSceneManifest<\/key>\s*<dict>\s*<key>UIApplicationSupportsMultipleScenes<\/key>\s*<true\s*\/>/)
 })
 
+// 2026-12-24 TestFlight：2.17.0 起的发布构建在 iOS 上启动即闪退，调试构建正常。Tao 交给 UIKit 的场景配置
+// 返回前就被释放了 (tauri-apps/tao#1245)。Tauri 升到自带修复的 Tao 之前，构建必须用仓库里打了补丁的这份。
+test('iOS 场景配置交给 UIKit 时仍然有效', () => {
+  const view = read('src-tauri/vendor/tao/src/platform_impl/ios/view.rs')
+  assert.match(view, /Retained::autorelease_ptr\(config\)/)
+  assert.doesNotMatch(view, /Retained::as_ptr\(&config\)/)
+  assert.match(read('src-tauri/Cargo.toml'), /\[patch\.crates-io\][\s\S]*?^tao = \{ path = "vendor\/tao" \}/m)
+  const tao = /\[\[package\]\]\nname = "tao"\n[\s\S]*?\n\n/.exec(read('src-tauri/Cargo.lock'))[0]
+  assert.doesNotMatch(tao, /^source = /m)
+})
+
 // 2026-11-23 Android: 很多 MD 文件在书架上不显示文件名, 只显示正文第一个标题 (「概述」「Day 1」…)
 test('Markdown 书名取文件名, 不取正文第一个标题', () => {
   assert.equal(textBookTitle('读书笔记.md', 'md'), '读书笔记')
