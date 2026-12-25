@@ -34,6 +34,7 @@ import { useListenKeepAlive } from '../composables/useListenKeepAlive.ts'
 import type { ListenKeepAliveState } from '../services/listenKeepAlive.ts'
 import { copyText } from '../../services/shareOut.ts'
 import { injectFontIntoDoc } from '../../services/fonts.ts'
+import { applyFirstLineIndent } from '../../services/firstLineIndent'
 import { noticeMissingReaderFont, readerFontChoice } from '../services/fontResources.ts'
 import { isTauri } from '../../storage/types.ts'
 import { listenErrorKey, resetEdgeFailure, systemSpeechAvailable } from '../services/tts.ts'
@@ -607,6 +608,7 @@ function applyPrefs() {
     setRendererAttr(r, 'column-count', String(layout.maxColumnCount))
     setRendererAttr(r, 'margin', geo.margin)
     // 歌词运行时的字号 / 行距只是生效值 (modes.typographyOverride), 不写回设置
+    for (const content of view.renderer.getContents?.() ?? []) applyFirstLineIndent(content.doc, prefs.firstLineIndent)
     view.renderer.setStyles?.(getReaderCSS({ ...prefs, ...modes.typographyOverride.value, fontFamily: fontChoice().family }, appDark.value, modes.readerStyle.value) + (localCSS(prefs.customCSS) ? '\n' + prefs.customCSS : ''))
     updateMarginals()
     const custom = selectedCustomFont()
@@ -768,7 +770,7 @@ function layoutSignature(per: number, scrolled: boolean) {
   const p = settings.readerPrefs
   const rect = container.value?.getBoundingClientRect()
   const q = (n = 0) => Math.round(n / 8)
-  return [p.fontSize, p.lineHeight, p.paragraphSpacing, p.gap, p.readingWidth, p.fontFamily, p.writingMode, p.letterSpacing, p.customCSS, p.justify ? 1 : 0, scrolled ? 's' : 'p', per, q(rect?.width), q(rect?.height)].join('|')
+  return [p.fontSize, p.lineHeight, p.paragraphSpacing, p.firstLineIndent, p.gap, p.readingWidth, p.fontFamily, p.writingMode, p.letterSpacing, p.customCSS, p.justify ? 1 : 0, scrolled ? 's' : 'p', per, q(rect?.width), q(rect?.height)].join('|')
 }
 
 async function buildTocAnchors() {
@@ -2549,6 +2551,7 @@ function onSectionLoad(e: CustomEvent) {
   for (const resolve of sectionLoadResolvers.splice(0)) resolve()
   const custom = selectedCustomFont()
   if (custom) injectFontIntoDoc(doc, custom)
+  applyFirstLineIndent(doc, settings.readerPrefs.firstLineIndent)
   doc.addEventListener('keydown', handleKeydown)
   const updateSelection = () => {
     const sel = doc.getSelection()

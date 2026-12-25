@@ -37,7 +37,7 @@ import { chatPlainText } from '../../services/chatMarkdown'
 import { aiErrorText } from '../../services/aiErrorCore'
 import {
   PdfiumDoc,
-  PdfEngineError,
+  PdfEngineError, PdfTooLargeError,
   PdfPasswordError,
   hitBoundary,
   rangeRects,
@@ -45,6 +45,7 @@ import {
   wordRange,
   textRuns,
 } from '../../services/pdfium'
+import { blobPdfData, largeStoredPdf } from '../../services/pdfSource'
 import { initMupdf } from '../../services/mupdf'
 import { PdfRenderClient, paintRenderedPage } from '../../services/pdfRender/client'
 import { openPdfDocument, rasterPage } from '../../services/pdfRender/raster'
@@ -151,6 +152,13 @@ let renderBytes: Uint8Array | null = null
 let pageRenderer: PdfRenderClient | null = null
 /** 原始文件供打印、另存为与属性信息复用，不受渲染引擎消费影响。 */
 let sourcePdfBlob: Blob | null = null
+const sourcePdfSize = ref(0)
+/** 大 PDF 打开时没有读整本: 打印、另存为、转电子书真用到时才读 */
+async function sourceBlob(): Promise<Blob> {
+  if (sourcePdfBlob) return sourcePdfBlob
+  const blob = await (await getStorage()).getBookFile(bookId)
+  return blob.slice(0, blob.size, 'application/pdf')
+}
 const sourcePdfVersion = ref('')
 let mupdfDocPromise: Promise<any> | null = null
 let mupdfRenderFailed = false
@@ -854,7 +862,7 @@ const propertyRows = computed(() => {
   const value = (tag: string) => pdm?.meta(tag) || ''
   return [
     { label: t('reader.fileName'), value: meta.value?.fileName || t('reader.unknown') },
-    { label: t('reader.fileSize'), value: formatBytes(sourcePdfBlob?.size ?? 0) },
+    { label: t('reader.fileSize'), value: formatBytes(sourcePdfSize.value) },
     { label: t('reader.pdfVersion'), value: sourcePdfVersion.value || t('reader.unknown') },
     { label: t('reader.pageCount'), value: String(pageCount.value) },
     { label: t('reader.pageSize'), value: `${mmW.toFixed(1)} × ${mmH.toFixed(1)} mm · ${Math.round(first.w)} × ${Math.round(first.h)} pt` },
@@ -871,9 +879,9 @@ const propertyRows = computed(() => {
 
 async function printDocument() {
   moreMenu.value = false
-  if (!sourcePdfBlob) return
+  if (!sourcePdfSize.value) return
   try {
-    await printPdf(sourcePdfBlob)
+    await printPdf(await sourceBlob())
     toast(t('reader.printOpened'), 'success')
   } catch {
     toast(t('reader.printFailed'), 'error')
@@ -882,9 +890,9 @@ async function printDocument() {
 
 async function saveDocumentAs() {
   moreMenu.value = false
-  if (!sourcePdfBlob) return
+  if (!sourcePdfSize.value) return
   try {
-    const saved = await savePdfAs(sourcePdfBlob, meta.value?.fileName || meta.value?.title || 'document.pdf')
+    const saved = await savePdfAs(await sourceBlob(), meta.value?.fileName || meta.value?.title || 'document.pdf')
     if (saved) toast(t('reader.savedAs'), 'success')
   } catch (error: any) {
     toast(t('reader.saveFailed', { msg: error?.message ?? error }), 'error', 5000)
@@ -917,7 +925,7 @@ async function onPdfOpenPicked(event: Event) {
   try {
     let probe: PdfiumDoc | null = null
     try {
-      probe = await PdfiumDoc.open(await file.arrayBuffer())
+      probe = await PdfiumDoc.open(await blobPdfData(file))
     } catch (e) {
       // 有打开密码的文件照常导入, 进阅读页再输密码
       if (!(e instanceof PdfPasswordError)) throw e
@@ -956,13 +964,13 @@ function currentPageYFraction(): number {
 }
 
 async function switchToEbook() {
-  if (!ebookSwitchable.value || checkingScan.value || !sourcePdfBlob) return
+  if (!ebookSwitchable.value || checkingScan.value || !sourcePdfSize.value) return
   // “总是原版”和论文在打开时跳过了类型检测，用户主动切换时才检查。
   if (!pdfKind.value && supportsPdfOcr()) {
     checkingScan.value = true
     try {
       const { detectPdfKind } = await import('../../services/pdfReflow/client')
-      pdfKind.value = await detectPdfKind(bookId, await sourcePdfBlob.arrayBuffer())
+      pdfKind.value = await detectPdfKind(bookId, await (await sourceBlob()).arrayBuffer())
     } catch {
       if (readerAlive && readerVisible.value) toast(t('reader.pdfConvertFailed'), 'error')
       return
@@ -971,8 +979,9 @@ async function switchToEbook() {
     }
   }
   if (!readerAlive || !readerVisible.value) return
-  if (pdfKind.value === 'scan') scanDialog.value = sourcePdfBlob
-  else await enterEbook()
+  if (pdfKind.value === 'scan') {
+    try { scanDialog.value = await sourceBlob() } catch { toast(t('reader.pdfConvertFailed'), 'error') }
+  } else await enterEbook()
 }
 
 async function enterEbook() {
@@ -3764,10 +3773,19 @@ onMounted(async () => {
     }
     const storedAnnotations = await storage.listAnnotations(bookId)
     annotations.value = storedAnnotations.filter(a => decodeLoc(a.cfi))
-    const blob = await storage.getBookFile(bookId)
-    sourcePdfBlob = blob.slice(0, blob.size, 'application/pdf')
-    const fileData = await blob.arrayBuffer()
-    if (!openView && !pdfKind.value) {
+    // 几百 MB 的 PDF: 不把整本读进 WebView, 不做类型判定, 只用 PDFium 一个引擎 (services/pdfSource.ts)
+    const large = await largeStoredPdf(storage, meta.value)
+    let fileData: ArrayBuffer | null = null
+    if (large) {
+      sourcePdfSize.value = large.size
+      mupdfRenderFailed = true
+    } else {
+      const blob = await storage.getBookFile(bookId)
+      sourcePdfBlob = blob.slice(0, blob.size, 'application/pdf')
+      sourcePdfSize.value = blob.size
+      fileData = await blob.arrayBuffer()
+    }
+    if (fileData && !openView && !pdfKind.value) {
       // 第一次打开: 抽样判定文字版 / 扫描版 (只看文本层, 几页而已), 文字版默认用电子书形态
       try {
         const { detectPdfKind } = await import('../../services/pdfReflow/client')
@@ -3781,11 +3799,11 @@ onMounted(async () => {
       }
     }
     sourcePdfVersion.value = new TextDecoder('latin1')
-      .decode(fileData.slice(0, 16))
+      .decode(large ? await large.read(0, 16) : fileData!.slice(0, 16))
       .match(/%PDF-(\d\.\d)/)?.[1] ?? ''
     // 流式阅读已下线；读取旧设置时也必须回到原版 PDF。
     settings.pdf.layout = 'original'
-    const opened = await pdfPassword.open(fileData)
+    const opened = await pdfPassword.open(large ?? fileData!)
     pdm = opened.doc
     renderPassword = opened.password
     // PDFium 已把字节拷进自己的 wasm 堆; 这份缓冲直接转移给渲染 Worker (MuPDF 在那边再拷进它的堆),
@@ -3793,7 +3811,7 @@ onMounted(async () => {
     renderBytes = null
     pageRenderer?.close()
     pageRenderer = null
-    if (settings.pdf.renderer === 'mupdf') {
+    if (fileData && settings.pdf.renderer === 'mupdf') {
       pageRenderer = PdfRenderClient.create(fileData, renderPassword)
       if (!pageRenderer) renderBytes = new Uint8Array(fileData)
     }
@@ -3847,7 +3865,10 @@ onMounted(async () => {
   } catch (e: any) {
     console.error(e)
     pdfEngineCrashed.value = e instanceof PdfEngineError || isWasmCrash(e)
-    error.value = pdfEngineCrashed.value ? t('reader.pdfEngineCrashed') : e?.message ?? t('reader.cantOpenPdf')
+    if (e instanceof PdfTooLargeError) {
+      pdfEngineCrashed.value = false
+      error.value = t('reader.pdfTooLarge', { size: formatBytes(e.size) })
+    } else error.value = pdfEngineCrashed.value ? t('reader.pdfEngineCrashed') : e?.message ?? t('reader.cantOpenPdf')
   } finally {
     loading.value = false
   }

@@ -31,7 +31,8 @@ import { importFile } from '../services/importer'
 import { searchOpenLibrary, type OpenLibraryBook } from '../services/openLibrary'
 import { searchInternetArchive, loadArchivePublication, type ArchiveBook } from '../services/internetArchive'
 import { WEB_BOOK_SOURCES, webBookSourceUrl } from '../services/webBookSources'
-import { catalogErrorKey } from '../services/catalogErrors'
+import { WebpageError, catalogErrorKey } from '../services/catalogErrors'
+import { logEvent } from '../services/diagnostics'
 import { normalizeBookQuery, titleRelevance } from '../services/bookQuery'
 import { arxivSearchUrl as arxivSearchUrlOf, loadArxivPage as loadArxivPageOf } from '../services/arxiv'
 import { importFromUrl } from '../services/urlImport'
@@ -483,6 +484,8 @@ const activeSource = ref<CatalogSourceRec | null>(null)
 const page = ref<OpdsPage | null>(null)
 const loading = ref(false)
 const loadError = ref('')
+/** 书源地址是网页时, 给一个「用浏览器打开」的地址 */
+const webpageUrl = ref('')
 const breadcrumbs = ref<Array<{ title: string; url: string }>>([])
 const searchQuery = ref('')
 const downloading = ref<Set<string>>(new Set())
@@ -493,6 +496,8 @@ const showAdd = ref(false)
 const editingSource = ref<CatalogSourceRec | null>(null)
 const newTitle = ref('')
 const newUrl = ref('')
+const sourceFormError = ref('')
+watch(newUrl, () => { sourceFormError.value = '' })
 const newUsername = ref('')
 const newPassword = ref('')
 
@@ -668,6 +673,8 @@ function closeAdd() {
   if (editingSource.value) clearSourceForm()
   editingSource.value = null
   showAdd.value = false
+  webpageAddress.value = ''
+  sourceFormError.value = ''
   connText.value = ''
   connStatus.value = null
 }
@@ -804,6 +811,7 @@ function scrollToTop() {
 async function openUrl(url: string, title: string, pushCrumb = true) {
   loading.value = true
   loadError.value = ''
+  webpageUrl.value = ''
   if (pushCrumb) scrollToTop()
   try {
     const result = await loadPage(url)
@@ -811,6 +819,7 @@ async function openUrl(url: string, title: string, pushCrumb = true) {
     if (pushCrumb) breadcrumbs.value.push({ title: title || result.title, url })
   } catch (e: any) {
     loadError.value = sourceErrorText(e)
+    if (e instanceof WebpageError) webpageUrl.value = url
   } finally {
     loading.value = false
   }
@@ -847,6 +856,7 @@ function backToSources() {
   page.value = null
   breadcrumbs.value = []
   loadError.value = ''
+  webpageUrl.value = ''
 }
 
 async function runSearch() {
@@ -908,6 +918,10 @@ async function download(pub: OpdsPublication, acq: OpdsPublication['acquisitions
   }
 }
 
+/** 已提示过是网页的地址: 再点一次就照存 */
+const webpageAddress = ref('')
+const checkingSource = ref(false)
+
 /**
  * 保存添加 / 编辑的书源. 多端同步按规范化地址认书源 (sync/merge.sourceKey), 所以:
  * 添加一个地址已存在的自定义书源时改写那一条 (更新名称与账号), 不重复添加;
@@ -935,6 +949,27 @@ async function saveSource() {
     return
   }
   const target = editing ?? sameAddress
+  // 填成普通网站是最常见的错 (反馈 5c7a1f28): 存之前先试一次。再点一次仍可添加; 连不上、要登录等情况照旧先存下
+  if (fields.kind === 'opds' && webpageAddress.value !== url) {
+    if (checkingSource.value) return
+    checkingSource.value = true
+    try {
+      await withTimeout(loadOpdsPage(url, { username: fields.username, password: fields.password }), 8000, 'timeout')
+    } catch (e) {
+      if (e instanceof WebpageError) {
+        if (showAdd.value && splitUrlCredentials(newUrl.value).url === url) {
+          webpageAddress.value = url
+          sourceFormError.value = t('catalog.sourceWebpage')
+        }
+        return
+      }
+      logEvent('warn', 'catalog', 'source check failed', catalogErrorKey(e))
+    } finally {
+      checkingSource.value = false
+    }
+    // 检查期间关了窗口或改了地址: 不替读者保存
+    if (!showAdd.value || splitUrlCredentials(newUrl.value).url !== url) return
+  }
   if (!editing && sameAddress) {
     // 重复添加同一书库: 没填的名称 / 账号沿用已有的, 只覆盖新填的
     if (!newTitle.value.trim()) fields.title = sameAddress.title
@@ -1545,6 +1580,7 @@ async function removeSource(s: CatalogSourceRec) {
         </div>
         <p class="hint" style="max-width: 480px">{{ loadError }}</p>
         <div class="empty-actions">
+          <button v-if="webpageUrl" class="btn btn-primary" @click="openBookWebsite(webpageUrl)">{{ t('catalog.openWebsite') }}</button>
           <button class="btn" @click="backToSources">{{ t('catalog.backToSources') }}</button>
         </div>
       </div>
@@ -1631,7 +1667,8 @@ async function removeSource(s: CatalogSourceRec) {
         </div>
         <div class="form-row">
           <label for="src-url">{{ t('catalog.opdsUrl') }}</label>
-          <input id="src-url" v-model="newUrl" class="input" type="url" inputmode="url" placeholder="https://example.com/opds" @paste="onConnectionPaste($event, true)" />
+          <input id="src-url" v-model="newUrl" class="input" type="url" inputmode="url" placeholder="https://example.com/opds" :aria-invalid="!!sourceFormError" :aria-describedby="sourceFormError ? 'src-url-error' : undefined" @paste="onConnectionPaste($event, true)" />
+          <p v-if="sourceFormError" id="src-url-error" class="conn-status error" role="alert">{{ sourceFormError }}</p>
         </div>
         <div class="form-row-pair">
           <div class="form-row">
@@ -1649,7 +1686,7 @@ async function removeSource(s: CatalogSourceRec) {
         </p>
         <div class="form-actions">
           <button class="btn" @click="closeAdd">{{ t('common.cancel') }}</button>
-          <button class="btn btn-primary" :disabled="!newUrl.trim()" @click="saveSource">{{ editingSource ? t('common.save') : t('common.add') }}</button>
+          <button class="btn btn-primary" :disabled="!newUrl.trim() || checkingSource" @click="saveSource">{{ checkingSource ? t('common.loading') : sourceFormError === t('catalog.sourceWebpage') ? t('catalog.sourceAddAnyway') : editingSource ? t('common.save') : t('common.add') }}</button>
         </div>
       </div>
     </div>

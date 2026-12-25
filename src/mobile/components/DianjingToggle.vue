@@ -64,12 +64,7 @@ const statusText = computed(() => {
     case 'quota': return t(code === 'budget' ? 'dianjing.statusBudget' : 'dianjing.statusQuota')
     case 'offline': return t('dianjing.statusOffline')
     case 'unsupported': return t('dianjing.unsupported')
-    case 'error':
-      if (code === 'config') return t('dianjing.statusConfig')
-      if (code === 'providerRate') return t('dianjing.providerRate')
-      if (code === 'format') return t('dianjing.badFormat')
-      if (code === 'auth') return t('dianjing.statusAuth')
-      return t('dianjing.statusError')
+    case 'error': return props.dj.errorText.value
     default: return ''
   }
 })

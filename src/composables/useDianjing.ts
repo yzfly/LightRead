@@ -64,6 +64,7 @@ import { LOCAL_AI_PROVIDER } from '../services/localChatCore'
 import { DianjingEngine, type CardTarget, type DjPosition, type DjStatus } from '../services/dianjing/engine'
 import { streamDianjing, type DjChannel } from '../services/dianjing/client'
 import { djColors } from '../services/dianjing/theme'
+import { dianjingErrorText } from '../services/dianjing/errorText'
 import { selectKeys, selectTerms, type Density, type KeyItem, type TermItem } from '../services/dianjing/protocol'
 import type { ChunkRecord } from '../services/dianjing/cache'
 import { getDjCache } from '../services/dianjing/cache'
@@ -236,6 +237,7 @@ export function useDianjing(opts: UseDianjingOptions) {
     return engine.status
   })
   const errorCode = computed(() => { void tick.value; return engine.error?.code ?? null })
+  const errorText = computed(() => { void tick.value; return dianjingErrorText(engine.error, channel()?.kind === 'own') })
   const progress = computed(() => { void tick.value; return engine.progress() })
   const ownService = computed(() => channel()?.kind === 'own')
   const remaining = computed(() => { void tick.value; return ownService.value ? undefined : engine.remaining })
@@ -710,6 +712,7 @@ export function useDianjing(opts: UseDianjingOptions) {
     supported,
     status,
     errorCode,
+    errorText,
     progress,
     remaining,
     ownService,

@@ -1,3 +1,4 @@
+import { firstLineIndentCSS } from '../../services/firstLineIndent.ts'
 import { dianjingAppearance } from './dianjingAppearance.ts'
 import { READER_FONT_PRESETS } from './fontPresetsCore.ts'
 import { paperPalette } from '../../services/readerPaper.ts'
@@ -93,6 +94,7 @@ export function getReaderCSS(prefs: ReaderPrefs, appDark: boolean, style?: Reade
     #pg-header :not(a), #pg-footer :not(a) { color: inherit !important; }
     ${lineHeightCSS(prefs.lineHeight)}
     ${prefs.paragraphSpacing > 0 ? `p + p { margin-block-start: ${Math.min(2, Math.max(0, prefs.paragraphSpacing))}em !important; }` : ''}
+    ${firstLineIndentCSS(prefs.firstLineIndent)}
     p, li, blockquote, dd {
       ${prefs.justify ? 'text-align: justify;' : ''}
       -webkit-hyphens: auto;

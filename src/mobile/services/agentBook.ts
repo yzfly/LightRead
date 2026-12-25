@@ -13,7 +13,8 @@ async function openText(storage: LibraryStorage, book: BookMeta): Promise<TextSo
   const cached = format === 'txt' ? await storage.getTextEpub?.(book.id) : undefined
   if (format === 'pdf') {
     const { PdfiumDoc } = await import('../../services/pdfium')
-    const pdf = await PdfiumDoc.open(await (await storage.getBookFile(book.id)).arrayBuffer())
+    const { storedPdfData } = await import('../../services/pdfSource')
+    const pdf = await PdfiumDoc.open(await storedPdfData(storage, book))
     return {
       count: pdf.pages.length, unit: 'page',
       read: async index => pdf.pageText(index),

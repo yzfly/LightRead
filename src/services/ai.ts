@@ -220,6 +220,7 @@ export function aiServiceId(): string {
 /**
  * 设置页 (或对话里的「用内置 AI」) 选 AI 服务。离线 AI 只记在这台设备 (aiOffline), 联网服务的设置原样留着,
  * 随同步的设备不会被换掉; 换回联网服务时, 还是原来那一家就不动填好的地址和 AI 名称。
+ * 换到别家时, 把这一家填的地址、AI 名称和 Key 记进 aiProfiles, 换回来原样填上 (反馈 ccd828a1)。
  */
 export function chooseAiService(id: string): void {
   const s = useSettings()
@@ -230,11 +231,26 @@ export function chooseAiService(id: string): void {
   }
   s.aiOffline = false
   const preset = providerById(id)
-  if (s.aiProvider === preset.id && !s.aiBaseUrl.startsWith(LOCAL_AI_BASE_URL)) return
+  const fromLocal = s.aiBaseUrl.startsWith(LOCAL_AI_BASE_URL)
+  if (s.aiProvider === preset.id && !fromLocal) return
+  const profiles = { ...(s.aiProfiles ?? {}) }
+  const current = providerById(s.aiProvider)
+  const remembered = !fromLocal && keepsProfile(current.id)
+  if (remembered && (s.aiBaseUrl.trim() || s.aiModel.trim() || s.aiApiKey.trim())) {
+    profiles[current.id] = { baseUrl: s.aiBaseUrl, model: s.aiModel, apiKey: s.aiApiKey }
+    s.aiProfiles = profiles
+  }
+  const saved = keepsProfile(preset.id) ? profiles[preset.id] : undefined
   s.aiProvider = preset.id
-  s.aiBaseUrl = preset.baseUrl
-  s.aiModel = preset.defaultModel
+  s.aiBaseUrl = saved?.baseUrl ?? preset.baseUrl
+  s.aiModel = saved?.model ?? preset.defaultModel
+  // 以前各家共用一个 Key: 停在内置 AI 时留下的 Key 还没归到哪一家, 交给接着选的这家, 不能丢。
+  // 已经归好的不带给下一家, 免得把 Key 发给别的服务商
+  s.aiApiKey = saved?.apiKey ?? (remembered ? '' : s.aiApiKey)
 }
+
+/** 内置 AI 与离线 AI 没有读者自己填的内容, 不用记 */
+const keepsProfile = (id: string) => id !== 'trial' && id !== LOCAL_AI_PROVIDER
 
 /** 一次回答正常写完: truncated 表示写到了长度上限 (本机模型的 token 上限, 或服务端返回 finish_reason = length) */
 export type ChatDone = (info: { truncated: boolean }) => void
@@ -281,6 +297,16 @@ export async function* chatStream(
     raw: true,
   })
   yield* readChatStream(res, opts.onDone)
+}
+
+/** 没有正文的回答; truncated 表示写到长度上限才停 (推理模型把字数全用在思考上) */
+export class EmptyReplyError extends Error {
+  readonly truncated: boolean
+  constructor(truncated: boolean) {
+    super(t('ai.emptyReply'))
+    this.name = 'EmptyReplyError'
+    this.truncated = truncated
+  }
 }
 
 /** 服务端在正文里报的错 (额度用完、模型不存在……)，原样告诉读者 */
@@ -351,7 +377,7 @@ export async function* readChatStream(res: Response, onDone?: ChatDone): AsyncGe
       await reader.cancel().catch(() => {})
     }
   }
-  if (!answered) throw new Error(t('ai.emptyReply'))
+  if (!answered) throw new EmptyReplyError(truncated)
   onDone?.({ truncated })
 }
 

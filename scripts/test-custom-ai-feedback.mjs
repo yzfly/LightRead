@@ -92,6 +92,7 @@ test('20562e28 使用新模型参数时助手和点睛都不发送被拒绝的�
 
 test('20562e28 切到自定义时未填参数不能借用试用通道通过测试', () => {
   provider(() => { throw new Error('must not request') })
+  Object.assign(globalThis.__qaAI.settings, { aiBaseUrl: '', aiModel: '', aiApiKey: '' })
   chooseAiService('trial')
   chooseAiService('custom')
   assert.equal(aiState().kind, 'setup')
@@ -130,4 +131,88 @@ test('接口在正文里报错时转述原因，地址缺协议时说明怎么�
     await assert.rejects(Array.fromAsync(chatStream([{ role: 'user', content: '问' }])), { message: '余额不足' })
   }
   assert.throws(() => chatCompletionsUrl('api.example.test/v1'), { message: 'ai.badUrl' })
+})
+
+// 2026-12-25 ccd828a1：自定义服务填好后换到别家再换回来，要重新填一遍。
+test('ccd828a1 各家 AI 服务的地址、名称和 Key 分开记，换回来原样填上，Key 不带给别家', () => {
+  provider(() => { throw new Error('must not request') })
+  const s = globalThis.__qaAI.settings
+  const mine = { aiBaseUrl: own.baseUrl, aiModel: own.model, aiApiKey: own.apiKey }
+  const now = () => ({ aiBaseUrl: s.aiBaseUrl, aiModel: s.aiModel, aiApiKey: s.aiApiKey })
+  chooseAiService('deepseek')
+  assert.equal(s.aiBaseUrl, 'https://api.deepseek.com')
+  assert.equal(s.aiApiKey, '')
+  s.aiApiKey = 'deepseek-only'
+  chooseAiService('custom')
+  assert.deepEqual(now(), mine)
+  chooseAiService('trial')
+  chooseAiService('custom')
+  assert.deepEqual(now(), mine)
+  chooseAiService('local')
+  chooseAiService('custom')
+  assert.deepEqual(now(), mine)
+  chooseAiService('deepseek')
+  assert.equal(s.aiApiKey, 'deepseek-only')
+})
+
+test('ccd828a1 升级前停在内置 AI 时留下的 Key 交给接着选的那家，不丢', () => {
+  provider(() => { throw new Error('must not request') })
+  const s = globalThis.__qaAI.settings
+  Object.assign(s, { aiProvider: 'trial', aiBaseUrl: 'https://lightread-ai.jiangshu.ai/v1', aiModel: 'm', aiApiKey: 'old-key' })
+  chooseAiService('siliconflow')
+  assert.equal(s.aiApiKey, 'old-key')
+  assert.equal(s.aiBaseUrl, 'https://api.siliconflow.cn/v1')
+})
+
+test('ccd828a1 记下的各家设置含 Key，只在同步密钥时带走', async () => {
+  const { settingsDefaults } = await import('../src/stores/settings.ts')
+  const { SETTING_CLASSES } = await import('../src/services/sync/settingsSync.ts')
+  assert.deepEqual(settingsDefaults().aiProfiles, {})
+  assert.equal(SETTING_CLASSES.aiProfiles, 'secret')
+})
+
+// 2026-12-25 c76afcb3：有的自定义服务对话正常，点睛却失败。
+const marks = ['{"t":"key","s":"1.1","r":3,"why":"定义 {重要}"}', '{"t":"gist","p":1,"text":"段意"}']
+const parsed = marks.map(m => JSON.parse(m))
+const reply = (content, finish = 'stop') => Response.json({ choices: [{ message: { content }, finish_reason: finish }] })
+test('c76afcb3 模型改写成数组、多行 JSON、外包一层或带思考段时照样认出标记', async () => {
+  const shapes = {
+    一行数组: `[${marks}]`,
+    多行对象: parsed.map(m => JSON.stringify(m, null, 2)).join('\n'),
+    多行数组: JSON.stringify(parsed, null, 2),
+    外包一层: JSON.stringify({ items: parsed }),
+    外包一层多行: JSON.stringify({ items: parsed }, null, 2),
+    思考段: `<think>\n先看 {第一句}\n再看第二句\n</think>\n${marks.join('\n')}`,
+  }
+  for (const [name, content] of Object.entries(shapes)) {
+    provider(() => reply(content))
+    const items = []
+    const result = await streamDianjing(req, { ...own, model: name }, item => items.push(item))
+    assert.deepEqual(items, parsed, name)
+    assert.equal(result.bad, 0, name)
+  }
+})
+
+test('c76afcb3 写断的一行只丢它自己，后面的标记照常', async () => {
+  provider(() => reply(`{"t":"key","s":\n${marks.join('\n')}\n{"t":"key"`))
+  const items = []
+  const result = await streamDianjing(req, own, item => items.push(item))
+  assert.deepEqual(items, parsed)
+  assert.equal(result.bad, 2)
+})
+
+test('c76afcb3 思考用完输出上限时放宽再试一次，之后直接用放宽的上限；仍不够则说明原因', async () => {
+  const calls = provider(() => (calls.at(-1).body.max_tokens > 1500 ? reply(marks.join('\n')) : reply('', 'length')))
+  const channel = { ...own, model: 'reasoner' }
+  const items = []
+  await streamDianjing(req, channel, item => items.push(item))
+  assert.deepEqual(items, parsed)
+  await streamDianjing(req, channel, () => {})
+  assert.deepEqual(calls.map(c => c.body.max_tokens), [1500, 8000, 8000])
+  provider(() => reply('', 'length'))
+  await assert.rejects(streamDianjing(req, { ...own, model: 'endless' }, () => {}), { code: 'thinking' })
+  // 平常的空回答不是长度问题，不多花一次请求
+  const once = provider(() => reply(''))
+  await assert.rejects(streamDianjing(req, { ...own, model: 'silent' }, () => {}), { code: 'format' })
+  assert.equal(once.length, 1)
 })

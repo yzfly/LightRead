@@ -9,6 +9,7 @@ import { useSettings } from '../stores/settings'
 import { accountApiBase } from './account'
 import { webdavRelayUrl } from './webdavProviders'
 import { t } from '../i18n'
+import { WebpageError, isWebpageResponse } from './catalogErrors.ts'
 import { BROWSER_USER_AGENT, remoteUserAgent } from './remoteUserAgent'
 
 export interface RequestAuth {
@@ -94,16 +95,20 @@ export async function fetchRemote(
     })
   }
 
-  if (!init.raw && !res.ok) {
-    const hint = STATUS_HINTS[res.status]
-    throw new Error(hint ? t(hint) : t('net.httpFailed', { status: `${res.status} ${res.statusText}`.trim() }))
-  }
+  if (!init.raw && !res.ok) throw httpError(res)
   return res
 }
 
+function httpError(res: Response): Error {
+  const hint = STATUS_HINTS[res.status]
+  return new Error(hint ? t(hint) : t('net.httpFailed', { status: `${res.status} ${res.statusText}`.trim() }))
+}
+
 export async function fetchXml(url: string, auth?: RequestAuth, init?: RemoteRequestInit): Promise<Document> {
-  const res = await fetchRemote(url, auth, init)
+  const res = await fetchRemote(url, auth, { ...init, raw: true })
   const text = await res.text()
+  if (isWebpageResponse(res.status, text)) throw new WebpageError()
+  if (!res.ok) throw httpError(res)
   const doc = new DOMParser().parseFromString(text, 'application/xml')
   if (doc.querySelector('parsererror')) throw new Error(t('net.invalidXml'))
   return doc

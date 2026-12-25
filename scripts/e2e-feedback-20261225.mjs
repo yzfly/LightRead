@@ -1,0 +1,161 @@
+/**
+ * 2026-12-25 读者反馈的浏览器端到端: 段首缩进 / 各家 AI 设置分开记 + 点睛连接测试 / 书库地址填成网页。
+ *   npx vite --port 5180 --strictPort                      然后 E2E_BASE=http://localhost:5180 node scripts/e2e-feedback-20261225.mjs
+ *   LIGHTREAD_UI=mobile npx vite --port 5181 --strictPort  然后 E2E_MOBILE=1 E2E_BASE=http://localhost:5181 node …
+ * 网络由页面内的 fetch 替身回答, 不联网。截图在 E2E_OUT (默认 /tmp/lightread-feedback-20261225)。
+ */
+import assert from 'node:assert/strict'
+import { mkdir } from 'node:fs/promises'
+import { chromium } from 'playwright'
+import { strToU8, zipSync } from 'fflate'
+
+const base = process.env.E2E_BASE || 'http://localhost:5180'
+const mobile = process.env.E2E_MOBILE === '1'
+const out = `${process.env.E2E_OUT || '/tmp/lightread-feedback-20261225'}/${mobile ? 'app' : 'desktop'}`
+await mkdir(out, { recursive: true })
+
+function epub() {
+  const text = '这一段正文用来检查段首缩进是否只补在该补的地方。'.repeat(6)
+  const body = `<h1>第一章</h1>
+<p id="plain">${text}</p><p id="full">　　${text}</p><p id="own" style="text-indent: 1em">${text}</p>
+<p id="centre" style="text-align: center">* * *</p><div class="poem"><p id="verse">床前明月光</p></div>
+<ul><li><p id="item">列表里的一段</p></li></ul>${`<p>${text}</p>`.repeat(30)}`
+  const files = {
+    'META-INF/container.xml': '<?xml version="1.0"?><container version="1.0" xmlns="urn:oasis:names:tc:opendocument:xmlns:container"><rootfiles><rootfile full-path="c.opf" media-type="application/oebps-package+xml"/></rootfiles></container>',
+    'c.opf': `<?xml version="1.0"?><package xmlns="http://www.idpf.org/2007/opf" version="3.0" unique-identifier="id"><metadata xmlns:dc="http://purl.org/dc/elements/1.1/"><dc:identifier id="id">urn:uuid:lightread-e2e-indent</dc:identifier><dc:title>缩进样书</dc:title><dc:language>zh</dc:language><meta property="dcterms:modified">2026-12-25T00:00:00Z</meta></metadata><manifest><item id="nav" href="nav.xhtml" media-type="application/xhtml+xml" properties="nav"/><item id="c1" href="c1.xhtml" media-type="application/xhtml+xml"/></manifest><spine><itemref idref="c1"/></spine></package>`,
+    'nav.xhtml': '<?xml version="1.0"?><html xmlns="http://www.w3.org/1999/xhtml" xmlns:epub="http://www.idpf.org/2007/ops"><head><title>n</title></head><body><nav epub:type="toc"><ol><li><a href="c1.xhtml">第一章</a></li></ol></nav></body></html>',
+    'c1.xhtml': `<?xml version="1.0"?><html xmlns="http://www.w3.org/1999/xhtml"><head><title>1</title><style>p { margin: 0 }</style></head><body>${body}</body></html>`,
+  }
+  return Buffer.from(zipSync({
+    mimetype: [strToU8('application/epub+zip'), { level: 0 }],
+    ...Object.fromEntries(Object.entries(files).map(([k, v]) => [k, strToU8(v)])),
+  }))
+}
+
+const browser = await chromium.launch()
+const ctx = await browser.newContext({
+  ...(mobile ? { viewport: { width: 393, height: 852 }, hasTouch: true, isMobile: true } : { viewport: { width: 1280, height: 860 } }),
+  locale: 'zh-CN', reducedMotion: 'reduce', serviceWorkers: 'block',
+})
+await ctx.addInitScript(() => {
+  localStorage.setItem('lightread-language', 'zh')
+  if (!localStorage.getItem('lightread-settings')) {
+    localStorage.setItem('lightread-settings', JSON.stringify({
+      version: 18, language: 'zh', ttsEngine: 'system', aiProvider: 'custom', aiBaseUrl: 'https://qa-ai.test/v1', aiModel: 'qa-model', aiApiKey: 'qa-key',
+    }))
+  }
+  const qa = window.__qa = { bodies: [], marks: true }
+  const realFetch = window.fetch.bind(window)
+  window.fetch = async (input, init = {}) => {
+    const url = decodeURIComponent(String(input?.url ?? input))
+    if (url.includes('qa-site.test')) {
+      return new Response('<!DOCTYPE html><html><head><title>Checking your browser ...</title></head></html>', { status: 503, headers: { 'content-type': 'text/html' } })
+    }
+    if (!url.includes('qa-ai.test')) return realFetch(input, init)
+    const body = JSON.parse(init.body)
+    qa.bodies.push(body)
+    const dianjing = (body.max_tokens ?? body.max_completion_tokens) >= 1000
+    const message = { content: !dianjing ? 'OK' : qa.marks ? '[{"t":"key","s":"1.1","r":3}]' : '' }
+    return Response.json({ choices: [{ message, finish_reason: message.content ? 'stop' : 'length' }] })
+  }
+})
+const p = await ctx.newPage()
+p.setDefaultTimeout(10000)
+const errors = []
+p.on('pageerror', e => errors.push(e.message))
+const shot = name => p.screenshot({ path: `${out}/${name}.png`, animations: 'disabled' })
+const step = async (name, fn) => {
+  try { await fn() } catch (e) { await shot('failed').catch(() => {}); console.log('FAILED', name, errors); throw e }
+  console.log('PASS', name)
+}
+const indents = () => p.evaluate(() => {
+  const doc = document.querySelector('foliate-view').renderer.getContents()[0].doc
+  const em = id => {
+    const s = doc.defaultView.getComputedStyle(doc.getElementById(id))
+    return Math.round(parseFloat(s.textIndent) / parseFloat(s.fontSize) * 10) / 10
+  }
+  return Object.fromEntries(['plain', 'full', 'own', 'centre', 'verse', 'item'].map(id => [id, em(id)]))
+})
+const saved = () => p.evaluate(() => JSON.parse(localStorage.getItem('lightread-settings')))
+const ready = () => p.waitForFunction(() => document.querySelector('foliate-view')?.renderer?.getContents?.()[0]?.doc?.getElementById('plain'))
+const openPanel = async () => {
+  if (!mobile) return p.locator('button[title="排版设置"]').first().click()
+  const { width, height } = p.viewportSize()
+  const entry = p.locator('.dock button', { hasText: '排版' })
+  if (!await entry.isVisible()) { await p.touchscreen.tap(width / 2, height / 2); await p.touchscreen.tap(width / 2, height / 2) }
+  await entry.click()
+}
+const ORIGINAL = { plain: 0, full: 0, own: 1, centre: 0, verse: 0, item: 0 }
+const TWO = { ...ORIGINAL, plain: 2 }
+
+try {
+  await step('段首缩进: 默认不变, 打开后只补缺缩进的正文, 重新打开还在, 关掉还原', async () => {
+    await p.goto(`${base}/#/library`)
+    await p.setInputFiles('input[type=file][multiple]', [{ name: 'indent.epub', mimeType: 'application/epub+zip', buffer: epub() }])
+    await p.locator('.book-card').first().click()
+    await ready()
+    assert.deepEqual(await indents(), ORIGINAL)
+    await openPanel()
+    const row = p.getByRole('group', { name: '段首缩进' })
+    await row.scrollIntoViewIfNeeded()
+    await row.getByRole('button', { name: '缩进两字' }).click()
+    await p.waitForFunction(() => document.querySelector('foliate-view').renderer.getContents()[0].doc.querySelector('[data-lr-indent]'))
+    assert.deepEqual(await indents(), TWO)
+    await shot('indent')
+    await p.waitForFunction(() => JSON.parse(localStorage.getItem('lightread-settings')).reader?.firstLineIndent === 'two')
+    await p.reload()
+    await ready()
+    assert.deepEqual(await indents(), TWO)
+    await shot('indent-reopened')
+    await openPanel()
+    await p.getByRole('group', { name: '段首缩进' }).getByRole('button', { name: '书籍原样' }).click()
+    await p.waitForFunction(() => !document.querySelector('foliate-view').renderer.getContents()[0].doc.querySelector('[data-lr-indent]'))
+    assert.deepEqual(await indents(), ORIGINAL)
+  })
+
+  await step('AI: 换到别家再换回来, 地址 / 名称 / Key 都在, 且不带给别家', async () => {
+    await p.goto(`${base}/#/settings${mobile ? '?page=ai' : ''}`)
+    const pick = async id => {
+      await p.locator('#ai-provider').click()
+      await p.locator(`.app-select-option[data-value="${id}"]`).click()
+      await p.waitForFunction(id => JSON.parse(localStorage.getItem('lightread-settings')).aiProvider === id, id)
+    }
+    await pick('deepseek')
+    assert.equal((await saved()).aiApiKey, '')
+    await pick('custom')
+    const s = await saved()
+    assert.deepEqual([s.aiBaseUrl, s.aiModel, s.aiApiKey], ['https://qa-ai.test/v1', 'qa-model', 'qa-key'])
+  })
+
+  await step('AI 连接测试: 说清点睛能不能用, 思考用完上限时给出原因', async () => {
+    const run = p.getByRole('button', { name: /测试/ }).locator('visible=true').first()
+    await run.click()
+    await p.getByText('点睛也可以用').waitFor()
+    await shot('ai-ok')
+    await p.evaluate(() => { window.__qa.marks = false })
+    await run.click()
+    await p.getByText('模型把字数都用在思考上').waitFor()
+    await shot('ai-thinking')
+    assert.deepEqual((await p.evaluate(() => window.__qa.bodies.map(b => b.max_tokens ?? b.max_completion_tokens))).slice(-2), [1500, 8000])
+  })
+
+  await step('书库地址是网页: 提示清楚, 再点一次仍可添加, 打开后可去浏览器', async () => {
+    await p.goto(`${base}/#/catalogs`)
+    await p.locator('.add-source-card, .add-source-btn').locator('visible=true').first().click()
+    await p.locator('#src-url').fill('https://qa-site.test/')
+    await p.locator('#src-name').fill('网站').catch(() => {})
+    const add = p.locator('.modal, [role=dialog]').getByRole('button', { name: '添加', exact: true })
+    await add.click()
+    await p.locator('#src-url-error').filter({ hasText: '网页' }).waitFor()
+    await shot('source-webpage')
+    await p.getByRole('button', { name: '仍然添加' }).click()
+    await p.locator('#src-url').waitFor({ state: 'hidden' })
+    await p.getByText('qa-site.test', { exact: true }).locator('visible=true').first().click()
+    await p.getByRole('button', { name: /打开网站/ }).locator('visible=true').first().waitFor()
+    await p.getByText('这个地址打开的是网页').first().waitFor()
+    await shot('source-opened')
+  })
+  assert.deepEqual(errors, [])
+} finally {
+  await browser.close()
+}

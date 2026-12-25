@@ -39,6 +39,7 @@ export const SETTINGS_SYNC_SPEC: SettingsSpec = {
     fontSize: SYNC,
     lineHeight: SYNC,
     paragraphSpacing: SYNC,
+    firstLineIndent: SYNC,
     gap: SYNC,
     pageColor: SYNC,
     readingWidth: SYNC,
@@ -133,6 +134,8 @@ export const SETTINGS_SYNC_SPEC: SettingsSpec = {
   aiBaseUrl: SYNC,
   aiApiKey: SECRET,
   aiModel: SYNC,
+  /** 含各家的 Key, 整组按密钥处理 */
+  aiProfiles: SECRET,
   /** 离线 AI 的模型在这台设备上下载: 用不用、用哪一档都按设备 (一台设备选了, 别的设备的 AI 服务不变) */
   aiOffline: LOCAL,
   aiLocalModel: LOCAL,

@@ -1,3 +1,4 @@
+import { firstLineIndentCSS } from './firstLineIndent.ts'
 import { paperPalette } from './readerPaper.ts'
 import type { ReaderPrefs } from '../stores/settings'
 import { WORD_GUIDE_DEFAULT, guideAccent, guideTailAlpha } from './readingModes/wordGuideIntensity.ts'
@@ -106,6 +107,7 @@ export function getReaderCSS(prefs: ReaderPrefs, appDark: boolean, style?: Reade
     ${style?.textColor ? '/* 摸鱼自选字色: 书里 p / 标题 / 链接写死的颜色一律让位, 整页同一种字色才能融进后面的网页 */\n    body * { color: inherit !important; }' : ''}
     ${lineHeightCSS(prefs.lineHeight)}
     ${prefs.paragraphSpacing > 0 ? `p + p { margin-block-start: ${Math.min(2, Math.max(0, prefs.paragraphSpacing))}em !important; }` : ''}
+    ${firstLineIndentCSS(prefs.firstLineIndent)}
     p, li, blockquote, dd {
       ${prefs.justify ? 'text-align: justify;' : ''}
       -webkit-hyphens: auto;

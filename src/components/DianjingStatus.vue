@@ -19,11 +19,7 @@ const message = computed(() => {
   if (status.value === 'quota') return t(code === 'budget' ? 'dianjing.statusBudget' : 'dianjing.statusQuota')
   if (status.value === 'offline') return t('dianjing.statusOffline')
   if (status.value === 'error') {
-    if (code === 'config') return t('dianjing.statusConfig')
-    if (code === 'providerRate') return t('dianjing.providerRate')
-    if (code === 'format') return t('dianjing.badFormat')
-    if (code === 'auth') return t('dianjing.statusAuth')
-    return t('dianjing.statusError')
+    return props.dj.errorText.value
   }
   return t('dianjing.statusLoading', { pct: Math.round(props.dj.progress.value * 100) })
 })

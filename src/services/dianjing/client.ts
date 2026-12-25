@@ -3,11 +3,11 @@
  * (OpenAI 兼容接口, 提示词由同一个 prompt.ts 拼装)。两路都是流式, 逐行回调。
  */
 import { fetchRemote } from '../net'
-import { TRIAL_BASE_URL, chatCompletionsUrl, compatibleChatBody, readChatStream, trialDeviceId } from '../ai'
+import { EmptyReplyError, TRIAL_BASE_URL, chatCompletionsUrl, compatibleChatBody, readChatStream, trialDeviceId } from '../ai'
 import { buildChatBody, DJ_MODEL, PROMPT_VERSION, type DjRequest } from './prompt.ts'
 import { NdjsonParser, type RawItem } from './protocol.ts'
 
-export type DjErrorCode = 'quota' | 'providerRate' | 'format' | 'budget' | 'offline' | 'auth' | 'http' | 'aborted' | 'config'
+export type DjErrorCode = 'quota' | 'providerRate' | 'format' | 'thinking' | 'budget' | 'offline' | 'auth' | 'http' | 'aborted' | 'config'
 
 export class DjError extends Error {
   code: DjErrorCode
@@ -39,11 +39,17 @@ export interface DjStreamResult {
 
 export const DJ_ENDPOINT = (base = TRIAL_BASE_URL) => base.replace(/\/+$/, '') + '/dianjing'
 
+/** 推理模型的思考也算进输出上限, 平常的 1500 会在写出标记前就用完 (反馈 c76afcb3); 遇到这种模型放宽到这么多再试 */
+const REASONING_MAX_TOKENS = 8000
+/** 这次运行里已知要放宽的服务 + 模型, 之后不再先白试一次 */
+const needsMoreTokens = new Set<string>()
+
 const isSiliconFlow = (url: string) => /siliconflow\.(cn|com)/i.test(url)
 
 /** 把底层错误归类: 网络断开 / 中止 / 其他 */
 function classify(e: unknown): DjError {
   if (e instanceof DjError) return e
+  if (e instanceof EmptyReplyError) return new DjError('format', e.message)
   const err = e as { name?: string; message?: string }
   if (err?.name === 'AbortError') return new DjError('aborted', 'aborted')
   const offline = typeof navigator !== 'undefined' && navigator.onLine === false
@@ -96,7 +102,7 @@ export async function streamDianjing(
   onItem: (raw: RawItem) => void,
   signal?: AbortSignal,
 ): Promise<DjStreamResult> {
-  const parser = new NdjsonParser()
+  let parser = new NdjsonParser()
   const body: DjRequest = { ...req, promptVersion: PROMPT_VERSION }
   try {
     if (channel.kind === 'builtin') {
@@ -121,25 +127,41 @@ export async function streamDianjing(
     const base = channel.baseUrl.trim().replace(/\/+$/, '')
     const model = channel.model?.trim()
     if (!base || !model) throw new DjError('config', 'AI not configured')
-    const res = await fetchRemote(chatCompletionsUrl(base), undefined, {
-      method: 'POST',
-      headers: {
-        'content-type': 'application/json',
-        accept: 'text/event-stream, application/json',
-        ...(channel.apiKey?.trim() ? { authorization: `Bearer ${channel.apiKey.trim()}` } : {}),
-      },
-      body: JSON.stringify(compatibleChatBody(buildChatBody(body, model, { thinkingFlag: isSiliconFlow(base) ? undefined : false }))),
-      signal,
-      raw: true,
-    })
-    if (res.status === 429) throw new DjError('providerRate', 'provider rate limit', 429)
-    if (!res.ok) throw await readError(res)
-    for await (const text of readChatStream(res)) {
-      if (signal?.aborted) throw new DjError('aborted', 'aborted')
-      for (const it of parser.feed(text)) onItem(it)
+    const reasoningKey = `${base}\n${model}`
+    for (;;) {
+      const roomy = needsMoreTokens.has(reasoningKey)
+      const chatBody = buildChatBody(body, model, { thinkingFlag: isSiliconFlow(base) ? undefined : false })
+      if (roomy) chatBody.max_tokens = REASONING_MAX_TOKENS
+      const res = await fetchRemote(chatCompletionsUrl(base), undefined, {
+        method: 'POST',
+        headers: {
+          'content-type': 'application/json',
+          accept: 'text/event-stream, application/json',
+          ...(channel.apiKey?.trim() ? { authorization: `Bearer ${channel.apiKey.trim()}` } : {}),
+        },
+        body: JSON.stringify(compatibleChatBody(chatBody)),
+        signal,
+        raw: true,
+      })
+      if (res.status === 429) throw new DjError('providerRate', 'provider rate limit', 429)
+      if (!res.ok) throw await readError(res)
+      let truncated = false
+      try {
+        for await (const text of readChatStream(res, info => { truncated = info.truncated })) {
+          if (signal?.aborted) throw new DjError('aborted', 'aborted')
+          for (const it of parser.feed(text)) onItem(it)
+        }
+      } catch (e) {
+        if (!(e instanceof EmptyReplyError) || !e.truncated) throw e
+        truncated = true
+      }
+      for (const it of parser.flush()) onItem(it)
+      if (parser.good) break
+      if (!truncated) throw new DjError('format', 'no valid marks')
+      if (roomy) throw new DjError('thinking', 'output limit reached before any mark')
+      needsMoreTokens.add(reasoningKey)
+      parser = new NdjsonParser()
     }
-    for (const it of parser.flush()) onItem(it)
-    if (!parser.good) throw new DjError('format', 'no valid marks')
     return { model, good: parser.good, bad: parser.bad }
   } catch (e) {
     throw classify(e)

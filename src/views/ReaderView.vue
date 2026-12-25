@@ -29,6 +29,7 @@ import HighlightStylePicker from '../components/HighlightStylePicker.vue'
 import { resolvedTheme, setPageTheme } from '../services/appearance'
 import { setPageBarsDark, setSystemBarsHidden, setKeepScreenOn } from '../services/systemBars'
 import { injectFontIntoDoc, resolveFontFamily } from '../services/fonts'
+import { applyFirstLineIndent } from '../services/firstLineIndent'
 import { isTauri } from '../storage/types'
 import { listVoicesSorted, warmUpSpeech, resetEdgeFailure } from '../services/tts'
 import { AheadCache, ListenPlayer, type ListenFeed } from '../services/listenPlayer'
@@ -567,6 +568,7 @@ function applyPrefs() {
     // 摸鱼时可另选字色 (正文与链接同色, 融进窗口后面的网页)
     const stealthFg = stealth.value ? stealthColor(settings.stealth.textColor) : ''
     const style = stealthFg ? { ...modes.readerStyle.value, textColor: stealthFg } : modes.readerStyle.value
+    for (const content of view.renderer.getContents?.() ?? []) applyFirstLineIndent(content.doc, prefs.firstLineIndent)
     view.renderer.setStyles?.(getReaderCSS({ ...prefs, ...modes.typographyOverride.value, fontFamily: resolveFontFamily(effectiveFontFamily()) }, appDark.value, style) + (localCSS(prefs.customCSS) ? '\n' + prefs.customCSS : ''))
     updateMarginals()
     const custom = selectedCustomFont()
@@ -718,7 +720,7 @@ function layoutSignature(per: number, scrolled: boolean) {
   const p = settings.readerPrefs
   const rect = container.value?.getBoundingClientRect()
   const q = (n = 0) => Math.round(n / 8)
-  return [p.fontSize, p.lineHeight, p.paragraphSpacing, p.gap, p.readingWidth, p.fontFamily, p.writingMode, p.letterSpacing, p.customCSS, p.justify ? 1 : 0, scrolled ? 's' : 'p', per, q(rect?.width), q(rect?.height)].join('|')
+  return [p.fontSize, p.lineHeight, p.paragraphSpacing, p.firstLineIndent, p.gap, p.readingWidth, p.fontFamily, p.writingMode, p.letterSpacing, p.customCSS, p.justify ? 1 : 0, scrolled ? 's' : 'p', per, q(rect?.width), q(rect?.height)].join('|')
 }
 
 async function buildTocAnchors() {
@@ -2366,6 +2368,7 @@ function onSectionLoad(e: CustomEvent) {
   for (const resolve of sectionLoadResolvers.splice(0)) resolve()
   const custom = selectedCustomFont()
   if (custom) injectFontIntoDoc(doc, custom)
+  applyFirstLineIndent(doc, settings.readerPrefs.firstLineIndent)
   doc.addEventListener('keydown', handleKeydown)
   const updateSelection = () => {
     const sel = doc.getSelection()
