@@ -1,5 +1,4 @@
 //! 扫描 PDF 的本机识别包。只有校验通过的模型文件才会交给推理引擎。
-#[cfg(mobile)]
 pub(crate) mod native;
 
 use crate::model_download::{download_file, download_routes, normalize_proxy, DOWNLOAD_CANCELLED};

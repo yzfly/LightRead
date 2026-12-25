@@ -41,7 +41,7 @@ export function visibleOfflineVoices<T extends { id: string }>(rows: readonly T[
 }
 
 /** 「提前缓存」的预设分钟数 (设置 offlineCacheMinutes; 远处的存在硬盘上, 1 小时约 170 MB); 其他时长用「自定义」 */
-export const OFFLINE_CACHE_MINUTES = [15, 30, 60] as const
+export const OFFLINE_CACHE_MINUTES = [5, 15, 30, 60] as const
 /** 自定义时长的范围 (分钟): 3 小时约 510 MB, 原生缓存目录上限 1 GB (speech_cache.rs) */
 export const OFFLINE_CACHE_MIN = 1
 export const OFFLINE_CACHE_MAX = 180

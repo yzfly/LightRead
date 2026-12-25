@@ -1,9 +1,11 @@
 /**
  * PDF 重排 Worker: 打开一次 PDF, 先转换出重排包, 之后按需裁切渲染图表.
- * 消息: load(bytes) → convert(meta) → render(ref)*; 每条带 id, 回复同 id.
+ * 消息: load(bytes) → classify | convert(meta) → render(ref)*; 每条带 id, 回复同 id.
  */
 import { convertDocToReflow, openPdf, renderFigure, ReflowEmptyError, type ReflowMeta } from './convert.ts'
+import { classifyPdf } from './classify.ts'
 import type { FigureRef } from './epub.ts'
+import { samplePdf } from './extract.ts'
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 let mupdf: any = null
@@ -21,6 +23,9 @@ self.onmessage = async (e: MessageEvent) => {
       doc?.destroy?.()
       doc = openPdf(mupdf, msg.bytes as ArrayBuffer)
       post({ id, type: 'ok' })
+    } else if (type === 'classify') {
+      if (!doc) throw new Error('pdf not loaded')
+      post({ id, type: 'ok', kind: classifyPdf(samplePdf(doc)) })
     } else if (type === 'convert') {
       if (!doc) throw new Error('pdf not loaded')
       stopped = false

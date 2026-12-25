@@ -70,7 +70,7 @@ Go deeper with the desktop **paper agent and ten-question workflow**. Explore ar
 <details>
 <summary>Translation and AI requirements</summary>
 
-Selection and page translation use the configured AI service. BabelDOC requires desktop, an additional runtime/model download, and a personal model service configuration. Provider fees may apply. The paper agent requires a separately installed and configured Pi, Codex, or Claude Code engine. In the mobile app, open a scanned PDF and tap the eBook button to download the optional 15.7 MB OCR pack. Recognition runs on the device and leaves the original PDF intact.
+Selection and page translation use the configured AI service. BabelDOC requires desktop, an additional runtime/model download, and a personal model service configuration. Provider fees may apply. The paper agent requires a separately installed and configured Pi, Codex, or Claude Code engine. On every platform, open a scanned PDF and switch it to an eBook to download the optional OCR pack (15.7 MB in the installed apps, 19.5 MB on the web). Recognition runs on the device and leaves the original PDF intact.
 
 </details>
 

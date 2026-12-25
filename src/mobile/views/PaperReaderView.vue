@@ -4,8 +4,8 @@ import AppSelect from '../../components/AppSelect.vue'
 import PdfPasswordPrompt from '../../components/PdfPasswordPrompt.vue'
 import { usePdfPassword } from '../../composables/usePdfPassword'
 import AppModal from '../components/AppModal.vue'
-import PdfOcrDialog from '../components/PdfOcrDialog.vue'
-import { supportsPdfOcr } from '../services/pdfOcr'
+import PdfOcrDialog from '../../components/PdfOcrDialog.vue'
+import { usePdfEbookEntry } from '../../composables/usePdfEbook'
 import { AutoScrollClock, ScrollAccumulator } from '../../services/autoScroll'
 import { AUTO_SPEED_LEVELS, AUTO_SPEED_STEPS, speedPosition, secondsAtPosition } from '../../services/autoReadSpeed'
 import LevelSlider from '../../components/LevelSlider.vue'
@@ -116,8 +116,7 @@ import TocList, { type TocItem } from '../../components/TocList.vue'
 import PaperAgentSidebar from '../../components/PaperAgentSidebar.vue'
 import ChatMarkdown from '../../components/ChatMarkdown.vue'
 import { paperAgentRuntimeAvailable } from '../../services/paperAgent.ts'
-import { cachedPdfKind, defaultPdfView, pdfOpenView, setPdfViewChoice } from '../../services/pdfReflow/viewMode'
-import { canReflow } from '../../services/pdfReflow/classify'
+import { defaultPdfView, pdfOpenView } from '../../services/pdfReflow/viewMode'
 import { t } from '../../i18n'
 
 const route = useRoute()
@@ -209,10 +208,13 @@ const aiReady = computed(() => aiConfigured())
 /** 归属: 论文/藏书 (藏书 PDF 也走本阅读器, 返回目标随归属) */
 // kind 缺省是历史藏书记录；只有显式标记为 paper 才进入论文功能集。
 const isPaper = computed(() => meta.value?.kind === 'paper')
-const pdfKind = ref(cachedPdfKind(bookId))
-const ebookSwitchable = computed(() => canReflow(pdfKind.value) || supportsPdfOcr())
-const scanDialog = ref<Blob | null>(null)
-const checkingScan = ref(false)
+const { kind: pdfKind, checking: checkingScan, scanFile, switchable: ebookSwitchable, detect: detectKind, switchToEbook, enter: enterEbook } = usePdfEbookEntry({
+  bookId,
+  file: () => (sourcePdfSize.value ? sourceBlob() : null),
+  pages: () => pageCount.value,
+  position: () => ({ page: currentPage.value, y: currentPageYFraction() }),
+  active: () => readerAlive && readerVisible.value,
+})
 const backTarget = computed(() => (isPaper.value ? '/papers' : '/library'))
 const backLabel = computed(() => (isPaper.value ? t('paper.backToPapers') : t('reader.backToLibrary')))
 /** 幻灯片放映 (整页翻页 + 全屏); 放映时不受竖屏单页滚动约束 */
@@ -961,40 +963,6 @@ function currentPageYFraction(): number {
   const h = (pageDims.value[page - 1]?.h ?? 0) * curScale.value
   if (!h) return 0
   return Math.min(1, Math.max(0, (el.scrollTop - pageTop(page)) / h))
-}
-
-async function switchToEbook() {
-  if (!ebookSwitchable.value || checkingScan.value || !sourcePdfSize.value) return
-  // “总是原版”和论文在打开时跳过了类型检测，用户主动切换时才检查。
-  if (!pdfKind.value && supportsPdfOcr()) {
-    checkingScan.value = true
-    try {
-      const { detectPdfKind } = await import('../../services/pdfReflow/client')
-      pdfKind.value = await detectPdfKind(bookId, await (await sourceBlob()).arrayBuffer())
-    } catch {
-      if (readerAlive && readerVisible.value) toast(t('reader.pdfConvertFailed'), 'error')
-      return
-    } finally {
-      checkingScan.value = false
-    }
-  }
-  if (!readerAlive || !readerVisible.value) return
-  if (pdfKind.value === 'scan') {
-    try { scanDialog.value = await sourceBlob() } catch { toast(t('reader.pdfConvertFailed'), 'error') }
-  } else await enterEbook()
-}
-
-async function enterEbook() {
-  if (scanDialog.value) {
-    scanDialog.value = null
-    await nextTick()
-  }
-  if (!readerAlive || !readerVisible.value) return
-  setPdfViewChoice(bookId, 'reflow')
-  const page = currentPage.value
-  const y = currentPageYFraction()
-  if (pageCount.value) await library.saveProgress(bookId, String(page), page / pageCount.value)
-  void router.replace({ path: `/read/${bookId}`, query: { pdfPage: String(page), pdfY: y.toFixed(3) } })
 }
 
 async function openDocumentFolder() {
@@ -3788,9 +3756,7 @@ onMounted(async () => {
     if (fileData && !openView && !pdfKind.value) {
       // 第一次打开: 抽样判定文字版 / 扫描版 (只看文本层, 几页而已), 文字版默认用电子书形态
       try {
-        const { detectPdfKind } = await import('../../services/pdfReflow/client')
-        pdfKind.value = await detectPdfKind(bookId, new Uint8Array(fileData.slice(0)))
-        if (defaultPdfView(meta.value, settings.pdfReflowDefault, pdfKind.value) === 'reflow') {
+        if (defaultPdfView(meta.value, settings.pdfReflowDefault, await detectKind(sourcePdfBlob!)) === 'reflow') {
           void router.replace(`/read/${bookId}`)
           return
         }
@@ -5165,11 +5131,11 @@ onBeforeUnmount(() => clearTimeout(phoneBarsTimer))
     </AppModal>
 
     <PdfOcrDialog
-      v-if="scanDialog"
+      v-if="scanFile"
       :book-id="bookId"
-      :file="scanDialog"
+      :file="scanFile"
       :pages="pageCount"
-      @close="scanDialog = null"
+      @close="scanFile = null"
       @ready="enterEbook"
     />
     <NotesExportDialog

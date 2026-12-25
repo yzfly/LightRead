@@ -1,8 +1,8 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
-import { t } from '../../i18n'
-import { useSettings } from '../../stores/settings'
-import { cancelPdfOcrDownload, installPdfOcr, ocrMegabytes, pdfOcrStatus, type PdfOcrPack } from '../services/pdfOcr'
+import { t } from '../i18n'
+import { useSettings } from '../stores/settings'
+import { ocrMegabytes, pdfOcr, type PdfOcrPack } from '../services/pdfOcr'
 import AppModal from './AppModal.vue'
 
 const props = defineProps<{ bookId: string; file: Blob; pages: number }>()
@@ -26,8 +26,8 @@ const slowTimer = setTimeout(() => { slow.value = true }, 350)
 async function check() {
   phase.value = { kind: 'checking' }
   try {
-    const { hasOcrReflow } = await import('../../services/pdfReflow/client')
-    const pack = await pdfOcrStatus()
+    const { hasOcrReflow } = await import('../services/pdfReflow/client')
+    const pack = await (await pdfOcr()).status()
     const cached = await hasOcrReflow(props.bookId, props.file, pack.version)
     if (closed) return
     if (cached) emit('ready')
@@ -44,7 +44,7 @@ async function start() {
   if (!s.pack.installed) {
     phase.value = { kind: 'downloading', received: s.pack.downloaded, total: s.pack.bytes }
     try {
-      await installPdfOcr(settings.httpProxy, received => {
+      await (await pdfOcr()).install(settings.httpProxy, received => {
         if (phase.value.kind === 'downloading') phase.value.received = received
       })
       phase.value = { kind: 'checking' }
@@ -60,7 +60,7 @@ function cancel() {
   clearTimeout(slowTimer)
   if (closed) return
   closed = true
-  if (phase.value.kind === 'downloading') void cancelPdfOcrDownload().catch(() => {})
+  if (phase.value.kind === 'downloading') void pdfOcr().then(ocr => ocr.cancel()).catch(() => {})
 }
 
 function close() {
@@ -102,7 +102,7 @@ onBeforeUnmount(cancel)
 .ocr-info { padding: var(--space-4) var(--space-5); line-height: 1.65; }
 .ocr-info p { margin: 0; }
 .ocr-info progress { width: 100%; height: 8px; accent-color: var(--brand); }
-.ocr-info .ocr-detail { color: var(--text-2); margin-top: var(--space-2); font-size: 14px; }
+.ocr-info .ocr-detail { color: var(--text-2); margin-top: var(--space-2); font-size: var(--fs-body); }
 .ocr-actions { display: flex; gap: var(--space-3); }
 .ocr-actions .btn { flex: 1; white-space: normal; line-height: 1.3; }
 .ocr-actions .btn-primary { flex: 1.6; }

@@ -5,6 +5,7 @@ sdk: org.gnome.Sdk
 sdk-extensions:
   - org.freedesktop.Sdk.Extension.node22
   - org.freedesktop.Sdk.Extension.rust-stable
+  - org.freedesktop.Sdk.Extension.llvm22
 command: lightread
 finish-args:
   - --share=ipc
@@ -27,10 +28,14 @@ modules:
         XDG_CACHE_HOME: /run/build/lightread/flatpak-node/cache
         TAURI_ENV_PLATFORM: linux
         TAURI_ENV_ARCH: x86_64
+        # Scanned-PDF recognition: bindgen needs libclang, and MNN comes from the source listed below
+        LIBCLANG_PATH: /usr/lib/sdk/llvm22/lib
+        MNN_PREBUILT_CACHE_DIR: /run/build/lightread/mnn
         # Updates come from Flathub: the app does not check for or download updates.
         LIGHTREAD_DISTRIBUTION: flatpak
     build-commands:
       - npm ci --offline
+      - node scripts/ocr-sdk.mjs
       - npm run build
       # portal-dialog: file dialogs go through xdg-desktop-portal, so no filesystem permission is needed
       - cargo build --release --locked --offline --manifest-path src-tauri/Cargo.toml --no-default-features
@@ -52,6 +57,11 @@ modules:
           tag-pattern: ^v([\d.]+)$
       - node-sources.json
       - cargo-sources.json
+      # Same archive and checksum as scripts/ocr-sdk.mjs (packaging/bump.test.mjs checks they agree)
+      - type: file
+        url: https://github.com/zibo-chen/mnn-native-prebuilds/releases/download/mnn-3.6.1-d407447e-r1/mnn-3.6.1-d407447e-r1-linux-x86_64.tar.gz
+        sha256: f1cf3e509deb82769db038f55af7eb63aeab1c5ffd8d4ba80efbf9af38b17474
+        dest: mnn
       - type: file
         path: io.github.yzfly.LightRead.desktop
       - type: file
