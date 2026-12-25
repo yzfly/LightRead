@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict'
+import { readFileSync } from 'node:fs'
 import { registerHooks } from 'node:module'
 import { after, beforeEach, test } from 'node:test'
 import { createHash } from 'node:crypto'
@@ -102,13 +103,16 @@ test('Windows recommends the installer for the running application architecture'
   }
   globalThis.__APP_ARCH__ = ''
   assert.equal(pickRecommendedDownload([arm, x64], 'Windows ARM64')?.url, arm.url)
-  assert.equal(pickRecommendedDownload([arm, x64], win)?.url, x64.url)
+  assert.equal(pickRecommendedDownload([arm, x64], win), null)
+  globalThis.__APP_ARCH__ = 'x86_64'
   assert.equal(pickRecommendedDownload([{ ...x64, name: 'legacy-setup.exe' }], win)?.url, x64.url)
 })
 
 test('Android never falls back to another platform installer when APK is missing', () => {
   assert.equal(pickRecommendedDownload([dmg]), null)
   assert.equal(pickRecommendedDownload([dmg, apk]).url, apk.url)
+  assert.equal(pickRecommendedDownload([dmg, apk], 'Macintosh'), null)
+  globalThis.__APP_ARCH__ = 'aarch64'
   assert.equal(pickRecommendedDownload([dmg, apk], 'Macintosh').url, dmg.url)
   assert.equal(pickRecommendedDownload([apk], 'Windows NT 10.0'), null)
   assert.equal(canInAppInstall(), false)
@@ -744,6 +748,7 @@ test('return from Android permission settings does not reopen an outdated APK', 
 
 test('sidebar and About recheck before opening, preserve architecture and never reuse a stale installer', async () => {
   navigator.userAgent = 'Windows NT 10.0'
+  globalThis.__APP_ARCH__ = 'x86_64'
   const sidebar = useAppUpdate(), about = useAppUpdate()
   const bytes = new TextEncoder().encode('test installer')
   let version = '1.4.0'
@@ -820,3 +825,43 @@ for (const kind of ['appimage', 'deb', 'rpm']) {
     assert.ok(next.url.includes('/v1.6.0/'))
   })
 }
+test('Linux native updates follow the running binary even with a frozen or conflicting user agent', () => {
+  const assets = ['LightRead_3.0.0_aarch64.appimage', 'LightRead_3.0.0_amd64.AppImage',
+    'LightRead_3.0.0_arm64.deb', 'LightRead_3.0.0_amd64.deb',
+    'LightRead-3.0.0-aarch64.rpm', 'LightRead-3.0.0-1.x86_64.rpm',
+  ].map(name => ({ name, url: '/' + name, size: 1 }))
+  // Released x64 clients use a case-sensitive extension match for the recommended AppImage.
+  assert.equal(assets.find(a => /\.AppImage$/.test(a.name)), assets[1])
+  // 没有安装格式信息时推荐 AppImage; deb / rpm 见下面按已安装格式的用例
+  for (const [arm, x64] of [[assets[0], assets[1]]]) {
+    globalThis.__APP_ARCH__ = 'aarch64'
+    assert.equal(pickRecommendedDownload([x64, arm], 'Linux x86_64')?.url, arm.url)
+    assert.equal(pickRecommendedDownload([x64], 'Linux x86_64'), null)
+    globalThis.__APP_ARCH__ = 'x86_64'
+    assert.equal(pickRecommendedDownload([arm, x64], 'Linux aarch64')?.url, x64.url)
+    assert.equal(pickRecommendedDownload([arm], 'Linux aarch64'), null)
+  }
+})
+
+// 2026-12-25 加入 Linux ARM64 包: 已发布的 x64 客户端 (v2.24.0) 只按扩展名取第一个匹配, 列表按文件名排,
+// ARM64 包不能被它们选中。规则照抄 v2.24.0 的 pickDownloads。
+test('released x64 clients still pick the x64 Linux package when ARM64 packages are published', () => {
+  const workflow = readFileSync(new URL('../.github/workflows/release.yml', import.meta.url), 'utf8')
+  const required = [...workflow.slice(workflow.indexOf('for file in "LightRead_'), workflow.indexOf('test -s "$file"'))
+    .matchAll(/"(LightRead[^"]+)"/g)].map(m => m[1].replace('${version}', '3.0.0'))
+  assert.equal(required.length, 10)
+  for (const sorted of [[...required].sort(), [...required].sort((a, b) => a.localeCompare(b, 'en'))]) {
+    assert.equal(sorted.find(n => /\.AppImage$/.test(n)), 'LightRead_3.0.0_amd64.AppImage')
+    assert.equal(sorted.find(n => /\.deb$/.test(n)), 'LightRead_3.0.0_amd64.deb')
+    assert.equal(sorted.find(n => /\.rpm$/.test(n)), 'LightRead-3.0.0-1.x86_64.rpm')
+  }
+})
+
+test('web update check still works when the browser hides its processor architecture', async () => {
+  navigator.userAgent = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64; rv:140.0) Gecko/20100101 Firefox/140.0'
+  globalThis.__APP_ARCH__ = ''
+  const exe = { name: 'LightRead_1.5.0_x64-setup.exe', url: GH_DL + '/v1.5.0/LightRead_1.5.0_x64-setup.exe', size: 1 }
+  state.fetcher = async () => json(release([exe], '1.5.0'))
+  assert.equal(pickRecommendedDownload([exe]), null)
+  assert.equal((await checkUpdate(true)).version, '1.5.0')
+})

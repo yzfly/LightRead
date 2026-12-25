@@ -1,5 +1,6 @@
 import { computed, ref, shallowRef } from 'vue'
 import { t } from '../i18n'
+import { useDownloadArch } from './useDownloadArch.ts'
 import { toast } from '../services/toast'
 import {
   canInAppInstall, checkUpdate, clearPendingInstall, compareVersions, copyLink,
@@ -10,7 +11,12 @@ import {
 
 // One release and one installer per client, shared by the sidebar and About.
 const updateInfo = shallowRef<UpdateInfo | null>(null)
-const downloads = computed(() => updateInfo.value ? pickDownloads(updateInfo.value.assets) : [])
+let cpu: ReturnType<typeof useDownloadArch> | undefined
+const downloads = computed(() => {
+  if (!updateInfo.value) return []
+  cpu ??= useDownloadArch()
+  return pickDownloads(updateInfo.value.assets, navigator.userAgent, cpu.value)
+})
 const recommended = computed(() => downloads.value.find(d => d.recommended))
 const checking = ref(false)
 const checkError = ref('')
@@ -80,7 +86,8 @@ async function runUpdate(kind?: string, copy = false) {
     const option = kind ? downloads.value.find(d => d.kind === kind) : recommended.value
     if (!option) {
       await openDownload(info.pageUrl)
-      return toast(t('update.platformPending'), 'info')
+      // 认不出处理器架构的浏览器: 发布页列出全部安装包, 由读者自己选
+      return cpu?.value ? toast(t('update.platformPending'), 'info') : undefined
     }
     const asset = parseReleaseDownloadUrl(option.url)
     if (!asset || asset.tag.replace(/^(?:app-)?v/, '') !== info.version) {

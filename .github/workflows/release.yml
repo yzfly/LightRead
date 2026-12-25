@@ -187,42 +187,9 @@ jobs:
   # Linux 独立并行构建；最终 publish 等待全部平台与 Rust 最低版本检查。
   desktop-linux:
     needs: preflight
-    runs-on: ubuntu-22.04
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          ref: ${{ inputs.tag || github.ref }}
-      - name: 安装 Linux 依赖
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y libwebkit2gtk-4.1-dev libappindicator3-dev \
-            librsvg2-dev patchelf libasound2-dev cmake libclang-dev rpm
-
-      - uses: actions/setup-node@v4
-        with:
-          node-version: 22
-          cache: npm
-
-      - uses: dtolnay/rust-toolchain@stable
-
-      - uses: swatinem/rust-cache@v2
-        with:
-          workspaces: src-tauri
-          cache-targets: false
-
-      - run: npm ci
-
-      - name: 构建并上传到 Release
-        uses: tauri-apps/tauri-action@v0
-        env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        with:
-          tagName: ${{ inputs.tag || github.ref_name }}
-          releaseName: '${{ inputs.tag || github.ref_name }}'
-          releaseBody: |
-            ${{ github.event.head_commit.message }}
-          releaseDraft: true
-          prerelease: false
+    uses: ./.github/workflows/linux-packages.yml
+    with:
+      ref: ${{ inputs.tag || github.ref }}
 
   rust-floor:
     needs: preflight
@@ -318,6 +285,19 @@ jobs:
           path: windows-arm64
       - name: 上传已在 Windows ARM64 上安装并启动的安装包
         run: gh release upload "$RELEASE_TAG" "windows-arm64/LightRead_${RELEASE_TAG#v}_arm64-installer.exe" --clobber
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: Linux-*
+          path: linux-packages
+          merge-multiple: true
+      - name: 上传已验证的 Linux 安装包
+        run: |
+          version=${RELEASE_TAG#v}
+          # v2.24.0 及以前的 x64 客户端不看架构, 取第一个 *.AppImage / *.deb / *.rpm (列表按文件名排):
+          # AppImage 改小写扩展名让它们认不出; rpm 改名后排在 x86_64 包之后 (见 aboutLinks.ts 的 LINUX_PACKAGES)
+          mv "linux-packages/LightRead_${version}_aarch64.AppImage" "linux-packages/LightRead_${version}_aarch64.appimage"
+          mv "linux-packages/LightRead-${version}-1.aarch64.rpm" "linux-packages/LightRead-${version}-aarch64.rpm"
+          gh release upload "$RELEASE_TAG" linux-packages/* --clobber
       - name: 下载并核对 Release 资产，生成完整 SHA256 清单
         run: |
           mkdir release-assets
@@ -327,7 +307,8 @@ jobs:
           for file in "LightRead_${version}_aarch64.dmg" "LightRead_${version}_x64.dmg" \
                       "LightRead_${version}_x64-setup.exe" "LightRead_${version}_arm64-installer.exe" \
                       "LightRead_${version}_amd64.AppImage" "LightRead_${version}_amd64.deb" \
-                      "LightRead-${version}-1.x86_64.rpm"; do
+                      "LightRead-${version}-1.x86_64.rpm" "LightRead_${version}_aarch64.appimage" \
+                      "LightRead_${version}_arm64.deb" "LightRead-${version}-aarch64.rpm"; do
             test -s "$file" || { echo "::error::缺少本次桌面发布的安装包 $file"; exit 1; }
           done
           # 桌面 Release 不带 APK: 已安装的 App 会采用任何带 APK 的 vX.Y.Z, 混入会把桌面版本推给 App 用户。

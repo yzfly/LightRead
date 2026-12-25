@@ -83,9 +83,10 @@ async function checkAllCandidates(dir) {
   const app = repositoryVersion(undefined, 'android').version
   repositoryVersion(`app-v${app}`, 'ios')
   const files = [
-    ...['aarch64.dmg', 'x64.dmg', 'x64-setup.exe', 'arm64-installer.exe', 'amd64.AppImage', 'amd64.deb']
+    ...['aarch64.dmg', 'x64.dmg', 'x64-setup.exe', 'arm64-installer.exe', 'amd64.AppImage', 'amd64.deb',
+      'aarch64.appimage', 'arm64.deb']
       .map(suffix => `desktop/LightRead_${desktop}_${suffix}`),
-    `desktop/LightRead-${desktop}-1.x86_64.rpm`,
+    `desktop/LightRead-${desktop}-1.x86_64.rpm`, `desktop/LightRead-${desktop}-aarch64.rpm`,
     `app/LightRead_app-v${app}_android_arm64.apk`,
     `app/LightRead_app-v${app}_ios_appstore.ipa`,
     'web/index.html', 'web/sw.js', 'web/manifest.webmanifest',
