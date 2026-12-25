@@ -971,6 +971,8 @@ export default {
   'pdfOcr.failed': 'The download did not finish. What was downloaded is kept. Check your connection and free space, then try again.',
   'pdfOcr.reading': 'Recognizing page {page} of {total}',
   'pdfOcr.resumeHint': 'Completed pages are saved on this device. Switch to ebook again to resume.',
+  'pdfOcr.remaining': 'About {minutes} minutes left',
+  'pdfOcr.remainingSoon': 'Less than a minute left',
   'pdfOcr.pause': 'Pause and read original',
   'pdfOcr.interrupted': 'Recognition stopped. Switch to ebook again to retry.',
   'pdfOcr.storage': 'Uses {size} MB to convert scanned PDFs to ebooks.',

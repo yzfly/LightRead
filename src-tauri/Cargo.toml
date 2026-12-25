@@ -62,6 +62,10 @@ libloading = "0.8"
 tokio = { version = "1.52.3", features = ["macros", "rt", "sync", "time", "fs"] }
 rusqlite = { version = "0.31", features = ["bundled"] }
 fontdb = "0.23"
+# 扫描 PDF 本机识别 (pdf_ocr)。推理引擎随包, 权重由读者按需下载; 静态库由 scripts/ocr-sdk.mjs 取。
+ocr-rs = { version = "=2.4.1", features = ["mnn-static"] }
+image = { version = "0.25", default-features = false, features = ["png"] }
+rayon = "1"
 
 # cargo_metadata 0.19.2 only raised its manifest MSRV to 1.78; its code still
 # compiles on Tauri's declared 1.77.2 floor. Keep the tiny local patch until
@@ -91,12 +95,6 @@ tauri-plugin-global-shortcut = "2"
 llama-cpp-2 = { version = "=0.1.161", default-features = false, features = ["mtmd"], optional = true }
 # 语音生成 (local_llm/tts.rs) 直接用底层接口: 安全封装不暴露它需要的指针
 llama-cpp-sys-2 = { version = "=0.1.161", default-features = false, features = ["mtmd"], optional = true }
-
-# 扫描 PDF 重排仅用于 App。原生引擎随包，权重由读者按需下载。
-[target.'cfg(any(target_os = "android", target_os = "ios"))'.dependencies]
-ocr-rs = { version = "=2.4.1", features = ["mnn-static"] }
-image = { version = "0.25", default-features = false, features = ["png"] }
-rayon = "1"
 
 # Android: C++ 运行库静态链接, APK 里不用再带 libc++_shared.so。
 [target.'cfg(target_os = "android")'.dependencies]

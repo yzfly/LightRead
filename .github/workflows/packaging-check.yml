@@ -210,7 +210,7 @@ jobs:
           open(path, 'w').write(text[:start] + '      - type: dir\n        path: ../..\n        skip: [.git, .flatpak-builder, flatpak_app, repo]\n' + text[end:])
           PY
       # 不用 flatpak-builder action：它总带 --install-deps-from，会去更新镜像里预装的运行时，
-      # 在容器的 overlay 文件系统上报 Invalid cross-device link。这里把缺的两个扩展装进用户目录再构建。
+      # 在容器的 overlay 文件系统上报 Invalid cross-device link。这里把缺的三个扩展装进用户目录再构建。
       # GNOME 51 对应 freedesktop 26.08；清单换运行时版本时这里一起改。
       - name: 构建 Flatpak
         run: |
@@ -219,7 +219,8 @@ jobs:
           mkdir -p "$HOME" "$out"
           flatpak remote-add --user --if-not-exists flathub https://dl.flathub.org/repo/flathub.flatpakrepo
           flatpak install -y --user --noninteractive flathub \
-            org.freedesktop.Sdk.Extension.node22//26.08 org.freedesktop.Sdk.Extension.rust-stable//26.08
+            org.freedesktop.Sdk.Extension.node22//26.08 org.freedesktop.Sdk.Extension.rust-stable//26.08 \
+            org.freedesktop.Sdk.Extension.llvm22//26.08
           flatpak-builder --user --disable-rofiles-fuse --force-clean --state-dir="$out/state" \
             --repo="$out/repo" "$out/build" packaging/flatpak/io.github.yzfly.LightRead.yml
           flatpak build-bundle "$out/repo" io.github.yzfly.LightRead.flatpak io.github.yzfly.LightRead
@@ -240,7 +241,7 @@ jobs:
       - name: 安装 Linux 依赖
         run: |
           sudo apt-get update
-          sudo apt-get install -y libwebkit2gtk-4.1-dev libappindicator3-dev librsvg2-dev patchelf libasound2-dev cmake rpm
+          sudo apt-get install -y libwebkit2gtk-4.1-dev libappindicator3-dev librsvg2-dev patchelf libasound2-dev cmake libclang-dev rpm
       - uses: actions/setup-node@v4
         with:
           node-version: 22

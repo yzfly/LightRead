@@ -15,6 +15,7 @@ on:
       - 'src-tauri/tauri*.conf.json'
       - 'src-tauri/vendor/**'
       - 'scripts/*-windows-arm64.ps1'
+      - 'scripts/ocr-sdk.mjs'
 
 permissions:
   contents: read

@@ -29,36 +29,44 @@ async function live(url) {
 
 const matches = (bytes, font) => bytes.length === font.bytes && sha256(bytes) === font.sha256
 
-async function publish(catalog) {
-  const work = mkdtempSync(join(tmpdir(), 'font-mirrors-'))
+/** 上传到含摘要的地址并回读校验; 线上已有同一份就不重传, 内容不同则报错。返回公开地址 */
+export async function publishImmutable(key, asset, contentType, readBytes) {
+  const url = `${HOST}/${key}`
+  const existing = await live(url)
+  if (existing) {
+    if (!matches(existing, asset)) throw new Error(`${url} 已有另一份内容, 不能覆盖`)
+    console.log(`${key}: 线上已有同一份, 不重传`)
+    return url
+  }
+  const bytes = await readBytes()
+  if (!matches(bytes, asset)) throw new Error(`${key}: 大小或 SHA-256 与登记不符, 不上传`)
+  const work = mkdtempSync(join(tmpdir(), 'publish-asset-'))
   try {
-    for (const font of catalog) {
-      const url = `${HOST}/${mirrorKey(font)}`
-      const existing = await live(url)
-      if (existing) {
-        if (!matches(existing, font)) throw new Error(`${url} 已有另一份内容, 不能覆盖`)
-        console.log(`${font.id}: 线上已有同一份, 不重传`)
-      } else {
-        // GitCode 对浏览器 UA 返回 418, 用应用自己的 UA (services/remoteUserAgent.ts)
-        const res = await fetch(font.url, { headers: { 'user-agent': 'LightRead' } })
-        if (!res.ok) throw new Error(`${font.url}: HTTP ${res.status}`)
-        const bytes = Buffer.from(await res.arrayBuffer())
-        if (!matches(bytes, font)) throw new Error(`${font.url}: 大小或 SHA-256 与登记不符, 不上传`)
-        const file = join(work, font.archive)
-        writeFileSync(file, bytes)
-        execFileSync('npx', ['wrangler', 'r2', 'object', 'put', `${R2_BUCKET}/${mirrorKey(font)}`, '--file', file,
-          '--content-type', 'application/zip', '--cache-control', 'public, max-age=31536000, immutable', '--remote'],
-        // 在 sync-server/ 下运行: 根目录构建会留下 .wrangler/deploy/config.json 干扰 wrangler
-        { stdio: 'inherit', cwd: join(repo, 'sync-server') })
-        const back = await live(url)
-        if (!back || !matches(back, font)) throw new Error(`${url} 回读校验失败`)
-        console.log(`${font.id}: 已上传并回读校验`)
-      }
-      font.mirrors = [url]
-      console.log(`  ${url}  ${font.bytes} 字节  ${font.sha256}`)
-    }
+    const file = join(work, 'asset')
+    writeFileSync(file, bytes)
+    execFileSync('npx', ['wrangler', 'r2', 'object', 'put', `${R2_BUCKET}/${key}`, '--file', file,
+      '--content-type', contentType, '--cache-control', 'public, max-age=31536000, immutable', '--remote'],
+    // 在 sync-server/ 下运行: 根目录构建会留下 .wrangler/deploy/config.json 干扰 wrangler
+    { stdio: 'inherit', cwd: join(repo, 'sync-server') })
   } finally {
     rmSync(work, { recursive: true, force: true })
+  }
+  const back = await live(url)
+  if (!back || !matches(back, asset)) throw new Error(`${url} 回读校验失败`)
+  console.log(`${key}: 已上传并回读校验`)
+  return url
+}
+
+async function publish(catalog) {
+  for (const font of catalog) {
+    const url = await publishImmutable(mirrorKey(font), font, 'application/zip', async () => {
+      // GitCode 对浏览器 UA 返回 418, 用应用自己的 UA (services/remoteUserAgent.ts)
+      const res = await fetch(font.url, { headers: { 'user-agent': 'LightRead' } })
+      if (!res.ok) throw new Error(`${font.url}: HTTP ${res.status}`)
+      return Buffer.from(await res.arrayBuffer())
+    })
+    font.mirrors = [url]
+    console.log(`  ${url}  ${font.bytes} 字节  ${font.sha256}`)
   }
   writeFileSync(CATALOG, `${JSON.stringify(catalog, null, 2)}\n`)
   console.log(`已写 ${CATALOG}`)

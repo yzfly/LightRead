@@ -41,11 +41,11 @@ class ReflowEngine {
   #ready: Promise<void>
   #stopLocal = false
 
-  constructor(bytes: ArrayBuffer) {
-    this.#ready = this.#start(bytes)
+  constructor(file: Blob) {
+    this.#ready = this.#start(file)
   }
 
-  async #start(bytes: ArrayBuffer) {
+  async #start(file: Blob) {
     try {
       if (typeof Worker === 'undefined') throw new Error('no Worker')
       const w = new Worker(new URL('./reflow.worker.ts', import.meta.url), { type: 'module' })
@@ -55,14 +55,14 @@ class ReflowEngine {
         this.#failAll(new Error('pdf-reflow-worker'))
       }
       this.#worker = w
-      const copy = bytes.slice(0)
-      await this.#call('load', { bytes: copy }, undefined, [copy])
+      const bytes = await file.arrayBuffer()
+      await this.#call('load', { bytes }, undefined, [bytes])
     } catch (e) {
       console.warn('[pdf-reflow] worker unavailable, using main thread', e)
       this.#worker?.terminate()
       this.#worker = null
       const mupdf = await initMupdf()
-      this.#local = { mupdf, doc: openPdf(mupdf, new Uint8Array(bytes)) }
+      this.#local = { mupdf, doc: openPdf(mupdf, new Uint8Array(await file.arrayBuffer())) }
     }
   }
 
@@ -108,6 +108,12 @@ class ReflowEngine {
     this.#stopLocal = false
     signal?.addEventListener('abort', () => { this.#stopLocal = true }, { once: true })
     return convertDocToReflow(this.#local!.mupdf, this.#local!.doc, meta, onProgress, () => this.#stopLocal || !!signal?.aborted)
+  }
+
+  async classify(): Promise<PdfKind> {
+    await this.#ready
+    if (this.#worker) return (await this.#call('classify', {})).kind as PdfKind
+    return classifyPdf(samplePdf(this.#local!.doc))
   }
 
   async render(ref: FigureRef): Promise<Uint8Array> {
@@ -177,7 +183,7 @@ export async function openReflowBook(o: OpenReflowOptions): Promise<ReflowBook> 
   let engine: ReflowEngine | null = null
   let disposed = false
   const getEngine = async () => {
-    if (!engine) engine = new ReflowEngine(await o.file.arrayBuffer())
+    if (!engine) engine = new ReflowEngine(o.file)
     return engine
   }
   let pkg = await getReflowPackage(key)
@@ -232,15 +238,14 @@ export async function openReflowBook(o: OpenReflowOptions): Promise<ReflowBook> 
   }
 }
 
-/** 抽样判定 PDF 类型并记住 (主线程, 与原版阅读页共用 MuPDF) */
-export async function detectPdfKind(bookId: string, bytes: ArrayBuffer | Uint8Array): Promise<PdfKind> {
-  const mupdf = await initMupdf()
-  const doc = openPdf(mupdf, bytes instanceof Uint8Array ? bytes : new Uint8Array(bytes))
+/** 抽样判定 PDF 类型并记住 */
+export async function detectPdfKind(bookId: string, file: Blob): Promise<PdfKind> {
+  const engine = new ReflowEngine(file)
   try {
-    const kind = classifyPdf(samplePdf(doc))
+    const kind = await engine.classify()
     setCachedPdfKind(bookId, kind)
     return kind
   } finally {
-    doc.destroy?.()
+    engine.dispose()
   }
 }
