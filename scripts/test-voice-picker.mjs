@@ -153,7 +153,7 @@ test('offline voices: a saved id the catalogue does not know reads with the defa
 
 // 2026-12-12 用户: 离线可以自己设置提前缓存多久 (预设之外可以手动输入)
 test('offline voices: cache-ahead presets plus a custom value clamped to 1–180 minutes', () => {
-  assert.deepEqual([...OFFLINE_CACHE_MINUTES], [15, 30, 60])
+  assert.deepEqual([...OFFLINE_CACHE_MINUTES], [5, 15, 30, 60])
   assert.equal(clampCacheMinutes('45'), 45)
   assert.equal(clampCacheMinutes(' 7.6 '), 8)
   assert.equal(clampCacheMinutes(0), 1)

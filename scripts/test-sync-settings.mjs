@@ -100,6 +100,25 @@ test('书籍文件下载方式 (issue #31): 按设备; 新安装默认打开时�
   }
 })
 
+test('离线语音提前缓存: 旧默认 30 分钟改成 5 分钟, 选过的其他时长保留', () => {
+  const previous = globalThis.localStorage
+  try {
+    for (const [saved, expected] of [
+      [null, 5],
+      [{ version: 18, offlineCacheMinutes: 30 }, 5],
+      [{ version: 18, offlineCacheMinutes: 60 }, 60],
+      [{ version: 18, offlineCacheMinutes: 0 }, 0],
+      [{ version: 19, offlineCacheMinutes: 30 }, 30],
+    ]) {
+      globalThis.localStorage = { getItem: () => (saved ? JSON.stringify(saved) : null) }
+      assert.equal(useSettings(createPinia()).offlineCacheMinutes, expected, JSON.stringify(saved))
+    }
+  } finally {
+    if (previous === undefined) delete globalThis.localStorage
+    else globalThis.localStorage = previous
+  }
+})
+
 test('离线 AI 按设备: 选它只记在 aiOffline (不同步), 联网服务的设置照旧随同步; 旧存档里自己选的「本机模型」迁成 aiOffline', () => {
   assert.equal(SETTINGS_SYNC_SPEC.aiOffline, 'local')
   assert.equal(SETTINGS_SYNC_SPEC.aiLocalModel, 'local')
