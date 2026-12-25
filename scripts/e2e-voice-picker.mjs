@@ -281,9 +281,9 @@ for (const width of widths) {
       await sheet.getByRole('radio', { name: /德语女声/ }).waitFor()
       await sheet.getByRole('button', { name: '收起', exact: true }).first().click()
       assert.equal(await sheet.getByRole('radio', { name: /德语女声/ }).count(), 0)
-      // 2026-12-12 用户: 提前缓存的时长自己定, 最多 1 小时 (默认 30 分钟)
+      // 2026-12-12 用户: 提前缓存的时长自己定, 最多 1 小时; 2026-12-25 默认改为 5 分钟
       const cache = sheet.getByRole('group', { name: '提前缓存' })
-      assert.equal(await cache.getByRole('button', { name: '30 分钟', exact: true }).getAttribute('aria-pressed'), 'true')
+      assert.equal(await cache.getByRole('button', { name: '5 分钟', exact: true }).getAttribute('aria-pressed'), 'true')
       await cache.getByRole('button', { name: '1 小时', exact: true }).click()
       assert.equal((await settings()).offlineCacheMinutes, 60)
       // 预设之外手动输入: 就地展开输入框, 保存后按钮显示所填时长; 超出范围的按 1–180 分钟收紧

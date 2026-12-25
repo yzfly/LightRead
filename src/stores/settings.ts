@@ -158,7 +158,7 @@ export interface FeaturePrefs {
 }
 
 /** 结构版本: 修正历史默认值时递增 */
-const SETTINGS_VERSION = 18
+const SETTINGS_VERSION = 19
 
 /** v3 时代曾并入用户设置的内置书库 (v4 起社区清单独立远程拉取, 此表仅供迁移清理) */
 const BUILTIN_BOOK_REPOS = [
@@ -452,7 +452,7 @@ const defaults: SettingsState = {
   ttsVoice: '',
   edgeVoice: 'zh-TW-HsiaoChenNeural',
   qwenVoice: 'zh_female',
-  offlineCacheMinutes: 30,
+  offlineCacheMinutes: 5,
   sapiVoice: '',
   cloudTtsProvider: 'minimax',
   minimaxRegion: 'cn',
@@ -718,6 +718,8 @@ function load(): SettingsState {
     if ((saved.version ?? 1) < 18 && saved.webdavFileDownload == null && String(saved.webdavUrl ?? '').trim()) {
       merged.webdavFileDownload = 'all'
     }
+    // v19: 离线语音默认提前缓存从 30 分钟改为 5 分钟 (2026-12-25 用户要求); 自己选过别的时长的不动
+    if ((saved.version ?? 1) < 19 && merged.offlineCacheMinutes === 30) merged.offlineCacheMinutes = 5
     if (merged.webdavFileDownload !== 'all') merged.webdavFileDownload = 'onOpen'
     // 正文翻译的显示方式改为按书记 (2026-12-12; 之前是全局的 bookTranslate, 更早是双语对照开关 bilingual):
     // 旧的全局值只交给当时在整本翻译的书 (见 parseBookRecords), 其余的书从「关」开始; 之后不再存这一项
