@@ -103,7 +103,12 @@ function apply(dev, ops, merged) {
       case 'renameBooklist':
         L.booklists[o.id].name = o.name
         break
+      case 'setBooklistSeries':
+        assert.ok(L.booklists[o.id], 'setBooklistSeries on a missing booklist')
+        ;(L.booklistSeries ??= {})[o.id] = o.series
+        break
       case 'deleteBooklist':
+        if (L.booklistSeries) delete L.booklistSeries[o.id]
         delete L.booklists[o.id]
         for (const [k, it] of Object.entries(L.booklistItems)) if (it.booklistId === o.id) delete L.booklistItems[k]
         for (const [k, w] of Object.entries(L.booklistWanted)) if (w.booklistId === o.id) delete L.booklistWanted[k]
@@ -1199,4 +1204,133 @@ test('series order propagates to a device that already has both volumes', () => 
   sync(b, remote, 400)
   assert.deepEqual(b.local.booklistItems, a.local.booklistItems)
   assert.deepEqual(sync(a, remote, 500), [])
+})
+
+// ---- 合集标记 (booklistSeries) ----
+
+const addSeries = (dev, id, tone) => {
+  dev.local.booklists[id] = { name: id, createdAt: 1 }
+  ;(dev.local.booklistSeries ??= {})[id] = tone
+}
+/** 旧客户端: 不认识 booklistSeries, 合集只在设置里 */
+const legacyDoc = (doc, ids, tones = {}, t = 50) => {
+  const { booklistSeries, ...rest } = structuredClone(doc)
+  return { ...rest, settings: { ...rest.settings, seriesIds: { value: ids, stamp: { t, d: 'old' } }, seriesTones: { value: tones, stamp: { t, d: 'old' } } } }
+}
+
+test('series created on two devices before syncing both survive', () => {
+  const remote = new Map()
+  const a = new Device('A')
+  const b = new Device('B')
+  addSeries(a, 'x', 'rose')
+  addSeries(b, 'y', 'teal')
+  sync(a, remote, 100)
+  sync(b, remote, 200)
+  sync(a, remote, 300)
+  assert.deepEqual(a.local.booklistSeries, { x: 'rose', y: 'teal' })
+  assert.deepEqual(b.local.booklistSeries, { x: 'rose', y: 'teal' })
+  assert.deepEqual(sync(b, remote, 400), [])
+})
+
+test('renaming a series and changing its tone on different devices do not overwrite each other', () => {
+  const remote = new Map()
+  const a = new Device('A')
+  const b = new Device('B')
+  addSeries(a, 'x', 'rose')
+  sync(a, remote, 100)
+  sync(b, remote, 200)
+  a.local.booklists.x.name = 'Renamed'
+  b.local.booklistSeries.x = 'teal'
+  sync(a, remote, 300)
+  sync(b, remote, 400)
+  sync(a, remote, 500)
+  for (const dev of [a, b]) {
+    assert.equal(dev.local.booklists.x.name, 'Renamed')
+    assert.equal(dev.local.booklistSeries.x, 'teal')
+  }
+})
+
+test('a cancelled series stays cancelled when a device upgrades later with its old mark', () => {
+  const remote = new Map()
+  const a = new Device('A')
+  addSeries(a, 'x', 'rose')
+  sync(a, remote, 100)
+  a.local.booklistSeries.x = ''
+  sync(a, remote, 200)
+  const late = new Device('L')
+  addSeries(late, 'x', 'rose')
+  sync(late, remote, 300)
+  sync(a, remote, 400)
+  assert.equal(late.local.booklistSeries.x, '')
+  assert.equal(a.local.booklistSeries.x, '')
+  assert.ok(a.local.booklists.x)
+})
+
+test('series marks in an old client document seed the new field and lose to any explicit change', () => {
+  const remote = new Map()
+  const old = new Device('old')
+  old.local.booklists.x = { name: 'x', createdAt: 1 }
+  old.local.booklists.y = { name: 'y', createdAt: 1 }
+  sync(old, remote, 100)
+  remote.set('old', legacyDoc(remote.get('old'), ['x', 'y'], { x: 'rose' }, 9999))
+  const a = new Device('A')
+  a.local.booklists.y = { name: 'y', createdAt: 1 }
+  a.local.booklistSeries = { y: '' }
+  sync(a, remote, 200)
+  assert.equal(a.local.booklistSeries.x, 'rose')
+  assert.equal(a.local.booklistSeries.y, '', 'cancelled before the first sync')
+  assert.deepEqual(sync(a, remote, 300), [])
+})
+
+test('an old client rewriting its document does not erase series marks', () => {
+  const remote = new Map()
+  const a = new Device('A')
+  addSeries(a, 'x', 'rose')
+  sync(a, remote, 100)
+  const old = structuredClone(remote.get('A'))
+  delete old.booklistSeries
+  old.deviceId = 'old'
+  old.booklists.x = { value: { name: 'Old rename', createdAt: 1 }, stamp: { t: 500, d: 'old' } }
+  remote.set('old', old)
+  sync(a, remote, 600)
+  assert.equal(a.local.booklists.x.name, 'Old rename')
+  assert.equal(a.local.booklistSeries.x, 'rose')
+})
+
+test('deleting a series booklist removes it everywhere without reviving the mark', () => {
+  const remote = new Map()
+  const a = new Device('A')
+  const b = new Device('B')
+  addSeries(a, 'x', 'rose')
+  sync(a, remote, 100)
+  sync(b, remote, 200)
+  delete a.local.booklists.x
+  delete a.local.booklistSeries.x
+  sync(a, remote, 300)
+  sync(b, remote, 400)
+  assert.deepEqual(b.local.booklists, {})
+  assert.deepEqual(b.local.booklistSeries, {})
+  assert.deepEqual(sync(a, remote, 500), [])
+})
+
+test('series merge is order independent, idempotent and tolerates malformed fields', () => {
+  const remote = new Map()
+  const a = new Device('A')
+  const b = new Device('B')
+  addSeries(a, 'x', 'rose')
+  addSeries(b, 'x', 'teal')
+  sync(a, remote, 100)
+  const docA = remote.get('A')
+  sync(b, new Map(), 200)
+  const docB = { ...structuredClone(b.base), booklistSeries: { x: { value: 'teal', stamp: { t: 200, d: 'B' } } } }
+  const docC = legacyDoc(docA, ['x', 'z', 7], { z: 'neon' })
+  const docD = { ...legacyDoc(docB, 'broken', 3), booklistSeries: 5 }
+  const ctx = { deviceId: 'M', now: 900 }
+  const want = strip(mergeDocs([docA, docB, docC, docD], ctx))
+  assert.equal(want.booklistSeries.x.value, 'teal')
+  for (const order of [[docD, docC, docB, docA], [docB, docD, docA, docC]]) {
+    assert.deepEqual(strip(mergeDocs(order, ctx)), want)
+  }
+  assert.deepEqual(strip(mergeDocs([mergeDocs([docC, docA], ctx), mergeDocs([docD, docB], ctx)], ctx)), want)
+  assert.deepEqual(strip(mergeDocs([want, docA, docC], ctx)), want)
 })

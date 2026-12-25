@@ -1,24 +1,13 @@
 import Dexie from 'dexie'
 import { ref, watch } from 'vue'
+import { photoToJpeg } from './imageFile.ts'
 
 const db = new Dexie('lightread-wallpapers')
 db.version(1).stores({ images: '' })
 const images = db.table<Blob, string>('images')
 
 export async function storeWallpaper(file: File) {
-  const image = new Image()
-  image.src = URL.createObjectURL(file)
-  try {
-    await image.decode()
-    const canvas = document.createElement('canvas')
-    const scale = Math.min(1, 2048 / Math.max(image.width, image.height))
-    canvas.width = Math.max(1, Math.round(image.width * scale))
-    canvas.height = Math.max(1, Math.round(image.height * scale))
-    canvas.getContext('2d')!.drawImage(image, 0, 0, canvas.width, canvas.height)
-    const blob = await new Promise<Blob | null>(resolve => canvas.toBlob(resolve, 'image/jpeg', .86))
-    if (!blob) throw new Error('image')
-    return await images.add(blob, crypto.randomUUID())
-  } finally { URL.revokeObjectURL(image.src) }
+  return images.add(await photoToJpeg(file, 2048, 0.86), crypto.randomUUID())
 }
 
 // A book layout may still point to a previous global image. Keep shared images

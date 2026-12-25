@@ -62,7 +62,10 @@ try {
   await config.waitFor()
 
   const audition = config.getByRole('button', { name: '试听' })
-  assert.equal(await audition.isDisabled(), true, '没填 Key 时不能试听')
+  await audition.click()
+  await page.getByText('还没有填写 API Key').first().waitFor()
+  await page.locator('.toast').waitFor({ state: 'detached' })
+  assert.equal((await calls()).length, 0, '没填 Key 时不发请求, 只提示')
 
   const key = config.locator('input[type=password]')
   await key.fill('  mm-test-key  ')
@@ -80,7 +83,6 @@ try {
   await page.getByRole('dialog').getByText('阿里云百炼 · 新加坡（国际，实验）').click()
   assert.equal(await key.inputValue(), '', '百炼的 Key 单独保存')
   assert.equal(await key.getAttribute('type'), 'password')
-  assert.equal(await audition.isDisabled(), true, '没填百炼的 Key 时不能试听')
   assert.equal(await config.locator('.cloud-field').count(), 3, '只有服务商、Key、音色三栏')
   await config.getByText('汉字算 2 个', { exact: false }).waitFor()
   await key.fill(' bl-test-key ')
@@ -93,12 +95,12 @@ try {
   assert.deepEqual(
     [preview.provider, preview.region, preview.voice, preview.model, preview.apiKey],
     ['bailian', 'intl', 'Serena', 'qwen3-tts-flash', 'bl-test-key'])
-  await page.waitForFunction(() => !document.querySelector('.cloud-voice .btn')?.disabled, null, { timeout: 10000 })
+  await page.waitForFunction(() => document.querySelector('.cloud-voice .btn')?.textContent.trim() === '试听', null, { timeout: 10000 })
   assert.equal(await page.locator('.toast').count(), 0, '试听的音频放完了, 没有报错')
   const saved = await page.evaluate(() => JSON.parse(localStorage.getItem('lightread-settings')))
   assert.deepEqual(
     [saved.cloudTtsProvider, saved.bailianRegion, saved.bailianVoice, saved.bailianApiKey, saved.minimaxApiKey],
-    ['bailian', 'intl', 'Serena', ' bl-test-key ', '  mm-test-key  '], '百炼的设置写进了本机存储, 没动 MiniMax 的 Key')
+    ['bailian', 'intl', 'Serena', 'bl-test-key', 'mm-test-key'], '百炼的设置写进了本机存储, 没动 MiniMax 的 Key')
   if (shot) await page.screenshot({ path: shot.replace(/(\.\w+)$/, '-bailian$1') })
 
   await config.getByRole('button', { name: '服务商' }).click()
@@ -107,7 +109,7 @@ try {
   await key.fill('db-test-key')
   await config.getByRole('button', { name: '音色' }).click()
   await page.getByRole('dialog').getByText('自定义音色 ID').click()
-  await config.locator('input[spellcheck=false]').fill('zh_female_wanwanxiaohe_moon_bigtts')
+  await config.getByRole('textbox', { name: '音色 ID' }).fill('zh_female_wanwanxiaohe_moon_bigtts')
   if (shot) await page.screenshot({ path: shot })
 
   assert.equal(await page.locator('.tts-hint:visible').count(), 0, 'API 语音不显示其他引擎的说明')
@@ -146,6 +148,7 @@ try {
   await page.evaluate(() => { window.__cloudError = 'cloud_tts:auth:invalid key' })
   const failedFrom = (await calls()).length
   await key.fill('bl-bad-key')
+  await key.press('Enter')
   await page.waitForFunction(from => window.__cloudCalls.slice(from).some(c => c.apiKey === 'bl-bad-key'), failedFrom, { timeout: 15000 })
   await page.getByText('Key 无效，或与所选地域不符', { exact: false }).first().waitFor({ timeout: 15000 })
 
@@ -158,6 +161,7 @@ try {
   await address.fill('https://one.test/v1')
   await key.fill('first-test-key')
   await address.fill('https://two.test/v1/audio/speech')
+  await address.press('Enter')
   assert.equal(await key.inputValue(), '')
   await key.fill('second-test-key')
   const start = (await calls()).length

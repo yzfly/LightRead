@@ -45,11 +45,11 @@ export function sleepCountdown(deadline: number, now: number) {
 }
 
 /** Network outages can recover unattended. Credentials, service limits and invalid audio need attention. */
-export function onlineRetryPolicy(engine: { kind: string; retryable?(error: unknown): boolean }) {
+export function onlineRetryPolicy(engine: { kind: string; retryable?(error: unknown): boolean; unproven?(): boolean }) {
   return {
     retryable: (error: unknown) => engine.kind === 'edge' || !!engine.retryable?.(error),
     recoverable: (error: unknown) => engine.kind === 'edge'
       ? !/构造请求失败|未返回音频|HTTP error: 4(?!08|29)/i.test(String(error))
-      : /^cloud_tts:network:/.test(String((error as Error)?.message ?? error)),
+      : /^cloud_tts:network:/.test(String((error as Error)?.message ?? error)) && !engine.unproven?.(),
   }
 }

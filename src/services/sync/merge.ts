@@ -8,6 +8,7 @@ import type {
   SettingsDoc, SourceVal, Stamp, SyncDoc,
 } from './types'
 import { storedHighlightStyle } from '../highlightStyle.ts'
+import { legacySeries } from '../seriesCore.ts'
 
 // ---- 通用工具 ----
 
@@ -192,6 +193,7 @@ export function buildLocalDoc(
         sources: rekeySources(base.sources),
       }
     : emptyDoc(me, now)
+  const series: Record<string, Reg<string>> = { ...base?.booklistSeries }
   const wanted: Record<string, Reg<BooklistWantedVal>> = base ? { ...(base.booklistWanted ?? {}) } : {}
   if (ctx.deviceName !== undefined) doc.deviceName = ctx.deviceName
   if (ctx.app !== undefined) doc.app = ctx.app
@@ -257,6 +259,12 @@ export function buildLocalDoc(
   }
   for (const id of sortedKeys(local.booklists)) {
     doc.booklists[id] = pickReg(base?.booklists[id], remoteMerged?.booklists[id], local.booklists[id])
+  }
+  // 合集: 基线里没有这条时 (刚从旧版升级) 沿用远端明确设过的; 只有旧设置换算来的 (t = 0) 让位给本机
+  for (const [id, value] of Object.entries(local.booklistSeries ?? {})) {
+    const known = base?.booklistSeries?.[id]
+    const theirs = remoteMerged?.booklistSeries?.[id]
+    series[id] = !known && theirs && theirs.stamp.t > 0 ? theirs : diff(known ?? theirs, value)
   }
   for (const key of sortedKeys(local.booklistItems)) {
     doc.booklistItems[key] = pickReg(
@@ -328,6 +336,7 @@ export function buildLocalDoc(
     }
   }
 
+  if (Object.keys(series).length) doc.booklistSeries = series
   if (Object.keys(wanted).length) doc.booklistWanted = wanted
   return structuredClone(doc)
 }
@@ -441,6 +450,17 @@ function mergeRegs<T>(into: Record<string, Reg<T>>, from: Record<string, Reg<T>>
   for (const [k, reg] of Object.entries(from)) into[k] = lww(into[k], reg)!
 }
 
+/** 旧客户端把合集记在设置里: 没有对应寄存器的补一条 t = 0 的, 任何明确设过的都能盖过它 */
+function seedLegacySeries(doc: SyncDoc): Record<string, Reg<string>> {
+  const settings = isPlainObj(doc.settings) ? doc.settings as SettingsDoc : {}
+  const known = isPlainObj(doc.booklistSeries) ? doc.booklistSeries : {}
+  const out = { ...known }
+  for (const [id, value] of Object.entries(legacySeries(settings.seriesIds?.value, settings.seriesTones?.value))) {
+    out[id] ??= { value, stamp: { t: 0, d: '' } }
+  }
+  return out
+}
+
 /** 合并任意多份文档 (交换律/结合律/幂等). 结果的 deviceId/writtenAt 取 ctx;
  *  deviceName/app 取自 deviceId 为 ctx.deviceId 的文档中最新写入的一份 */
 export function mergeDocs(docs: SyncDoc[], ctx: { deviceId: string; now: number }): SyncDoc {
@@ -452,6 +472,8 @@ export function mergeDocs(docs: SyncDoc[], ctx: { deviceId: string; now: number 
     mergeRegs(out.booklists, doc.booklists)
     mergeRegs(out.booklistItems, doc.booklistItems)
     mergeRegs(out.sources, rekeySources(doc.sources))
+    const series = seedLegacySeries(doc)
+    if (Object.keys(series).length) mergeRegs(out.booklistSeries ??= {}, series)
     if (isPlainObj(doc.booklistWanted)) mergeRegs(out.booklistWanted ??= {}, doc.booklistWanted)
     if (doc.deviceId === ctx.deviceId && (!self || doc.writtenAt > self.writtenAt)) self = doc
   }
@@ -480,7 +502,7 @@ type BookPatch = Extract<ApplyOp, { op: 'updateBook' }>['patch']
 
 /**
  * 计算把合并结果落到本地所需的操作, 按可执行顺序排列:
- * addBook → updateBook → addBooklist/renameBooklist → addAnnotation/updateAnnotation
+ * addBook → updateBook → addBooklist/renameBooklist/setBooklistSeries → addAnnotation/updateAnnotation
  * → addBooklistItem/putWanted → addSource/updateSource → 各类删除 (removeBooklistItem, deleteWanted,
  * deleteAnnotation, deleteBooklist, deleteSource, deleteBook).
  * 例外: 标注的 cfi/text 等不可原地修改的字段变了时, 产出紧挨着的
@@ -561,6 +583,12 @@ export function planApply(merged: SyncDoc, local: LocalState): ApplyOp[] {
       else if (v.name !== ll.name) lists.push({ op: 'renameBooklist', id, name: v.name })
     } else if (ll) {
       delLists.push({ op: 'deleteBooklist', id })
+    }
+  }
+  for (const id of sortedKeys(merged.booklistSeries ?? {})) {
+    const { value } = merged.booklistSeries![id]
+    if (typeof value === 'string' && listAlive(id) && value !== local.booklistSeries?.[id]) {
+      lists.push({ op: 'setBooklistSeries', id, series: value })
     }
   }
 

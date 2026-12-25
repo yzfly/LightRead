@@ -8,6 +8,7 @@
  */
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import AppModal from './AppModal.vue'
+import DraftInput from '../../components/DraftInput.vue'
 import LocalModelPack from '../../components/LocalModelPack.vue'
 import ListenNetworkOption from '../../components/ListenNetworkOption.vue'
 import { t } from '../../i18n'
@@ -119,7 +120,11 @@ const systemRows = computed<VoiceRow[]>(() => [
 // ---- API ----
 const service = computed<CloudService>({
   get: () => cloudServiceOf(settings),
-  set: value => applyCloudService(settings, value),
+  set: value => {
+    // 正在填的 Key 先存进当前服务商，再切换
+    ;(document.activeElement as HTMLElement | null)?.blur?.()
+    applyCloudService(settings, value)
+  },
 })
 const serviceLabel = computed(() => t(SERVICES.find(s => s.value === service.value)!.label))
 const isDoubao = computed(() => settings.cloudTtsProvider === 'doubao')
@@ -342,9 +347,15 @@ onBeforeUnmount(stopPreview)
               <span class="vp-text"><span class="vp-name">{{ t('tts.cloudSetup') }}</span><span class="vp-traits">{{ serviceLabel }} · {{ t(hasKey ? 'tts.cloudKeySet' : 'tts.cloudKeyMissing') }}</span></span>
               <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m9 5 7 7-7 7" /></svg>
             </button>
-            <div v-if="isCustom" class="vp-row">
-              <button class="vp-pick" :disabled="!hasKey || !cloudVoice" @click="pickCloud(cloudVoice)">{{ cloudVoice || t('tts.cloudVoiceId') }}</button>
-              <button class="btn btn-sm" :disabled="busy || !hasKey || !cloudVoice" @click="play('cloud', cloudVoice)">{{ t('tts.audition') }}</button>
+            <div v-if="isCustom" class="vp-list">
+              <div class="vp-row" :class="{ current: isCurrent('cloud', cloudVoice) }">
+                <button class="vp-pick" role="radio" :aria-checked="isCurrent('cloud', cloudVoice)" :disabled="!hasKey || !cloudVoice" @click="pickCloud(cloudVoice)">
+                  <span class="vp-avatar" aria-hidden="true">ID</span>
+                  <span class="vp-text"><span class="vp-name">{{ cloudVoice || t('tts.cloudVoiceId') }}</span></span>
+                  <svg v-if="isCurrent('cloud', cloudVoice)" class="vp-check" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m5 12.5 4.5 4.5L19 7.5" /></svg>
+                </button>
+                <button class="btn btn-sm" :disabled="busy || !hasKey || !cloudVoice" @click="play('cloud', cloudVoice)">{{ t(preview?.key === `cloud:${cloudVoice}` ? 'tts.previewStop' : 'tts.audition') }}</button>
+              </div>
             </div>
             <template v-for="(rows, group) in cloudGroups" :key="group">
               <h3 class="vp-group">{{ t(group === 'female' ? 'tts.cloudGroupFemale' : 'tts.cloudGroupMale') }}</h3>
@@ -385,20 +396,27 @@ onBeforeUnmount(stopPreview)
             <svg v-if="service === s.value" class="vp-check" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m5 12.5 4.5 4.5L19 7.5" /></svg>
           </button>
         </div>
+        <label v-if="isCustom" class="vp-field">
+          <span>{{ t('tts.cloudUrl') }}</span>
+          <DraftInput v-model="speechUrl" :disabled="busy" type="url" placeholder="https://example.com/v1" />
+        </label>
         <label class="vp-field">
           <span>{{ t('tts.cloudKey') }}</span>
-          <input :disabled="busy && isCustom" v-model="apiKey" class="input" type="password" autocomplete="new-password" :placeholder="t('tts.cloudKeyPh')" />
+          <DraftInput :key="settings.cloudTtsProvider" v-model="apiKey" :disabled="busy && isCustom" type="password" autocomplete="new-password" :placeholder="t('tts.cloudKeyPh')" />
         </label>
-        <label v-if="isCustom" class="vp-field"><span>{{ t('tts.cloudUrl') }}</span><input :disabled="busy" v-model.trim="speechUrl" type="url" autocomplete="off" spellcheck="false" class="input" placeholder="https://example.com" /></label>
-        <label v-if="isCustom" class="vp-field"><span>{{ t('tts.cloudModel') }}</span><input :disabled="busy" v-model="settings.customModel" class="input" /></label>
+        <label v-if="isCustom" class="vp-field">
+          <span>{{ t('tts.cloudModel') }}</span>
+          <DraftInput v-model="settings.customModel" :disabled="busy" />
+        </label>
         <label v-if="isCustom" class="vp-field">
           <span>{{ t('tts.cloudVoiceId') }}</span>
-          <input :disabled="busy" v-model.trim="settings.customVoice" class="input" autocomplete="off" spellcheck="false" />
+          <DraftInput v-model="settings.customVoice" :disabled="busy" :placeholder="t('tts.cloudVoiceIdPh')" />
         </label>
+        <p v-if="busy && isCustom" class="vp-note">{{ t('tts.customBusy') }}</p>
         <a v-if="isMimo" class="vp-link" href="https://mimo.mi.com?ref=4FRQEQ" target="_blank" rel="noopener noreferrer">{{ t('tts.mimoRegister') }} ↗</a>
         <label v-if="isDoubao" class="vp-field">
           <span>{{ t('tts.cloudAppId') }}</span>
-          <input v-model="settings.doubaoAppId" class="input" autocomplete="off" :placeholder="t('tts.cloudAppIdPh')" />
+          <DraftInput v-model="settings.doubaoAppId" :placeholder="t('tts.cloudAppIdPh')" />
         </label>
         <button v-else-if="isMinimax" class="vp-link" @click="push('model')">
           <span class="vp-text"><span class="vp-name">{{ t('tts.cloudModel') }}</span><span class="vp-traits">{{ settings.minimaxModel }}</span></span>

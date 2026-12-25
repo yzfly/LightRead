@@ -220,6 +220,10 @@ export class DexieStorage implements LibraryStorage {
     await this.db.booklists.update(id, { name, updatedAt: Date.now() })
   }
 
+  async setBooklistSeries(id: string, series: string) {
+    await this.db.booklists.update(id, { series, updatedAt: Date.now() })
+  }
+
   async deleteBooklist(id: string) {
     await this.db.transaction('rw', this.db.booklists, this.db.booklistItems, this.db.booklistWanted, async () => {
       await this.db.booklistItems.where('booklistId').equals(id).delete()

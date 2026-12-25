@@ -31,4 +31,10 @@ try {
   await check('从右至左', 2, true)
   await check('从左至右', 2, false)
   await check('单页', 1, false)
+  await page.locator('.tp-close').click()
+  // 整页都是图: 轻点右侧要翻页, 不能弹出插图放大窗
+  await page.mouse.click(1250, 450)
+  await page.waitForFunction(() => document.querySelector('foliate-view').renderer.index === 2)
+  assert.equal(await page.locator('.illustration').count(), 0)
+  console.log('PASS tap turns the comic page')
 } finally { await browser.close() }

@@ -131,7 +131,7 @@ async function scanLocal(
     byHash.set(h, list)
   }
   const state: LocalState = {
-    books: {}, annotations: {}, booklists: {}, booklistItems: {}, booklistWanted: {}, sources: {}, sourceTimes: {},
+    books: {}, annotations: {}, booklists: {}, booklistSeries: {}, booklistItems: {}, booklistWanted: {}, sources: {}, sourceTimes: {},
   }
   const idsByHash = new Map<string, string[]>()
   const cloudHashes = new Set<string>()
@@ -175,6 +175,7 @@ async function scanLocal(
   for (const bl of await storage.listBooklists()) {
     booklistIds.add(bl.id)
     state.booklists[bl.id] = { name: bl.name, createdAt: bl.createdAt }
+    if (bl.series !== undefined) state.booklistSeries![bl.id] = bl.series
     for (const item of await storage.listBooklistItems(bl.id)) {
       const hash = hashById.get(item.bookId)
       // 被接替的云端书目上的条目不算: 合并后由导入的这本重新加入
@@ -507,6 +508,11 @@ export async function runSync(deps: SyncDeps): Promise<SyncResult> {
       case 'renameBooklist': {
         if (!scan.booklistIds.has(op.id)) return false
         await storage.renameBooklist(op.id, op.name)
+        return true
+      }
+      case 'setBooklistSeries': {
+        if (!scan.booklistIds.has(op.id)) return false
+        await storage.setBooklistSeries(op.id, op.series)
         return true
       }
       case 'deleteBooklist': {

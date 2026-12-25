@@ -497,17 +497,17 @@ test('分页器合并连续的窗口变化，忽略最小化尺寸，销毁时�
   assert.match(source, /destroy\(\) \{\s*clearTimeout\(this\.#resizeTimer\)/)
 })
 
-// 2026-12-22 新增系列不能让已有文件夹变色，亮色封面不应染满整个文件夹。
-test('系列配色绑定系列自身，保留封面预览和深浅主题配色', () => {
+// 2026-12-22 新增合集不能让已有文件夹变色，亮色封面不应染满整个文件夹。
+test('合集配色绑定合集自身，保留封面预览和深浅主题配色', () => {
   const source = read('src/components/SeriesShelf.vue')
-  assert.match(source, /seriesTone\(list\.id\)/)
-  assert.match(source, /data-theme=['"]dark['"]/)
-  assert.match(source, /saturate\(0?\.\d+\)/)
+  assert.match(source, /seriesTone\(list\.id, list\.series\)/)
+  assert.match(read('src/styles/series-tones.css'), /data-theme=['"]dark['"]/)
+  assert.match(read('src/components/SeriesCovers.vue'), /saturate\(0?\.\d+\)/)
   assert.doesNotMatch(source, /\[i\s*%\s*\d+\]/)
 })
 
-// 2026-12-23 书架选中系列后应能直接编辑和删除，删除时保留藏书。
-test('桌面和 App 的系列都有独立的编辑、删除入口，删除要先确认', () => {
+// 2026-12-23 书架选中合集后应能直接编辑和删除，删除时保留藏书。
+test('桌面和 App 的合集都有独立的编辑、删除入口，删除要先确认', () => {
   const shelf = read('src/components/SeriesShelf.vue')
   assert.match(shelf, /class="edit-series"[^>]*@click="edit\(active\)"/)
   assert.match(shelf, /class="delete-series"[^>]*@click="emit\('delete', active\)"/)
@@ -542,6 +542,20 @@ test('1bb63251 已有划线改色并按章折叠，不影响全部导出', () =>
   }
   const groups = read('src/components/HighlightChapters.vue')
   for (const key of ['notes.expandAll', 'notes.collapseAll', 'aria-expanded']) assert.ok(groups.includes(key))
+})
+
+// 2026-12-24 功能复核：漫画整页都是图，加了「点图放大」后轻点只会弹放大窗，不能翻页也呼不出工具栏。
+test('漫画和整页图片的书轻点仍是翻页，文字书里的插图可以放大', async () => {
+  const { imagesArePages } = await import('../src/services/readerMedia.ts')
+  const book = (size, n = 20) => ({ book: { sections: Array.from({ length: n }, () => ({ size })) } })
+  assert.equal(imagesArePages({ isFixedLayout: true }), true)
+  assert.equal(imagesArePages(book(700)), true)
+  assert.equal(imagesArePages(book(30000)), false)
+  assert.equal(imagesArePages(book(700, 2)), false, '只有封面和短章的小书仍按文字书处理')
+  assert.equal(imagesArePages(undefined), false)
+  for (const root of ['src', 'src/mobile']) {
+    assert.match(read(`${root}/views/ReaderView.vue`), /!imagesArePages\(view\) && zoom\(target\)/)
+  }
 })
 // 2026-12-24 反馈复核：继续阅读卡无法隐藏；选区调整误翻页时无法在卡内修订。
 test('206d2210 继续阅读可隐藏；70c9deba 金句独立草稿', () => {

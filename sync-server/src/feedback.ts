@@ -144,7 +144,7 @@ async function notifyFeedback(env: Env, input: {
   priority?: string
   wishId?: string | null
 }): Promise<void> {
-  if (!env.RESEND_API_KEY) return
+  if (!env.RESEND_API_KEY || !env.AUTHOR_EMAIL) return
   const text = feedbackNotificationText(input)
   try {
     const res = await fetch('https://api.resend.com/emails', {
@@ -155,7 +155,7 @@ async function notifyFeedback(env: Env, input: {
       },
       body: JSON.stringify({
         from: env.MAIL_FROM,
-        to: [FEEDBACK_MAILBOX],
+        to: [env.AUTHOR_EMAIL],
         subject: `轻阅新读者反馈 · ${input.kind === 'bug' ? '问题' : input.kind === 'feature' ? '功能建议' : input.kind === 'wish' ? '许愿' : '其他'} · ${input.source || 'app'} · ${input.platform || '未填写'}`,
         text,
       }),
@@ -293,7 +293,7 @@ const NO_STORE = { 'cache-control': 'no-store' }
 
 /** Send one digest for the backlog that existed before per-feedback notices were enabled. */
 export async function notifyNewFeedback(env: Env, db: D1Database): Promise<Response> {
-  if (!env.RESEND_API_KEY) return json(503, { error: 'email_not_configured' }, NO_STORE)
+  if (!env.RESEND_API_KEY || !env.AUTHOR_EMAIL) return json(503, { error: 'email_not_configured' }, NO_STORE)
   const rows = await db
     .prepare("SELECT id, created_at, kind, text, contact, version, platform, account_email, log_size, status, note, source, priority, wish_id FROM feedback WHERE status = 'new' ORDER BY created_at DESC LIMIT 200")
     .all<FeedbackRow>()
@@ -326,7 +326,7 @@ export async function notifyNewFeedback(env: Env, db: D1Database): Promise<Respo
       },
       body: JSON.stringify({
         from: env.MAIL_FROM,
-        to: [FEEDBACK_MAILBOX],
+        to: [env.AUTHOR_EMAIL],
         subject: `轻阅读者反馈待处理 · ${items.length} 条`,
         text,
       }),

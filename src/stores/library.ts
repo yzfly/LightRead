@@ -5,8 +5,10 @@ import { getStorage, newId } from '../storage'
 import { createCoverResolver } from '../services/coverRepair'
 import { planAutoLink, planListImport, type BooklistEntry } from '../services/booklists'
 import { clearBookReadingLog, recordReading } from '../services/readingLog.ts'
+import { adoptLegacySeries } from '../services/series'
 import { createDexieSyncStore } from '../services/sync/baseline.ts'
 import { activeAgentTurn, cleanupAgentPaper, paperAgentRuntimeAvailable, stopAgentTurn } from '../services/paperAgent.ts'
+import { useSettings } from './settings'
 
 const resolveCover = createCoverResolver({
   storage: {
@@ -33,6 +35,7 @@ export const useLibrary = defineStore('library', {
   actions: {
     async refresh() {
       const storage = await getStorage()
+      await adoptLegacySeries(storage, useSettings())
       const [books, booklists] = await Promise.all([
         storage.listBooks(),
         storage.listBooklists(),
@@ -115,6 +118,15 @@ export const useLibrary = defineStore('library', {
       const booklist = this.booklists.find(item => item.id === id)
       if (booklist) {
         booklist.name = name
+        booklist.updatedAt = Date.now()
+      }
+    },
+    async setBooklistSeries(id: string, series: string) {
+      const storage = await getStorage()
+      await storage.setBooklistSeries(id, series)
+      const booklist = this.booklists.find(item => item.id === id)
+      if (booklist) {
+        booklist.series = series
         booklist.updatedAt = Date.now()
       }
     },

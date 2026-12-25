@@ -3,6 +3,9 @@ import { test } from 'node:test'
 import { createPinia } from 'pinia'
 import { useSettings, settingsDefaults } from '../src/stores/settings.ts'
 import { screenLayout, resolveReaderPrefs, resolvePdfPrefs, emptyLayoutOverrides, restoreLayoutOverrides } from '../src/services/adaptiveLayout.ts'
+import { effectScope } from 'vue'
+import { enterBookLayout } from '../src/services/bookTypography.ts'
+import { engagePreset, releasePreset } from '../src/services/readingModes/presets.ts'
 import { readingViewport } from '../src/services/readingViewport.ts'
 import { readSyncedSettings, createSettingsSyncPort, initSettingsMeta } from '../src/services/sync/settingsSync.ts'
 const base = settingsDefaults()
@@ -89,4 +92,30 @@ test('旧客户端偏好不覆盖更新的恢复自动标记, 推断标记沿用
  assert.deepEqual(port.read().stamps['layoutOverrides.reader.fontSize'],{t:300,d:'old'})
  port.apply([{path:'reader.fontSize',value:18,stamp:{t:400,d:'new'},changed:true},{path:'layoutOverrides.reader.fontSize',value:false,stamp:{t:400,d:'new'},changed:true}])
  assert.equal(s.layoutOverrides.reader.fontSize,false)
+})
+
+test('单独排版的书也听夜间 / 大字的, 关掉后书和全局各回各的值',()=>{
+ globalThis.localStorage={getItem:()=>null,setItem(){},removeItem(){}}
+ const scope=effectScope()
+ try {
+  const s=useSettings(createPinia()),read=k=>s.reader[k.slice(7)]
+  const write=w=>{for(const [k,v] of Object.entries(w))s.reader[k.slice(7)]=v}
+  const on=(id,values)=>{const r=engagePreset(s.readingMode.presets,id,values,read);write(r.writes);s.readingMode.presets=r.records}
+  const off=id=>{const r=releasePreset(s.readingMode.presets,id,read);write(r.writes);s.readingMode.presets=r.records}
+  s.setReaderPreference('theme','light');s.setReaderPreference('fontSize',18)
+  scope.run(()=>enterBookLayout('b',s.reader));s.toggleBookLayout()
+  s.setReaderPreference('theme','sepia');s.setReaderPreference('fontSize',22)
+  on('night',{'reader.theme':'dark'});on('largeText',{'reader.fontSize':30})
+  assert.equal(s.readerPrefs.theme,'dark');assert.equal(s.readerPrefs.fontSize,30)
+  s.setReaderPreference('fontSize',34);assert.equal(s.readerPrefs.fontSize,34)
+  off('largeText');off('night')
+  assert.equal(s.readerPrefs.theme,'sepia');assert.equal(s.readerPrefs.fontSize,22)
+  assert.equal(s.reader.theme,'light');assert.equal(s.reader.fontSize,18)
+  // 夜间里给这本书挑配色: 只改这本, 其他书回到原来的配色
+  on('night',{'reader.theme':'dark'});s.setReaderPreference('theme','green')
+  assert.equal(s.readerPrefs.theme,'green');assert.equal(s.reader.theme,'light');assert.deepEqual(s.readingMode.presets,{})
+  // 模式开着时才切到单独排版: 不把临时值记成这本书的
+  s.toggleBookLayout();on('largeText',{'reader.fontSize':30});s.toggleBookLayout();off('largeText')
+  assert.equal(s.readerPrefs.fontSize,18)
+ } finally { scope.stop();delete globalThis.localStorage }
 })

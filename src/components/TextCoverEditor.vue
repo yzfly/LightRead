@@ -13,11 +13,13 @@ const busy = ref(false)
 async function change(file: File | null) {
   if (busy.value) return
   busy.value = true
+  let failed: string = 'layout.badImage'
   try {
     const image = file ? await photoCover(file) : null
+    failed = file ? 'layout.coverSaveFailed' : 'layout.coverRemoveFailed'
     await saveTextCover(await getStorage(), props.book, library.coverUrls, image)
   } catch {
-    toast(t('layout.badImage'), 'error')
+    toast(t(failed), 'error')
   } finally {
     busy.value = false
   }
@@ -50,7 +52,7 @@ function choose() {
 .actions { flex-wrap: wrap; gap: var(--space-1); }
 .actions button { min-height: 44px; }
 .controls { flex: 1; min-width: 0; }
-small { display: block; color: var(--text-2); font-size: var(--fs-caption); line-height: 1.5; }
+small { display: block; margin-top: var(--space-1); color: var(--text-2); font-size: var(--fs-caption); line-height: 1.5; }
 img, .cover-title { width: 66px; height: 94px; object-fit: cover; border-radius: var(--radius-sm); background: var(--surface-2); }
 .cover-title { padding: var(--space-2); overflow: hidden; font-size: var(--fs-caption); overflow-wrap: anywhere; }
 </style>

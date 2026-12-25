@@ -6286,7 +6286,7 @@ onBeforeUnmount(() => {
   border-bottom-width: 2px;
   border-radius: 6px;
   background: var(--bg);
-  color: var(--text-1);
+  color: var(--text);
   font: 600 11px/1.35 ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
   text-align: center;
   white-space: nowrap;

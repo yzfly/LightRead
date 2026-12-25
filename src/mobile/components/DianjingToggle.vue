@@ -36,7 +36,7 @@ const levels: ReadonlyArray<{ value: DjLevel; key: string }> = [
 const wg = computed(() => settings.readingMode.wordGuide)
 const guideColor = computed(() => wg.value.color ?? GUIDE_COLOR_DEFAULT)
 /** 色块按当前正文主题显示实际颜色 (夜间用亮色) */
-const swatchTheme = computed(() => resolveReaderTheme(settings.reader.theme, resolvedTheme.value === 'dark'))
+const swatchTheme = computed(() => resolveReaderTheme(settings.readerPrefs.theme, resolvedTheme.value === 'dark'))
 const status = computed(() => props.dj.status.value)
 const pct = computed(() => Math.round(props.dj.progress.value * 100))
 
@@ -109,7 +109,7 @@ function openOutline() {
   emit('open-outline')
 }
 const strengthLabel = computed(() => WORD_GUIDE_STOPS.reduce((best, stop) => Math.abs(stop.value - guideIntensity(wg.value)) < Math.abs(best.value - guideIntensity(wg.value)) ? stop : best, WORD_GUIDE_STOPS[0]!))
-const previewPaper = computed(() => resolveReaderColors(settings.reader.theme, resolvedTheme.value === 'dark', { eink: settings.readingMode.eink.enabled }))
+const previewPaper = computed(() => resolveReaderColors(settings.readerPrefs.theme, resolvedTheme.value === 'dark', { eink: settings.readingMode.eink.enabled }))
 const previewColors = computed(() => {
   const theme = previewPaper.value
   return dianjingAppearance(theme.fg, theme.bg, swatchTheme.value, guideColor.value, guideIntensity(wg.value), settings.readingMode.eink.enabled)

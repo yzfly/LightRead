@@ -1,0 +1,18 @@
+/* 合集配色: wash 底色 / panel 函套面板 / ink 文字与强调 (在 wash、panel 上都 ≥4.5:1)。桌面与 App 共用 */
+[data-series-tone='pine'] { --tone-wash: #e3ede5; --tone-panel: #cfdfd3; --tone-ink: #2c5a47; }
+[data-series-tone='mist'] { --tone-wash: #e2e9f1; --tone-panel: #cdd9e6; --tone-ink: #355270; }
+[data-series-tone='clay'] { --tone-wash: #f5e5dc; --tone-panel: #ebd0c2; --tone-ink: #7d3f29; }
+[data-series-tone='iris'] { --tone-wash: #eae4f1; --tone-panel: #d9cfe6; --tone-ink: #5a4779; }
+[data-series-tone='amber'] { --tone-wash: #f5ebd3; --tone-panel: #ead9b1; --tone-ink: #6b4b0c; }
+[data-series-tone='lake'] { --tone-wash: #deedee; --tone-panel: #c5dfe1; --tone-ink: #1f5c65; }
+[data-series-tone='rose'] { --tone-wash: #f6e3e6; --tone-panel: #ebccd2; --tone-ink: #82374c; }
+[data-series-tone='stone'] { --tone-wash: #e9e9ea; --tone-panel: #d8d9dc; --tone-ink: #42484f; }
+
+[data-theme='dark'] [data-series-tone='pine'] { --tone-wash: #202c26; --tone-panel: #2a3b32; --tone-ink: #a9d0ba; }
+[data-theme='dark'] [data-series-tone='mist'] { --tone-wash: #202933; --tone-panel: #2b3745; --tone-ink: #aec6e0; }
+[data-theme='dark'] [data-series-tone='clay'] { --tone-wash: #33251f; --tone-panel: #463127; --tone-ink: #e8b8a2; }
+[data-theme='dark'] [data-series-tone='iris'] { --tone-wash: #2a2534; --tone-panel: #383146; --tone-ink: #cdbbe6; }
+[data-theme='dark'] [data-series-tone='amber'] { --tone-wash: #302919; --tone-panel: #433920; --tone-ink: #e3c988; }
+[data-theme='dark'] [data-series-tone='lake'] { --tone-wash: #1b2b2d; --tone-panel: #25393c; --tone-ink: #9fd0d6; }
+[data-theme='dark'] [data-series-tone='rose'] { --tone-wash: #332327; --tone-panel: #463034; --tone-ink: #ecb4c0; }
+[data-theme='dark'] [data-series-tone='stone'] { --tone-wash: #26282c; --tone-panel: #33363b; --tone-ink: #cdd0d5; }

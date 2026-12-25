@@ -85,6 +85,7 @@ test('A → B: 书文件、标注、书单、书源沿用原 id; B 阅读 + 删�
     bookId: bookA, kind: 'highlight', cfi: 'epubcfi(/6/2)', text: '给岁月以文明', color: 'yellow', createdAt: clock,
   })
   const listId = await A.storage.createBooklist('科幻书单', { createdAt: clock })
+  await A.storage.setBooklistSeries(listId, 'rose')
   await A.storage.addBooksToBooklist(listId, [bookA], { addedAt: clock + 5 })
   await A.storage.addSource({ title: '我的 calibre', url: 'https://calibre.local/opds', kind: 'opds', builtin: false, addedAt: clock, username: 'me', password: 'pw' })
 
@@ -114,7 +115,7 @@ test('A → B: 书文件、标注、书单、书源沿用原 id; B 阅读 + 删�
   const annsB = await B.storage.listAnnotations(bookB.id)
   assert.deepEqual(annsB.map(a => [a.id, a.text]), [[annId, '给岁月以文明']])
   const listsB = await B.storage.listBooklists()
-  assert.deepEqual(listsB.map(l => [l.id, l.name]), [[listId, '科幻书单']])
+  assert.deepEqual(listsB.map(l => [l.id, l.name, l.series]), [[listId, '科幻书单', 'rose']])
   assert.equal(listsB[0].createdAt, bookB.addedAt, '沿用创建时间')
   assert.deepEqual(await B.storage.listBooklistItems(listId), [{ bookId: bookB.id, addedAt: listsB[0].createdAt + 5 }])
   const srcB = (await B.storage.listSources()).filter(s => !s.builtin)

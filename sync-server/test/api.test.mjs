@@ -1430,6 +1430,8 @@ test('许愿箱：单次授权、不可见草稿、确认、私有附件、作�
   )
   assert.equal((await call('DELETE', '/v1/me', { token })).status, 204)
   assert.equal((await call('GET', admin + file, { token: author.token })).status, 404)
+  const left = (await jsonOf(await call('GET', '/v1/admin/feedback?status=all', { token: author.token }))).items
+  assert.ok(!left.some(i => i.wishId === id), '注销后反馈中心不再留许愿正文')
 })
 
 test('许愿箱：A2A、直接发送、撤销、网页与外部来源去重', async () => {
@@ -1453,6 +1455,12 @@ test('许愿箱：A2A、直接发送、撤销、网页与外部来源去重', as
   const appWish = await jsonOf(await call('POST', p, { token, body: { text: 'app' } }))
   const appProjected = (await jsonOf(await admin('/v1/admin/feedback?status=new'))).items.find(i => i.wishId === appWish.id)
   assert.deepEqual({ kind: appProjected.kind, source: appProjected.source, text: appProjected.text }, { kind: 'wish', source: 'app', text: 'app' })
+  // 愿望正文只给作者和管理员令牌, 其他读者和匿名请求都拿不到
+  const { token: stranger } = await login('wish-stranger@example.com')
+  for (const other of [stranger, undefined]) {
+    assert.equal((await call('GET', '/v1/admin/feedback?status=all', { token: other })).status, 401)
+    assert.ok([401, 404].includes((await call('GET', `${p}/${appWish.id}`, { token: other })).status))
+  }
   assert.equal((await call('POST', p + '/web', { body: { text: 'web' } })).status, 201)
   assert.equal((await call('POST', '/v1/admin/wishes/import', {
     token: WISH_IMPORT_TOKEN, body: { source: 'email', externalId: '1234', text: 'wrong source' }

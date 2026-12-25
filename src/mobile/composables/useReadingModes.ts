@@ -268,7 +268,7 @@ export function useReadingModes(opts: UseReadingModesOptions) {
   }
 
   // ---- 夜间 (手动开为预设 night, 定时开为 nightAuto: 离开时间段时只关定时开的那个, 重启后也认得) ----
-  const theme = computed(() => settings.reader.theme as ThemeName)
+  const theme = computed(() => settings.readerPrefs.theme as ThemeName)
   const nightOn = computed(() => isNightTheme(theme.value, appDark()))
 
   function setNight(on: boolean, by: 'user' | 'schedule' = 'user') {
@@ -280,7 +280,7 @@ export function useReadingModes(opts: UseReadingModesOptions) {
     for (const id of ['nightAuto', 'night']) {
       if (settings.readingMode.presets[id] && theme.value === 'dark') release(id)
     }
-    if (isNightTheme(theme.value, appDark())) settings.reader.theme = themeAfterRelease(theme.value, 'night', appDark())
+    if (isNightTheme(theme.value, appDark())) settings.setReaderPreference('theme', themeAfterRelease(theme.value, 'night', appDark()))
   }
   function toggleNight() { setNight(!nightOn.value) }
 
@@ -294,7 +294,7 @@ export function useReadingModes(opts: UseReadingModesOptions) {
       return
     }
     if (settings.readingMode.presets.eyeCare && isEyeCareTheme(theme.value)) release('eyeCare')
-    if (isEyeCareTheme(theme.value)) settings.reader.theme = themeAfterRelease(theme.value, 'eyeCare', appDark())
+    if (isEyeCareTheme(theme.value)) settings.setReaderPreference('theme', themeAfterRelease(theme.value, 'eyeCare', appDark()))
     reminderDue.value = false
   }
   function toggleEyeCare() { setEyeCare(!eyeCareOn.value) }
@@ -303,10 +303,12 @@ export function useReadingModes(opts: UseReadingModesOptions) {
     if (eyeCareOn.value) engage('eyeCare', { 'reader.theme': v })
   }
 
-  // 用户在设置里直接换了主题: 夜间 / 护眼的快照不再适用, 丢掉 (下次开关从当时的主题记起)
   watch(theme, th => {
     // 护眼的底色就是排版里最后选的暖色主题 (不再单独选一份)
     if (isEyeCareTheme(th)) settings.readingMode.eyeCare.theme = th as 'sepia' | 'green'
+  })
+  // 用户在设置里直接换了主题: 夜间 / 护眼的快照不再适用, 丢掉 (下次开关从当时的主题记起)
+  watch(() => settings.reader.theme, th => {
     for (const id of ['night', 'nightAuto', 'eyeCare']) {
       const cur = settings.readingMode.presets
       const rec = cur[id]

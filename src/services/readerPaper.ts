@@ -6,6 +6,13 @@ export function readerWidth(choice: ReadingWidth, defaultWidth: number) {
   return defaultWidth
 }
 
+/** 接受 fff / #FFF / ffead1 等写法, 统一成 #rrggbb; 认不出返回 undefined */
+export function normalizeHex(input: string) {
+  const hex = input.trim().toLowerCase().replace(/^#/, '')
+  if (/^[a-f\d]{6}$/.test(hex)) return '#' + hex
+  if (/^[a-f\d]{3}$/.test(hex)) return '#' + hex.replace(/./g, '$&$&')
+}
+
 export function paperPalette(hex?: string) {
   if (!hex || !/^#[a-f\d]{6}$/i.test(hex)) return
   const linear = (start: number) => {

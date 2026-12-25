@@ -80,6 +80,8 @@ export interface BooklistRec {
   name: string
   createdAt: number
   updatedAt: number
+  /** 合集的配色名 (services/seriesCore.ts); 空串 = 取消过的合集, 缺省 = 一直是普通书单 */
+  series?: string
 }
 
 export interface BooklistItemRec {
@@ -176,6 +178,8 @@ export interface LibraryStorage {
   /** opts.id / opts.createdAt: 同步时沿用其他设备的书单 id 与创建时间 */
   createBooklist(name: string, opts?: { id?: string; createdAt?: number }): Promise<string>
   renameBooklist(id: string, name: string): Promise<void>
+  /** 标为合集并记下配色; 空串取消合集, 书单和书都保留 */
+  setBooklistSeries(id: string, series: string): Promise<void>
   deleteBooklist(id: string): Promise<void>
   listBooklistBookIds(booklistId: string): Promise<string[]>
   /** 书单条目 (含加入时间), 按加入时间升序 */

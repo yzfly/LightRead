@@ -46,6 +46,7 @@ import { t } from '../../i18n/index.ts'
 import { draftHasTag, parseTagDraft, toggleTagInDraft } from '../../services/tagDraft.ts'
 import { useSettings } from '../../stores/settings.ts'
 import BooklistMove from '../../components/BooklistMove.vue'
+import { isSeries } from '../../services/seriesCore.ts'
 import { orderLists } from '../../services/booklistOrder.ts'
 
 const router = useRouter()
@@ -250,7 +251,7 @@ const activeBooklist = computed(() =>
 const orderedBooklists = computed(() => orderLists(library.booklists, settings.booklistOrder))
 
 
-const inSeries = computed(() => !!activeBooklistId.value && settings.seriesIds.includes(activeBooklistId.value))
+const inSeries = computed(() => isSeries(activeBooklist.value))
 // Number the complete series before applying search, tags or an alternate sort.
 const volumeNumbers = computed(() => {
   if (!inSeries.value) return new Map<string, number>()
@@ -595,7 +596,7 @@ const seriesEditor = ref<InstanceType<typeof SeriesEditor>>()
 function seriesSaved(id: string) {
   if (manageMode.value) toggleManage()
   openBooklist(id)
-  if (settings.seriesIds.includes(id)) sortBy.value = 'series'
+  if (isSeries(library.booklists.find(item => item.id === id))) sortBy.value = 'series'
 }
 
 function chooseBooks() {
@@ -1054,7 +1055,7 @@ async function batchClearTags() {
       <button :class="{ active: showBooklistOverview || (!!activeBooklistId && !inSeries) }" :aria-pressed="showBooklistOverview || (!!activeBooklistId && !inSeries)" @click="showBooklists">{{ t('library.booklists') }}</button>
     </nav>
     <SeriesEditor ref="seriesEditor" @saved="seriesSaved" />
-    <SeriesShelf v-if="!paperMode && library.loaded && !manageMode && (kindBooks.length || settings.seriesIds.length) && !showBooklistOverview" :active="activeBooklistId" :deleting="deleting" @edit="id => seriesEditor?.edit(id)" @delete="deleteBooklist" @open="openBooklist" />
+    <SeriesShelf v-if="!paperMode && library.loaded && !manageMode && (kindBooks.length || library.booklists.some(isSeries)) && !showBooklistOverview" :active="activeBooklistId" :deleting="deleting" @edit="id => seriesEditor?.edit(id)" @delete="deleteBooklist" @read="openBook" @open="openBooklist" />
 
     <!-- 手机选择模式: 顶部「取消 · 已选 N 本 · 全选」 -->
     <div v-if="phone && manageMode" class="phone-selectbar">
@@ -1077,7 +1078,7 @@ async function batchClearTags() {
       <div v-if="visibleBooklists.length" class="booklist-tiles">
         <button v-for="item in visibleBooklists" :key="item.id" class="booklist-tile" @click="openBooklist(item.id)">
           <span class="booklist-tile-icon" aria-hidden="true"><svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.7"><path d="M4 5h5v15H4zM10 4h5v16h-5zM17 5l4 1-3 14-4-1" /></svg></span>
-          <span class="booklist-tile-copy"><strong>{{ item.name }}</strong><small><template v-if="settings.seriesIds.includes(item.id)">{{ t('series.title') }} · </template>{{ t('library.bookCount', { count: booklistCount(item.id) }) }}<template v-if="library.booklistWanted[item.id]?.length"> · {{ t('v2.wantedCount', { count: library.booklistWanted[item.id].length }) }}</template></small></span>
+          <span class="booklist-tile-copy"><strong>{{ item.name }}</strong><small><template v-if="isSeries(item)">{{ t('series.title') }} · </template>{{ t('library.bookCount', { count: booklistCount(item.id) }) }}<template v-if="library.booklistWanted[item.id]?.length"> · {{ t('v2.wantedCount', { count: library.booklistWanted[item.id].length }) }}</template></small></span>
           <svg class="booklist-tile-chevron" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="m9 5 7 7-7 7" /></svg>
         </button>
       </div>
@@ -1484,7 +1485,7 @@ async function batchClearTags() {
               <svg viewBox="0 0 24 24" width="16" height="16"><path fill="currentColor" d="M5 4a2 2 0 0 1 2-2h9a3 3 0 0 1 3 3v15a1 1 0 0 1-1.45.9L12 18.12 6.45 20.9A1 1 0 0 1 5 20V4zm2 0v14.38l4.55-2.28a1 1 0 0 1 .9 0L17 18.38V5a1 1 0 0 0-1-1H7z"/></svg>
             </span>
             <span class="booklist-picker-name">{{ item.name }}</span>
-            <span class="booklist-picker-count">{{ settings.seriesIds.includes(item.id) ? t('series.title') + ' · ' : '' }}{{ t('library.booklistBooks', { count: booklistCount(item.id) }) }}</span>
+            <span class="booklist-picker-count">{{ isSeries(item) ? t('series.title') + ' · ' : '' }}{{ t('library.booklistBooks', { count: booklistCount(item.id) }) }}</span>
             <span class="booklist-picker-add">{{ t(pendingBooks[item.id]?.length ? 'common.add' : 'series.already') }}</span>
           </button>
         </div>
@@ -1522,8 +1523,8 @@ async function batchClearTags() {
           </button>
         </div>
         <p class="modal-description">{{ t('library.manageBooklistsHint') }}</p>
-        <div class="booklist-manage-list">
-          <div v-for="(item, index) in orderedBooklists" :key="item.id" class="booklist-manage-row" :data-list-index="index">
+        <div class="booklist-manage-list" data-order-list>
+          <div v-for="(item, index) in orderedBooklists" :key="item.id" class="booklist-manage-row">
             <input
               v-model="booklistRenames[item.id]"
               class="input"

@@ -437,6 +437,8 @@ async function deleteMe(session: Session, env: Env): Promise<Response> {
   const transferCleanup = await accountTransferCleanup(env, id)
   await env.DB.batch([
     ...transferCleanup,
+    // 许愿的正文在反馈中心还有一份，要在许愿本身之前删
+    env.DB.prepare('DELETE FROM feedback WHERE wish_id IN (SELECT id FROM wishes WHERE owner = ?1)').bind(id),
     env.DB.prepare('DELETE FROM wishes WHERE owner = ?1').bind(id),
     env.DB.prepare('DELETE FROM sessions WHERE user_id = ?1').bind(id),
     env.DB.prepare('DELETE FROM codes WHERE email = ?1').bind(email),
@@ -619,7 +621,8 @@ export async function isAuthor(request: Request, env: Env): Promise<boolean> {
   return !!row
 }
 
-// Existing statistics and legacy feedback automation cannot access the wish inbox.
+// The service token reads statistics and the feedback list, wish text included. It stays with the author;
+// reader accounts never pass this check, and the wish inbox itself still requires an author session.
 async function isAdmin(request: Request, env: Env) {
   return (await isAuthor(request, env)) || matchesServiceToken(request, env.ADMIN_TOKEN)
 }

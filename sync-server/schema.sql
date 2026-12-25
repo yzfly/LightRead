@@ -176,7 +176,7 @@ CREATE TABLE IF NOT EXISTS drops (
 );
 CREATE INDEX IF NOT EXISTS drops_expires ON drops(expires_at);
 
--- ---- 读者反馈 (与 migrations/0003_feedback.sql 相同) ----
+-- ---- 读者反馈 (等于依次执行 migrations/0003、0006) ----
 CREATE TABLE IF NOT EXISTS feedback (
   id            TEXT    PRIMARY KEY,        -- crypto.randomUUID()
   created_at    INTEGER NOT NULL,
@@ -196,6 +196,8 @@ CREATE TABLE IF NOT EXISTS feedback (
 );
 CREATE INDEX IF NOT EXISTS feedback_created ON feedback(created_at);
 CREATE INDEX IF NOT EXISTS feedback_status ON feedback(status, created_at);
+CREATE INDEX IF NOT EXISTS feedback_source_created ON feedback(source, created_at);
+CREATE INDEX IF NOT EXISTS feedback_wish_id ON feedback(wish_id);
 
 -- A single revision covers the text, file references, visibility and one-use grant.
 CREATE TABLE IF NOT EXISTS wishes (

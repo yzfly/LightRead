@@ -47,6 +47,7 @@ InfiniCLOUD 每个账号的 WebDAV 节点不同（`https://<节点>.teracloud.jp
 | books | 内容 hash | `meta`（书名/作者/格式/文件名/简介/语言/标签/加入时间/归属/来源/置顶，`pinnedAt: 0` 为未置顶）、`progress`（location/progress/lastReadAt）、`reading`、`alive` | `meta`、`progress`、`alive` 各为独立的 LWW 寄存器；`progress` 的 stamp.t 取 `lastReadAt`，从未读过取 0（读得最晚的赢，而不是同步得最晚的）；`reading` 为 G-Counter |
 | annotations | 标注 id | 完整标注，`bookId` 换成 `bookHash` | LWW |
 | booklists | 书单 id | `{ name, createdAt }` | LWW |
+| booklistSeries（可选） | 书单 id | 合集配色名，空串 = 取消过合集；没有记录 = 普通书单 | LWW，与 `booklists` 分开：改名和换配色互不覆盖，旧客户端改名也不会抹掉标记。见下文「合集标记」 |
 | booklistItems | `${booklistId}\|${bookHash}` | `{ booklistId, bookHash, addedAt }` | LWW |
 | booklistWanted（可选） | 待找条目 id | 书单里还不在藏书中的书 `{ booklistId, title, author, isbn?, year?, note?, originalTitle?, originalAuthor?, addedAt }`（见 `docs/booklists.md`） | LWW；旧客户端的文档没有此字段，合并时视为空 |
 | sources | 书源地址的规范化形式 `sourceKey(url)` | 自定义书源 / 私人书库 `{ title, url, kind, addedAt, username?, password? }`（含鉴权，内置书源不同步） | LWW，stamp.t 为该书源**最后一次被修改的时间**（`updatedAt`），见下文「私人书库（自定义书源）」 |
@@ -76,7 +77,7 @@ InfiniCLOUD 每个账号的 WebDAV 节点不同（`https://<节点>.teracloud.jp
 | 归类 | 设置 |
 |---|---|
 | 同步 | `language`、`appearance`；`reader.*`（字号、行距、页边距、主题、排版方式、栏数、字体名、两端对齐、字距、进度显示）；`pdf.*`；`githubBookRepos`；`autoReadSeconds`；`ttsRate`、`edgeVoice`、`localVoiceId`；`aiProvider`、`aiBaseUrl`、`aiModel`；`webdavUrl`、`webdavUser`、`webdavProvider`；`dailyGoalMinutes`；`dianjing` 的 `level`（点睛阅读选的版本）、`enabled`、`consentAll`、`density`、`kinds`、`channel`、`chapterCard`；`readingMode` 的 `typewriter.*`、`lyric.*`、`wordGuide.*`、`immersive.*`、`eyeCare.*`、`night.*`；`ambient.*` |
-| 密钥（仅 `syncSecrets`） | `webdavPass`、`aiApiKey` |
+| 密钥（仅 `syncSecrets`） | `webdavPass`、`aiApiKey`；API 语音的 `cloudTtsProvider`、`minimaxRegion`、`bailianRegion`、`minimaxApiKey`、`doubaoApiKey`、`doubaoAppId`、`bailianApiKey`、`mimoApiKey`、`customUrl`、`customModel`、`customVoice`、`customApiKey` |
 | 只属于本机 | `version`；`customFonts`（字体文件在本机）；`libraryRoot`、`calibrePath`（本机路径）；`httpProxy`、`corsProxy`（网络环境）；`paperAgentEngine`、`paperAgentExecutables`（本机安装的引擎）；`ttsEngine`（本地离线音色要下载模型，网页没有）、`ttsVoice`（系统音色因系统而异）；`usageStats`（关掉的设备不会被别处打开）；`syncSettings`、`syncSecrets`；`webdavSyncAuto`、`webdavSyncFiles`、`webdavFileDownload`（自动同步、是否传书籍文件、全部下载还是打开时下载，都按设备）；`dianjing.perBook`、`dianjing.fiction`（键是本机书 id）；`readingMode.presets`、`readingMode.largeText`、`readingMode.eink`（预设开关与快照） |
 
 书源（含 OPDS 账号密码）是书库记录，不属于设置，一直随 `sources` 同步，不受 `syncSecrets` 控制（理由见下一节）。
@@ -120,6 +121,15 @@ InfiniCLOUD 每个账号的 WebDAV 节点不同（`https://<节点>.teracloud.jp
 - 书整本删了、书单整个删了时，其标注 / 条目不单独生成墓碑，由书或书单的墓碑级联。这样不会把「因书单已删而从未落地」的条目误判为删除；书或书单日后被恢复（重新导入、并发改名胜出）时，里面的内容也一起回来。
 - 书单、书源：基线里有、本地没有 → 墓碑。
 
+### 合集标记
+
+- 合集标记和配色存在书单记录的 `series` 里，按书单各同步各的。2.23.0 及以前整组记在设置（`seriesIds` / `seriesTones`）里，两台设备在同步前各建一个合集，后同步的会盖掉先同步的。
+- 旧数据：书库载入时把本机设置里的合集写进书单记录，全部写成功后清掉旧设置；记录里已有结论（包括取消过）的不改。
+- 旧客户端的文档没有 `booklistSeries`，合并时按它设置里的合集补一条 `stamp.t = 0` 的记录。任何明确设过的值都能盖过它。
+- 本机首次带出标记（基线里没有这条）时：远端明确设过（`t > 0`）就沿用远端，否则用本机的。
+- 书单删除由 `booklists` 的墓碑级联，这里不生成墓碑。
+- 与旧版混用：旧版新建的合集会带到新版；新版新建的合集在旧版里显示为普通书单，旧版里取消合集不会传到新版。各设备都更新后一致。
+
 ### 私密书（不同步）
 
 书目上的 `noSync`（藏书「管理」里的「设为私密 / 取消私密」，书卡格式角标带锁）表示这本书只留在本机：
@@ -133,7 +143,7 @@ InfiniCLOUD 每个账号的 WebDAV 节点不同（`https://<节点>.teracloud.jp
 
 ## 落地到本地（`planApply`）
 
-操作按可执行顺序排列：`addBook → updateBook → addBooklist/renameBooklist → addAnnotation/updateAnnotation → addBooklistItem/putWanted → addSource/updateSource →` 各类删除（`removeBooklistItem, deleteWanted, deleteAnnotation, deleteBooklist, deleteSource, deleteBook`）。待找条目新增或内容变了都产出 `putWanted`（同 id 覆盖），要求所属书单在合并结果里存活；书单删除时由 `deleteBooklist` 级联。
+操作按可执行顺序排列：`addBook → updateBook → addBooklist/renameBooklist/setBooklistSeries → addAnnotation/updateAnnotation → addBooklistItem/putWanted → addSource/updateSource →` 各类删除（`removeBooklistItem, deleteWanted, deleteAnnotation, deleteBooklist, deleteSource, deleteBook`）。待找条目新增或内容变了都产出 `putWanted`（同 id 覆盖），要求所属书单在合并结果里存活；书单删除时由 `deleteBooklist` 级联。
 
 - **例外**：标注的 cfi/text/kind 等不可原地修改的字段变了时，产出紧挨着的 `deleteAnnotation + addAnnotation`（同一 id），放在添加阶段，保证先删后加。书源内容变了时产出 `updateSource`（原地改写，本地 id 不变），与 `addSource` 同一阶段。
 - 书在合并结果里已删时，其标注 / 书单条目不再单独产出操作，由 `deleteBook` 级联；书单删除同理由 `deleteBooklist` 级联其条目。新增标注 / 条目要求所属的书（和书单）在合并结果里存活。

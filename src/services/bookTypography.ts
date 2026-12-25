@@ -37,11 +37,42 @@ export function enterBookLayout(id: string, defaults: ReaderPrefs) {
   onScopeDispose(() => { if (active.value?.key === key) active.value = undefined })
 }
 
+type Presets = Record<string, { before: Record<string, unknown>; applied: Record<string, unknown>; order: number }>
+
+/** 夜间、护眼、大字等模式对所有书生效：开着的时候由它们管着的项，单独排版的书也跟着走，关掉后回到自己的值。 */
+export function layoutUnderModes(own: Layout, shared: Layout, presets: Presets): Layout {
+  const reader: Record<string, unknown> = { ...own.reader }
+  const manual: Record<string, boolean> = { ...own.manual }
+  for (const { applied } of Object.values(presets)) {
+    for (const path of Object.keys(applied)) {
+      if (!path.startsWith('reader.')) continue
+      const key = path.slice(7)
+      reader[key] = shared.reader[key as keyof ReaderPrefs]
+      if (key in manual) manual[key] = shared.manual[key as ReaderLayoutKey]
+    }
+  }
+  return { reader, manual } as unknown as Layout
+}
+
+/** 去掉模式临时写入的值，得到读者自己的排版 */
+export function readerWithoutModes(reader: ReaderPrefs, presets: Presets): ReaderPrefs {
+  const result: Record<string, unknown> = { ...reader }
+  for (const { before } of Object.values(presets).sort((a, b) => b.order - a.order)) {
+    for (const [path, value] of Object.entries(before)) if (path.startsWith('reader.')) result[path.slice(7)] = value
+  }
+  return result as unknown as ReaderPrefs
+}
+
 export function setBookLayout(layout?: Layout) {
   const key = active.value?.key
   if (!key) return
-  if (layout) localStorage.setItem(key, JSON.stringify(layout))
-  else localStorage.removeItem(key)
+  try {
+    if (layout) localStorage.setItem(key, JSON.stringify(layout))
+    else localStorage.removeItem(key)
+  } catch (error) {
+    // 存储已满时仍让本次阅读生效
+    console.warn('Book layout not saved', error)
+  }
   active.value = { key, layout }
 }
 

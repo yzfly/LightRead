@@ -29,7 +29,7 @@ const levels: ReadonlyArray<{ value: DjLevel; key: string }> = [
 const wg = computed(() => settings.readingMode.wordGuide)
 const guideColor = computed(() => wg.value.color ?? GUIDE_COLOR_DEFAULT)
 /** 色块按当前正文主题显示实际颜色 (夜间用亮色) */
-const swatchTheme = computed(() => resolveReaderTheme(settings.reader.theme, resolvedTheme.value === 'dark'))
+const swatchTheme = computed(() => resolveReaderTheme(settings.readerPrefs.theme, resolvedTheme.value === 'dark'))
 const status = computed(() => props.dj.status.value)
 const pct = computed(() => Math.round(props.dj.progress.value * 100))
 

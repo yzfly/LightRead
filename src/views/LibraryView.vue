@@ -43,6 +43,7 @@ import { t } from '../i18n'
 import { draftHasTag, parseTagDraft, toggleTagInDraft } from '../services/tagDraft'
 import { useSettings } from '../stores/settings'
 import BooklistMove from '../components/BooklistMove.vue'
+import { isSeries } from '../services/seriesCore'
 import { orderLists } from '../services/booklistOrder'
 
 const router = useRouter()
@@ -247,7 +248,7 @@ const activeBooklist = computed(() =>
 const orderedBooklists = computed(() => orderLists(library.booklists, settings.booklistOrder))
 
 
-const inSeries = computed(() => !!activeBooklistId.value && settings.seriesIds.includes(activeBooklistId.value))
+const inSeries = computed(() => isSeries(activeBooklist.value))
 // Number the complete series before applying search, tags or an alternate sort.
 const volumeNumbers = computed(() => {
   if (!inSeries.value) return new Map<string, number>()
@@ -643,7 +644,7 @@ function seriesSaved(id: string) {
   activeBooklistId.value = id
   keyword.value = ''
   tagFilter.value = ''
-  if (settings.seriesIds.includes(id)) sortBy.value = 'series'
+  if (isSeries(library.booklists.find(item => item.id === id))) sortBy.value = 'series'
 }
 
 function chooseBooks() {
@@ -1027,7 +1028,7 @@ async function batchClearTags() {
 
     <!-- 书架标题行 (桌面): 左侧书单 / 论文筛选, 右侧排序与管理; 手机上 display: contents, 布局不变 -->
     <SeriesEditor ref="seriesEditor" @saved="seriesSaved" />
-    <SeriesShelf v-if="!paperMode && library.loaded && !manageMode && (kindBooks.length || settings.seriesIds.length)" :active="activeBooklistId" :deleting="deleting" @edit="id => seriesEditor?.edit(id)" @delete="deleteBooklist" @open="id => { activeBooklistId = id; keyword = ''; tagFilter = '' }" />
+    <SeriesShelf v-if="!paperMode && library.loaded && !manageMode && (kindBooks.length || library.booklists.some(isSeries))" :active="activeBooklistId" :deleting="deleting" @edit="id => seriesEditor?.edit(id)" @delete="deleteBooklist" @read="openBook" @open="id => { activeBooklistId = id; keyword = ''; tagFilter = '' }" />
     <div class="shelf-head" :class="{ desktop: !phone }">
     <!-- 书单: 一级内容分组，可与标签和搜索组合筛选; 手机上只有建过书单才出现, 操作在添加面板 / 列表标题里 -->
     <section v-if="!paperMode && (!phone || library.booklists.length)" class="booklist-section">
@@ -1042,7 +1043,7 @@ async function batchClearTags() {
           <span class="booklist-count">{{ kindBooks.length }}</span>
         </button>
         <button
-          v-for="item in orderedBooklists.filter(list => !settings.seriesIds.includes(list.id))"
+          v-for="item in orderedBooklists.filter(list => !isSeries(list))"
           :key="item.id"
           class="booklist-chip"
           :class="{ active: activeBooklistId === item.id }"
@@ -1590,7 +1591,7 @@ async function batchClearTags() {
               <svg viewBox="0 0 24 24" width="16" height="16"><path fill="currentColor" d="M5 4a2 2 0 0 1 2-2h9a3 3 0 0 1 3 3v15a1 1 0 0 1-1.45.9L12 18.12 6.45 20.9A1 1 0 0 1 5 20V4zm2 0v14.38l4.55-2.28a1 1 0 0 1 .9 0L17 18.38V5a1 1 0 0 0-1-1H7z"/></svg>
             </span>
             <span class="booklist-picker-name">{{ item.name }}</span>
-            <span class="booklist-picker-count">{{ settings.seriesIds.includes(item.id) ? t('series.title') + ' · ' : '' }}{{ t('library.booklistBooks', { count: booklistCount(item.id) }) }}</span>
+            <span class="booklist-picker-count">{{ isSeries(item) ? t('series.title') + ' · ' : '' }}{{ t('library.booklistBooks', { count: booklistCount(item.id) }) }}</span>
             <span class="booklist-picker-add">{{ t(pendingBooks[item.id]?.length ? 'common.add' : 'series.already') }}</span>
           </button>
         </div>
@@ -1632,8 +1633,8 @@ async function batchClearTags() {
           </button>
         </div>
         <p class="modal-description">{{ t('library.manageBooklistsHint') }}</p>
-        <div class="booklist-manage-list">
-          <div v-for="(item, index) in orderedBooklists" :key="item.id" class="booklist-manage-row" :data-list-index="index">
+        <div class="booklist-manage-list" data-order-list>
+          <div v-for="(item, index) in orderedBooklists" :key="item.id" class="booklist-manage-row">
             <input
               v-model="booklistRenames[item.id]"
               class="input"

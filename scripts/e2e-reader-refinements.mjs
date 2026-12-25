@@ -83,7 +83,7 @@ try{
   await p.locator('.dj-toggle .dj-switch input').check()
   await p.locator('.dj-adjust').click();await audit('.dj-settings','dianjing')
   await p.locator('.dj-settings .dj-swatch').last().click();assert.equal((await setting()).readingMode.wordGuide.color,'forest')
-  await p.locator('.dj-strength').fill('0.82');await p.locator('.dj-strength').dispatchEvent('input');assert.equal((await setting()).readingMode.wordGuide.intensity,.82)
+  await p.locator('.dj-strength').fill('38');await p.locator('.dj-strength').dispatchEvent('input');assert.ok(Math.abs((await setting()).readingMode.wordGuide.intensity-.82)<.001)
   await p.keyboard.press('Escape');assert.equal(await p.locator('.rm-panel').count(),1)
  })
  await step('all five scene settings, state labels, toggle restoration and Back',async()=>{

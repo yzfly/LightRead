@@ -36,9 +36,9 @@ test('每个默认设置都已归类 (sync / secret / local), 归类表没有多
   }
   walk(settingsDefaults(), SETTINGS_SYNC_SPEC, '')
   // API 语音的服务商与地域跟着 Key 走 (2026-12-12 回顾: 单独同步会把另一台设备换到没有 Key 的服务商)
-  assert.deepEqual([...SECRET_SETTING_PATHS].sort(), ['aiApiKey', 'bailianApiKey', 'bailianRegion', 'cloudTtsProvider', 'doubaoApiKey', 'doubaoAppId', 'minimaxApiKey', 'minimaxRegion', 'webdavPass'])
+  assert.deepEqual([...SECRET_SETTING_PATHS].sort(), ['aiApiKey', 'bailianApiKey', 'bailianRegion', 'cloudTtsProvider', 'customApiKey', 'customModel', 'customUrl', 'customVoice', 'doubaoApiKey', 'doubaoAppId', 'mimoApiKey', 'minimaxApiKey', 'minimaxRegion', 'webdavPass'])
   for (const p of [
-    'libraryRoot', 'calibrePath', 'customFonts', 'mimoApiKey', 'customUrl', 'customApiKey', 'customModel', 'customVoice', 'httpProxy', 'corsProxy', 'paperAgentEngine',
+    'libraryRoot', 'calibrePath', 'customFonts', 'httpProxy', 'corsProxy', 'paperAgentEngine',
     'paperAgentExecutables', 'usageStats', 'syncSettings', 'syncSecrets', 'version', 'webdavSyncAuto',
     'webdavSyncFiles', 'webdavFileDownload', 'ttsEngine', 'ttsVoice', 'dianjing.perBook', 'dianjing.fiction', 'readingMode.presets',
     'readingMode.eink', 'readingMode.largeText',

@@ -121,6 +121,7 @@ export interface AiMessage {
 /** Normalize a user-entered OpenAI-compatible base URL. Some providers copy
  * the full endpoint into their docs, while others expect the `/v1` base. */
 export function chatCompletionsUrl(baseUrl: string): string {
+  if (!/^https?:\/\/[^/]/i.test(baseUrl.trim())) throw new Error(t('ai.badUrl'))
   const url = new URL(baseUrl.trim())
   const path = url.pathname.replace(/\/+$/, '')
   url.pathname = /\/chat\/completions$/i.test(path) ? path : path + '/chat/completions'
@@ -282,6 +283,12 @@ export async function* chatStream(
   yield* readChatStream(res, opts.onDone)
 }
 
+/** 服务端在正文里报的错 (额度用完、模型不存在……)，原样告诉读者 */
+function errorDetail(error: unknown): string {
+  const detail = typeof error === 'string' ? error : (error as { message?: unknown })?.message
+  return typeof detail === 'string' ? detail.trim().slice(0, 300) : ''
+}
+
 /**
  * 读 OpenAI 兼容 chat/completions 的响应: SSE 逐段 yield 增量文本, 整段 JSON 时一次返回;
  * 非 2xx 时抛出带服务端信息的错误 (message 以状态码开头, 如 "429 {...}")。
@@ -298,7 +305,7 @@ export async function* readChatStream(res: Response, onDone?: ChatDone): AsyncGe
   function parse(payload: string): string {
     let data
     try { data = JSON.parse(payload) } catch { throw new Error(t('ai.badResponse')) }
-    if (data?.error) throw new Error(t('ai.badResponse'))
+    if (data?.error) throw new Error(errorDetail(data.error) || t('ai.badResponse'))
     const choice = data?.choices?.[0]
     if (choice?.finish_reason === 'length') truncated = true
     const content = choice?.delta?.content ?? choice?.message?.content

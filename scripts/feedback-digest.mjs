@@ -54,11 +54,11 @@ if (logDir) {
 if (flag('--json')) {
   console.log(JSON.stringify({ counts, items }, null, 2))
 } else {
-  const KIND = { bug: '问题', feature: '建议', other: '其他' }
+  const KIND = { bug: '问题', feature: '建议', wish: '许愿', other: '其他' }
   const time = ms => new Date(ms).toLocaleString('zh-CN', { timeZone: 'Asia/Shanghai', hour12: false })
   console.log(`# 读者反馈 (${status === 'new' ? '新的' : '全部'}, ${items.length} 条)\n`)
   console.log(`各状态合计: ${Object.entries(counts).map(([k, v]) => `${k} ${v}`).join(' · ') || '无'}\n`)
-  for (const kind of ['bug', 'feature', 'other']) {
+  for (const kind of ['bug', 'feature', 'wish', 'other']) {
     const group = items.filter(i => i.kind === kind)
     if (!group.length) continue
     console.log(`## ${KIND[kind]} (${group.length})\n`)

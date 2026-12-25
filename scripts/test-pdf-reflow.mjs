@@ -9,7 +9,7 @@ import { joinSpans, layoutBook, lineText, tidySpans, findTables } from '../src/s
 import { classifyPdf, canReflow } from '../src/services/pdfReflow/classify.ts'
 import { anchorForPage, planBook } from '../src/services/pdfReflow/book.ts'
 import { buildReflowFiles } from '../src/services/pdfReflow/epub.ts'
-import { convertPdfToReflow, guessLanguage, ReflowEmptyError, renderFigure } from '../src/services/pdfReflow/convert.ts'
+import { convertDocToReflow, convertPdfToReflow, guessLanguage, ReflowEmptyError, renderFigure } from '../src/services/pdfReflow/convert.ts'
 import { samplePdf } from '../src/services/pdfReflow/extract.ts'
 import {
   cachedPdfKind, defaultPdfView, forgetPdfView, pdfOpenView, pdfViewChoice, setCachedPdfKind, setPdfViewChoice,
@@ -531,6 +531,32 @@ test('扫描 PDF 识别失败不能静默漏页，已成功的页可复用', asy
   assert.equal(calls, 3)
   assert.match(chapterText(pkg), /第1张图的正文[\s\S]*第3张图的正文/)
   await assert.rejects(convertPdfToReflow(mupdf, bytes, scanMeta, undefined, undefined, scanSession(async () => [])), ReflowEmptyError)
+})
+
+test('扫描 PDF 有一页取不出来时留空继续，不去识别那一页；全部已识别过时仍能中途取消', async () => {
+  const doc = mupdf.Document.openDocument(makePdf([imagePage, imagePage, imagePage]), 'application/pdf')
+  const broken = new Proxy(doc, {
+    get: (target, key) => key === 'loadPage'
+      ? i => { if (i === 1) throw new Error('cannot find page object'); return target.loadPage(i) }
+      : typeof target[key] === 'function' ? target[key].bind(target) : target[key],
+  })
+  let calls = 0
+  const session = scanSession(async () => [{ text: '第' + ++calls + '次识别的正文', score: 1, box: [50, 50, 290, 100] }])
+  const pkg = await convertDocToReflow(mupdf, broken, scanMeta, undefined, undefined, session)
+  assert.equal(calls, 2)
+  assert.match(chapterText(pkg), /第1次[\s\S]*第2次/)
+
+  let stop = false
+  let seen = 0
+  const slow = { ...session, checkpoint: { ...session.checkpoint, read: async i => {
+    const until = Date.now() + 50
+    while (Date.now() < until);
+    return session.checkpoint.read(i)
+  } } }
+  setTimeout(() => { stop = true }, 0)
+  await assert.rejects(convertDocToReflow(mupdf, broken, scanMeta, () => seen++, () => stop, slow), { name: 'AbortError' })
+  assert.equal(seen, 1)
+  doc.destroy()
 })
 
 test('扫描 PDF 拼接条带按覆盖区域判定，混合书只识别扫描页且保留独立插图', async () => {

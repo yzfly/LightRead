@@ -21,6 +21,14 @@ export function noteText(node: Element | null) {
   return copy.textContent?.trim() || ''
 }
 
+/** 漫画和逐页图片的书: 整屏都是图, 轻点要翻页, 不能弹放大窗 */
+export function imagesArePages(view: any) {
+  if (view?.isFixedLayout) return true
+  const sizes = (view?.book?.sections ?? [])
+    .filter((s: any) => s.linear !== 'no' && s.size > 0).map((s: any) => s.size).sort((a: number, b: number) => a - b)
+  return sizes.length >= 8 && sizes[sizes.length >> 1] < 2048
+}
+
 export function useReaderMedia() {
   const media = shallowRef<{ image?: string; text: string }>()
   let request = 0

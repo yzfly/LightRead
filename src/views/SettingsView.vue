@@ -1336,12 +1336,12 @@ const APPEARANCE_OPTIONS = [
     <!-- 功能: 可选功能开关 (默认关) -->
     <section v-show="showSection('features')" id="settings-features" class="card section" aria-labelledby="settings-features-heading">
       <h2 id="settings-features-heading" tabindex="-1">{{ t('settings.features') }}</h2>
+      <p class="section-desc">{{ t('settings.featuresDesc') }}</p>
       <label class="toggle-row">
         <span class="toggle-text"><span class="row-title">{{ t('settings.papersNav') }}</span><span class="row-desc">{{ t('settings.papersNavDesc') }}</span></span>
         <span class="switch"><input v-model="settings.features.papersNav" type="checkbox" role="switch" :aria-checked="settings.features.papersNav" :aria-label="t('settings.papersNav')" /><span class="switch-track" aria-hidden="true"></span></span>
       </label>
       <router-link v-if="!settings.features.papersNav" class="btn btn-sm" to="/papers">{{ t('nav.papers') }}</router-link>
-      <p class="section-desc">{{ t('settings.featuresDesc') }}</p>
       <div class="toggle-row">
         <span class="row-title">{{ t('library.continueReading') }}</span>
         <div class="segmented" role="group" :aria-label="t('library.continueReading')">
