@@ -1,12 +1,13 @@
 #!/usr/bin/env node
 // iOS 包的唯一入口 (只能在装了 Xcode 的 Mac 上跑):
-//   npm run ios:sim   模拟器包      node scripts/build-ios.mjs [--driver http://127.0.0.1:4599] [--fresh]
+//   npm run ios:sim   模拟器包      node scripts/build-ios.mjs [--driver http://127.0.0.1:4599] [--release] [--fresh]
 //   npm run ios:ipa   未签名真机包  node scripts/build-ios.mjs --ipa [--fresh]
 //   npm run ios:appstore  TestFlight / App Store 包  node scripts/build-ios.mjs --app-store [--upload] [--fresh]
 //  - gen/apple 不入库: 不存在或带 --fresh 时重新 `tauri ios init` (最低系统版本等取自 tauri.ios.conf.json);
 //  - 应用图标: 每次把 src-tauri/icons/ios 覆盖进 gen/apple 的 AppIcon 并逐字节核对, 带透明通道的拒绝打包 (init 生成的是 Tauri 默认图标);
 //  - Info.plist 的 iOS 专属条目在 src-tauri/Info.ios.plist, 原生壳在 src-tauri/plugins/ios-shell, 都由 Tauri 自动并入;
 //  - --driver 把模拟器验收的遥控通道打进包 (docs/testing/ios-simulator.md), 只用于验收, 不能用于发布;
+//  - --release: 模拟器包按发布配置优化。启动检查必须用它, 有的闪退只在优化构建里出现;
 //  - 模拟器包与未签名 IPA 不需要签名。未签名 IPA 装不进没越狱的手机, 要由使用者自己重签
 //    (AltStore / Sideloadly 等, 免费 Apple ID 每 7 天重签一次)。
 //  - --app-store: 用 Apple Distribution 证书 + 「LightRead App Store」描述文件手动签名 (MacAir 的签名钥匙串,
@@ -25,6 +26,7 @@ const driver = args.includes('--driver') ? args[args.indexOf('--driver') + 1] : 
 const ipa = args.includes('--ipa')
 const appStore = args.includes('--app-store')
 const upload = args.includes('--upload')
+const release = args.includes('--release')
 if (ipa && appStore) throw new Error('--ipa 与 --app-store 只能选一个')
 if (upload && !appStore) throw new Error('--upload 只用于 --app-store')
 if ((ipa || appStore) && driver) throw new Error('真机包不能带遥控通道 (--driver 只用于模拟器验收)')
@@ -193,6 +195,6 @@ if (ipa) {
 }
 // Tauri 把产物改名到 build/arm64-sim, 目标已存在时会报 "Directory not empty"
 rmSync(join(project, 'build/arm64-sim'), { recursive: true, force: true })
-run('npx', ['tauri', 'ios', 'build', '--debug', '--target', 'aarch64-sim', '--ci'])
+run('npx', ['tauri', 'ios', 'build', ...(release ? [] : ['--debug']), '--target', 'aarch64-sim', '--ci'])
 verifyScenes(join(project, 'build/arm64-sim/LightRead.app'))
 console.log(`\n${project}/build/arm64-sim/LightRead.app${driver ? `  (含遥控通道 ${driver}, 仅供验收)` : ''}`)

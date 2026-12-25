@@ -71,6 +71,9 @@ cargo_metadata = { path = "vendor/cargo_metadata" }
 # crates.io 的 0.1.161 原样 + STQ1_0 量化补丁 (llama.cpp PR #22836, 轻量翻译模型 Hy-MT2 1.25bit 要用)。
 # 由 scripts/vendor-llama-cpp-sys.mjs 生成, 不要手改; 升级 llama-cpp-2 时同步改那里的版本与摘要。
 llama-cpp-sys-2 = { path = "vendor/llama-cpp-sys-2" }
+# crates.io 的 0.35.3 原样 (去掉 examples), 只改 src/platform_impl/ios/view.rs 一行 (tauri-apps/tao#1245):
+# 场景配置在返回给系统前就被释放, iOS 的正式构建一启动就闪退。升级到带这个修复的 tao (0.37 起) 后移除。
+tao = { path = "vendor/tao" }
 
 [target.'cfg(not(any(target_os = "android", target_os = "ios")))'.dependencies]
 # CBR → CBZ 桌面原生解包 (comic.rs); UnRAR 与前端 node-unrar-js 同源, 许可随包分发

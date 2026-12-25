@@ -39,9 +39,12 @@ npm run ios:ipa                                   # 未签名真机包 (release)
 
 ```bash
 npm run corpus:fetch
-npm run ios:sim -- --fresh
+npm run ios:sim -- --fresh --release
 bash scripts/ios-sim/check-launch.sh com.apple.CoreSimulator.SimRuntime.iOS-27-3
+bash scripts/ios-sim/check-launch.sh com.apple.CoreSimulator.SimRuntime.iOS-26-5
 ```
+
+启动检查必须用 `--release`。2.17.0 到 2.24.0 的 TestFlight 构建启动即闪退，调试包全部正常：Tao 0.35.3 把场景配置交给 UIKit 时返回了已经释放的对象，只有优化构建会读到失效内存（tauri-apps/tao#1245）。仓库用 `src-tauri/vendor/tao` 里打了补丁的 Tao，Tauri 升到带 Tao 0.37 的版本后移除。2026-12-25 打补丁后的优化构建在 iOS 26.5 和 27.3 模拟器上全部通过启动检查。
 
 提交审核前还需在最新系统的实体设备上验证 TestFlight 构建，覆盖全新安装、覆盖升级和从“文件”打开书籍。
 
