@@ -1,5 +1,5 @@
 import { firstLineIndentCSS } from './firstLineIndent.ts'
-import { paperPalette } from './readerPaper.ts'
+import { paperPalette, readerTextColorCSS } from './readerPaper.ts'
 import type { ReaderPrefs } from '../stores/settings'
 import { WORD_GUIDE_DEFAULT, guideAccent, guideTailAlpha } from './readingModes/wordGuideIntensity.ts'
 import { dianjingCSS, djThemeName } from './dianjing/theme.ts'
@@ -113,7 +113,7 @@ export function getReaderCSS(prefs: ReaderPrefs, appDark: boolean, style?: Reade
       -webkit-hyphens: auto;
       hyphens: auto;
     }
-    a:any-link { color: ${colors.link}; }
+    ${readerTextColorCSS(theme === 'dark', colors.link)}
     /* 长章节标题均衡分行, 不在最后一行留单字 (旧 WebView 不认就照常换行) */
     h1, h2, h3, h4 { text-wrap: balance; }
     ${selectionCSS(colors.link)}

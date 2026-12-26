@@ -6,6 +6,13 @@ export function readerWidth(choice: ReadingWidth, defaultWidth: number) {
   return defaultWidth
 }
 
+export function readerTextColorCSS(dark: boolean, link: string): string {
+  if (!dark) return `a:any-link { color: ${link}; }`
+  return `body :not(a:any-link) { color: inherit !important; }
+    body :not(aside[epub|type~="footnote"]):not(:empty) { background-color: transparent !important; }
+    body a:any-link { color: ${link} !important; }`
+}
+
 /** 接受 fff / #FFF / ffead1 等写法, 统一成 #rrggbb; 认不出返回 undefined */
 export function normalizeHex(input: string) {
   const hex = input.trim().toLowerCase().replace(/^#/, '')
