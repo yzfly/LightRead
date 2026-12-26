@@ -53,7 +53,7 @@ for t in json.load(sys.stdin):
     if t.get("name") == sys.argv[1]: print(t["commit"]["sha"])' "$1"
 }
 TARGET_REF=main
-if [[ $TAG =~ ^(app-)?v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+if [[ $TAG =~ ^(app-|ios-)?v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
   gh_commit=$(git ls-remote --tags "https://github.com/$GH_REPO.git" "refs/tags/$TAG^{}" "refs/tags/$TAG" | sort -k2 -r | head -1 | cut -f1)
   [[ -n $gh_commit ]] || { echo "GitHub tag $TAG 不存在" >&2; exit 1; }
   # GitCode 还没有这个 tag 时, 用 CLI 的登录令牌 (~/.config/gc/auth.json, 只经 credential helper 读取, 不打印)
@@ -110,9 +110,9 @@ if grep -qxF SHA256SUMS <<<"$existing" && [[ $(remote_sha SHA256SUMS || true) ==
 else
   upload "$WORK/assets/SHA256SUMS"
 fi
-# GitCode 上每条发版线只留最新版: 桌面 vX.Y.Z 与 App app-vX.Y.Z 分开计算 (2026-10-25 起两条线分开发版)。
+# GitCode 上每条发版线只留最新版: 桌面 vX.Y.Z、Android app-vX.Y.Z 和 iOS ios-vX.Y.Z 分开计算 (2026-10-25 起两条线分开发版)。
 # 本版本完整镜像并校验后, 只列出较旧的安装包发行版。KEEP_OLD=1 跳过提示。
-if [[ ${KEEP_OLD:-0} != 1 && $TAG =~ ^(app-)?v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+if [[ ${KEEP_OLD:-0} != 1 && $TAG =~ ^(app-|ios-)?v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
   old=$("$GC" api "repos/$GC_REPO/releases?per_page=100" --no-interactive | python3 -c 'import sys,json,re
 cur = sys.argv[1]
 prefix = cur[:cur.index("v") + 1]

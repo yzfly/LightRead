@@ -42,11 +42,12 @@
 
 完整验收先设计测试计划与能力清单，再自顶向下逐项点击每个栏目、窗口、功能和按钮。阅读样本用《理想国》和 K30 已有书籍，不以短合成文本代替长文验收；不为节省耗时省略检查。逐项记录实际结果、证据、缺陷和受阻条件，遵循 [K30 验收约定](docs/testing/k30-ui-acceptance.md)。
 
-## iOS（2026-11-11 起，实验中，未发版）
+## iOS（TestFlight 与自签用 IPA）
 
 没有 iPhone 真机时，可在 MacAir（Xcode 27.2 + iOS 模拟器，源码副本 `~/workspace/lightread-ios-build`）用模拟器预检，仍需在 iPhone 真机完成验收。做法见 [iOS 模拟器验收](docs/testing/ios-simulator.md)，设计与分阶段计划见 `docs/plans/ios-app.md`。
 - 只用 `npm run ios:sim` 出模拟器包、`npm run ios:ipa` 出未签名真机包、`npm run ios:appstore -- --upload` 出 App Store 签名包并传 TestFlight（都是 `scripts/build-ios.mjs`）；`gen/apple` 不入库。
-- **分发走 TestFlight（2026-11-14 用户决定），不发未签名 IPA**：App Store Connect 的 App 是「轻阅 LightRead」（`com.yzfly.lightread`）。签名在 MacAir：Apple Distribution 证书在签名钥匙串，描述文件「LightRead App Store」，跑之前先解锁钥匙串并载入 `~/.config/apple-signing/env`（见 jiangshu-infra `reports/macos-signing.md`）。外部测试组「公开测试」的公开链接写在 `aboutLinks.ts` 的 `IOS_TESTFLIGHT_URL`（关于页、官网下载区、`/download/ios` 都用它）；新构建加进这个组并提交 Beta 审核后才对测试者生效。App Store Connect API 密钥只能上传构建、写「测试内容」，加测试组、提交 Beta 审核、过期旧构建都返回 403：这些网页步骤**在 MacAir 的 Ego Lite 里操作**（用户 2026-11-23 要求，ego-browser，未登录时 `handOff()` 交给用户登录）。同一 `CFBundleVersion` 只能传一次；TestFlight 构建 90 天过期，随 App 发版上传。隐私政策 `docs/privacy.md`（官网 `privacy.html`），新增联网功能要同步更新。
+- **TestFlight 为默认入口，另行公开自签用 IPA（2026-12-26 用户决定）**：App Store Connect 的 App 是「轻阅 LightRead」（`com.yzfly.lightread`）。签名在 MacAir：Apple Distribution 证书在签名钥匙串，描述文件「LightRead App Store」，跑之前先解锁钥匙串并载入 `~/.config/apple-signing/env`（见 jiangshu-infra `reports/macos-signing.md`）。外部测试组「公开测试」的公开链接写在 `aboutLinks.ts` 的 `IOS_TESTFLIGHT_URL`（关于页、官网下载区、`/download/ios` 都用它）；新构建加进这个组并提交 Beta 审核后才对测试者生效。App Store Connect API 密钥只能上传构建、写「测试内容」，加测试组、提交 Beta 审核、过期旧构建都返回 403：这些网页步骤**在 MacAir 的 Ego Lite 里操作**（用户 2026-11-23 要求，ego-browser，未登录时 `handOff()` 交给用户登录）。同一 `CFBundleVersion` 只能传一次；TestFlight 构建 90 天过期，随 App 发版上传。隐私政策 `docs/privacy.md`（官网 `privacy.html`），新增联网功能要同步更新。
+- 自签 IPA 与 Android 的 5 个资产分开。每次正式发版在同一归档上生成 `LightRead_X.Y.Z_ios_resign.ipa`，清单和发布步骤见 `docs/testing/ios-simulator.md`。使用同一源码的 `ios-vX.Y.Z` 标签，GitHub 发布时指定 `--latest=false`，再运行 `scripts/mirror-cn.sh ios-vX.Y.Z`。官网 `/download/ipa` 指向已发布自签版，`/download/ios` 仍去 TestFlight。不要公开 App Store 签名包、描述文件或私钥。
 - iOS 构建不提供影子图书馆书源（Z-Library、Anna's Archive，`webBookSources.ts` 的 `shadowLibrary`），免得审核以版权为由拒绝；其他平台不变。
 - iOS 专属内容在 `src-tauri/tauri.ios.conf.json`、`src-tauri/Info.ios.plist`、`src-tauri/plugins/ios-shell/`（Swift 原生壳，对应 Android 的 `MainActivity.kt`；网页经 `services/iosShell.ts` → 主程序 `ios_shell` 命令调用）。
 - 「用轻阅打开」的文档类型写在 `tauri.ios.conf.json` 的 `fileAssociations`（iOS 只认类型标识；写进 `Info.ios.plist` 会被 Tauri 生成的那份盖掉）。系统把文件拷进 `Documents/Inbox`，`read_open_file` 读完删除。

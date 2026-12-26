@@ -26,10 +26,12 @@ CNB 的附件地址拒绝带 `Origin` 头的请求（403）。网页脚本因此
 GitHub Release 公开后，在本机运行：
 
 ```bash
-scripts/mirror-cn.sh vX.Y.Z app-vX.Y.Z
+scripts/mirror-cn.sh vX.Y.Z app-vX.Y.Z ios-vX.Y.Z
 ```
 
-它同时传 CNB 和 GitCode，逐个回下载校验 SHA-256，可以重复执行。只看 CNB 是否完整：`python3 scripts/mirror-cnb-cli.py vX.Y.Z`（只读）。
+自签 IPA 用独立的 `ios-vX.Y.Z` 标签发布，见[打包和校验步骤](testing/ios-simulator.md)。官网 `/download/ipa` 取最新已发布且包含自签 IPA 和清单的版本，`/download/ios` 仍指向 TestFlight。
+
+脚本同时传 CNB 和 GitCode，逐个回下载校验 SHA-256，可以重复执行。只看 CNB 是否完整：`python3 scripts/mirror-cnb-cli.py vX.Y.Z`（只读）。
 
 CNB 脚本先建草稿，文件齐全且摘要都与 GitHub 一致才公开，不覆盖已有附件。CNB 仓库只放下载说明，不含源码，标签指向说明文档的提交。
 

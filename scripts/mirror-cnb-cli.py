@@ -89,7 +89,10 @@ def check_sums(folder, tag, assets):
         check(name in assets and name not in seen and assets[name]['digest'] == 'sha256:' + h,
               'Invalid SHA256SUMS entry')
         seen.add(name)
-    if tag.startswith('app-'):
+    if tag.startswith('ios-'):
+        ipa = f'LightRead_{tag[5:]}_ios_resign.ipa'
+        check(seen == {ipa} and set(assets) == {ipa, 'SHA256SUMS'}, 'Unexpected iOS release')
+    elif tag.startswith('app-'):
         apk = f'LightRead_{tag}_android_arm64.apk'
         check(seen == {apk} and set(assets) ==
               {apk, apk+'.json', apk+'.build.json', apk+'.sha256', 'SHA256SUMS'}, 'Incomplete app release')
@@ -152,6 +155,7 @@ LINKS = [('Windows', [('Intel / AMD（x64）', '_x64-setup.exe'), ('ARM64', '_ar
          ('macOS', [('Apple 芯片（M 系列）', '_aarch64.dmg'), ('Intel', '_x64.dmg')]),
          ('Linux x64', [('AppImage', '_amd64.AppImage'), ('deb', '_amd64.deb'), ('rpm', '.x86_64.rpm')]),
          ('Linux ARM64', [('AppImage', '_aarch64.appimage'), ('deb', '_arm64.deb'), ('rpm', '-aarch64.rpm')]),
+         ('iOS / iPadOS', [('下载 IPA（需自行签名）', '_ios_resign.ipa')]),
          ('安卓', [('安装包（ARM64）', '_android_arm64.apk')])]
 
 
@@ -175,8 +179,9 @@ def run(tag, publish, folder):
             list(pool.map(lambda a: download(a['browser_download_url'], folder/a['name'], a), assets.values()))
         check_sums(folder, tag, assets)
         app = tag.startswith('app-')
+        ios = tag.startswith('ios-')
         if not r:
-            line = 'Android' if app else '桌面版（Windows / macOS / Linux）'
+            line = 'iOS IPA（需自行签名）' if ios else 'Android' if app else '桌面版（Windows / macOS / Linux）'
             data = dict(tag_name=tag, target_commitish='main', draft=True, make_latest='false',
                         name=f"轻阅 LightRead {tag.split('v')[-1]} · {line}",
                         body=direct_links(tag, assets) + f'\n\n[安装指南](https://code.jiangshu.ai/LightRead/docs/installation.html) · '
@@ -197,7 +202,7 @@ def run(tag, publish, folder):
         r = cnb('get-release-by-id', '--release-id', rid)
         check(r['draft'] and not missing(r, tag, assets), 'Incomplete draft')
         cnb('patch-release', '--release-id', rid, '--data',
-            json.dumps(dict(draft=False, make_latest='false' if app else 'true')))
+            json.dumps(dict(draft=False, make_latest='false' if app or ios else 'true')))
         r = cnb('get-release-by-id', '--release-id', rid)
     check(not r['draft'] and not missing(r, tag, assets), 'Public release incomplete')
     def verify(name):
@@ -214,7 +219,7 @@ if __name__ == '__main__':
     parser.add_argument('tag')
     parser.add_argument('--publish', action='store_true')
     args = parser.parse_args()
-    if not re.fullmatch(r'(app-)?v[0-9]+\.[0-9]+\.[0-9]+', args.tag):
-        parser.error('Expected vX.Y.Z or app-vX.Y.Z')
+    if not re.fullmatch(r'(app-|ios-)?v[0-9]+\.[0-9]+\.[0-9]+', args.tag):
+        parser.error('Expected vX.Y.Z, app-vX.Y.Z or ios-vX.Y.Z')
     with tempfile.TemporaryDirectory(prefix='lr-cnb-') as d:
         run(args.tag, args.publish, Path(d))

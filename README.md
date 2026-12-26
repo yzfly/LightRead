@@ -14,9 +14,11 @@ EPUB / PDF / MOBI / AZW3 / TXT 全格式 · 点睛阅读 · 多种阅读模式 �
 [![Downloads](https://img.shields.io/github/downloads/yzfly/LightRead/total)](https://github.com/yzfly/LightRead/releases)
 [![License: AGPL v3+](https://img.shields.io/badge/License-AGPL_v3%2B-blue.svg)](LICENSE)
 
-**[官网](https://code.jiangshu.ai/LightRead/)** · **[下载桌面版](https://code.jiangshu.ai/LightRead/#download)** · **[下载安卓 App](https://code.jiangshu.ai/LightRead/download/android)** · [国内下载（CNB）](https://cnb.cool/langgpt/LightRead/-/releases) · [使用手册](https://code.jiangshu.ai/LightRead/manual/) · [反馈建议](https://github.com/yzfly/LightRead/issues)
+**[官网](https://code.jiangshu.ai/LightRead/)** · [全部下载](#下载与安装) · [国内下载（CNB）](https://cnb.cool/langgpt/LightRead/-/releases) · [使用手册](https://code.jiangshu.ai/LightRead/manual/) · [反馈建议](https://github.com/yzfly/LightRead/issues)
 
-Windows · macOS · Linux · Android · iOS（TestFlight 测试版）· 网页 PWA
+**[Windows x64](https://code.jiangshu.ai/LightRead/download/windows) · [Windows ARM64](https://code.jiangshu.ai/LightRead/download/windows-arm64) · [Mac 苹果芯片](https://code.jiangshu.ai/LightRead/download/mac) · [Mac Intel](https://code.jiangshu.ai/LightRead/download/mac-intel)**
+
+**[Android APK](https://code.jiangshu.ai/LightRead/download/android) · [iOS TestFlight](https://code.jiangshu.ai/LightRead/download/ios) · [iOS IPA（需自签）](https://code.jiangshu.ai/LightRead/download/ipa) · [Linux x64](https://code.jiangshu.ai/LightRead/download/linux) · [Linux ARM64](https://code.jiangshu.ai/LightRead/download/linux-arm64)**
 
 免费、开源、无广告。本地阅读无需账号、无需联网；藏书、进度与笔记默认留在自己的设备上。
 
@@ -126,33 +128,23 @@ Windows · macOS · Linux · Android · iOS（TestFlight 测试版）· 网页 P
 
 ## 下载与安装
 
-轻阅各端使用相同版本号。桌面安装包和安卓安装包分别发布在 `vX.Y.Z` 和 `app-vX.Y.Z` 标签下，应用内会提示更新。
+点击对应系统和芯片即可下载该平台的最新版。中国大陆优先使用腾讯 CNB。
 
-| 渠道 | 地址 | 适合 |
-| --- | --- | --- |
-| 官网固定链接 | `https://code.jiangshu.ai/LightRead/download/<平台>`：[Windows x64](https://code.jiangshu.ai/LightRead/download/windows) · [Windows ARM64](https://code.jiangshu.ai/LightRead/download/windows-arm64) · [mac](https://code.jiangshu.ai/LightRead/download/mac) · [mac-intel](https://code.jiangshu.ai/LightRead/download/mac-intel) · [Linux x64](https://code.jiangshu.ai/LightRead/download/linux) · [Linux ARM64](https://code.jiangshu.ai/LightRead/download/linux-arm64) · [linux-deb](https://code.jiangshu.ai/LightRead/download/linux-deb) · [linux-rpm](https://code.jiangshu.ai/LightRead/download/linux-rpm) · [android](https://code.jiangshu.ai/LightRead/download/android) · [ios](https://code.jiangshu.ai/LightRead/download/ios)（TestFlight） | 链接不变，始终下载最新版；国内访问自动走国内线路，也可以加 `?mirror=cn` 指定 |
-| GitHub Releases · 桌面版 | [github.com/yzfly/LightRead/releases/latest](https://github.com/yzfly/LightRead/releases/latest) | Windows、macOS、Linux |
-| GitHub Releases · 安卓 App | [以 `app-v` 开头的版本](https://github.com/yzfly/LightRead/releases?q=app-v&expanded=true) | Android 手机、平板 |
-| CNB 国内下载 | [cnb.cool/langgpt/LightRead](https://cnb.cool/langgpt/LightRead/-/releases) | 国内首选，桌面版与 App 均有 |
-| GitCode 国内镜像 | [gitcode.com/langgpt/LightRead/releases](https://gitcode.com/langgpt/LightRead/releases) | CNB 不可用时使用 |
-| 应用内更新 | 设置 → 关于 → 检查更新 | 已安装用户；国内先用 CNB，不可用时自动换 GitCode、GitHub |
-| 源码构建 / 网页版 | 见下方「开发者：从源码运行」 | 自行部署网页 PWA 或二次开发 |
-
-按设备选择安装包（`x.y.z` 为版本号）：
-
-| 设备 | 安装包 |
+| 系统 | 下载 |
 | --- | --- |
-| Windows，Intel / AMD x64 | `LightRead_x.y.z_x64-setup.exe` |
-| Windows，ARM64 | `LightRead_x.y.z_arm64-installer.exe` |
-| macOS · Apple 芯片（M 系列） | `LightRead_x.y.z_aarch64.dmg` |
-| macOS · Intel | `LightRead_x.y.z_x64.dmg` |
-| Ubuntu / Debian (x64) | `LightRead_x.y.z_amd64.deb` |
-| Ubuntu / Debian (ARM64) | `LightRead_x.y.z_arm64.deb` |
-| Fedora / RHEL (x64) | `LightRead-x.y.z-1.x86_64.rpm` |
-| Fedora / RHEL (ARM64) | `LightRead-x.y.z-aarch64.rpm` |
-| 其他 Linux (x64) | `LightRead_x.y.z_amd64.AppImage` |
-| 其他 Linux (ARM64) | `LightRead_x.y.z_aarch64.appimage` |
-| Android 7.0+（arm64） | `LightRead_app-vx.y.z_android_arm64.apk` |
+| Windows 10 / 11 | [Intel / AMD (x64)](https://code.jiangshu.ai/LightRead/download/windows) · [ARM64](https://code.jiangshu.ai/LightRead/download/windows-arm64) |
+| macOS | [苹果芯片（M 系列）](https://code.jiangshu.ai/LightRead/download/mac) · [Intel](https://code.jiangshu.ai/LightRead/download/mac-intel) |
+| Android 7.0+ | [APK (ARM64)](https://code.jiangshu.ai/LightRead/download/android) |
+| iPhone / iPad | [TestFlight](https://code.jiangshu.ai/LightRead/download/ios) · [IPA（需自行签名）](https://code.jiangshu.ai/LightRead/download/ipa) |
+| Ubuntu / Debian | [x64 · deb](https://code.jiangshu.ai/LightRead/download/linux-deb) · [ARM64 · deb](https://code.jiangshu.ai/LightRead/download/linux-arm64-deb) |
+| Fedora / RHEL | [x64 · rpm](https://code.jiangshu.ai/LightRead/download/linux-rpm) · [ARM64 · rpm](https://code.jiangshu.ai/LightRead/download/linux-arm64-rpm) |
+| Linux | [x64 · AppImage](https://code.jiangshu.ai/LightRead/download/linux) · [ARM64 · AppImage](https://code.jiangshu.ai/LightRead/download/linux-arm64) |
+
+**iPhone 和 iPad** 可通过 TestFlight 安装当前开放的测试版。受 Apple 审核进度影响，版本可能晚于其他平台。下载 IPA 后需要先为自己的设备签名，不能直接点文件安装。[查看自签安装说明](docs/installation.md#ios-ipa)。
+
+[GitHub 桌面版](https://github.com/yzfly/LightRead/releases/latest) · [GitHub 安卓版](https://github.com/yzfly/LightRead/releases?q=app-v&expanded=true) · [CNB 国内下载](https://cnb.cool/langgpt/LightRead/-/releases) · [GitCode 备用镜像](https://gitcode.com/langgpt/LightRead/releases)
+
+已安装桌面版或安卓版的用户可在「设置 → 关于 → 检查更新」升级。桌面和安卓下载链接可加 `?mirror=cn` 或 `?mirror=github` 指定线路。
 
 macOS 用户也可以通过[项目的 Homebrew tap](https://github.com/yzfly/homebrew-tap) 安装，Homebrew 会自动选择 Apple 芯片或 Intel 版。
 

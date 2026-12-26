@@ -108,12 +108,10 @@ iPhone 17 与 iPad Air 11 英寸模拟器（iOS 26.5），样书：《The Republ
 
 桌面与 Android 回归（t9，经 MacAir 中转）：`cargo test --lib`（`ios_shell`、`ipc_contract`、Inbox 路径）、桌面 `npm run build`、`npm run e2e`、`cargo check --target aarch64-linux-android`、App 前端构建均通过；普通构建产物里没有遥控通道代码。Android 没有重新出 APK，也没有上 K30。
 
-## 没有开发者账号时的真机包
+## 自签用 IPA 和 TestFlight
 
-> 2026-11-14 起对外分发改走 TestFlight（`npm run ios:appstore -- --upload`，见项目 `CLAUDE.md` 的 iOS 一节），不发布这个未签名包；下面只作没有开发者账号时的开发备用。
+`npm run ios:appstore -- --upload` 将签名版上传到 Apple，并从同一次真机归档另做一份自签包。只需自签包时运行 `npm run ios:ipa`。自签包与校验清单位于 `src-tauri/gen/apple/build/resign/<版本>/`，只取 `LightRead_<版本>_ios_resign.ipa` 和 `SHA256SUMS`。不要上传描述文件、签名证书、私钥或 App Store 导出包。
 
-`npm run ios:ipa` 出 `src-tauri/gen/apple/build/LightRead_app-v<版本>_ios_unsigned.ipa`（release，arm64，未签名）。它不能直接装进没越狱的 iPhone：使用者要用自己的 Apple ID 重签（AltStore、Sideloadly 等；免费 Apple ID 签的包 7 天过期，需重签）。重签工具会换掉包名前缀，所以这样装的轻阅与 TestFlight / App Store 版是两个应用，数据不互通。
+发布时为已授权的同一版本建立独立 `ios-vX.Y.Z` 标签，指向对应的 `app-vX.Y.Z` 源码提交。核对包内版本、设备平台、签名状态和校验清单后，在 GitHub 上以 `--latest=false` 发布，说明需要用户自行签名，并运行 `scripts/mirror-cn.sh ios-vX.Y.Z`。保持安卓发布的 5 个附件及桌面 latest 不变。分别验证固定链接 [IPA](https://code.jiangshu.ai/LightRead/download/ipa) 和 [TestFlight](https://code.jiangshu.ai/LightRead/download/ios)。
 
-做法：Tauri 的真机构建固定走「构建 → 归档 → 签名导出」，脚本用 xcconfig 关掉签名让前两步通过，导出失败后从归档里取出 `.app` 打成 IPA。未签名包没有 entitlements；目前应用不依赖任何需要授权的能力（后台音频、相册添加都只靠 Info.plist）。
-
-这个包没有在真机上装过。
+安装和升级注意事项见[安装指南](../installation.md#ios-ipa)。分别记录实机签名安装、首次启动、续签与书库保留情况；下载校验或模拟器结果不能替代这些检查。

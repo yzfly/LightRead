@@ -14,9 +14,11 @@ EPUB / PDF / MOBI / AZW3 / TXT and more · Key-idea highlighting · Many reading
 [![Downloads](https://img.shields.io/github/downloads/yzfly/LightRead/total)](https://github.com/yzfly/LightRead/releases)
 [![License: AGPL v3+](https://img.shields.io/badge/License-AGPL_v3%2B-blue.svg)](LICENSE)
 
-**[Website](https://code.jiangshu.ai/LightRead/)** · **[Download for desktop](https://code.jiangshu.ai/LightRead/#download)** · **[Download the Android app](https://code.jiangshu.ai/LightRead/download/android)** · [China mirror (CNB)](https://cnb.cool/langgpt/LightRead/-/releases) · [User guide (中文)](https://code.jiangshu.ai/LightRead/manual/) · [Feedback](https://github.com/yzfly/LightRead/issues)
+**[Website](https://code.jiangshu.ai/LightRead/)** · [All downloads](#install) · [China mirror (CNB)](https://cnb.cool/langgpt/LightRead/-/releases) · [User guide (中文)](https://code.jiangshu.ai/LightRead/manual/) · [Feedback](https://github.com/yzfly/LightRead/issues)
 
-Windows · macOS · Linux · Android · Web PWA
+**[Windows x64](https://code.jiangshu.ai/LightRead/download/windows) · [Windows ARM64](https://code.jiangshu.ai/LightRead/download/windows-arm64) · [Mac Apple Silicon](https://code.jiangshu.ai/LightRead/download/mac) · [Mac Intel](https://code.jiangshu.ai/LightRead/download/mac-intel)**
+
+**[Android APK](https://code.jiangshu.ai/LightRead/download/android) · [iOS TestFlight](https://code.jiangshu.ai/LightRead/download/ios) · [iOS IPA (sign it yourself)](https://code.jiangshu.ai/LightRead/download/ipa) · [Linux x64](https://code.jiangshu.ai/LightRead/download/linux) · [Linux ARM64](https://code.jiangshu.ai/LightRead/download/linux-arm64)**
 
 Free, open source, no ads. Local reading needs no account or internet connection; your books, progress, and notes stay on your device by default.
 
@@ -31,7 +33,7 @@ Free, open source, no ads. Local reading needs no account or internet connection
 | | |
 | --- | --- |
 | What it is | An open-source, local-first reader for ebooks and PDFs: books, research papers, and audio reading in one app |
-| Devices | Windows (x64 and ARM64), macOS (Apple Silicon and Intel), Linux (x64 and ARM64), Android (arm64), web PWA |
+| Devices | Windows (x64 and ARM64), macOS (Apple Silicon and Intel), Linux (x64 and ARM64), Android (arm64), iOS / iPadOS, web PWA |
 | Formats | EPUB, PDF, MOBI, AZW, AZW3, FB2, TXT, Markdown, HTML, DjVu, CBZ / CBR comics, plus plain-text files such as source code and logs |
 | Reading modes | Key-idea highlighting (key words and key sentences), typewriter, lyrics, bionic-style word guide, auto page turn and smooth scroll, read-along with text to speech; night, eye-care, e-ink, large-text, and immersive scenes |
 | Layout | Paginated, per-chapter scroll, or continuous scroll across chapters; one or two columns; font size, line height, margins, fonts, and themes; volume-key page turning and PDF reflow on Android |
@@ -126,33 +128,23 @@ Local data stays on your device by default. Online sources, speech, AI, and sync
 
 ## Install
 
-All LightRead platforms share one version number. Desktop installers use the `vX.Y.Z` tag and Android installers use `app-vX.Y.Z`. Installed apps check for updates automatically.
+Choose your platform to download the latest available build. In mainland China, downloads use CNB first.
 
-| Channel | Link | For |
-| --- | --- | --- |
-| Fixed links on the website | `https://code.jiangshu.ai/LightRead/download/<platform>`: [Windows x64](https://code.jiangshu.ai/LightRead/download/windows) · [Windows ARM64](https://code.jiangshu.ai/LightRead/download/windows-arm64) · [mac](https://code.jiangshu.ai/LightRead/download/mac) · [mac-intel](https://code.jiangshu.ai/LightRead/download/mac-intel) · [Linux x64](https://code.jiangshu.ai/LightRead/download/linux) · [Linux ARM64](https://code.jiangshu.ai/LightRead/download/linux-arm64) · [linux-deb](https://code.jiangshu.ai/LightRead/download/linux-deb) · [linux-rpm](https://code.jiangshu.ai/LightRead/download/linux-rpm) · [android](https://code.jiangshu.ai/LightRead/download/android) | The link never changes and always serves the newest build; visitors in mainland China get the China mirror automatically, or add `?mirror=cn` |
-| GitHub Releases · desktop | [github.com/yzfly/LightRead/releases/latest](https://github.com/yzfly/LightRead/releases/latest) | Windows, macOS, Linux |
-| GitHub Releases · Android | [Releases tagged `app-v…`](https://github.com/yzfly/LightRead/releases?q=app-v&expanded=true) | Android phones and tablets |
-| CNB mirror (China) | [cnb.cool/langgpt/LightRead](https://cnb.cool/langgpt/LightRead/-/releases) | First choice in mainland China; desktop and Android |
-| GitCode mirror (China) | [gitcode.com/langgpt/LightRead/releases](https://gitcode.com/langgpt/LightRead/releases) | When CNB is unavailable |
-| In-app update | Settings → About → Check for updates | Installed apps; in mainland China uses CNB first, then GitCode and GitHub |
-| Build from source / web | See "Developers" below | Self-hosting the web PWA or development |
-
-Pick the file for your device (`x.y.z` is the version):
-
-| Device | File |
+| Platform | Download |
 | --- | --- |
-| Windows, Intel / AMD x64 | `LightRead_x.y.z_x64-setup.exe` |
-| Windows, ARM64 | `LightRead_x.y.z_arm64-installer.exe` |
-| macOS, Apple Silicon | `LightRead_x.y.z_aarch64.dmg` |
-| macOS, Intel | `LightRead_x.y.z_x64.dmg` |
-| Ubuntu / Debian (x64) | `LightRead_x.y.z_amd64.deb` |
-| Ubuntu / Debian (ARM64) | `LightRead_x.y.z_arm64.deb` |
-| Fedora / RHEL (x64) | `LightRead-x.y.z-1.x86_64.rpm` |
-| Fedora / RHEL (ARM64) | `LightRead-x.y.z-aarch64.rpm` |
-| Other Linux (x64) | `LightRead_x.y.z_amd64.AppImage` |
-| Other Linux (ARM64) | `LightRead_x.y.z_aarch64.appimage` |
-| Android 7.0+, arm64 | `LightRead_app-vx.y.z_android_arm64.apk` |
+| Windows 10 / 11 | [Intel / AMD (x64)](https://code.jiangshu.ai/LightRead/download/windows) · [ARM64](https://code.jiangshu.ai/LightRead/download/windows-arm64) |
+| macOS | [Apple Silicon (M series)](https://code.jiangshu.ai/LightRead/download/mac) · [Intel](https://code.jiangshu.ai/LightRead/download/mac-intel) |
+| Android 7.0+ | [APK (ARM64)](https://code.jiangshu.ai/LightRead/download/android) |
+| iPhone / iPad | [TestFlight](https://code.jiangshu.ai/LightRead/download/ios) · [IPA (requires signing)](https://code.jiangshu.ai/LightRead/download/ipa) |
+| Ubuntu / Debian | [x64 · deb](https://code.jiangshu.ai/LightRead/download/linux-deb) · [ARM64 · deb](https://code.jiangshu.ai/LightRead/download/linux-arm64-deb) |
+| Fedora / RHEL | [x64 · rpm](https://code.jiangshu.ai/LightRead/download/linux-rpm) · [ARM64 · rpm](https://code.jiangshu.ai/LightRead/download/linux-arm64-rpm) |
+| Linux | [x64 · AppImage](https://code.jiangshu.ai/LightRead/download/linux) · [ARM64 · AppImage](https://code.jiangshu.ai/LightRead/download/linux-arm64) |
+
+**iPhone and iPad** users can install the latest approved beta via TestFlight. Apple review can delay updates. The IPA must be signed for your device before installation. [Installation guide](docs/installation.md#ios-ipa).
+
+[GitHub desktop releases](https://github.com/yzfly/LightRead/releases/latest) · [GitHub Android releases](https://github.com/yzfly/LightRead/releases?q=app-v&expanded=true) · [CNB](https://cnb.cool/langgpt/LightRead/-/releases) · [GitCode](https://gitcode.com/langgpt/LightRead/releases)
+
+Desktop and Android users can check for updates in **Settings → About**. To force a download source, add `?mirror=cn` or `?mirror=github` to a desktop or Android download link.
 
 On macOS, you can also install from the [project’s Homebrew tap](https://github.com/yzfly/homebrew-tap). Homebrew selects the Apple Silicon or Intel build automatically.
 

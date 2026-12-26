@@ -82,7 +82,7 @@ const RULES: Array<{ platform: PlatformId; kind: PackageKind; match: RegExp }> =
   { platform: 'android', kind: 'apk', match: /_android_arm64\.apk$/ },
 ]
 /**
- * iOS 走 TestFlight 公开链接 (2026-11-14 用户决定, 不发未签名 IPA): 不在 Release 里, 版本由 TestFlight 管,
+ * 应用内 iOS 入口走 TestFlight 公开链接。自签用 IPA 只在官网和 README 另列，版本由独立的 ios-v 标签管理。
  * 所以只给链接、不给版本号。外部测试组「公开测试」, 新构建过 Beta 审核后自动对链接生效。
  */
 export const IOS_TESTFLIGHT_URL = 'https://testflight.apple.com/join/AquXb6hu'

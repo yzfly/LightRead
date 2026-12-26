@@ -17,6 +17,7 @@ import { execFileSync } from 'node:child_process'
 import { chmodSync, cpSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { packageForSigning } from './ios-resign-package.mjs'
 import { ocrSdk } from './ocr-sdk.mjs'
 import { pngHasAlpha } from './build-ios-icons.mjs'
 
@@ -163,6 +164,7 @@ if (appStore) {
   rmSync(out, { force: true })
   cpSync(join(outDir, 'LightRead.ipa'), out)
   console.log(`\n${out}  (${(statSync(out).size / 1048576).toFixed(1)} MB, App Store 签名)`)
+  packageForSigning(join(archive, 'Products/Applications/LightRead.app'), join(project, 'build/resign', version), version)
   if (upload) {
     exportTo('upload', join(project, 'build/appstore-upload'))
     console.log('已上传到 App Store Connect, 处理完成后出现在 TestFlight')
@@ -182,15 +184,7 @@ if (ipa) {
   }
   const version = JSON.parse(readFileSync('src-tauri/tauri.ios.conf.json', 'utf8')).version
   verifyScenes(join(archive, 'Products/Applications/LightRead.app'))
-  const stage = join(tmpdir(), 'lightread-ios-ipa')
-  rmSync(stage, { recursive: true, force: true })
-  mkdirSync(join(stage, 'Payload'), { recursive: true })
-  cpSync(join(archive, 'Products/Applications/LightRead.app'), join(stage, 'Payload/LightRead.app'), { recursive: true, verbatimSymlinks: true })
-  const out = join(process.cwd(), project, `build/LightRead_app-v${version}_ios_unsigned.ipa`)
-  rmSync(out, { force: true })
-  execFileSync('zip', ['-qry', out, 'Payload'], { cwd: stage, stdio: 'inherit' })
-  rmSync(stage, { recursive: true, force: true })
-  console.log(`\n${out}  (${(statSync(out).size / 1048576).toFixed(1)} MB, 未签名)`)
+  packageForSigning(join(archive, 'Products/Applications/LightRead.app'), join(project, 'build/resign', version), version)
   process.exit(0)
 }
 // Tauri 把产物改名到 build/arm64-sim, 目标已存在时会报 "Directory not empty"

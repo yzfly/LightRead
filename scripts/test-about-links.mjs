@@ -302,3 +302,45 @@ test('China route: CNB when it really serves the file, otherwise GitCode, then G
   Object.defineProperty(request, 'cf', { value: { country: 'CN' } })
   assert.equal((await (await downloads.fetch(request, {}, { waitUntil() {} })).json()).source, 'github')
 })
+
+test('IPA is opt-in, uses its own latest verified release and keeps TestFlight as the iOS default', async t => {
+  const base = 'https://code.jiangshu.ai/LightRead/download/'
+  const ipa = (v, extra = {}) => gh('ios-v' + v, [`LightRead_${v}_ios_resign.ipa`, 'SHA256SUMS'], extra)
+  const versions = [
+    ipa('2.8.0'), ipa('2.10.0'), ipa('2.11.0', { draft: true }), ipa('2.12.0', { prerelease: true }),
+    gh('ios-v2.13.0', ['LightRead_2.13.0_ios_resign.ipa']),
+    gh('ios-v2.14.0', ['LightRead_2.14.0_ios_appstore.ipa', 'SHA256SUMS']),
+    gh('app-v3.0.0', [...apk('app-v3.0.0'), 'LightRead_3.0.0_ios_resign.ipa']),
+    gh('v2.9.1', desktop('2.9.1')),
+  ]
+  const file = 'ios-v2.10.0/LightRead_2.10.0_ios_resign.ipa'
+  const cache = globalThis.caches
+  globalThis.caches = { default: { match: async () => undefined, put: async () => {} } }
+  t.after(() => { if (cache === undefined) delete globalThis.caches; else globalThis.caches = cache })
+  let cnbReady = true
+  let apiOnline = true
+  t.mock.method(globalThis, 'fetch', async url => {
+    if (String(url).includes('api.github.com')) return apiOnline ? Response.json(versions) : new Response('', { status: 403 })
+    if (String(url).includes('releases.atom')) return new Response('<link href="https://github.com/yzfly/LightRead/releases/tag/ios-v2.10.0"/>')
+    if (String(url).startsWith(GH)) return new Response(null, { status: 302 })
+    if (String(url).includes('api.gitcode.com')) return Response.json([])
+    if (String(url).includes('cnb.cool') && !cnbReady) return new Response('limit', { status: 429 })
+    return new Response('P', { status: 206 })
+  })
+  const get = (route, country = 'US') => {
+    const req = new Request(base + route, { headers: { 'user-agent': 'iPhone' } })
+    Object.defineProperty(req, 'cf', { value: { country } })
+    return downloads.fetch(req, {}, { waitUntil() {} })
+  }
+  const go = async (route, country) => (await get(route, country)).headers.get('location')
+  assert.equal(await go('ipa'), GH + file)
+  assert.equal(await go('ipa', 'CN'), 'https://cnb.cool/langgpt/LightRead/-/releases/download/' + file)
+  cnbReady = false
+  assert.equal(await go('ipa?mirror=cn'), 'https://gitcode.com/langgpt/LightRead/releases/download/' + file)
+  assert.equal(await go('ios'), IOS_TESTFLIGHT_URL)
+  assert.equal(await go(''), IOS_TESTFLIGHT_URL)
+  assert.equal(await go('android'), GH + 'app-v3.0.0/LightRead_app-v3.0.0_android_arm64.apk')
+  assert.equal((await (await get('latest.json')).json()).fixedLinks.ipa, base + 'ipa')
+  apiOnline = false
+  assert.equal(await go('ipa'), GH + file)
+})

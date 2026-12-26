@@ -8,6 +8,7 @@
  *   /LightRead/download/linux-arm64      Linux ARM64 AppImage          linux-arm64-deb / linux-arm64-rpm
  *   /LightRead/download/android          安卓 App (.apk, app-vX.Y.Z 线)
  *   /LightRead/download/ios              iOS: TestFlight 公开链接
+ *   /LightRead/download/ipa              最新的自签用 IPA，不改变 iPhone 默认的 TestFlight 入口
  *   /LightRead/download/latest.json      各平台最新版本与直链 (给脚本和 AI)
  *   /LightRead/download/file/<tag>/<文件名>  指定版本的安装包, 应用「关于」页的国内线路用
  *
@@ -86,9 +87,10 @@ async function githubFeedList(): Promise<unknown[]> {
     for (const tag of tags.filter(t => re.test(t)).slice(0, 3)) if (await published(tag, file(tag))) return tag
     return undefined
   }
-  const [desktop, app] = await Promise.all([
+  const [desktop, app, ios] = await Promise.all([
     pick(/^v\d+\.\d+\.\d+$/, t => `LightRead_${t.slice(1)}_x64-setup.exe`),
     pick(/^app-v\d+\.\d+\.\d+$/, t => `LightRead_${t}_android_arm64.apk`),
+    pick(/^ios-v\d+\.\d+\.\d+$/, t => ipaName(t)),
   ])
   const out: unknown[] = []
   if (desktop) {
@@ -100,14 +102,25 @@ async function githubFeedList(): Promise<unknown[]> {
     out.push({ tag_name: desktop, assets: names.map(name => asset(desktop, name)) })
   }
   if (app) out.push({ tag_name: app, assets: [asset(app, `LightRead_${app}_android_arm64.apk`)] })
+  if (ios && await published(ios, 'SHA256SUMS')) {
+    out.push({ tag_name: ios, assets: [asset(ios, ipaName(ios)), asset(ios, 'SHA256SUMS')] })
+  }
   return out
 }
 
-async function loadList(source: ReleaseListSource, ctx: ExecutionContext): Promise<PlatformDownload[]> {
+interface Release {
+  tag_name?: string
+  draft?: boolean
+  prerelease?: boolean
+  release_status?: string
+  assets?: { name: string; type?: string; state?: string }[]
+}
+
+async function loadReleases(source: ReleaseListSource, ctx: ExecutionContext): Promise<Release[]> {
   const cache = (caches as unknown as { default: Cache }).default
-  const key = new Request(`https://lightread-download.cache/v2/${source}`)
+  const key = new Request(`https://lightread-download.cache/v3/${source}`)
   const hit = await cache.match(key)
-  if (hit) return parsePlatformReleases(await hit.json(), source)
+  if (hit) return hit.json()
   const res = await fetch(LISTS[source], {
     headers: { accept: source === 'github' ? 'application/vnd.github+json' : 'application/json', 'user-agent': 'lightread-download-worker' },
     signal: AbortSignal.timeout(8000),
@@ -116,7 +129,8 @@ async function loadList(source: ReleaseListSource, ctx: ExecutionContext): Promi
   if (res.ok) body = await res.text()
   else if (source === 'github') body = JSON.stringify(await githubFeedList())
   else throw new Error(`${source} ${res.status}`)
-  const items = parsePlatformReleases(JSON.parse(body), source)
+  const items = JSON.parse(body)
+  if (!Array.isArray(items)) return []
   if (items.length) {
     ctx.waitUntil(cache.put(key, new Response(body, { headers: { 'content-type': 'application/json', 'cache-control': `max-age=${LIST_TTL}` } })))
   }
@@ -127,7 +141,7 @@ async function loadList(source: ReleaseListSource, ctx: ExecutionContext): Promi
 async function loadAny<T>(prefer: ReleaseListSource, ctx: ExecutionContext, select: (items: PlatformDownload[]) => T | undefined) {
   for (const source of prefer === 'gitcode' ? ['gitcode', 'github'] as const : ['github', 'gitcode'] as const) {
     try {
-      const items = await loadList(source, ctx)
+      const items = parsePlatformReleases(await loadReleases(source, ctx), source)
       const value = items.length ? select(items) : undefined
       if (value !== undefined) return { source, value }
     } catch { /* 换下一个来源 */ }
@@ -180,6 +194,38 @@ async function fileRedirect(tag: string, name: string, route: Route, ctx: Execut
   return redirect(GITHUB_DOWNLOAD + file)
 }
 
+// 自签安装包独立发版。只认同一版本的指定文件名和校验清单，绝不把 App Store 包当成自签包。
+function ipaName(tag: string) {
+  return `LightRead_${tag.slice(5)}_ios_resign.ipa`
+}
+
+async function latestIpa(route: Route, ctx: ExecutionContext) {
+  for (const source of ['github', 'gitcode'] as const) {
+    let releases: Release[]
+    try { releases = await loadReleases(source, ctx) } catch { continue }
+    const tags: string[] = []
+    for (const r of releases) {
+      const tag = r?.tag_name
+      if (!tag || !/^ios-v\d+\.\d+\.\d+$/.test(tag) || r.draft || r.prerelease || r.release_status === 'pre') continue
+      if (!Array.isArray(r.assets)) continue
+      const files = new Set(r.assets.filter(a => a?.type !== 'source' && (!a?.state || a.state === 'uploaded')).map(a => a?.name))
+      if (files.has(ipaName(tag)) && files.has('SHA256SUMS')) tags.push(tag)
+    }
+    const tag = tags.sort((a, b) => b.localeCompare(a, 'en', { numeric: true }))[0]
+    if (!tag) continue
+    const name = ipaName(tag)
+    if (route === 'cn') {
+      const cnb = await fromCnb(tag, name, ctx)
+      if (cnb) return redirect(cnb)
+    }
+    const path = `${tag}/${name}`
+    if (route !== 'github' && await downloadable(GITCODE_DOWNLOAD + path, ctx)
+        && await downloadable(GITCODE_DOWNLOAD + tag + '/SHA256SUMS', ctx)) return redirect(GITCODE_DOWNLOAD + path)
+    return redirect(GITHUB_DOWNLOAD + path)
+  }
+  return redirect(route === 'cn' ? CNB_RELEASES_URL : 'https://github.com/yzfly/LightRead/releases?q=ios-v&expanded=true')
+}
+
 function redirect(url: string, status = 302) {
   return new Response(null, { status, headers: { location: url, 'cache-control': 'no-store', 'access-control-allow-origin': '*' } })
 }
@@ -191,9 +237,9 @@ async function latestJson(prefer: ReleaseListSource, ctx: ExecutionContext) {
     name: 'LightRead 轻阅',
     homepage: SITE,
     source: got?.source ?? null,
-    fixedLinks: fixed,
-    note: 'fixedLinks always redirect (HTTP 302) to the newest build; visitors in mainland China are sent to the CNB mirror automatically, append ?mirror=cn (CNB, falling back to GitCode, then GitHub), ?mirror=gitcode or ?mirror=github to choose. Desktop uses tags vX.Y.Z, the Android app uses app-vX.Y.Z, iOS is distributed through TestFlight.',
-    // iOS 不在 Release 里, 版本由 TestFlight 管: 不给 version, 标出渠道
+    fixedLinks: { ...fixed, ipa: `${SITE}download/ipa` },
+    note: 'fixedLinks always redirect (HTTP 302) to the newest build; visitors in mainland China are sent to the CNB mirror automatically, append ?mirror=cn (CNB, falling back to GitCode, then GitHub), ?mirror=gitcode or ?mirror=github to choose. Desktop uses tags vX.Y.Z, the Android app uses app-vX.Y.Z, iOS defaults to TestFlight. The separate ipa link downloads an unsigned iOS build that requires signing before installation.',
+    // 保留原客户端的 TestFlight 通道。自签用 IPA 只从 fixedLinks.ipa 获取。
     platforms: [...(got?.value ?? []), { platform: 'ios', channel: 'testflight', packages: iosDownload().packages }],
   }
   return new Response(JSON.stringify(body, null, 2), {
@@ -214,6 +260,7 @@ export default {
     if (request.method !== 'GET' && request.method !== 'HEAD') return new Response('method not allowed', { status: 405 })
 
     // 版本清单按参数选来源, 不看访问地区: 应用拿它核对 GitHub 上的最新版本
+    if (rest === 'ipa') return latestIpa(route, ctx)
     if (rest === 'latest.json') return latestJson(/^(gitcode|cn|cnb)$/.test(asked) ? 'gitcode' : 'github', ctx)
     if (rest.startsWith('file/')) {
       try {

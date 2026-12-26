@@ -5,9 +5,9 @@
 #   scripts/mirror-cn.sh vX.Y.Z app-vX.Y.Z
 set -uo pipefail
 cd "$(dirname "$0")/.."
-[[ $# -gt 0 ]] || { echo "用法: scripts/mirror-cn.sh <vX.Y.Z|app-vX.Y.Z> …" >&2; exit 2; }
+[[ $# -gt 0 ]] || { echo "用法: scripts/mirror-cn.sh <vX.Y.Z|app-vX.Y.Z|ios-vX.Y.Z> …" >&2; exit 2; }
 for tag in "$@"; do
-  [[ $tag =~ ^(app-)?v[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "不是版本标签: $tag" >&2; exit 2; }
+  [[ $tag =~ ^(app-|ios-)?v[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "不是版本标签: $tag" >&2; exit 2; }
 done
 
 failed=0

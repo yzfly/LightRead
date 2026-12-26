@@ -4,7 +4,7 @@
 
 ## 下载与安装
 
-手动安装时，请从本项目的 [GitHub Releases](https://github.com/yzfly/LightRead/releases/latest) 下载。页面打开后，找到 **Assets**，按照自己的系统选择文件。
+打开[官网下载区](https://code.jiangshu.ai/LightRead/#download)，点击对应设备和架构即可下载。也可以在 [CNB](https://cnb.cool/langgpt/LightRead/-/releases) 或 [GitHub](https://github.com/yzfly/LightRead/releases) 选择版本。
 
 文件名中的 `x.y.z` 是版本号，例如 `1.1.1`。
 
@@ -20,7 +20,8 @@
 | Fedora / RHEL (ARM64) | `LightRead-x.y.z-aarch64.rpm` | RPM 安装包 |
 | 其他 Linux (x64) | `LightRead_x.y.z_amd64.AppImage` | 免安装便携版 |
 | 其他 Linux (ARM64) | `LightRead_x.y.z_aarch64.appimage` | 免安装便携版 |
-| Android，arm64 | `LightRead_vx.y.z_android_arm64.apk` | 实验版本 |
+| iPhone / iPad | [TestFlight](https://code.jiangshu.ai/LightRead/download/ios) 或 [IPA](https://code.jiangshu.ai/LightRead/download/ipa) | IPA 需要自行签名，见[安装步骤](#ios-ipa) |
+| Android，arm64 | `LightRead_app-vx.y.z_android_arm64.apk` | 实验版本 |
 
 不知道 Mac 是哪种处理器？点击左上角苹果菜单 → **关于本机**：显示“芯片 Apple M…”就下载 `aarch64.dmg`，显示“处理器 Intel”就下载 `x64.dmg`。
 
@@ -80,9 +81,21 @@ chmod +x LightRead_x.y.z_amd64.AppImage
 
 请把命令里的 `x.y.z` 换成实际下载的版本号，也可以直接输入文件名前几个字母后按 `Tab` 自动补全。
 
+<a id="ios-ipa"></a>
+### iPhone / iPad 自签安装包
+
+[下载最新自签用 IPA](https://code.jiangshu.ai/LightRead/download/ipa) · [腾讯 CNB 版本与校验文件](https://cnb.cool/langgpt/LightRead/-/releases) · [GitHub 版本与校验文件](https://github.com/yzfly/LightRead/releases?q=ios-v&expanded=true)
+
+这个文件需要先为自己的设备签名。直接在「文件」里点开 IPA，系统不会安装。只想使用 Apple 提供的测试版，可选下方的 TestFlight。
+
+1. 先备份书库，保留原来的轻阅。自签后的应用标识和存储位置可能不同，请勿假定可以覆盖安装或自动迁移数据。
+2. 在 Safari 下载后保存至「文件」。可以在对应的 `ios-vX.Y.Z` 发布页查看 `SHA256SUMS`，核对下载文件。
+3. 如果已在设备上配置 [AltStore Classic](https://faq.altstore.io/altstore-classic/your-altstore)，打开 **My Apps**，点 **+**，选中下载的 IPA，按提示签名安装。首次配置需要电脑和 Apple 账户。只在可信工具内操作，不要向他人发送密码、证书或验证码。
+4. 免费个人签名通常 7 天到期，需要定期续签。更新时请使用相同签名账户和应用标识，先确认书库有备份。
+
 ### iOS / iPadOS（TestFlight 测试版）
 
-iOS 版通过苹果的 TestFlight 分发，需要 iOS 15 及以上：
+轻阅原生版最低支持 iOS 15。TestFlight 本身的系统要求以 [App Store](https://apps.apple.com/cn/app/testflight/id899247664) 为准。
 
 1. 在 App Store 安装苹果官方的 **TestFlight**。
 2. 在 iPhone / iPad 上打开 <https://code.jiangshu.ai/LightRead/download/ios>（会跳到 TestFlight 公开链接），点「接受」再点「安装」。
