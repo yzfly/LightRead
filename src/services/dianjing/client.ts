@@ -150,10 +150,10 @@ export async function streamDianjing(
         truncated = true
       }
       for (const it of parser.flush()) onItem(it)
+      if (truncated) needsMoreTokens.add(reasoningKey) // later chunks get more room
       if (parser.good) break
       if (!truncated) throw new DjError('format', 'no valid marks')
       if (roomy) throw new DjError('thinking', 'output limit reached before any mark')
-      needsMoreTokens.add(reasoningKey)
       parser = new NdjsonParser()
     }
     return { model, good: parser.good, bad: parser.bad }

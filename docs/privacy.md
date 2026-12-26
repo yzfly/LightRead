@@ -57,6 +57,7 @@
 | 划词翻译 | 轻阅的翻译服务（需登录，经我们的服务转发给模型服务商） | 选中的文字与目标语言；按账号统计每日次数 |
 | 书源与论文搜索 | 你选择的公共书库、OPDS 书库、arXiv 等 | 搜索词；下载时的书籍地址 |
 | 下载背景音、读者群二维码 | 轻阅的静态资源服务 | 普通的下载请求 |
+| 用自己的 AI 服务翻译正文（默认关闭，选用并同意后才发送） | 你在「AI 服务」里填写的服务商，由设备直接发送，不经过我们 | 正在翻译的段落、它的前一段原文、章节标题、目标语言和你填写的翻译要求；整本翻译会发送全书正文 |
 | 下载本机模型（离线翻译、本机对话、离线语音） | Hugging Face 及其镜像 hf-mirror、ModelScope；Android 的离线语音引擎从轻阅的资源站 lightread-assets.jiangshu.ai 下载 | 普通的下载请求 |
 | 下载 PDF 离线识别包 | 桌面和 App：jsDelivr、GitHub（raw.githubusercontent.com）；网页版：轻阅的资源站 lightread-assets.jiangshu.ai | 仅请求识别引擎、模型和字典文件，不上传 PDF、书页图片或识别结果 |
 | 下载字体（App 的宋体、楷体、得意黑与「更多字体」） | GitCode；不通时改从轻阅的资源站 lightread-assets.jiangshu.ai 下载同一份 | 普通的下载请求 |

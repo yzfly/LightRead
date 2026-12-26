@@ -482,3 +482,36 @@ test('重点词: 只对中文正文请求; 解析时在整块里定位, 找不�
   assert.equal(keyWordsUsable(60, 0, 1000), false)
   assert.equal(keyWordsUsable(40, 0, 1000), true)
 })
+
+// ---- What a request carries (pick.ts) ----
+import { firstOfEach, relevantTerms, spread, summaryInput } from '../src/services/dianjing/pick.ts'
+import { MAX_CHUNK_CHARS } from '../src/services/dianjing/prompt.ts'
+
+test('known terms: only those in the passage are sent, so early ones survive the limit of 30', () => {
+  const known = ['理念', ...Array.from({ length: 60 }, (_, i) => `无关词${i}`)]
+  assert.deepEqual(relevantTerms(known, '[1.1] 善的理念是最高的。'), ['理念'])
+  assert.equal(relevantTerms(Array.from({ length: 40 }, (_, i) => `词${i}号`), Array.from({ length: 40 }, (_, i) => `词${i}号`).join('')).length, 30)
+})
+
+test('chapter gist: a long chapter fits the server limit and is covered from beginning to end', () => {
+  const keys = Array.from({ length: 80 }, (_, i) => ({ id: i, r: i % 20 === 0 ? 3 : 2 }))
+  const gists = Array.from({ length: 90 }, (_, i) => `第${i}段` + '意'.repeat(60))
+  const labels = { gists: '段意：', keys: '要句：' }
+  const out = summaryInput(gists, keys, k => `第${k.id}句` + '长'.repeat(180), labels)
+  assert.ok(out.text.length <= MAX_CHUNK_CHARS, String(out.text.length))
+  assert.equal(validateRequest({ mode: 'summary', lang: 'zh', text: out.text }), null)
+  assert.ok(out.keys.at(-1).id >= 60, 'the end of the chapter is represented')
+  assert.match(out.text, /第89段/)
+  // the numbers in the text are positions in the returned list
+  out.keys.forEach((k, i) => assert.ok(out.text.includes(`[${i + 1}] 第${k.id}句`)))
+  const short = summaryInput(['一'], keys.slice(0, 3), k => `句${k.id}`, labels)
+  assert.equal(short.text, '段意：\n- 一\n要句：\n[1] 句0\n[2] 句1\n[3] 句2')
+})
+
+test('spread keeps order and ends; a term is marked once per section', () => {
+  assert.deepEqual(spread([0, 1, 2, 3, 4, 5, 6, 7, 8], 3), [0, 4, 8])
+  assert.deepEqual(spread([1, 2], 5), [1, 2])
+  const seen = new Set()
+  assert.deepEqual(firstOfEach([{ q: 'a' }, { q: 'b' }, { q: 'a' }], seen).map(t => t.q), ['a', 'b'])
+  assert.deepEqual(firstOfEach([{ q: 'b' }, { q: 'c' }], seen).map(t => t.q), ['c'])
+})

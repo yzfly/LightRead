@@ -85,10 +85,14 @@ test('段落间距在桌面与 App 排版面板可调，并写入阅读 CSS', ()
 // 2026-12-23 自定义 API「测试通过」但助手 / 点睛实际请求失败时，常见原因是把完整端点再次拼成 /chat/completions。
 test('自定义 AI 接受 /v1 基址和完整 chat/completions 地址，助手与点睛共用规范化地址', () => {
   const ai = read('src/services/ai.ts')
-  assert.match(ai, /export function chatCompletionsUrl\(/)
-  assert.match(ai, /chatCompletionsUrl\(cloud\.baseUrl\)/)
-  const dj = read('src/services/dianjing/client.ts')
-  assert.match(dj, /chatCompletionsUrl\(base\)/)
+  const shared = read('src/services/aiRequest.ts')
+  assert.match(shared, /export function chatCompletionsUrl\(/)
+  assert.match(shared, /chatCompletionsUrl\(service\.baseUrl\)/)
+  // 助手、点睛和翻译都只经这一处发请求, 不自己拼地址
+  for (const source of [ai, read('src/services/dianjing/client.ts'), read('src/services/translate.ts'), read('src/services/bookTranslateApi.ts')]) {
+    assert.match(source, /requestChat\(|chatStream\(/)
+    assert.doesNotMatch(source, /['"`]\/?chat\/completions/)
+  }
 })
 
 // 2026-12-23 Android PDF 菜单入口不能只依赖双击呼出沉浸式顶栏。

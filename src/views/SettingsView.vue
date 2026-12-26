@@ -647,6 +647,9 @@ function pickAiProvider(id: string) {
 
 /** 预设服务商的接口地址已自动填好, 默认收起; 自定义或改过时展开 */
 const aiBaseUrlOpen = ref(false)
+// The built-in AI needs no model name: show the field only on request, as the App does
+const aiAdvancedOpen = ref(false)
+const aiShowModel = computed(() => aiAdvancedOpen.value || aiLocal.value || aiPreset.value.id !== 'trial')
 const aiShowBaseUrl = computed(() => {
   const preset = providerById(settings.aiProvider)
   return aiBaseUrlOpen.value || preset.id === 'custom' || !settings.aiBaseUrl || settings.aiBaseUrl !== preset.baseUrl
@@ -1557,7 +1560,7 @@ const APPEARANCE_OPTIONS = [
         <div v-if="aiLocal" class="field field-wide">
           <LocalChatModels />
         </div>
-        <div v-else class="field">
+        <div v-else-if="aiShowModel" class="field">
           <label class="field-label" for="ai-model">{{ t('settings.aiModelLabel') }}</label>
           <input id="ai-model" v-model="settings.aiModel" class="input" autocapitalize="off" spellcheck="false" :placeholder="t('settings.aiModelPh')" />
         </div>
@@ -1584,7 +1587,8 @@ const APPEARANCE_OPTIONS = [
         <button class="btn btn-primary" :disabled="aiTesting || (aiLocal ? localChatStatus() !== 'ready' : !settings.aiBaseUrl.trim() || !settings.aiModel.trim() || (aiPreset.needsKey && !settings.aiApiKey.trim()))" @click="testAi">
           {{ aiTesting ? t('settings.testing') : t('settings.aiTest') }}
         </button>
-        <button v-if="!aiShowBaseUrl && !aiLocal" type="button" class="link-btn" @click="aiBaseUrlOpen = true">{{ t('settings.aiEditBaseUrl') }}</button>
+        <button v-if="!aiShowModel" type="button" class="link-btn" @click="aiAdvancedOpen = true">{{ t('settings.aiAdvanced') }}</button>
+        <button v-else-if="!aiShowBaseUrl && !aiLocal" type="button" class="link-btn" @click="aiBaseUrlOpen = true">{{ t('settings.aiEditBaseUrl') }}</button>
         <button v-if="aiDocsUrl" type="button" class="link-btn" @click="download(aiDocsUrl)">{{ t('settings.aiGetKey') }}</button>
       </div>
       <div v-if="aiTestResult" class="dav-info ai-result" :class="{ error: aiTestFailed }" role="status">{{ aiTestResult }}</div>

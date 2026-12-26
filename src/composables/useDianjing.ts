@@ -59,8 +59,7 @@ import { computed, onScopeDispose, ref, shallowRef, watch } from 'vue'
 import { useSettings } from '../stores/settings'
 import { t } from '../i18n'
 import { toast } from '../services/toast'
-import { aiConfigured, aiServiceId, providerById, TRIAL_BASE_URL } from '../services/ai'
-import { LOCAL_AI_PROVIDER } from '../services/localChatCore'
+import { ownAiService, TRIAL_BASE_URL } from '../services/ai'
 import { DianjingEngine, type CardTarget, type DjPosition, type DjStatus } from '../services/dianjing/engine'
 import { streamDianjing, type DjChannel } from '../services/dianjing/client'
 import { djColors } from '../services/dianjing/theme'
@@ -166,11 +165,9 @@ export function useDianjing(opts: UseDianjingOptions) {
 
   const channel = (): DjChannel | null => {
     const mode = prefs.value.channel
-    const provider = providerById(aiServiceId())
-    const own = provider.id !== 'trial' && provider.id !== LOCAL_AI_PROVIDER && aiConfigured() && !settings.aiBaseUrl.startsWith(TRIAL_BASE_URL)
-    const ownChannel: DjChannel = { kind: 'own', disableThinking: prefs.value.disableThinking, baseUrl: settings.aiBaseUrl, apiKey: provider.needsKey || provider.id === 'custom' ? settings.aiApiKey : undefined, model: settings.aiModel }
-    if (mode === 'own') return own ? ownChannel : null
-    if (mode === 'auto' && own) return ownChannel
+    const own = ownAiService()
+    if (own && mode !== 'builtin') return { kind: 'own', ...own.service, disableThinking: prefs.value.disableThinking }
+    if (mode === 'own') return null
     return { kind: 'builtin', baseUrl: TRIAL_BASE_URL }
   }
 

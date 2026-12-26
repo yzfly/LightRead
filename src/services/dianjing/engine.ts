@@ -10,6 +10,7 @@ import { DjError, streamDianjing, type DjChannel } from './client.ts'
 import { cacheKey, feedbackKey, getDjCache, sectionKey, type ChunkRecord, type DjCache, type FeedbackRecord, type SectionSummary } from './cache.ts'
 import { decideFiction, fictionFromMeta, fictionFromText, type FictionVerdict } from './fiction.ts'
 import { createDjLayer, hitTest, type DjLayer, type HitTarget } from './layer.ts'
+import { firstOfEach, relevantTerms, summaryInput } from './pick.ts'
 import { DJ_FALLBACK_MODEL, DJ_MODEL, LEGACY_PROMPT_VERSIONS, PROMPT_VERSION } from './prompt.ts'
 import {
   isDjItem,
@@ -145,7 +146,11 @@ export class DianjingEngine {
   #disposed = false
   /** 全书的 AI 重点词: 词 → 最高重要度与被选中的块 */
   #kwBook = new Map<string, { r: number; chunks: Set<string> }>()
-  #kwLoaded = false
+  /** Terms explained so far: term → first section that explains it */
+  #termBook = new Map<string, number>()
+  #bookLoaded: Promise<void> | null = null
+  /** Set once a request has come back, whether or not the model named the genre */
+  #genreAsked = false
   #onOnline = () => { if (this.status === 'offline') { this.status = 'loading'; this.#schedule() } }
 
   constructor(host: DjHost, cache: DjCache = getDjCache()) {
@@ -167,7 +172,7 @@ export class DianjingEngine {
   start() {
     if (this.#disposed) return
     this.active = true
-    void this.#loadBookKeyWords()
+    void this.#loadBook()
     if (this.status === 'idle' || this.status === 'consent') this.status = 'loading'
     for (const s of this.sections.values()) void this.#hydrate(s).then(() => this.#paint(s.index))
     this.#schedule()
@@ -385,7 +390,10 @@ export class DianjingEngine {
   }
 
   #pump() {
-    const max = Math.max(1, this.host.concurrency())
+    // Until the genre is known only one request runs: the no-spoiler rule for fiction depends on it.
+    // The model answers it in its first line, so the others follow almost at once.
+    const undecided = this.fictionSource === 'default' && !this.#genreAsked
+    const max = undecided ? 1 : Math.max(1, this.host.concurrency())
     while (this.#running < max && this.#queue.length && this.active) {
       const w = this.#queue.shift()!
       const s = this.sections.get(w.section)
@@ -394,6 +402,7 @@ export class DianjingEngine {
       this.#running++
       void this.#request(s, c).finally(() => {
         this.#running--
+        this.#genreAsked = true
         this.#pump()
         this.#updateStatus()
         this.host.onChange()
@@ -401,13 +410,23 @@ export class DianjingEngine {
     }
   }
 
+  /** Terms of earlier sections and earlier chunks that occur in this chunk */
   #knownTerms(s: SectionState, c: ChunkState): string[] {
-    const out: string[] = []
+    const known: string[] = []
+    for (const [q, section] of this.#termBook) if (section < s.index) known.push(q)
     for (const o of s.chunks) {
       if (o.chunk.index >= c.chunk.index) break
-      for (const it of o.items) if (it.t === 'term' && !out.includes(it.q)) out.push(it.q)
+      for (const it of o.items) if (it.t === 'term') known.push(it.q)
     }
-    return out.slice(-30)
+    return relevantTerms(known, c.chunk.text)
+  }
+
+  #addTerms(section: number, items: DjItem[]) {
+    for (const it of items) {
+      if (it.t !== 'term') continue
+      const at = this.#termBook.get(it.q)
+      if (at === undefined || section < at) this.#termBook.set(it.q, section)
+    }
   }
 
   async #request(s: SectionState, c: ChunkState, attempt = 0): Promise<void> {
@@ -423,6 +442,7 @@ export class DianjingEngine {
     const book = this.host.book()
     const wantKw = wantsKeyWords(s.model.lang || book.language, c.chunk.text)
     try {
+      await this.#loadBook()
       const res = await streamDianjing({
         mode: 'mark',
         lang: this.host.uiLang(),
@@ -439,7 +459,7 @@ export class DianjingEngine {
         if (!it) return
         if (it.t === 'meta') {
           fictionSeen = it.fiction
-          if (this.fictionSource === 'default') this.#setModelVerdict(it.fiction)
+          if (this.fictionSource === 'default') { this.#setModelVerdict(it.fiction); this.#pump() }
           return
         }
         if (!isDjItem(it) || c.items.some(x => x.id === it.id)) return
@@ -455,6 +475,7 @@ export class DianjingEngine {
       }
       c.status = 'done'
       c.model = res.model
+      this.#addTerms(s.index, c.items)
       if (wantKw) {
         const kws = c.items.filter(i => i.t === 'kw').length
         c.kw = keyWordsUsable(kws, stats.kwMissing ?? 0, c.chunk.chars)
@@ -534,13 +555,16 @@ export class DianjingEngine {
     }
   }
 
-  /** 开启时读一次本书已保存的结果, 把其他章节的 AI 重点词并进全书词表 */
-  async #loadBookKeyWords() {
-    if (this.#kwLoaded) return
-    this.#kwLoaded = true
+  /** 读一次本书已保存的结果: 其他章节的 AI 重点词并进全书词表, 已解释过的概念记下来 */
+  #loadBook(): Promise<void> {
+    return this.#bookLoaded ??= this.#readBook()
+  }
+
+  async #readBook() {
     const rows = await this.cache.listBook<ChunkRecord>('chunks', this.host.bookId).catch(() => [] as ChunkRecord[])
     let added = 0
     for (const r of rows) {
+      this.#addTerms(r.section, r.items)
       if (r.promptVersion !== PROMPT_VERSION || !r.kw) continue
       for (const it of r.items) {
         if (it.t !== 'kw') continue
@@ -621,16 +645,20 @@ export class DianjingEngine {
     if (!s) return out
     const kinds = this.host.kinds()
     const density = this.host.density()
+    const seenTerms = new Set<string>()
     for (const c of s.chunks) {
       if (!c.items.length) continue
-      const keys = c.items.filter((i): i is KeyItem => i.t === 'key' && !this.dismissed.has(i.id) && !this.adopted.has(i.id))
+      // Choose first, then drop what the reader dismissed or adopted: otherwise the freed budget
+      // makes another sentence light up in answer to "not this one".
+      const keys = c.items.filter((i): i is KeyItem => i.t === 'key')
       if (kinds.key && keys.length) {
         const chosen = selectKeys(keys, k => s.model.sentenceLength(k.block, k.sentence), c.chunk.chars, density, this.host.densityAmount?.())
-        out.keys.push(...keys.filter(k => chosen.has(k.id)))
+        out.keys.push(...keys.filter(k => chosen.has(k.id) && !this.dismissed.has(k.id) && !this.adopted.has(k.id)))
       }
       if (kinds.term) {
-        const terms = c.items.filter((i): i is TermItem => i.t === 'term' && !this.dismissed.has(i.id))
-        out.terms.push(...selectTerms(terms, density, this.host.densityAmount?.()))
+        const terms = c.items.filter((i): i is TermItem => i.t === 'term')
+        const chosen = firstOfEach(selectTerms(terms, density, this.host.densityAmount?.()), seenTerms)
+        out.terms.push(...chosen.filter(i => !this.dismissed.has(i.id)))
       }
       if (kinds.note) out.notes.push(...c.items.filter((i): i is NoteItem => i.t === 'note' && !this.dismissed.has(i.id)))
     }
@@ -800,12 +828,12 @@ export class DianjingEngine {
     if (!keys.length && !gists.length) return
     const channel = this.host.channel()
     if (!channel) return
-    const keyList = keys.slice(0, 24)
-    const lines = [
-      ...(gists.length ? [this.host.uiLang() === 'en' ? 'Gists:' : '段意：', ...gists.slice(0, 40).map(g => `- ${g.text}`)] : []),
-      this.host.uiLang() === 'en' ? 'Key sentences:' : '要句：',
-      ...keyList.map((k, i) => `[${i + 1}] ${(s.model.sentenceTexts(k.block)[k.sentence] ?? '').slice(0, 200)}`),
-    ]
+    const en = this.host.uiLang() === 'en'
+    const { text: input, keys: keyList } = summaryInput(
+      gists.map(g => g.text), keys,
+      k => s.model.sentenceTexts(k.block)[k.sentence] ?? '',
+      en ? { gists: 'Gists:', keys: 'Key sentences:' } : { gists: '段意：', keys: '要句：' },
+    )
     s.summaryLoading = true
     let text = ''
     const points: PointItem[] = []
@@ -817,7 +845,7 @@ export class DianjingEngine {
       book: { title: book.title, author: book.author },
       chapter: this.host.chapterTitle(s.index),
       fiction: this.fiction,
-      text: lines.join('\n'),
+      text: input,
     }, channel, raw => {
       if (raw.t === 'sum' && typeof raw.text === 'string') text = raw.text.trim().slice(0, 400)
       if (raw.t === 'pt' && typeof raw.text === 'string') {
@@ -899,6 +927,7 @@ export class DianjingEngine {
     this.adopted.clear()
     for (const s of this.sections.values()) { for (const c of s.chunks) { c.status = 'idle'; c.items = []; c.kw = false } s.summary = undefined }
     this.#kwBook.clear()
+    this.#termBook.clear()
     this.repaint()
     this.host.onKeyWords?.(null)
     this.host.onChange()
