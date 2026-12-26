@@ -1,6 +1,6 @@
 # LightRead · Mac App Store copy (English, U.S.)
 
-Only features the store build (`store/mas`) really has. Check README.en.md and the website before changing.
+Only features the store build really has. Check README.en.md and the website before changing.
 
 ## Name (App Information, shared by iOS and macOS)
 

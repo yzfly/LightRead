@@ -1,6 +1,6 @@
 # 轻阅 LightRead · Mac App Store 文案（简体中文）
 
-只写商店版（`store/mas`）真实具备的功能；改动先对照 README 与官网。字数上限见各节标题。
+只写商店版真实具备的功能；改动先对照 README 与官网。字数上限见各节标题。
 
 ## 名称（App 信息，iOS 与 macOS 共用，已存在）
 
