@@ -59,7 +59,7 @@ import { computed, onScopeDispose, ref, shallowRef, watch } from 'vue'
 import { useSettings } from '../stores/settings'
 import { t } from '../i18n'
 import { toast } from '../services/toast'
-import { ownAiService, TRIAL_BASE_URL } from '../services/ai'
+import { aiServiceId, ownAiService, TRIAL_BASE_URL } from '../services/ai'
 import { DianjingEngine, type CardTarget, type DjPosition, type DjStatus } from '../services/dianjing/engine'
 import { streamDianjing, type DjChannel } from '../services/dianjing/client'
 import { djColors } from '../services/dianjing/theme'
@@ -167,7 +167,8 @@ export function useDianjing(opts: UseDianjingOptions) {
     const mode = prefs.value.channel
     const own = ownAiService()
     if (own && mode !== 'builtin') return { kind: 'own', ...own.service, disableThinking: prefs.value.disableThinking }
-    if (mode === 'own') return null
+    // The reader picked their own service but has not finished the setup: say so, do not send the text elsewhere
+    if (mode === 'own' || (mode === 'auto' && !settings.aiOffline && aiServiceId() !== 'trial')) return null
     return { kind: 'builtin', baseUrl: TRIAL_BASE_URL }
   }
 

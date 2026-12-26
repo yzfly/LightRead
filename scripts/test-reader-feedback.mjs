@@ -972,3 +972,11 @@ test('App palette stays neutral: grey surfaces, no large coloured panel', () => 
     assert.doesNotMatch(read(`src/mobile/${file}`), /on-hero|--hero\b/, file)
   }
 })
+
+// 2026-12-26: with an own AI service picked but not fully set up, Spotlight silently sent the text to the built-in AI.
+test('Spotlight never replaces the reader\'s own AI service with the built-in one', () => {
+  const s = read('src/composables/useDianjing.ts')
+  const channel = s.slice(s.indexOf('const channel = '), s.indexOf('const view = '))
+  assert.match(channel, /!settings\.aiOffline && aiServiceId\(\) !== 'trial'\)\) return null/)
+  assert.ok(channel.indexOf('return null') < channel.indexOf("kind: 'builtin'"))
+})
