@@ -729,6 +729,10 @@ export interface TranslateEngine {
   id: EngineId
   /** 一次请求最多几段 (本机模型 1) */
   maxBatch: number
+  /** Requests in flight at once (default 1: the on-device model runs one at a time) */
+  parallel?: number
+  /** Each request costs the reader money: let running ones finish, never redo finished paragraphs on our own */
+  billed?: boolean
   /** 提示词可用的 token 数 */
   contextTokens: number
   /** 译文保不保得住段内格式; 保不住的引擎只送纯文字, 退化是预期结果, 不再重试 */
@@ -741,10 +745,12 @@ export interface TranslateEngine {
  * 翻一段: 收下输出; 占位符不全 (或输出不能用) 时带提醒再试一次, 取精确的那份, 否则取第一份的退化结果。
  * 两次都不能用 (空输出 / 抄了提示词) 返回 null, 由调用方记为这次没译出来。中止时抛 AbortError。
  */
-export async function translateSeg(engine: TranslateEngine, seg: Seg, target: TranslateLang, signal: AbortSignal, now: () => number = Date.now): Promise<SegTranslation | null> {
+export async function translateSeg(
+  engine: TranslateEngine, seg: Seg, target: TranslateLang, signal: AbortSignal, now: () => number = Date.now, near: Pick<BatchContext, 'before' | 'title'> = { before: [] },
+): Promise<SegTranslation | null> {
   if (!segFits(seg, target, engine.contextTokens)) return null
   const ask = async (strict: boolean) => {
-    const out = (await engine.translate({ target, context: { before: [], glossary: [], segs: [seg] }, strict }, signal)).get(seg.key)
+    const out = (await engine.translate({ target, context: { ...near, glossary: [], segs: [seg] }, strict }, signal)).get(seg.key)
     return out ? acceptOutput(seg, out.raw, out.prompt, engine.id, now()) : null
   }
   const first = await ask(false)

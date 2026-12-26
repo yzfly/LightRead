@@ -1,6 +1,7 @@
 /**
  * 阅读页的翻译 (2026-12-10 用户要求「整本翻译, 随着阅读实时翻译, 也可以一次翻译完整本, 尽可能保留版式」;
- * 取代 issue #23 的双语对照): 只用本机翻译模型, 不联网、不计账号额度。
+ * 取代 issue #23 的双语对照): 默认只用本机翻译模型, 不联网、不计账号额度;
+ * 读者可以改用自己填的 AI 服务 (issue #53, bookTranslateApi.ts), 第一次用某个服务前要确认正文会发给它。
  * - 跟读: 正文显示译文 (双语 / 仅译文) 时, 从当前段起往后翻附近几十段; 跳到别处时放弃手头那段, 按新位置重排;
  * - 整本: 按离当前位置由近到远翻完整本 (FOLLOW 的那几段也包含在内), 可暂停 / 继续 / 停止, 进度只从译文库推出来,
  *   关掉阅读页再打开接着翻; 电量低或设了「只在充电时」而没充电时暂停 (系统给得出电池状态时)。
@@ -15,6 +16,9 @@ import { getStorage } from '../storage'
 import { t } from '../i18n'
 import { useSettings } from '../stores/settings'
 import { logEvent } from './diagnostics'
+import { ownAiService } from './ai'
+import { aiErrorText } from './aiErrorCore'
+import { TranslateServiceError, apiEngine, defaultTranslateInstruction } from './bookTranslateApi'
 import { localGenerate, localLlm, localModel, type LocalModel } from './localLlm'
 import { isInertNode, INERT_ATTR } from './bilingualCore'
 import { originalText } from './zhConvert'
@@ -52,6 +56,8 @@ export interface BookTranslateHost {
   onError: (e: unknown) => void
   /** 整本译完 */
   onDone: () => void
+  /** Before a whole book goes to a paid service: how much will be sent. false cancels the run */
+  confirmRun?: (size: { paragraphs: number; chars: number }) => Promise<boolean>
   /** 读不到书籍文件 (算不出指纹), 这本书暂时不能翻 */
   onUnavailable: () => void
 }
@@ -231,6 +237,29 @@ export function bookModelChoice() {
   return offer.kind === 'ready' ? { model: offer.model, formatting: offer.formatting } : null
 }
 
+/** The reader's own service for book translation: not set up / not yet agreed that this host receives the text / ready */
+export type ApiOffer = { kind: 'setup' } | { kind: 'consent' | 'ready'; host: string; model: string }
+
+export function apiTranslateOffer(): ApiOffer {
+  const own = ownAiService()
+  if (!own) return { kind: 'setup' }
+  return { kind: useSettings().bookTranslateApiHost === own.host ? 'ready' : 'consent', host: own.host, model: own.service.model }
+}
+
+/** The engine for the current settings, with a key that changes whenever it has to be rebuilt; null when nothing can translate */
+export function bookEngineChoice(): { key: string; build: () => TranslateEngine } | null {
+  const settings = useSettings()
+  if (settings.bookTranslateEngine === 'api') {
+    const own = ownAiService()
+    if (!own || apiTranslateOffer().kind !== 'ready') return null
+    const instruction = settings.bookTranslatePrompt.trim() || defaultTranslateInstruction(settings.language === 'en' ? 'en' : 'zh')
+    const service = { ...own.service, disableThinking: settings.dianjing.disableThinking }
+    return { key: JSON.stringify([service, instruction]), build: () => apiEngine(service, instruction) }
+  }
+  const local = bookModelChoice()
+  return local && { key: `${local.model.id}:${local.formatting}`, build: () => localEngine(local.model, local.formatting) }
+}
+
 // ---- 控制器 ----
 
 interface Item {
@@ -268,6 +297,8 @@ export function bookTranslateController(host: BookTranslateHost) {
     sameLang: false,
     /** 本机模型出错停下了 (跟读与整本都停), 等读者点重试、换显示方式或换模型 */
     halted: false,
+    /** Why the reader's own service stopped, in words they can act on; empty for the on-device model */
+    haltDetail: '',
     /** 这次打开里没译出来的段数 */
     failed: 0,
   })
@@ -282,6 +313,7 @@ export function bookTranslateController(host: BookTranslateHost) {
   let view: TranslateView = 'off'
   const fixedLayout = () => !!host.view()?.isFixedLayout
   let engine: TranslateEngine | null = null
+  let engineKey = ''
   let lang: TranslateLang | null = null
   let pack: PackId | null = null
   let packing: Promise<void> | null = null
@@ -304,8 +336,8 @@ export function bookTranslateController(host: BookTranslateHost) {
   /** 阅读位置: 最近一次 relocate 的范围; 排队时才换算成 (分节, 段落序号), 那时段落一定已切好 */
   let lastRange: Range | null = null
   let cursor: Cursor = { section: 0, order: 0 }
-  let inflight: { key: SegKey; abort: AbortController } | null = null
-  let pumping = false
+  /** Paragraphs being translated right now */
+  const inflight = new Map<SegKey, AbortController>()
   /** 接连没译出来的段数: 到 FAIL_STREAK_MAX 说明模型坏了, 停下 */
   let failStreak = 0
   let destroyed = false
@@ -314,7 +346,7 @@ export function bookTranslateController(host: BookTranslateHost) {
   const docs = (): { doc: Document; index: number }[] =>
     (host.view()?.renderer?.getContents?.() ?? []).filter((c: { doc?: Document }) => !!c.doc)
   /** 译好了: 有译文, 且不是换上 Hy-MT3 后要重翻的纯文字退化译文, 也不是读者要求重翻的 */
-  const isDone = (k: SegKey) => !redo.has(k) && translationDone(cache.get(k), !!engine?.formatting)
+  const isDone = (k: SegKey) => !redo.has(k) && translationDone(cache.get(k), !!engine?.formatting && !engine.billed)
   const isFailed = (k: SegKey) => failed.has(k)
 
   // ---- 落盘 (最多 1.5 秒一次; 切到后台 / 关页前立即) ----
@@ -524,7 +556,7 @@ export function bookTranslateController(host: BookTranslateHost) {
       const parts = l.byEl.get(el)
       if (!parts || !el.isConnected) continue
       const got = parts.map(p => cache.get(p.seg.key))
-      const working = parts.some(p => inflight?.key === p.seg.key)
+      const working = parts.some(p => inflight.has(p.seg.key))
       if (!got.some(Boolean)) {
         if (working) items.push({ el, content: null, lang, pending: true })
         else if (parts.some(p => failed.has(p.seg.key))) items.push({ el, content: el.ownerDocument.createDocumentFragment(), lang, pending: false, failed: t('reader.translateSegFailed') })
@@ -584,26 +616,34 @@ export function bookTranslateController(host: BookTranslateHost) {
   }
 
   function abortInflight() {
-    inflight?.abort.abort()
+    for (const abort of inflight.values()) abort.abort()
   }
 
-  async function pump() {
-    if (pumping || destroyed) return
-    pumping = true
-    try {
-      while (!state.halted && !destroyed && engine && pack && lang) {
-        if (state.run?.status === 'running') {
-          const why = powerReason()
-          if (why) pause(why)
-        }
-        const next = plan()[0]
-        if (!next) break
-        await translateOne(next, engine, lang)
+  /** The reader moved or paused. A paid request already sent is allowed to finish and is kept */
+  function dropInflight(keep: (k: SegKey) => boolean) {
+    if (engine?.billed) return
+    for (const [key, abort] of inflight) if (!keep(key)) abort.abort()
+  }
+
+  /** Fill the free slots from the queue; every finished paragraph calls this again */
+  function pump() {
+    while (!state.halted && !destroyed && engine && pack && lang && inflight.size < (engine.parallel ?? 1)) {
+      if (state.run?.status === 'running') {
+        const why = powerReason()
+        if (why) pause(why)
       }
-    } finally {
-      pumping = false
+      const next = plan().find(s => !inflight.has(s.key))
+      if (!next) break
+      void translateOne(next, engine, lang).finally(pump)
     }
     progress()
+  }
+
+  /** The paragraph before this one, for engines that use context */
+  function nearby(seg: Seg): { before: string[]; title?: string } {
+    const list = bookSegs ?? followSegs()
+    const prev = list[list.indexOf(seg) - 1]
+    return { before: prev?.section === seg.section ? [plainText(prev.source)] : [], title: seg.title }
   }
 
   /** 这段这次没译出来: 重翻的段落留着旧译文; 其余记为没译出来 (这次打开里不再自动试, 面板上可重试) */
@@ -615,11 +655,11 @@ export function bookTranslateController(host: BookTranslateHost) {
 
   async function translateOne(seg: Seg, eng: TranslateEngine, target: TranslateLang) {
     const abort = new AbortController()
-    inflight = { key: seg.key, abort }
+    inflight.set(seg.key, abort)
     renderKey(seg.key)
     const t0 = performance.now()
     try {
-      const res = await translateSeg(eng, seg, target, abort.signal)
+      const res = await translateSeg(eng, seg, target, abort.signal, Date.now, eng.billed ? nearby(seg) : undefined)
       if (abort.signal.aborted) return
       if (res) {
         failStreak = 0
@@ -627,7 +667,7 @@ export function bookTranslateController(host: BookTranslateHost) {
         cache.set(seg.key, res)
         unsaved.set(seg.key, res)
         scheduleSave()
-        samples.push({ chars: seg.chars, ms: performance.now() - t0 })
+        samples.push({ chars: seg.chars, ms: (performance.now() - t0) / (eng.parallel ?? 1) })
         if (res.quality === 'degraded' && eng.formatting) logEvent('info', 'book-translate', `degraded slots=${seg.slots.length}`)
       } else {
         giveUp(seg.key)
@@ -635,16 +675,19 @@ export function bookTranslateController(host: BookTranslateHost) {
       }
     } catch (e: any) {
       if (e?.name === 'AbortError' || abort.signal.aborted) return
-      logEvent('warn', 'book-translate', `local translate failed model=${eng.id} chars=${seg.chars}`, e)
+      logEvent('warn', 'book-translate', `translate failed model=${eng.id} chars=${seg.chars}`, e)
       // 这一段的问题 (太长、生成出错): 记为没译出来, 接着翻下一段; 模型本身用不了或接连出错才停下并告诉读者
-      giveUp(seg.key)
-      if (fatalModelError(e) || ++failStreak >= FAIL_STREAK_MAX) {
+      const service = e instanceof TranslateServiceError
+      if (!service) giveUp(seg.key)
+      if (state.halted || (eng.billed && engine !== eng)) return // another request already reported it, or the reader switched
+      if (service || fatalModelError(e) || ++failStreak >= FAIL_STREAK_MAX) {
         state.halted = true
+        state.haltDetail = eng.billed ? aiErrorText(e, t) : ''
         if (state.run && state.run.status !== 'done') pause('error')
         host.onError(e)
       }
     } finally {
-      if (inflight?.abort === abort) inflight = null
+      if (inflight.get(seg.key) === abort) inflight.delete(seg.key)
       renderKey(seg.key)
       progress()
     }
@@ -723,9 +766,9 @@ export function bookTranslateController(host: BookTranslateHost) {
 
   /** 手头那段不在跟读范围内 (只为整本在翻) 时放弃它 */
   function abortIfOutsideFollow() {
-    if (!inflight) return
-    const near = view !== 'off' && planQueue(followSegs(), cursorNow(), 'follow', k => isDone(k) || isFailed(k)).slice(0, FOLLOW_AHEAD).some(s => s.key === inflight?.key)
-    if (!near) abortInflight()
+    if (!inflight.size) return
+    const near = new Set(view === 'off' ? [] : planQueue(followSegs(), cursorNow(), 'follow', k => isDone(k) || isFailed(k)).slice(0, FOLLOW_AHEAD).map(s => s.key))
+    dropInflight(k => near.has(k))
   }
 
   function pause(reason: PauseReason) {
@@ -752,7 +795,7 @@ export function bookTranslateController(host: BookTranslateHost) {
     run.status = 'running'
     saveRun('running')
     progress()
-    void pump()
+    pump()
   }
 
   /** 接上记下的整本 (书已打开、译文包已定) */
@@ -780,7 +823,7 @@ export function bookTranslateController(host: BookTranslateHost) {
       state.run = { status, reason, done: 0, total: 0, failed: 0, eta: null }
       if (status !== saved && (status === 'done' || status === 'running')) saveRun(status)
       progress()
-      void pump()
+      pump()
     } finally {
       restoring = false
     }
@@ -797,7 +840,7 @@ export function bookTranslateController(host: BookTranslateHost) {
     reviveRun()
     for (const l of liveLoaded()) render(l)
     progress()
-    void pump()
+    pump()
   }
 
   /** 选区所在段落在翻译里的几块 (正文没显示译文时为空) */
@@ -848,11 +891,14 @@ export function bookTranslateController(host: BookTranslateHost) {
   /** 显示方式、模型状态变了: 重新决定用什么模型、怎么显示, 接着翻 */
   async function refresh() {
     if (destroyed) return
-    const choice = bookModelChoice()
-    const next = choice ? localEngine(choice.model, choice.formatting) : null
-    const engineChanged = next?.id !== engine?.id
-    if (engineChanged) state.halted = false
-    engine = next
+    const choice = bookEngineChoice()
+    const engineChanged = (choice?.key ?? '') !== engineKey
+    if (engineChanged) {
+      engineKey = choice?.key ?? ''
+      engine = choice?.build() ?? null
+      state.halted = false
+      failStreak = 0
+    }
     // 模型删了 / 闪退停用: 整本不能算在翻; 模型回来了接着翻
     const run = state.run
     if (!engine && (run?.status === 'running' || run?.status === 'preparing')) pause('model')
@@ -866,7 +912,7 @@ export function bookTranslateController(host: BookTranslateHost) {
       view = want
     }
     if (view === 'off' && !state.run && record.run !== 'running') {
-      abortInflight()
+      dropInflight(() => false)
       return
     }
     if (view === 'off') abortIfOutsideFollow()
@@ -877,7 +923,7 @@ export function bookTranslateController(host: BookTranslateHost) {
       render(l)
     }
     afterBookOpen()
-    void pump()
+    pump()
   }
 
   /**
@@ -932,7 +978,7 @@ export function bookTranslateController(host: BookTranslateHost) {
       failStreak = 0
       state.halted = false
       renderKey(items[0].seg.key)
-      void pump()
+      pump()
       return true
     },
     /** 分节加载: 有缓存的段落马上贴上译文, 其余查译文库后贴上, 再接着翻 */
@@ -950,19 +996,19 @@ export function bookTranslateController(host: BookTranslateHost) {
       render(l)
       void fetchKeys(l.items.map(i => i.seg.key)).then(() => {
         if (loaded.get(detail.doc) === l) render(l)
-        void pump()
+        pump()
       })
     },
     onRelocate(detail: { range?: Range | null }) {
       if (detail.range) lastRange = detail.range
-      if (!inflight) {
-        void pump()
+      if (!inflight.size) {
+        pump()
         return
       }
       // 跳到别处: 手头那段已不在新位置附近就放弃 (整本在翻时同理), 翻页不等它
-      const head = plan().slice(0, FOLLOW_AHEAD).some(s => s.key === inflight?.key)
-      if (!head) abortInflight()
-      void pump()
+      const head = new Set(plan().slice(0, FOLLOW_AHEAD).map(s => s.key))
+      dropInflight(k => head.has(k))
+      pump()
     },
     /**
      * 页首落在译文里时, 把要保存的阅读位置改到该段原文末尾 (译文的节点不属于原书,
@@ -993,10 +1039,18 @@ export function bookTranslateController(host: BookTranslateHost) {
         progress() // 统计期间就点了暂停
         return
       }
+      if (engine?.billed && bookSegs && host.confirmRun) {
+        const p = runProgress(bookSegs, isDone, isFailed)
+        if (p.remainingChars && !(await host.confirmRun({ paragraphs: p.total - p.done - p.failed, chars: p.remainingChars }))) {
+          if (state.run === run) this.cancelRun()
+          return
+        }
+        if (state.run !== run || run.status !== 'preparing') return
+      }
       run.status = 'running'
       state.halted = false
       progress()
-      void pump()
+      pump()
     },
     pauseRun: () => pause('user'),
     resumeRun: resume,
@@ -1005,7 +1059,7 @@ export function bookTranslateController(host: BookTranslateHost) {
       state.run = null
       saveRun(null)
       abortIfOutsideFollow()
-      void pump()
+      pump()
     },
     destroy() {
       destroyed = true

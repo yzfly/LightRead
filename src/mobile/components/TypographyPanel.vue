@@ -31,7 +31,8 @@ import { clearLocalLlmCrash, refreshLocalLlm } from '../../services/localLlm.ts'
 import { langName } from '../../services/translateCore.ts'
 import { toast } from '../../services/toast.ts'
 import { BOOK_LANGS, BOOK_TRANSLATE_MODEL, TRANSLATE_VIEWS, type TranslateView } from '../../services/bookTranslateCore.ts'
-import { bookTranslateOffer } from '../../services/bookTranslate.ts'
+import { apiTranslateOffer, bookTranslateOffer } from '../../services/bookTranslate.ts'
+import BookTranslateEngine from '../../components/BookTranslateEngine.vue'
 import { bookRunText, useBookTranslateControls } from '../../composables/useBookTranslate.ts'
 import type { ReadingModes } from '../composables/useReadingModes.ts'
 
@@ -193,8 +194,10 @@ onMounted(async () => {
 const trCtl = useBookTranslateControls()
 const TRANSLATE_VIEW_LABEL: Record<TranslateView, string> = { off: 'reader.translateOff', bilingual: 'reader.translateBilingual', translation: 'reader.translateOnly' }
 const LANG_OPTIONS = BOOK_LANGS.map(value => ({ value, label: langName(value) }))
-/** 这台设备能不能翻、用哪个模型 (一个模型都用不了时整块不显示) */
+/** The on-device model for this device ('hidden' when none can run here) */
 const offer = computed(() => bookTranslateOffer())
+const usesApi = computed(() => settings.bookTranslateEngine === 'api')
+const canTranslate = computed(() => (usesApi.value ? apiTranslateOffer().kind === 'ready' : offer.value.kind === 'ready'))
 const bookRun = computed(() => trCtl?.state.run ?? null)
 /** 下载了但闪退停用的翻译模型: 说明 + 再试一次 */
 const crashedModel = computed(() => {
@@ -417,8 +420,8 @@ let systemFontsLoading = false
       <ReaderOptions v-if="!fixedLayout" section="page" :paged="effectiveFlow === 'paginated'" />
       <ReaderSegment v-model="settings.zhConvert" class="set-row" :label="t('reader.zhConvert')" :options="ZH" />
       <p v-if="settings.zhConvert !== 'off'" class="set-note" role="note">{{ t('reader.zhConvertHint') }}</p>
-      <!-- 正文翻译: 固定版式 (漫画、版式 EPUB) 没有可重排的段落; 设备一个翻译模型都用不了时不出现 -->
-      <template v-if="trCtl && !fixedLayout && offer.kind !== 'hidden'">
+      <!-- Book translation: fixed-layout books have no paragraphs to reflow -->
+      <template v-if="trCtl && !fixedLayout">
         <div class="set-row">
           <span class="tp-label">{{ t('reader.translate') }}</span>
           <div class="seg" role="group" :aria-label="t('reader.translate')">
@@ -431,25 +434,28 @@ let systemFontsLoading = false
         </div>
         <p v-if="trCtl.state.sameLang" class="set-note" role="note">{{ t('reader.translateSameLang') }}</p>
         <template v-else-if="trCtl.state.view !== 'off' || bookRun">
-          <template v-if="offer.kind === 'download'">
-            <p class="set-note" role="note">{{ t('reader.translateNeedsModel') }}</p>
-            <LocalModelPack compact />
+          <BookTranslateEngine :local="offer.kind !== 'hidden'" />
+          <template v-if="!usesApi">
+            <template v-if="offer.kind === 'download'">
+              <p class="set-note" role="note">{{ t('reader.translateNeedsModel') }}</p>
+              <LocalModelPack compact />
+            </template>
+            <p v-else-if="offer.kind === 'ready' && !offer.formatting" class="set-note" role="note">{{ t('reader.translatePlainOnly') }}</p>
+            <p v-else-if="offer.kind === 'ready' && trCtl.state.view !== 'off'" class="set-note">{{ t('reader.translateHint') }}</p>
+            <!-- 只出纯文字时: 带得动 Hy-MT3 才给下载 -->
+            <LocalModelPack v-if="offer.kind === 'ready' && offer.upgrade === 'download'" compact kind="book" />
           </template>
-          <p v-else-if="offer.kind === 'ready' && !offer.formatting" class="set-note" role="note">{{ t('reader.translatePlainOnly') }}</p>
-          <p v-else-if="offer.kind === 'ready' && trCtl.state.view !== 'off'" class="set-note">{{ t('reader.translateHint') }}</p>
-          <!-- 只出纯文字时: 带得动 Hy-MT3 才给下载 -->
-          <LocalModelPack v-if="offer.kind === 'ready' && offer.upgrade === 'download'" compact kind="book" />
-          <div v-if="crashedModel" class="tp-portrait">
+          <div v-if="!usesApi && crashedModel" class="tp-portrait">
             <span class="tp-danger">{{ t('localModel.crashed') }}</span>
             <button type="button" class="btn btn-sm" @click="retryCrashed">{{ t('localModel.retry') }}</button>
           </div>
         </template>
         <div v-if="trCtl.state.halted || trCtl.state.failed" class="tp-portrait" role="status">
-          <span>{{ trCtl.state.halted ? t('reader.translateHalted') : t('reader.translateBookFailedSegs', { n: trCtl.state.failed }) }}</span>
+          <span>{{ trCtl.state.halted ? (trCtl.state.haltDetail ? t('reader.translateApiHalted', { msg: trCtl.state.haltDetail }) : t('reader.translateHalted')) : t('reader.translateBookFailedSegs', { n: trCtl.state.failed }) }}</span>
           <button type="button" class="btn btn-sm" @click="trCtl.retry()">{{ t('reader.translateRetry') }}</button>
         </div>
         <!-- 整本: 能翻时; 没有能用的模型时只要有记下的整本也显示 (等模型, 可停止) -->
-        <template v-if="(offer.kind === 'ready' || bookRun) && !trCtl.state.sameLang">
+        <template v-if="(canTranslate || bookRun) && !trCtl.state.sameLang">
           <div class="tp-portrait">
             <span>{{ t('reader.translateBook') }}<small>{{ bookRunText(bookRun) }}</small></span>
             <span v-if="bookRun?.status !== 'done'" class="tp-run">

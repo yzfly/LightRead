@@ -43,6 +43,7 @@ import { useAiConnectionTest } from '../../composables/useAiConnectionTest.ts'
 import AiProviderPicker from '../../components/settings/AiProviderPicker.vue'
 import AiPromptList from '../../components/AiPromptList.vue'
 import AiExplainPromptField from '../../components/AiExplainPromptField.vue'
+import BookTranslatePromptField from '../../components/BookTranslatePromptField.vue'
 import LocalModelPack from '../../components/LocalModelPack.vue'
 import LocalChatModels from '../../components/LocalChatModels.vue'
 import { LOCAL_AI_PROVIDER } from '../../services/localChatCore'
@@ -1352,6 +1353,7 @@ const APPEARANCE_OPTIONS = [
       </div>
       <div class="group-card">
         <AiExplainPromptField compact />
+        <BookTranslatePromptField />
       </div>
       <div class="group-card">
         <AiPromptList />

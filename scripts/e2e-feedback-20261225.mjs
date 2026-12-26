@@ -170,7 +170,7 @@ try {
     await p.getByText(/模型达到输出上限/).waitFor()
     await shot('ai-thinking')
     assert.deepEqual((await p.evaluate(() => window.__qa.bodies.map(b => b.max_tokens ?? b.max_completion_tokens))).slice(-2), [1500, 8000])
-    const toggle = p.locator('.toggle-row').filter({ hasText: '点睛时关闭深度思考' })
+    const toggle = p.locator('.toggle-row').filter({ hasText: '点睛和翻译时关闭深度思考' })
     await toggle.locator('input').check()
     await p.waitForFunction(() => JSON.parse(localStorage.getItem('lightread-settings')).dianjing.disableThinking)
     await run.click()

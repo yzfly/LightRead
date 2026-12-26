@@ -14,7 +14,7 @@ import { humanizeDuration } from '../services/listenEta'
 import { formatBytes } from '../services/bookInfoCore'
 import { runActive } from '../services/bookTranslateCore'
 import {
-  bookModelChoice, bookTranslateController, clearAllTranslations, savedTranslationStats,
+  apiTranslateOffer, bookEngineChoice, bookTranslateController, clearAllTranslations, savedTranslationStats,
   type BookTranslateController, type RunState,
 } from '../services/bookTranslate'
 
@@ -25,9 +25,17 @@ export function useBookTranslate(host: { view: () => any; bookId: () => string |
   const ctl = bookTranslateController({
     ...host,
     onError: () => {
+      if (ctl.state.haltDetail) {
+        toast(t('reader.translateApiHalted', { msg: ctl.state.haltDetail }), 'error')
+        return
+      }
       toast(t('reader.translateFailed'), 'error')
       // 闪退停用的模型要从原生层重新读一次状态, 面板上才出现「再试一次」
       void refreshLocalLlm()
+    },
+    confirmRun: ({ paragraphs, chars }) => {
+      const offer = apiTranslateOffer()
+      return offer.kind === 'ready' ? askConfirm(t('reader.translateApiRunConfirm', { host: offer.host, n: paragraphs, chars: chars.toLocaleString() }), { title: t('reader.translateBook'), confirmLabel: t('reader.translateBookStart') }) : Promise.resolve(false)
     },
     onDone: () => toast(t('reader.translateBookDoneToast'), 'success'),
     onUnavailable: () => toast(t('reader.translateUnavailable'), 'error'),
@@ -35,10 +43,7 @@ export function useBookTranslate(host: { view: () => any; bookId: () => string |
   provide(KEY, ctl)
   if (ctl.wantsModel() && !localLlm.loaded) void refreshLocalLlm()
   // 模型下载好 / 删掉 / 闪退都重新决定 (显示方式由面板经控制器直接改)
-  const engineKey = () => {
-    const c = bookModelChoice()
-    return c ? `${c.model.id}:${c.formatting}` : ''
-  }
+  const engineKey = () => bookEngineChoice()?.key ?? ''
   watch(engineKey, () => { void ctl.refresh() }, { immediate: true })
   // 划词翻译的目标只决定还没翻过的书译成什么; 翻过的书按书记着, 不受影响
   watch(() => [settings.translateTarget, settings.language], () => ctl.inspect())
@@ -65,7 +70,7 @@ function humanTime(seconds: number) {
 
 /** 整本翻译的一行状态 (两个面板共用); 没译出来的段落另在「重试」那一行说 */
 export function bookRunText(run: RunState | null): string {
-  if (!run) return t('reader.translateBookHint')
+  if (!run) return t(useSettings().bookTranslateEngine === 'api' ? 'reader.translateBookHintApi' : 'reader.translateBookHint')
   if (run.status === 'preparing') return t('reader.translateBookPreparing')
   if (run.status === 'done' && !run.total) return t('reader.translateBookNothing')
   const count = t('reader.translateBookProgress', { done: run.done, total: run.total })

@@ -376,6 +376,12 @@ export interface SettingsState {
   zhConvert: ZhConvertMode
   /** 整本翻译只在充电时进行 (系统给得出电池状态时才有这个开关); 正文翻译的显示方式按书记, 见 services/bookTranslate.ts */
   bookTranslateChargingOnly: boolean
+  /** Book translation: the on-device model, or the reader's own AI service (services/bookTranslateApi.ts) */
+  bookTranslateEngine: 'local' | 'api'
+  /** Host the reader agreed to send book text to; another host asks again */
+  bookTranslateApiHost: string
+  /** Replaces the default instruction sent to their own service; empty for the default */
+  bookTranslatePrompt: string
   /** 摸鱼模式 (桌面): 无边框 + 半透明 + 老板键, 见 services/stealth.ts */
   stealth: StealthPrefs
   /** AI 辅读: 设置页选择的本机引擎与可选手动可执行文件路径 */
@@ -512,6 +518,9 @@ const defaults: SettingsState = {
   localTranslate: true,
   zhConvert: 'off',
   bookTranslateChargingOnly: false,
+  bookTranslateEngine: 'local',
+  bookTranslateApiHost: '',
+  bookTranslatePrompt: '',
   stealth: {
     autoEnter: false,
     bgOpacity: 0.85,
