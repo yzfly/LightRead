@@ -116,7 +116,7 @@ def lookup(tag):
 def missing(r, tag, assets):
     check(r['tag_name'] == tag and not r['prerelease'], 'Unexpected release')
     have = set()
-    for a in r['assets']:
+    for a in r['assets'] or []:  # 刚建的草稿没有附件, CNB 返回 null
         name = a['name']
         check(name in assets and name not in have and not a['expired_at']
               and a['size'] == assets[name]['size']
