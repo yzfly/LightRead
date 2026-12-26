@@ -79,6 +79,11 @@ function restore(doc: Document) {
   for (const [el, [value, priority]] of originals.get(doc) ?? []) {
     if (value) el.style.setProperty('color', value, priority)
     else el.style.removeProperty('color')
+    // Chromium updates CSSOM inline edits incrementally and then misses a stylesheet `!important` that should win
+    // again (white text stayed white after light -> night). Rewriting the attribute forces a full recalculation.
+    const inline = el.getAttribute('style')
+    el.removeAttribute('style')
+    if (inline) el.setAttribute('style', inline)
   }
   originals.delete(doc)
   for (const el of doc.querySelectorAll(`[${LINE_ART}]`)) el.removeAttribute(LINE_ART)
