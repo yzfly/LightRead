@@ -2,7 +2,7 @@
 import ListeningOutlet from '../components/ListeningOutlet.vue'
 import { pingUsage } from '../services/usageStats.ts'
 import { localVoiceOffered, refreshLocalLlm } from '../services/localLlm.ts'
-import { withoutKokoro } from '../services/retiredKokoro.ts'
+import { offeredTtsEngine } from '../services/retiredKokoro.ts'
 import { useRoute, useRouter } from 'vue-router'
 import { computed, onBeforeUnmount, onMounted, watch } from 'vue'
 import ToastHost from '../components/ToastHost.vue'
@@ -103,7 +103,7 @@ watch(() => settings.ttsEngine, async engine => {
   if (engine !== 'local') return
   await refreshLocalLlm()
   if (settings.ttsEngine !== 'local') return
-  settings.ttsEngine = withoutKokoro('local', localVoiceOffered())
+  settings.ttsEngine = offeredTtsEngine('local', localVoiceOffered())
   if (isTauri()) toast(t(settings.ttsEngine === 'qwen' ? 'tts.kokoroRetiredQwen' : 'tts.kokoroRetiredOnline'), 'info', 12000)
 }, { immediate: true })
 onBeforeUnmount(() => {

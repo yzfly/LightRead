@@ -15,6 +15,7 @@ import { BASIC_MARK_DEFAULT, migrateLevel, normalizeLevel, savedBasicMark, type 
 import { LOCAL_AI_PROVIDER } from '../services/localChatCore.ts'
 import type { FirstLineIndent } from '../services/firstLineIndent.ts'
 import { normalizeAiPrompts, type AiPrompt } from '../services/aiPrompts.ts'
+import { edgeTtsOffered } from '../services/distribution.ts'
 
 export interface AiProfile {
   baseUrl: string
@@ -460,7 +461,8 @@ const defaults: SettingsState = {
   },
   autoReadSeconds: 15,
   pdfReflowDefault: 'auto',
-  ttsEngine: 'edge',
+  // 商店版没有 Edge 在线朗读, 默认用系统语音 (本机语音要先下载模型)
+  ttsEngine: edgeTtsOffered() ? 'edge' : 'system',
   ttsRate: 1,
   ttsWaitForNetwork: true,
   ttsVoice: '',

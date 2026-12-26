@@ -162,6 +162,20 @@ test('Flatpak builds leave updates to Flathub: no checks, no in-app install', as
   assert.deepEqual(updates, [])
 })
 
+test('Mac App Store builds leave updates to the store: no checks, no in-app install', async () => {
+  globalThis.__APP_DISTRIBUTION__ = 'mas'
+  Object.defineProperty(globalThis, 'navigator', { configurable: true, value: { userAgent: 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7)' } })
+  assert.equal(updatesManagedBy(), 'mas')
+  assert.equal(canInAppInstall(), false)
+  const updates = []
+  const stop = watchUpdateAvailability(info => updates.push(info))
+  window.dispatchEvent(new Event('focus'))
+  await settled()
+  stop()
+  assert.equal(state.calls.length, 0)
+  assert.deepEqual(updates, [])
+})
+
 test('automatic foreground checks bypass old cache and throttle duplicate lifecycle events', async t => {
   let now = 1_800_000_000_000
   t.mock.method(Date, 'now', () => now)

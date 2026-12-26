@@ -62,6 +62,7 @@
     "test:epub-compat": "node --experimental-strip-types --test scripts/test-epub-compat.mjs",
     "test:compat": "node --experimental-strip-types --test scripts/test-compat.mjs scripts/test-epub-compat.mjs scripts/test-book-font-size.mjs scripts/test-system-language.mjs",
     "test:updater": "node --experimental-strip-types --test scripts/test-updater.mjs",
+    "test:mas": "node --experimental-strip-types --test scripts/test-mas-build.mjs",
     "check:release": "node scripts/check-release.mjs",
     "check:release:all": "node scripts/check-release.mjs --all",
     "test:listen-eta": "node --experimental-strip-types --test scripts/test-listen-eta.mjs",

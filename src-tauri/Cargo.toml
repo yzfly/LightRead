@@ -23,6 +23,10 @@ portal-dialog = ["tauri-plugin-dialog/xdg-portal"]
 local-llm = ["dep:llama-cpp-2", "dep:llama-cpp-sys-2"]
 # Windows 用显卡 (Vulkan); 构建机要装 Vulkan SDK, 默认不开。macOS (Apple 芯片) 自带 Metal, 不需要它。
 local-llm-vulkan = ["local-llm", "llama-cpp-2/vulkan"]
+# Mac App Store 版 (scripts/build-macos-mas.mjs, 前端同时设 LIGHTREAD_DISTRIBUTION=mas): 不编译 Edge 在线朗读、
+# 应用内更新、调用本机 CLI 的论文 Agent 和 BabelDOC。打包脚本还会去掉下面 tauri 的 macos-private-api
+# (tauri-build 按 tauri.conf.json 逐字核对这一项, 特性开关关不掉它)。
+mas = []
 
 [build-dependencies]
 tauri-build = { version = "2.6.3", features = [] }

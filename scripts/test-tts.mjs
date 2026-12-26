@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import { registerHooks } from 'node:module'
 import { test } from 'node:test'
 import { readFileSync } from 'node:fs'
-import { withoutKokoro } from '../src/services/retiredKokoro.ts'
+import { offeredTtsEngine } from '../src/services/retiredKokoro.ts'
 
 // Exercise the real scheduler with controllable native synthesis and playback.
 // 桌面的离线朗读只有本机语音 QwenTTS (2026-12-11 去掉 Kokoro): 调度测试都经它出声。
@@ -266,10 +266,10 @@ test('pause between chunks holds the next chunk until resume', async () => {
 
 // ---- 桌面不再有 Kokoro (2026-12-11 用户决定: 桌面离线只用 QwenTTS) ----
 test('saved Kokoro engine maps to QwenTTS where this machine offers it, otherwise to online', () => {
-  assert.equal(withoutKokoro('local', true), 'qwen')
-  assert.equal(withoutKokoro('local', false), 'edge')
+  assert.equal(offeredTtsEngine('local', true), 'qwen')
+  assert.equal(offeredTtsEngine('local', false), 'edge')
   for (const engine of ['edge', 'system', 'cloud', 'sapi', 'qwen']) {
-    for (const offered of [true, false]) assert.equal(withoutKokoro(engine, offered), engine)
+    for (const offered of [true, false]) assert.equal(offeredTtsEngine(engine, offered), engine)
   }
 })
 
@@ -294,6 +294,32 @@ test('Kokoro setting on a machine without QwenTTS, or before its model is ready,
     assert.equal(await speakText('在线朗读。'), 'end')
     assert.deepEqual(state.edgeTexts, ['在线朗读。'])
   }
+})
+
+// ---- Mac App Store 版没有 Edge 在线朗读 (2026-12-18 用户决定) ----
+test('Mac App Store builds never pick Edge: saved Edge or Kokoro reads with the system voice', () => {
+  for (const offered of [true, false]) assert.equal(offeredTtsEngine('edge', offered, false), 'system')
+  assert.equal(offeredTtsEngine('local', false, false), 'system')
+  assert.equal(offeredTtsEngine('local', true, false), 'qwen')
+  for (const engine of ['system', 'cloud', 'qwen']) assert.equal(offeredTtsEngine(engine, true, false), engine)
+})
+
+test('Mac App Store builds: Edge setting, or a QwenTTS model that is not ready, uses the system voice', async () => {
+  globalThis.__APP_DISTRIBUTION__ = 'mas'
+  try {
+    for (const [engine, voiceModel] of [['edge', READY_VOICE], ['qwen', { ...READY_VOICE, installed: false }], ['local', undefined]]) {
+      reset()
+      state.settings.ttsEngine = engine
+      state.voiceModel = voiceModel
+      assert.equal(neuralEngine(), null, `${engine} must not reach Edge`)
+    }
+    reset()
+    state.settings.ttsEngine = 'qwen'
+    assert.equal(neuralEngine().kind, 'qwen', 'a ready QwenTTS model still reads on device')
+  } finally {
+    delete globalThis.__APP_DISTRIBUTION__
+  }
+  assert.deepEqual(state.edgeTexts, [])
 })
 
 test('online failure falls back to the system voice, not to an offline pack', async () => {

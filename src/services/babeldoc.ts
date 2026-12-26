@@ -7,6 +7,7 @@ import { useSettings } from '../stores/settings'
 import { TRIAL_BASE_URL } from './ai'
 import type { BabeldocTargetLanguageCode } from './babeldocLanguages'
 import { t } from '../i18n'
+import { isMasBuild } from './distribution.ts'
 
 export interface BabeldocStatus {
   found: boolean
@@ -48,7 +49,8 @@ export function stageLabel(stage: string): string {
 export const INSTALL_CMD = 'uv tool install babeldoc'
 export const BABELDOC_STARTING_LINE = 'engine starting'
 
-export const babeldocSupported = () => isTauri()
+/** BabelDOC 调用本机装的 Python 工具: Mac App Store 版的沙盒里跑不起来, 不提供 (原生层也不编译) */
+export const babeldocSupported = () => isTauri() && !isMasBuild()
 
 /** 试用通道走中转鉴权头, CLI 无法携带 — 需要用户自己的模型服务 */
 export function babeldocUsableProvider(): boolean {

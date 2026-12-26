@@ -1,0 +1,35 @@
+name: Mac App Store check
+
+# 在 GitHub 的 Mac 上打一次不签名的 Mac App Store 包 (scripts/build-macos-mas.mjs --unsigned):
+# 核对 entitlements、隐私清单、Info.plist、主程序里没有 Edge 在线朗读, 再在沙盒里启动 20 秒。
+# 签名、描述文件与上传只在 MacAir 上做 (docs/mac-app-store.md), 这里不需要任何密钥。
+# The store build lives on main behind LIGHTREAD_DISTRIBUTION=mas; this runs for every desktop release tag.
+on:
+  push:
+    tags: ['v*']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  mas-unsigned:
+    runs-on: macos-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-apple-darwin
+      - uses: swatinem/rust-cache@v2
+        with:
+          workspaces: src-tauri
+          key: mas
+      - run: npm ci
+      - run: npm run test:mas
+      - name: Unsigned MAS build, checks and sandbox launch
+        run: node scripts/build-macos-mas.mjs --unsigned --arch arm64 --skip-qtts --skip-gates --launch-check

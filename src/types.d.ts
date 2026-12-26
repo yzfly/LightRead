@@ -6,7 +6,7 @@ declare const __APP_PLATFORM__: string
 declare const __APP_ARCH__: string
 /** 模拟器验收遥控端地址 (LIGHTREAD_E2E_DRIVER); 正式构建为空串 */
 declare const __E2E_DRIVER__: string
-/** 由包管理器更新的构建 (LIGHTREAD_DISTRIBUTION): 'flatpak'; 其余构建为空串 */
+/** 发行渠道 (LIGHTREAD_DISTRIBUTION): 'flatpak' / 'mas' (Mac App Store); 其余构建为空串。读它用 services/distribution.ts */
 declare const __APP_DISTRIBUTION__: string
 
 // foliate-js 无类型定义, 按需声明

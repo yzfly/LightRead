@@ -56,7 +56,7 @@ export default defineConfig({
     __APP_PLATFORM__: JSON.stringify(process.env.TAURI_ENV_PLATFORM || 'web'),
     // 模拟器验收的遥控通道 (src/services/e2eDriver.ts); 不设就是空串, 模块不进产物
     __E2E_DRIVER__: JSON.stringify(process.env.LIGHTREAD_E2E_DRIVER || ''),
-    // 由包管理器更新的构建 (目前只有 flatpak): 不检查更新, 关于页说明从哪里更新
+    // 发行渠道 (flatpak / mas, 见 src/services/distribution.ts): 商店与包管理器负责更新; mas 另外去掉沙盒里用不了或审核不收的功能
     __APP_DISTRIBUTION__: JSON.stringify(process.env.LIGHTREAD_DISTRIBUTION || ''),
   },
   plugins: [...(mobile ? [mobileUi()] : []), nativeLicenses(undefined, { desktopFonts: !mobile }), foliatePaginatorFork(), legacyRegexRewrite(), vue(), VitePWA({
