@@ -1,10 +1,10 @@
 /**
- * 写死字号的 EPUB 也能调字号 (issue #22) + 划线风格 色块 / 下划线 / 波浪线 (issue #21)。
+ * EPUB 夜间配色 (#52)、字号 (#22) 和划线风格 (#21)。
  *
  * 连接 Vite 开发服务器 (用到 /src/storage/index.ts 动态导入):
  *   npm run dev                                         # 桌面界面
  *   E2E_BASE=http://localhost:5173 node scripts/e2e-highlight-style.mjs
- *   LIGHTREAD_UI=mobile npm run dev                     # App 界面 (只测划线风格)
+ *   LIGHTREAD_UI=mobile npm run dev                     # App 界面 (配色和划线风格)
  *   E2E_MOBILE=1 E2E_BASE=http://localhost:5173 node scripts/e2e-highlight-style.mjs
  * 截图在 E2E_OUT (默认 /tmp/lightread-highlight-style)。
  */
@@ -25,8 +25,8 @@ function fixedSizeEpub() {
   const xhtml = `<?xml version="1.0" encoding="utf-8"?>
 <html xmlns="http://www.w3.org/1999/xhtml" xmlns:epub="http://www.idpf.org/2007/ops"><head><title>Ch 1</title>
 <link rel="stylesheet" type="text/css" href="style.css"/><style>.note { font-size: x-small; }</style></head>
-<body><h1 class="ct">Analyzing a Company</h1>${body}<p class="note" style="font-size: 9pt">Inline note</p></body></html>`
-  const css = 'body { font-size: 12pt; font-family: serif; }\np.tx { font-size: 16px; margin: 0; text-indent: 1.5em; }\nh1.ct { font: bold 18pt/1.2 serif; }\n'
+<body><h1 class="ct" id="top">Analyzing <span style="color: black; background: white">a Company</span></h1>${body}<p class="note" style="font-size: 9pt"><a href="#top"><span>Inline note</span></a></p></body></html>`
+  const css = 'body { font-size: 12pt; font-family: serif; }\np.tx { font-size: 16px; margin: 0; text-indent: 1.5em; }\nh1.ct { font: bold 18pt/1.2 serif; }\np.tx, h1.ct, a, span { color: black !important; }\n'
   const opf = `<?xml version="1.0" encoding="utf-8"?>
 <package xmlns="http://www.idpf.org/2007/opf" version="3.0" unique-identifier="id"><metadata xmlns:dc="http://purl.org/dc/elements/1.1/">
 <dc:identifier id="id">urn:uuid:lightread-e2e-fixed-size</dc:identifier><dc:title>Fixed Size</dc:title><dc:language>en</dc:language>
@@ -112,6 +112,35 @@ try {
     await p.locator('.book-card').first().waitFor()
     await p.locator('.book-card').first().click()
     await p.waitForFunction(() => document.querySelector('foliate-view')?.renderer?.getContents?.()[0]?.doc?.querySelector('p.tx'), null, { timeout: 60000 })
+  })
+
+  await step('issue #52: night theme overrides black EPUB text and keeps links distinct', async () => {
+    if (mobile) {
+      await p.locator('.dock').getByRole('button', { name: '排版' }).click()
+      await p.locator('#typo-tab-color').click()
+    } else {
+      await p.locator('button[title="排版设置"]').first().click()
+    }
+    for (const [label, scheme] of [['夜间', 'dark'], ['白色', 'light']]) {
+      await p.locator(`.theme-btn[title="${label}"]`).click()
+      await p.waitForFunction(scheme => {
+        const doc = document.querySelector('foliate-view')?.renderer?.getContents()[0]?.doc
+        return doc && doc.defaultView.getComputedStyle(doc.documentElement).colorScheme === scheme
+      }, scheme)
+      const { colors, background } = await p.evaluate(() => {
+        const doc = document.querySelector('foliate-view').renderer.getContents()[0].doc
+        const style = selector => doc.defaultView.getComputedStyle(doc.querySelector(selector))
+        return {
+          colors: ['h1', 'h1 span', 'p.tx', 'a', 'a span'].map(s => style(s).color),
+          background: style('h1 span').backgroundColor,
+        }
+      })
+      const text = scheme === 'dark' ? 'rgb(197, 200, 206)' : 'rgb(0, 0, 0)'
+      const link = scheme === 'dark' ? 'rgb(106, 155, 255)' : text
+      assert.deepEqual(colors, [text, text, text, link, link])
+      assert.equal(background, scheme === 'dark' ? 'rgba(0, 0, 0, 0)' : 'rgb(255, 255, 255)')
+    }
+    await p.locator('.tp-close').click()
   })
 
   if (!mobile) {

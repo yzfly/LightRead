@@ -267,6 +267,21 @@ test('阅读字体盖过书自带的字体, 代码类元素保留等宽', async 
   }
 })
 
+// 2026-12-26，#52：EPUB 给段落和行内文字写死黑色，夜间看不清。
+for (const path of ['../src/services/readerTheme.ts', '../src/mobile/services/readerTheme.ts']) {
+  test(`夜间覆盖书内字色并保留链接色，浅色保留原书配色 (${path})`, async () => {
+    const { getReaderCSS, READER_THEMES } = await import(path)
+    const css = (theme, dark) => getReaderCSS({ theme, fontSize: 18, lineHeight: 1.8 }, dark)
+    const override = /body :not\(a:any-link\)\s*\{\s*color: inherit !important;/
+    for (const night of [css('dark', false), css('auto', true)]) {
+      assert.match(night, override)
+      assert.ok(night.includes(`a:any-link { color: ${READER_THEMES.dark.link} !important;`))
+    }
+    for (const theme of ['light', 'sepia', 'green']) assert.doesNotMatch(css(theme, true), override)
+    assert.doesNotMatch(css('auto', false), override)
+  })
+}
+
 // 2026-11-26, #26: Windows 宽窗口里滚动阅读，调整边距后正文一直是 720px 宽。
 test('滚动阅读按居中阅读区宽度计算边距，宽屏和窄屏的正文都会随滑块收窄', async () => {
   const { scrolledPageGeometry } = await import('../src/services/portraitLayout.ts')
