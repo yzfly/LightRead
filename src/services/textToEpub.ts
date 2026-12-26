@@ -3,7 +3,6 @@
  * 复用 foliate-view 的分页、目录、进度、样式能力.
  */
 import { zipSync, strToU8 } from 'fflate'
-import { marked } from 'marked'
 import { CHAPTER_RE } from './smartToc'
 import { looksHardWrapped, packSections, toParagraphs } from './txtParagraphs'
 import { CODE_CSS, codeChapters, textViewForBook } from './plainText'
@@ -149,7 +148,9 @@ function finishTxtChapter(c: { title: string; lines: string[] }, wrapped: boolea
 }
 
 /** Markdown 按一级/二级标题切分章节 */
-function splitMdChapters(md: string, fallbackTitle: string): Chapter[] {
+async function splitMdChapters(md: string, fallbackTitle: string): Promise<Chapter[]> {
+  // Loaded on use: the importer, and with it this file, is part of the library page's first load
+  const { marked } = await import('marked')
   const html = marked.parse(md, { async: false }) as string
   const { body } = toWellFormedBody(html)
   // 借助 DOM 按 h1/h2 切分
@@ -312,7 +313,7 @@ export async function convertToEpub(
   } else if (format === 'txt') {
     chapters = splitTxtChapters(text, baseName)
   } else if (format === 'md') {
-    chapters = splitMdChapters(text, baseName)
+    chapters = await splitMdChapters(text, baseName)
   } else {
     // HTML: 整页一章, 保留页面自带样式, 目录取文中标题
     const { body, title: htmlTitle, css, headings } = toWellFormedBody(text, { keepStyles: true, headingIds: true })

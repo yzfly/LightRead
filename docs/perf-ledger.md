@@ -80,3 +80,24 @@ E2E_BASE=http://localhost:4190 CPU=12 TURNS=20 GESTURES=tap,swipe,zone node scri
 所以数字只说明「主线程忙时翻页还掉不掉帧」，不说明真机上的绝对帧率。主线程那一列 (rAF 间隔) 在 transform
 方案下不再代表屏幕上看到的动画，不拿来比较。网页版存进度走 IndexedDB (Dexie, 12× 下每次 ~60 ms)，App 走原生 SQLite，
 这部分成本在真机上不同。轻点的「延迟」约 300–370 ms，其中 260 ms 是单手翻页等双击的固定间隔，三个构建一样。
+
+## 2026-12-26 App start-up and package size
+
+Conditions: production App build, library page empty, 360×780, main thread slowed 6×, headless Chromium. Builds run alternately, 20 loads each, repeated twice. Not a phone measurement.
+
+| Attempt | Before → after | Kept | Why |
+|---|---|---|---|
+| Load the Markdown parser only when a Markdown book is imported | library visible, median 630 → 612 ms and 629 → 609 ms | **Yes** | It was in the first load through the importer and compiled its regular expressions every time |
+| Keep only Chinese and English library strings in the APK (`localeFilters`) | `resources.arsc` 1,059 → 583 KB, stored uncompressed | **Yes** | AppCompat and Material bring about 80 languages |
+| Load the English dictionary on demand | not tried | No | Both dictionaries together take about 9 ms of 630; it would make start-up and language switching asynchronous |
+
+The rest of start-up is Vue rendering, not dead code. Web assets are 24.4 MB raw, 8.9 MB with brotli:
+
+| Part | brotli | Note |
+|---|---|---|
+| MuPDF + PDFium | 6.1 MB | Stay in the package (owner, 2026-12-12) |
+| Traditional/simplified table, terminology, Chinese lexicon | 0.82 MB | Could be downloaded on first use, at the price of offline use |
+| Offline catalogues (Wendian, philosophy) | 0.48 MB | Same |
+| All app code and styles | about 1.4 MB | |
+
+Next candidate: `libmtmd.so` (0.56 MB compressed). Phones speak through libqtts and never use it, but removing it touches the native speech module and needs a build and a listening test on a phone.

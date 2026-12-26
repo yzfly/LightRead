@@ -218,6 +218,16 @@
 
 ### 6.3 输出协议与提示词
 
+> **Changes 2026-12-26** (client only, prompt version unchanged, existing results stay valid)
+>
+> - Known terms come from the whole book up to this section, and only those that occur in the passage are sent.
+> - A term is marked once per section: chunks are requested side by side and cannot know each other's terms.
+> - Marks are chosen first and dismissed or adopted ones removed afterwards, so dismissing one does not light up another.
+> - Until the genre is known only one request runs; the no-spoiler rule then applies to all later ones.
+> - Chapter gist input is sampled across the whole chapter and kept within the server limit. Long chapters used to be rejected, or lost their key sentences.
+>
+> Open, needs a prompt change (`dj3`) and a measured comparison on real books: let the model return nothing for filler passages instead of at least one key sentence per chunk; pass the previous chunk's gist so arguments that run across chunks are recognised; rank key sentences per chapter once it is complete.
+
 - 输入：书名、作者、章名、本块编号后的文本（`[3.2] 句子……`）、已知概念表（同书已经释义的词，最多 30 个，用来避免重复）、密度上限、输出语言。
 - 输出：每行一个 JSON，**按句号顺序**输出，这样前端可以从上往下逐步渲染：
 

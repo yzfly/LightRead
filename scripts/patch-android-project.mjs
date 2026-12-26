@@ -18,6 +18,7 @@
 //  6. 保持已发布的身份 com.yzfly.lightread.debug 和固定签名 (LIGHTREAD_ANDROID_KEYSTORE), 否则装着的轻阅不能覆盖升级;
 //     不压 PNG (启动器图标要与入库图标逐字节一致), 原生库在 APK 里压缩存放 (下载小一半, 装时解出),
 //     R8 精简 dex 时保留本包的类 (网页经 @JavascriptInterface 按名字调它们);
+//     依赖库 (AppCompat / Material) 自带约 80 种语言的文案, 只留中文和英文: resources.arsc 在 APK 里不压缩, 直接计入安装包大小;
 //     gradle.properties 关掉资源路径缩短 (否则 res/mipmap-*/ic_launcher.png 变成 res/-B.png, 图标核对找不到)。
 // 真机验收 (K30 上的工具经 WebView 远程调试驱动应用; 正式构建的 WebView 默认不开):
 //  7. LIGHTREAD_ANDROID_WEBVIEW_DEBUG=1 时在清单里加 <meta-data lightread.webview_debug>, MainActivity 见到它才打开远程调试;
@@ -152,12 +153,17 @@ const RELEASE_SETTINGS = `${RELEASE_MARK}: 与已发布的包同一身份与签�
                     keyPassword = "android"
                 }
             }`
+/** Languages of library strings kept in the APK; the app's own copy lives in the web UI */
+const LOCALES = `${RELEASE_MARK}-locales
+    androidResources { localeFilters += listOf("en", "zh-rCN", "zh-rTW", "zh-rHK") }`
 const PACKAGING = `${RELEASE_MARK}-packaging
     packaging { jniLibs { useLegacyPackaging = true } }`
 export const PROGUARD_RULES = '# lightread-release\n-keep class com.yzfly.lightread.** { *; }\n-keepattributes JavascriptInterface\n'
 
 export function patchAppGradle(kts) {
-  if (kts.includes(RELEASE_MARK)) return kts
+  // Generated projects are reused between builds: each block is added on its own
+  if (!kts.includes(`${RELEASE_MARK}-locales`)) kts = kts.replace(/^    buildTypes \{/m, `    ${LOCALES}\n    buildTypes {`)
+  if (kts.includes(`${RELEASE_MARK}:`)) return kts
   const release = kts.match(/getByName\("release"\) \{\n/)
   const buildTypes = kts.match(/^    buildTypes \{/m)
   if (!release || !buildTypes) throw new Error('app/build.gradle.kts 缺少 buildTypes / release')
