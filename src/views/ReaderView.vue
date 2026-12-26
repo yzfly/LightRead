@@ -29,6 +29,7 @@ import HighlightStylePicker from '../components/HighlightStylePicker.vue'
 import { resolvedTheme, setPageTheme } from '../services/appearance'
 import { setPageBarsDark, setSystemBarsHidden, setKeepScreenOn } from '../services/systemBars'
 import { injectFontIntoDoc, resolveFontFamily } from '../services/fonts'
+import { harmonizeBookColors } from '../services/bookContrast'
 import { applyFirstLineIndent } from '../services/firstLineIndent'
 import { isTauri } from '../storage/types'
 import { listVoicesSorted, warmUpSpeech, resetEdgeFailure } from '../services/tts'
@@ -587,6 +588,7 @@ function applyPrefs() {
     const style = stealthFg ? { ...modes.readerStyle.value, textColor: stealthFg } : modes.readerStyle.value
     for (const content of view.renderer.getContents?.() ?? []) applyFirstLineIndent(content.doc, prefs.firstLineIndent)
     view.renderer.setStyles?.(getReaderCSS({ ...prefs, ...modes.typographyOverride.value, fontFamily: resolveFontFamily(effectiveFontFamily()) }, appDark.value, style) + (localCSS(prefs.customCSS) ? '\n' + prefs.customCSS : ''))
+    for (const content of view.renderer.getContents?.() ?? []) harmonizeColors(content.doc)
     updateMarginals()
     const custom = selectedCustomFont()
     if (custom) {
@@ -595,6 +597,13 @@ function applyPrefs() {
       }
     }
   } catch { /* 章节切换瞬间 iframe 文档可能已卸载, 下次 relocate 会重新应用 */ }
+}
+
+/** 书自带配色与当前底色冲突的地方 (固定版式的书有自己的底色, 不动) */
+function harmonizeColors(doc: Document) {
+  if (view?.isFixedLayout) return
+  const { bg, fg } = themeColors.value
+  harmonizeBookColors(doc, { bg, fg, dark: resolveReaderTheme(settings.readerPrefs.theme, appDark.value) === 'dark' })
 }
 
 let prefsTimer: ReturnType<typeof setTimeout> | undefined
@@ -2387,6 +2396,7 @@ function onSectionLoad(e: CustomEvent) {
   const custom = selectedCustomFont()
   if (custom) injectFontIntoDoc(doc, custom)
   applyFirstLineIndent(doc, settings.readerPrefs.firstLineIndent)
+  harmonizeColors(doc)
   doc.addEventListener('keydown', handleKeydown)
   const updateSelection = () => {
     const sel = doc.getSelection()

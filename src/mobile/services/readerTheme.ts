@@ -1,3 +1,4 @@
+import { lineArtCSS } from '../../services/bookContrast.ts'
 import { firstLineIndentCSS } from '../../services/firstLineIndent.ts'
 import { dianjingAppearance } from './dianjingAppearance.ts'
 import { READER_FONT_PRESETS } from './fontPresetsCore.ts'
@@ -100,7 +101,8 @@ export function getReaderCSS(prefs: ReaderPrefs, appDark: boolean, style?: Reade
       -webkit-hyphens: auto;
       hyphens: auto;
     }
-    ${readerTextColorCSS(theme === 'dark', colors.link)}
+    ${readerTextColorCSS(theme === 'dark' || !!style?.eink, colors.link)}
+    ${lineArtCSS(theme === 'dark')}
     /* 长章节标题均衡分行, 不在最后一行留单字 (旧 WebView 不认就照常换行) */
     h1, h2, h3, h4 { text-wrap: balance; }
     ${selectionCSS(colors.link)}

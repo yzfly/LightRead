@@ -25,14 +25,19 @@ function fixedSizeEpub() {
   const xhtml = `<?xml version="1.0" encoding="utf-8"?>
 <html xmlns="http://www.w3.org/1999/xhtml" xmlns:epub="http://www.idpf.org/2007/ops"><head><title>Ch 1</title>
 <link rel="stylesheet" type="text/css" href="style.css"/><style>.note { font-size: x-small; }</style></head>
-<body><h1 class="ct" id="top">Analyzing <span style="color: black; background: white">a Company</span></h1>${body}<p class="note" style="font-size: 9pt"><a href="#top"><span>Inline note</span></a></p></body></html>`
-  const css = 'body { font-size: 12pt; font-family: serif; }\np.tx { font-size: 16px; margin: 0; text-indent: 1.5em; }\nh1.ct { font: bold 18pt/1.2 serif; }\np.tx, h1.ct, a, span { color: black !important; }\n'
+<body><h1 class="ct" id="top">Analyzing <span style="color: black; background: white">a Company</span></h1>${body}<p class="note" style="font-size: 9pt"><a href="#top"><span>Inline note</span></a></p>
+<div class="hard"><p class="deep" id="deep">Buried black</p></div><p id="pale" style="color: #fff">White on nothing</p><p id="gray" style="color: #999">Soft gray</p>
+<p id="chip" style="color: #fff; background: #333">White on a dark block</p>
+<svg id="art" xmlns="http://www.w3.org/2000/svg" width="40" height="40"><path d="M0 0L40 40" stroke="#000" fill="none"/></svg>
+<svg id="paint" xmlns="http://www.w3.org/2000/svg" width="40" height="40"><rect width="40" height="40" fill="#d33"/></svg>
+<img id="png" alt="" src="art.svg"/></body></html>`
+  const css = 'body { font-size: 12pt; font-family: serif; }\np.tx { font-size: 16px; margin: 0; text-indent: 1.5em; }\nh1.ct { font: bold 18pt/1.2 serif; }\np.tx, h1.ct, a, span { color: black !important; }\nbody div.hard p.deep.deep { color: #000 !important; }\n'
   const opf = `<?xml version="1.0" encoding="utf-8"?>
 <package xmlns="http://www.idpf.org/2007/opf" version="3.0" unique-identifier="id"><metadata xmlns:dc="http://purl.org/dc/elements/1.1/">
 <dc:identifier id="id">urn:uuid:lightread-e2e-fixed-size</dc:identifier><dc:title>Fixed Size</dc:title><dc:language>en</dc:language>
 <meta property="dcterms:modified">2026-11-16T00:00:00Z</meta></metadata>
 <manifest><item id="nav" href="nav.xhtml" media-type="application/xhtml+xml" properties="nav"/>
-<item id="c1" href="c1.xhtml" media-type="application/xhtml+xml"/><item id="css" href="style.css" media-type="text/css"/></manifest>
+<item id="c1" href="c1.xhtml" media-type="application/xhtml+xml"/><item id="css" href="style.css" media-type="text/css"/><item id="art-file" href="art.svg" media-type="image/svg+xml"/></manifest>
 <spine><itemref idref="c1"/></spine></package>`
   const nav = `<?xml version="1.0" encoding="utf-8"?><html xmlns="http://www.w3.org/1999/xhtml" xmlns:epub="http://www.idpf.org/2007/ops"><head><title>nav</title></head>
 <body><nav epub:type="toc"><ol><li><a href="c1.xhtml">Ch 1</a></li></ol></nav></body></html>`
@@ -43,6 +48,7 @@ function fixedSizeEpub() {
     'OEBPS/nav.xhtml': strToU8(nav),
     'OEBPS/c1.xhtml': strToU8(xhtml),
     'OEBPS/style.css': strToU8(css),
+    'OEBPS/art.svg': strToU8('<svg xmlns="http://www.w3.org/2000/svg" width="48" height="48"><path d="M4 4L44 44M44 4L4 44" stroke="#000" stroke-width="4"/></svg>'),
   }))
 }
 
@@ -139,6 +145,18 @@ try {
       const link = scheme === 'dark' ? 'rgb(106, 155, 255)' : text
       assert.deepEqual(colors, [text, text, text, link, link])
       assert.equal(background, scheme === 'dark' ? 'rgba(0, 0, 0, 0)' : 'rgb(255, 255, 255)')
+      // 兜底 (services/bookContrast.ts): 优先级更高的黑字、浅底白字、透明底黑线稿
+      await p.waitForFunction(dark => document.querySelector('foliate-view').renderer.getContents()[0].doc.querySelector('#png').hasAttribute('data-lr-lineart') === dark, scheme === 'dark')
+      const guard = await p.evaluate(() => {
+        const doc = document.querySelector('foliate-view').renderer.getContents()[0].doc
+        const color = id => doc.defaultView.getComputedStyle(doc.getElementById(id)).color
+        return { deep: color('deep'), pale: color('pale'), gray: color('gray'), chip: color('chip'),
+          art: doc.getElementById('art').hasAttribute('data-lr-lineart'), paint: doc.getElementById('paint').hasAttribute('data-lr-lineart') }
+      })
+      const ink = mobile ? 'rgb(32, 37, 44)' : 'rgb(29, 33, 41)'
+      assert.deepEqual(guard, scheme === 'dark'
+        ? { deep: text, pale: text, gray: text, chip: text, art: true, paint: false }
+        : { deep: text, pale: ink, gray: 'rgb(153, 153, 153)', chip: 'rgb(255, 255, 255)', art: false, paint: false })
     }
     await p.locator('.tp-close').click()
   })

@@ -282,6 +282,33 @@ for (const path of ['../src/services/readerTheme.ts', '../src/mobile/services/re
   })
 }
 
+test('墨水屏也整页覆盖书内字色；夜间给透明底黑线稿反色，浅色不反 (桌面 + App)', async () => {
+  for (const path of ['../src/services/readerTheme.ts', '../src/mobile/services/readerTheme.ts']) {
+    const { getReaderCSS } = await import(path)
+    const css = (theme, style) => getReaderCSS({ theme, fontSize: 18, lineHeight: 1.8 }, false, style)
+    assert.match(css('light', { eink: true }), /body :not\(a:any-link\)\s*\{\s*color: inherit !important;/, path)
+    assert.match(css('dark'), /\[data-lr-lineart\] \{ filter: invert/, path)
+    assert.doesNotMatch(css('light'), /data-lr-lineart/, path)
+  }
+})
+
+test('书自带配色的兜底：对比度、半透明叠色、线稿识别', async () => {
+  const { parseColor, blend, contrast, isDarkLineArt, MIN_BOOK_CONTRAST } = await import('../src/services/bookContrast.ts')
+  const c = (a, b) => contrast(parseColor(a), parseColor(b))
+  assert.equal(Math.round(c('#000', '#fff')), 21)
+  assert.ok(c('rgb(0, 0, 0)', '#17181a') < MIN_BOOK_CONTRAST, '夜间黑字算看不清')
+  assert.ok(c('#fff', '#faf3e7') < MIN_BOOK_CONTRAST, '米色底白字算看不清')
+  assert.ok(c('#999', '#fff') > MIN_BOOK_CONTRAST, '书里的浅灰注释不动')
+  assert.deepEqual(blend(parseColor('rgba(0, 0, 0, 0.5)'), parseColor('#fff')), { r: 127.5, g: 127.5, b: 127.5, a: 1 })
+  assert.equal(parseColor('color(srgb 1 0 0)'), null)
+  const image = (...groups) => groups.flatMap(([n, px]) => Array.from({ length: n }, () => px).flat())
+  const clear = [0, 0, 0, 0]
+  assert.equal(isDarkLineArt(image([80, clear], [20, [10, 10, 10, 255]])), true, '透明底黑线稿')
+  assert.equal(isDarkLineArt(image([80, [255, 255, 255, 255]], [20, [10, 10, 10, 255]])), false, '自带白底的图')
+  assert.equal(isDarkLineArt(image([50, clear], [50, [200, 40, 40, 255]])), false, '彩色图')
+  assert.equal(isDarkLineArt(image([100, clear])), false, '全透明')
+})
+
 // 2026-11-26, #26: Windows 宽窗口里滚动阅读，调整边距后正文一直是 720px 宽。
 test('滚动阅读按居中阅读区宽度计算边距，宽屏和窄屏的正文都会随滑块收窄', async () => {
   const { scrolledPageGeometry } = await import('../src/services/portraitLayout.ts')

@@ -34,6 +34,7 @@ import { useListenKeepAlive } from '../composables/useListenKeepAlive.ts'
 import type { ListenKeepAliveState } from '../services/listenKeepAlive.ts'
 import { copyText } from '../../services/shareOut.ts'
 import { injectFontIntoDoc } from '../../services/fonts.ts'
+import { harmonizeBookColors } from '../../services/bookContrast'
 import { applyFirstLineIndent } from '../../services/firstLineIndent'
 import { noticeMissingReaderFont, readerFontChoice } from '../services/fontResources.ts'
 import { isTauri } from '../../storage/types.ts'
@@ -518,6 +519,7 @@ function applyPrefs() {
     // 歌词运行时的字号 / 行距只是生效值 (modes.typographyOverride), 不写回设置
     for (const content of view.renderer.getContents?.() ?? []) applyFirstLineIndent(content.doc, prefs.firstLineIndent)
     view.renderer.setStyles?.(getReaderCSS({ ...prefs, ...modes.typographyOverride.value, fontFamily: fontChoice().family }, appDark.value, modes.readerStyle.value) + (localCSS(prefs.customCSS) ? '\n' + prefs.customCSS : ''))
+    for (const content of view.renderer.getContents?.() ?? []) harmonizeColors(content.doc)
     updateMarginals()
     const custom = selectedCustomFont()
     if (custom) {
@@ -526,6 +528,13 @@ function applyPrefs() {
       }
     }
   } catch { /* 章节切换瞬间 iframe 文档可能已卸载, 下次 relocate 会重新应用 */ }
+}
+
+/** 书自带配色与当前底色冲突的地方 (固定版式的书有自己的底色, 不动) */
+function harmonizeColors(doc: Document) {
+  if (view?.isFixedLayout) return
+  const { bg, fg } = themeColors.value
+  harmonizeBookColors(doc, { bg, fg, dark: resolveReaderTheme(settings.readerPrefs.theme, appDark.value) === 'dark' })
 }
 
 let prefsTimer: ReturnType<typeof setTimeout> | undefined
@@ -2452,6 +2461,7 @@ function onSectionLoad(e: CustomEvent) {
   const custom = selectedCustomFont()
   if (custom) injectFontIntoDoc(doc, custom)
   applyFirstLineIndent(doc, settings.readerPrefs.firstLineIndent)
+  harmonizeColors(doc)
   doc.addEventListener('keydown', handleKeydown)
   const updateSelection = () => {
     const sel = doc.getSelection()

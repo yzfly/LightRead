@@ -6,8 +6,9 @@ export function readerWidth(choice: ReadingWidth, defaultWidth: number) {
   return defaultWidth
 }
 
-export function readerTextColorCSS(dark: boolean, link: string): string {
-  if (!dark) return `a:any-link { color: ${link}; }`
+/** 夜间与墨水屏 (cover) 整页用主题字色、去掉文字底色; 其余主题保留书里的配色, 看不清的由 bookContrast 兜底 */
+export function readerTextColorCSS(cover: boolean, link: string): string {
+  if (!cover) return `a:any-link { color: ${link}; }`
   return `body :not(a:any-link) { color: inherit !important; }
     body :not(aside[epub|type~="footnote"]):not(:empty) { background-color: transparent !important; }
     body a:any-link { color: ${link} !important; }`
