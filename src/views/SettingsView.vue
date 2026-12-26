@@ -1568,6 +1568,16 @@ const APPEARANCE_OPTIONS = [
           <input id="ai-key" v-model="settings.aiApiKey" class="input" type="password" :placeholder="t('settings.aiKeyPh')" autocomplete="new-password" />
         </div>
       </div>
+      <label v-if="!aiLocal && aiPreset.id !== 'trial'" class="toggle-row">
+        <span class="toggle-text">
+          <span class="row-title">{{ t('settings.djDisableThinking') }}</span>
+          <span class="row-desc">{{ t('settings.djDisableThinkingHint') }}</span>
+        </span>
+        <span class="switch">
+          <input v-model="settings.dianjing.disableThinking" type="checkbox" role="switch" :aria-checked="settings.dianjing.disableThinking" />
+          <span class="switch-track" aria-hidden="true"></span>
+        </span>
+      </label>
       <div class="ai-actions">
         <button class="btn btn-primary" :disabled="aiTesting || (aiLocal ? localChatStatus() !== 'ready' : !settings.aiBaseUrl.trim() || !settings.aiModel.trim() || (aiPreset.needsKey && !settings.aiApiKey.trim()))" @click="testAi">
           {{ aiTesting ? t('settings.testing') : t('settings.aiTest') }}

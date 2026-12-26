@@ -14,7 +14,7 @@ EPUB / PDF / MOBI / AZW3 / TXT and more · Key-idea highlighting · Many reading
 [![Downloads](https://img.shields.io/github/downloads/yzfly/LightRead/total)](https://github.com/yzfly/LightRead/releases)
 [![License: AGPL v3+](https://img.shields.io/badge/License-AGPL_v3%2B-blue.svg)](LICENSE)
 
-**[Website](https://code.jiangshu.ai/LightRead/)** · **[Download for desktop](https://code.jiangshu.ai/LightRead/#download)** · **[Download the Android app](https://code.jiangshu.ai/LightRead/download/android)** · [China mirror (GitCode)](https://gitcode.com/langgpt/LightRead/releases) · [User guide (中文)](https://code.jiangshu.ai/LightRead/manual/) · [Feedback](https://github.com/yzfly/LightRead/issues)
+**[Website](https://code.jiangshu.ai/LightRead/)** · **[Download for desktop](https://code.jiangshu.ai/LightRead/#download)** · **[Download the Android app](https://code.jiangshu.ai/LightRead/download/android)** · [China mirror (CNB)](https://cnb.cool/langgpt/LightRead/-/releases) · [User guide (中文)](https://code.jiangshu.ai/LightRead/manual/) · [Feedback](https://github.com/yzfly/LightRead/issues)
 
 Windows · macOS · Linux · Android · Web PWA
 
@@ -130,11 +130,12 @@ All LightRead platforms share one version number. Desktop installers use the `vX
 
 | Channel | Link | For |
 | --- | --- | --- |
-| Fixed links on the website | `https://code.jiangshu.ai/LightRead/download/<platform>`: [Windows x64](https://code.jiangshu.ai/LightRead/download/windows) · [Windows ARM64](https://code.jiangshu.ai/LightRead/download/windows-arm64) · [mac](https://code.jiangshu.ai/LightRead/download/mac) · [mac-intel](https://code.jiangshu.ai/LightRead/download/mac-intel) · [Linux x64](https://code.jiangshu.ai/LightRead/download/linux) · [Linux ARM64](https://code.jiangshu.ai/LightRead/download/linux-arm64) · [linux-deb](https://code.jiangshu.ai/LightRead/download/linux-deb) · [linux-rpm](https://code.jiangshu.ai/LightRead/download/linux-rpm) · [android](https://code.jiangshu.ai/LightRead/download/android) | The link never changes and always serves the newest build; add `?mirror=gitcode` for the China mirror |
+| Fixed links on the website | `https://code.jiangshu.ai/LightRead/download/<platform>`: [Windows x64](https://code.jiangshu.ai/LightRead/download/windows) · [Windows ARM64](https://code.jiangshu.ai/LightRead/download/windows-arm64) · [mac](https://code.jiangshu.ai/LightRead/download/mac) · [mac-intel](https://code.jiangshu.ai/LightRead/download/mac-intel) · [Linux x64](https://code.jiangshu.ai/LightRead/download/linux) · [Linux ARM64](https://code.jiangshu.ai/LightRead/download/linux-arm64) · [linux-deb](https://code.jiangshu.ai/LightRead/download/linux-deb) · [linux-rpm](https://code.jiangshu.ai/LightRead/download/linux-rpm) · [android](https://code.jiangshu.ai/LightRead/download/android) | The link never changes and always serves the newest build; visitors in mainland China get the China mirror automatically, or add `?mirror=cn` |
 | GitHub Releases · desktop | [github.com/yzfly/LightRead/releases/latest](https://github.com/yzfly/LightRead/releases/latest) | Windows, macOS, Linux |
 | GitHub Releases · Android | [Releases tagged `app-v…`](https://github.com/yzfly/LightRead/releases?q=app-v&expanded=true) | Android phones and tablets |
-| GitCode mirror (China) | [gitcode.com/langgpt/LightRead/releases](https://gitcode.com/langgpt/LightRead/releases) | When GitHub is slow; desktop and Android |
-| In-app update | Settings → About → Check for updates | Installed apps; falls back to the GitCode mirror when GitHub is unreachable |
+| CNB mirror (China) | [cnb.cool/langgpt/LightRead](https://cnb.cool/langgpt/LightRead/-/releases) | First choice in mainland China; desktop and Android |
+| GitCode mirror (China) | [gitcode.com/langgpt/LightRead/releases](https://gitcode.com/langgpt/LightRead/releases) | When CNB is unavailable |
+| In-app update | Settings → About → Check for updates | Installed apps; in mainland China uses CNB first, then GitCode and GitHub |
 | Build from source / web | See "Developers" below | Self-hosting the web PWA or development |
 
 Pick the file for your device (`x.y.z` is the version):

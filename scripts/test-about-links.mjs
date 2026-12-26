@@ -227,3 +227,78 @@ test('Linux package catalog, fixed links and automatic device downloads match th
   const oldCatalog = await (await get('latest.json')).json()
   assert.deepEqual(oldCatalog.platforms.find(p => p.platform === 'linux').packages.map(p => p.kind), ['appimage', 'deb', 'rpm'])
 })
+
+// 2026-12-26: 国内先走 CNB; 额度用完 (报错、限流、要不到内容) 自动退到 GitCode, 再到 GitHub。
+test('China route: CNB when it really serves the file, otherwise GitCode, then GitHub', async t => {
+  const tag = 'v2.26.0'
+  const name = `LightRead_2.26.0_x64-setup.exe`
+  const site = 'https://code.jiangshu.ai/LightRead/download/'
+  const cnb = `https://cnb.cool/langgpt/LightRead/-/releases/download/${tag}/`
+  const gc = `https://gitcode.com/langgpt/LightRead/releases/download/${tag}/`
+  const s = { cnb: () => new Response('M', { status: 206 }), sums: true, gitcodeTag: tag, probes: 0 }
+  t.mock.method(globalThis, 'fetch', async (url, init) => {
+    url = String(url)
+    if (url.includes('api.github.com')) return Response.json([gh(tag, [name, 'SHA256SUMS'])])
+    if (url.includes('api.gitcode.com')) return s.gitcodeTag ? Response.json([{ tag_name: s.gitcodeTag, assets: [{ name: name.replace('2.26.0', s.gitcodeTag.slice(1)) }, { name: 'SHA256SUMS' }] }]) : new Response(null, { status: 500 })
+    // 探测必须真的取内容, 而且不能带 Origin (CNB 会回 403)
+    assert.equal(init.headers.range, 'bytes=0-0')
+    assert.ok(!('origin' in init.headers))
+    if (url.startsWith(cnb)) {
+      s.probes++
+      if (url.endsWith('SHA256SUMS')) return new Response('x', { status: s.sums ? 206 : 404 })
+      return s.cnb()
+    }
+    if (url.startsWith(gc)) return new Response('M', { status: s.gitcodeTag === tag ? 206 : 404 })
+    throw new Error(`unexpected ${url}`)
+  })
+  const oldCache = globalThis.caches
+  globalThis.caches = { default: { match: async () => undefined, put: async () => {} } }
+  t.after(() => { if (oldCache === undefined) delete globalThis.caches; else globalThis.caches = oldCache })
+  const go = async (suffix, country) => {
+    const request = new Request(site + suffix)
+    if (country) Object.defineProperty(request, 'cf', { value: { country } })
+    const res = await downloads.fetch(request, {}, { waitUntil() {} })
+    return res.headers.get('location') ?? res.status
+  }
+  const GHB = `${GH}${tag}/`
+
+  assert.equal(await go('windows?mirror=cn'), cnb + name)
+  assert.equal(await go('windows', 'CN'), cnb + name, 'mainland visitors need no parameter')
+  assert.equal(await go(`file/${tag}/${name}?mirror=cn`), cnb + name)
+  s.probes = 0
+  assert.equal(await go('windows', 'US'), GHB + name)
+  assert.equal(await go('windows?mirror=github', 'CN'), GHB + name, 'an explicit choice wins')
+  assert.equal(await go('windows?mirror=gitcode', 'CN'), gc + name)
+  assert.equal(s.probes, 0, 'other routes never touch CNB')
+
+  for (const [why, broken] of [
+    ['quota error', () => new Response('quota', { status: 402 })],
+    ['forbidden', () => new Response('Forbidden', { status: 403 })],
+    ['rate limit', () => new Response(null, { status: 429 })],
+    ['server error', () => new Response(null, { status: 503 })],
+    ['notice page', () => new Response('<html>', { headers: { 'content-type': 'text/html; charset=utf-8' } })],
+    ['no answer', () => { throw new Error('timeout') }],
+  ]) {
+    s.cnb = broken
+    assert.equal(await go('windows', 'CN'), gc + name, why)
+    assert.equal(await go(`file/${tag}/${name}?mirror=cn`), gc + name, why)
+  }
+  s.cnb = () => new Response('M', { status: 206 })
+  s.sums = false
+  assert.equal(await go('windows', 'CN'), gc + name, 'an unfinished CNB upload is not used')
+  // GitCode 也没有: 文件链接去 GitHub, 固定链接用 GitCode 已校验的旧版; 都没有时去 GitHub
+  s.gitcodeTag = 'v2.25.0'
+  assert.equal(await go(`file/${tag}/${name}?mirror=cn`), GHB + name)
+  assert.equal(await go('windows', 'CN'), 'https://gitcode.com/langgpt/LightRead/releases/download/v2.25.0/LightRead_2.25.0_x64-setup.exe')
+  s.gitcodeTag = null
+  assert.equal(await go('windows', 'CN'), GHB + name)
+
+  // 不能当成任意跳转
+  for (const bad of ['file/v1/x.exe', `file/${tag}/evil.exe`, `file/${tag}/..%2F..%2Fx`, `file/${tag}/LightRead_a%2Fb`, `file/${tag}/${name}/more`, 'file/%E0%A4%A/x']) {
+    assert.equal(await go(`${bad}?mirror=cn`), 404, bad)
+  }
+  // 应用用清单核对 GitHub 上的最新版, 不能因为访问地区变了来源
+  const request = new Request(`${site}latest.json`)
+  Object.defineProperty(request, 'cf', { value: { country: 'CN' } })
+  assert.equal((await (await downloads.fetch(request, {}, { waitUntil() {} })).json()).source, 'github')
+})

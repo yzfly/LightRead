@@ -61,7 +61,7 @@
         { "@type": "Question", "name": "能导出微信读书那样的笔记吗？", "acceptedAnswer": { "@type": "Answer", "text": "可以。阅读器的「笔记」面板底部有「复制全部」和「导出」：纯文本与微信读书「复制全部笔记」同一版式，也能导出 Markdown、JSON 和 Readwise CSV。" } },
         { "@type": "Question", "name": "支持 Kindle 的书吗？", "acceptedAnswer": { "@type": "Answer", "text": "支持 MOBI、AZW、AZW3。不支持 KFX 格式和 DRM 加密的文件。" } },
         { "@type": "Question", "name": "手机能和电脑同步吗？", "acceptedAnswer": { "@type": "Answer", "text": "能。用轻阅账号（邮箱验证码登录）或自己的 WebDAV，同步阅读进度、划线笔记、书签、书单、阅读记录和设置；书籍文件也可以一起同步。" } },
-        { "@type": "Question", "name": "怎样总是下载到最新版？", "acceptedAnswer": { "@type": "Answer", "text": "用固定下载链接 https://code.jiangshu.ai/LightRead/download/<平台>（windows、windows-arm64、mac、mac-intel、linux、linux-deb、linux-rpm、linux-arm64、linux-arm64-deb、linux-arm64-rpm、android），它始终跳到最新版安装包；加 ?mirror=gitcode 走国内镜像。" } }
+        { "@type": "Question", "name": "怎样总是下载到最新版？", "acceptedAnswer": { "@type": "Answer", "text": "用固定下载链接 https://code.jiangshu.ai/LightRead/download/<平台>（windows、windows-arm64、mac、mac-intel、linux、linux-deb、linux-rpm、linux-arm64、linux-arm64-deb、linux-arm64-rpm、android），它始终跳到最新版安装包；国内访问自动走国内线路，也可以加 ?mirror=cn 指定。" } }
       ]
     }
   ]
@@ -341,7 +341,7 @@ footer { margin-top: 120px; padding: 0 0 max(32px, env(safe-area-inset-bottom));
           使用手册
         </a>
       </div>
-      <p class="cta-note" id="hero-note">国内网络会自动走 GitCode 镜像，也可以在下方切换线路。</p>
+      <p class="cta-note" id="hero-note">国内网络会自动走国内线路，也可以在下方切换。</p>
       <div class="platforms" aria-label="支持平台"><span>Windows</span><span>macOS</span><span>Linux</span><span>Android</span><span>iOS</span><span>网页 PWA</span></div>
 
       <div class="stage reveal">
@@ -495,7 +495,7 @@ footer { margin-top: 120px; padding: 0 0 max(32px, env(safe-area-inset-bottom));
           </div>
           <div class="route" role="group" aria-label="下载线路">
             <button type="button" data-route="github" aria-pressed="true">GitHub</button>
-            <button type="button" data-route="gitcode" aria-pressed="false">国内镜像</button>
+            <button type="button" data-route="cn" aria-pressed="false">国内镜像</button>
           </div>
         </div>
         <div class="dl-grid">
@@ -545,8 +545,8 @@ footer { margin-top: 120px; padding: 0 0 max(32px, env(safe-area-inset-bottom));
         </div>
         <div class="fixed">
           <p>macOS 用户也可通过 <a href="https://github.com/yzfly/homebrew-tap">Homebrew</a> 安装。运行 <code>brew install yzfly/tap/lightread</code>，自动选择 Apple 芯片或 Intel 版。</p>
-          <p>固定链接：<code>https://code.jiangshu.ai/LightRead/download/&lt;平台&gt;</code>，平台为 <code>windows</code> <code>windows-arm64</code> <code>mac</code> <code>mac-intel</code> <code>linux</code> <code>linux-deb</code> <code>linux-rpm</code> <code>linux-arm64</code> <code>linux-arm64-deb</code> <code>linux-arm64-rpm</code> <code>android</code> <code>ios</code>（TestFlight）；加 <code>?mirror=gitcode</code> 走国内镜像。不带平台 (<a href="download/"><code>/download/</code></a>) 按你的系统自动选择。</p>
-          <p>所有版本：<a href="https://github.com/yzfly/LightRead/releases">GitHub Releases</a> · <a href="https://gitcode.com/langgpt/LightRead/releases">GitCode 镜像</a> · 每个版本附带 <code>SHA256SUMS</code> 校验 · 机器可读：<a href="download/latest.json">latest.json</a></p>
+          <p>固定链接：<code>https://code.jiangshu.ai/LightRead/download/&lt;平台&gt;</code>，平台为 <code>windows</code> <code>windows-arm64</code> <code>mac</code> <code>mac-intel</code> <code>linux</code> <code>linux-deb</code> <code>linux-rpm</code> <code>linux-arm64</code> <code>linux-arm64-deb</code> <code>linux-arm64-rpm</code> <code>android</code> <code>ios</code>（TestFlight）；国内访问自动走国内线路（先 CNB，不可用时换 GitCode），也可以加 <code>?mirror=cn</code> 或 <code>?mirror=github</code> 指定。不带平台 (<a href="download/"><code>/download/</code></a>) 按你的系统自动选择。</p>
+          <p>所有版本：<a href="https://github.com/yzfly/LightRead/releases">GitHub Releases</a> · <a href="https://cnb.cool/langgpt/LightRead/-/releases">CNB 国内镜像</a> · <a href="https://gitcode.com/langgpt/LightRead/releases">GitCode 镜像</a> · 每个版本附带 <code>SHA256SUMS</code> 校验 · 机器可读：<a href="download/latest.json">latest.json</a></p>
         </div>
       </div>
     </div>
@@ -618,19 +618,20 @@ footer { margin-top: 120px; padding: 0 0 max(32px, env(safe-area-inset-bottom));
   var route = 'github'
   try {
     var saved = localStorage.getItem('lightread-site-route')
-    if (new URLSearchParams(location.search).get('mirror') === 'gitcode') route = 'gitcode'
-    else if (saved === 'github' || saved === 'gitcode') route = saved
-    else if (/^Asia\/(Shanghai|Chongqing|Urumqi|Harbin)$/.test(Intl.DateTimeFormat().resolvedOptions().timeZone)) route = 'gitcode'
+    // 以前存的 gitcode 就是「国内镜像」按钮, 现在是 cn (先 CNB, 不行再 GitCode)
+    if (/^(cn|cnb|gitcode)$/.test(new URLSearchParams(location.search).get('mirror') || '')) route = 'cn'
+    else if (saved === 'github' || saved === 'gitcode' || saved === 'cn') route = saved === 'github' ? 'github' : 'cn'
+    else if (/^Asia\/(Shanghai|Chongqing|Urumqi|Harbin)$/.test(Intl.DateTimeFormat().resolvedOptions().timeZone)) route = 'cn'
   } catch (e) {}
   function applyRoute(r) {
     route = r
-    var q = r === 'gitcode' ? '?mirror=gitcode' : ''
+    var q = '?mirror=' + r
     document.querySelectorAll('a[data-fixed]').forEach(function (a) { a.setAttribute('href', 'download/' + a.dataset.fixed + q) })
     // 首屏按钮: 自动选择 (download/) 或 iOS (download/ios, TestFlight 不分线路); 去下载区的不动
     var heroHref = hero.getAttribute('href')
     if (heroHref === 'download/' || heroHref.indexOf('download/?') === 0) {
       var params = new URLSearchParams(hints)
-      if (r === 'gitcode') params.set('mirror', r)
+      params.set('mirror', r)
       var query = params.toString()
       hero.setAttribute('href', 'download/' + (query ? '?' + query : ''))
     }

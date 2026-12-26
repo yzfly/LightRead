@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import NavBack from '../components/NavBack.vue'
 import AppSelect from '../../components/AppSelect.vue'
 /**
  * 应用内《轻阅使用手册》: 打包 docs/manual/*.md (离线可看), 用 marked 渲染。
@@ -127,10 +128,8 @@ function onClick(e: MouseEvent) {
 
 <template>
   <div class="manual">
-    <header class="page-head">
-      <button class="icon-btn" :title="t('common.back')" :aria-label="t('common.back')" @click="router.back()">
-        <svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><path fill="currentColor" d="M14.7 5.3a1 1 0 0 1 0 1.4L9.42 12l5.3 5.3a1 1 0 0 1-1.42 1.4l-6-6a1 1 0 0 1 0-1.4l6-6a1 1 0 0 1 1.42 0z"/></svg>
-      </button>
+    <header class="page-head sub-nav">
+      <NavBack fallback="/settings" />
       <h1>{{ t('manual.title') }}</h1>
       <button class="icon-btn web-btn" :title="t('manual.openOnWeb')" :aria-label="t('manual.openOnWeb')" @click="openOnWeb">
         <svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><path fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" d="M14 4h6v6M20 4l-9 9M18 14v4a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4"/></svg>
@@ -321,11 +320,14 @@ function onClick(e: MouseEvent) {
     display: none;
   }
   .manual-select {
-    display: block;
-    font-size: 16px;
+    display: flex;
+    width: 100%;
+    font-size: var(--fs-body);
   }
+  .manual-body { padding-bottom: 0; }
   .manual-content {
-    padding: 4px 16px 32px;
+    padding: var(--space-1) var(--space-4) var(--space-8, 32px);
+    border-radius: var(--radius-lg) var(--radius-lg) 0 0;
   }
 }
 </style>

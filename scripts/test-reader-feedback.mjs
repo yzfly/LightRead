@@ -906,3 +906,6 @@ import './test-custom-ai-feedback.mjs'
 
 // 2026-12-25 大 PDF、书库地址填成网站、段首缩进。
 import './test-feedback-20261225.mjs'
+
+// 2026-12-25 换设备后需要把 Markdown 书摘和想法导回同一本书。
+import './test-notes-import.mjs'

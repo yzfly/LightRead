@@ -9,19 +9,25 @@
  *   /LightRead/download/android          安卓 App (.apk, app-vX.Y.Z 线)
  *   /LightRead/download/ios              iOS: TestFlight 公开链接
  *   /LightRead/download/latest.json      各平台最新版本与直链 (给脚本和 AI)
- *   任一链接加 ?mirror=gitcode            走 GitCode 国内镜像 (镜像还没同步到最新版时用镜像上已校验的最新版)
+ *   /LightRead/download/file/<tag>/<文件名>  指定版本的安装包, 应用「关于」页的国内线路用
+ *
+ * 线路: 大陆访问 (或加 ?mirror=cn) 先用 CNB。跳转前真的向 CNB 要这个文件的第一个字节, 额度用完、限流、
+ * 还没同步都会要不到, 这时退到 GitCode 上已校验的最新版, 再退到 GitHub。?mirror=gitcode / ?mirror=github 指定线路。
  *
  * 版本挑选与应用「关于」页同一套规则 (src/services/aboutLinks.ts): 桌面只认 vX.Y.Z, App 取最新带 APK 的 Release,
  * 草稿 / 预发布不算, GitCode 只认带 SHA256SUMS 的版本。Release 列表在每个边缘节点缓存 5 分钟。
  */
 import { IOS_TESTFLIGHT_URL, detectPlatform, downloadArch, preferredPackage, iosDownload, parsePlatformReleases, type PackageKind, type PlatformDownload, type PlatformId, type ReleaseListSource } from '../../src/services/aboutLinks.ts'
+import { CNB_RELEASES_URL, cnbDownloadUrl } from '../../src/services/mirrorSources.ts'
 
 const SITE = 'https://code.jiangshu.ai/LightRead/'
 const LISTS: Record<ReleaseListSource, string> = {
   github: 'https://api.github.com/repos/yzfly/LightRead/releases?per_page=30',
   gitcode: 'https://api.gitcode.com/api/v5/repos/langgpt/LightRead/releases?per_page=30&direction=desc',
 }
-const RELEASE_PAGES: Record<ReleaseListSource, Record<'desktop' | 'app', string>> = {
+type Route = ReleaseListSource | 'cn'
+const RELEASE_PAGES: Record<Route, Record<'desktop' | 'app', string>> = {
+  cn: { desktop: CNB_RELEASES_URL, app: CNB_RELEASES_URL },
   github: {
     desktop: 'https://github.com/yzfly/LightRead/releases/latest',
     app: 'https://github.com/yzfly/LightRead/releases?q=app-v&expanded=true',
@@ -129,6 +135,51 @@ async function loadAny<T>(prefer: ReleaseListSource, ctx: ExecutionContext, sele
   return null
 }
 
+const GITHUB_DOWNLOAD = 'https://github.com/yzfly/LightRead/releases/download/'
+const GITCODE_DOWNLOAD = 'https://gitcode.com/langgpt/LightRead/releases/download/'
+const PROBE_TTL = 60
+
+/**
+ * 能不能真的下载: 跟着跳转取第一个字节 (只看 HEAD 不够, CNB 的 HEAD 不经过实际存储)。
+ * 不带 Origin (CNB 见到就回 403)。结果按文件缓存 1 分钟: 额度用完后最多 1 分钟就会换线路, 恢复后也一样。
+ */
+async function downloadable(url: string, ctx: ExecutionContext): Promise<boolean> {
+  const cache = (caches as unknown as { default: Cache }).default
+  const key = new Request(`https://lightread-download.cache/probe/${encodeURIComponent(url)}`)
+  const hit = await cache.match(key)
+  if (hit) return (await hit.text()) === '1'
+  let ok = false
+  try {
+    const res = await fetch(url, {
+      headers: { range: 'bytes=0-0', 'user-agent': 'lightread-download-worker' },
+      signal: AbortSignal.timeout(4000),
+    })
+    // 登录页、提示页也可能是 200: 安装包不会是 HTML
+    ok = (res.status === 200 || res.status === 206) && !/text\/html/i.test(res.headers.get('content-type') ?? '')
+    await res.body?.cancel()
+  } catch { /* 连不上当作不可用 */ }
+  ctx.waitUntil(cache.put(key, new Response(ok ? '1' : '0', { headers: { 'cache-control': `max-age=${PROBE_TTL}` } })))
+  return ok
+}
+
+/** CNB 上这个文件可用时的地址; SHA256SUMS 最后上传, 有它才说明整版已同步并校验 */
+async function fromCnb(tag: string, name: string, ctx: ExecutionContext): Promise<string | null> {
+  const [file, sums] = await Promise.all([downloadable(cnbDownloadUrl(tag, name), ctx), downloadable(cnbDownloadUrl(tag, 'SHA256SUMS'), ctx)])
+  return file && sums ? cnbDownloadUrl(tag, name) : null
+}
+
+/** /download/file/<tag>/<name>: 只认本项目的版本号与文件名, 不能当成任意跳转 */
+async function fileRedirect(tag: string, name: string, route: Route, ctx: ExecutionContext): Promise<Response> {
+  if (!/^(?:app-)?v\d+\.\d+\.\d+$/.test(tag) || !/^(?:LightRead[-_][\w.-]+|SHA256SUMS)$/.test(name)) return new Response('not found', { status: 404 })
+  const file = `${encodeURIComponent(tag)}/${encodeURIComponent(name)}`
+  if (route === 'cn') {
+    const cnb = await fromCnb(tag, name, ctx)
+    if (cnb) return redirect(cnb)
+  }
+  if (route !== 'github' && await downloadable(GITCODE_DOWNLOAD + file, ctx)) return redirect(GITCODE_DOWNLOAD + file)
+  return redirect(GITHUB_DOWNLOAD + file)
+}
+
 function redirect(url: string, status = 302) {
   return new Response(null, { status, headers: { location: url, 'cache-control': 'no-store', 'access-control-allow-origin': '*' } })
 }
@@ -141,7 +192,7 @@ async function latestJson(prefer: ReleaseListSource, ctx: ExecutionContext) {
     homepage: SITE,
     source: got?.source ?? null,
     fixedLinks: fixed,
-    note: 'fixedLinks always redirect (HTTP 302) to the newest build; append ?mirror=gitcode for the China mirror. Desktop uses tags vX.Y.Z, the Android app uses app-vX.Y.Z, iOS is distributed through TestFlight.',
+    note: 'fixedLinks always redirect (HTTP 302) to the newest build; visitors in mainland China are sent to the CNB mirror automatically, append ?mirror=cn (CNB, falling back to GitCode, then GitHub), ?mirror=gitcode or ?mirror=github to choose. Desktop uses tags vX.Y.Z, the Android app uses app-vX.Y.Z, iOS is distributed through TestFlight.',
     // iOS 不在 Release 里, 版本由 TestFlight 管: 不给 version, 标出渠道
     platforms: [...(got?.value ?? []), { platform: 'ios', channel: 'testflight', packages: iosDownload().packages }],
   }
@@ -154,13 +205,26 @@ async function latestJson(prefer: ReleaseListSource, ctx: ExecutionContext) {
 export default {
   async fetch(request: Request, _env: unknown, ctx: ExecutionContext): Promise<Response> {
     const url = new URL(request.url)
-    const prefer: ReleaseListSource = /^(gitcode|cn)$/i.test(url.searchParams.get('mirror') ?? '') ? 'gitcode' : 'github'
-    const rest = url.pathname.replace(/^\/LightRead\/download/, '').replace(/^\/+|\/+$/g, '').toLowerCase()
+    const asked = (url.searchParams.get('mirror') ?? '').toLowerCase()
+    const inChina = (request as { cf?: { country?: string } }).cf?.country === 'CN'
+    const route: Route = asked === 'gitcode' || asked === 'github' ? asked
+      : /^(cn|cnb)$/.test(asked) || inChina ? 'cn' : 'github'
+    const path = url.pathname.replace(/^\/LightRead\/download/, '').replace(/^\/+|\/+$/g, '')
+    const rest = path.toLowerCase()
     if (request.method !== 'GET' && request.method !== 'HEAD') return new Response('method not allowed', { status: 405 })
 
-    if (rest === 'latest.json') return latestJson(prefer, ctx)
+    // 版本清单按参数选来源, 不看访问地区: 应用拿它核对 GitHub 上的最新版本
+    if (rest === 'latest.json') return latestJson(/^(gitcode|cn|cnb)$/.test(asked) ? 'gitcode' : 'github', ctx)
+    if (rest.startsWith('file/')) {
+      try {
+        const [, tag = '', name = '', ...more] = path.split('/').map(decodeURIComponent)
+        return more.length ? new Response('not found', { status: 404 }) : await fileRedirect(tag, name, route, ctx)
+      } catch {
+        return new Response('not found', { status: 404 })
+      }
+    }
 
-    const manual = `${SITE}${prefer === 'gitcode' ? '?mirror=gitcode' : ''}#download`
+    const manual = `${SITE}${asked && route !== 'github' ? `?mirror=${route}` : ''}#download`
     let target = TARGETS[rest]
     if (!rest) {
       const ua = request.headers.get('user-agent') ?? ''
@@ -182,8 +246,18 @@ export default {
 
     if (target.platform === 'ios') return redirect(IOS_TESTFLIGHT_URL)
     const line = target.platform === 'android' ? 'app' : 'desktop'
-    const got = await loadAny(prefer, ctx, items =>
-      items.find(d => d.platform === target.platform)?.packages.find(p => p.kind === target.kind))
-    return redirect(got?.value.url ?? (rest ? RELEASE_PAGES[prefer][line] : manual))
+    const select = (items: PlatformDownload[]) => {
+      const found = items.find(d => d.platform === target.platform)
+      const pkg = found?.packages.find(p => p.kind === target.kind)
+      return pkg && { url: pkg.url }
+    }
+    if (route === 'cn') {
+      const newest = (await loadAny('github', ctx, select))?.value
+      const [tag, name] = newest?.url.split('/').slice(-2).map(decodeURIComponent) ?? []
+      const cnb = tag && name ? await fromCnb(tag, name, ctx) : null
+      if (cnb) return redirect(cnb)
+    }
+    const got = await loadAny(route === 'github' ? 'github' : 'gitcode', ctx, select)
+    return redirect(got?.value.url ?? (rest ? RELEASE_PAGES[route][line] : manual))
   },
 }

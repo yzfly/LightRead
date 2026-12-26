@@ -216,3 +216,34 @@ test('c76afcb3 思考用完输出上限时放宽再试一次，之后直接用�
   await assert.rejects(streamDianjing(req, { ...own, model: 'silent' }, () => {}), { code: 'format' })
   assert.equal(once.length, 1)
 })
+
+// 2026-12-26 智能点睛在推理模型耗尽输出额度后，没有办法从应用里关闭思考。
+test('点睛关闭思考只作用于自己的点睛请求，按服务选择参数，普通对话不受影响', async () => {
+  for (const [model, baseUrl, expected] of [
+    ['deepseek-v4-flash', own.baseUrl, { thinking: { type: 'disabled' } }],
+    ['Qwen/Qwen3.5-Plus', own.baseUrl, { enable_thinking: false }],
+    ['deepseek-ai/DeepSeek-V4-Flash', 'https://api.siliconflow.cn/v1', { enable_thinking: false }],
+    ['gpt-5.2', own.baseUrl, { reasoning_effort: 'none' }],
+  ]) {
+    const calls = provider(() => reply(marks.join('\n')))
+    await streamDianjing(req, { ...own, model, baseUrl, disableThinking: true }, () => {})
+    assert.equal(calls.length, 1)
+    const params = b => Object.fromEntries(Object.entries(b).filter(([k]) => ['thinking','enable_thinking','reasoning_effort'].includes(k)))
+    assert.deepEqual(params(calls[0].body), expected)
+    await Array.fromAsync(chatStream([{ role: 'user', content: 'test' }]))
+    assert.deepEqual(params(calls[1].body), {})
+  }
+})
+test('自定义接口明确拒绝思考参数时兼容重试，限流和鉴权错误不重试', async () => {
+  const custom = { ...own, disableThinking: true, model: 'unknown-chat' }
+  const calls = provider(() => calls.length === 1 ? new Response('unknown parameter: thinking', { status: 400 }) : reply(marks.join('\n')))
+  await streamDianjing(req, custom, () => {})
+  assert.deepEqual(calls[0].body.thinking, { type: 'disabled' })
+  assert.equal(calls[1].body.enable_thinking, false)
+  assert.equal(calls[1].body.thinking, undefined)
+  for (const status of [401, 429, 500, 400]) {
+    const rejected = provider(() => new Response('invalid request', { status }))
+    await assert.rejects(streamDianjing(req, custom, () => {}))
+    assert.equal(rejected.length, 1)
+  }
+})

@@ -39,7 +39,7 @@ onBeforeUnmount(() => {
   window.visualViewport?.removeEventListener('scroll', update)
   window.removeEventListener('resize', update)
 })
-const reading = computed(() => /^\/(read|paper|djvu)\//.test(route.path))
+const reading = computed(() => /^\/read(-paper|-djvu)?\//.test(route.path))
 function openDetail(item: Toast) { detail.value = { message: item.message, type: item.type }; item.dismiss() }
 function act(item: Toast) { item.dismiss(); item.action?.run() }
 function hoverPause(item: Toast, event: PointerEvent) { if (event.pointerType === 'mouse') item.pause() }
@@ -61,10 +61,11 @@ const title = (type: Toast['type']) => t(type === 'error' ? 'v2.messageError' : 
 <style scoped>
 /* Hallmark · prototype message treatment · P5 H5 E4 S5 R5 V4 */
 .mobile-messages { top: auto; bottom: calc(84px + var(--lr-safe-bottom) + var(--message-keyboard)); width: min(520px, calc(100% - 32px)); max-width: calc(100% - 32px); z-index: 1500; }
-.mobile-messages.reading { bottom: calc(96px + var(--lr-safe-bottom) + var(--message-keyboard)); }
+/* 阅读页底部是进度与工具栏, 提示放在顶栏下面, 不挡操作 */
+.mobile-messages.reading { top: calc(64px + var(--lr-safe-top) + var(--message-viewport-top)); bottom: auto; }
 .mobile-messages.above-modal { top: calc(12px + var(--lr-safe-top) + var(--message-viewport-top)); bottom: auto; }
 .mobile-messages.inline-message { position: static; inset: auto; transform: none; width: 100%; max-width: none; flex: none; margin: 0; }
-.toast { display: flex; width: 100%; gap: var(--space-2); padding: var(--space-2) var(--space-2) var(--space-2) var(--space-3); border: 0; border-radius: var(--radius-lg); background: var(--text); color: var(--bg); box-shadow: var(--shadow-md); line-height: 1.6; font-size: 14px; }
+.toast { display: flex; width: 100%; gap: var(--space-2); padding: var(--space-2) var(--space-2) var(--space-2) var(--space-3); border: 0; border-radius: var(--radius-lg); background: var(--text); color: var(--bg); box-shadow: var(--shadow-lg); line-height: 1.55; font-size: 14px; }
 .toast-icon { flex: none; width: 20px; height: 20px; color: inherit !important; align-self: flex-start; margin-top: 12px; }
 .message-copy { flex: 1; min-width: 0; padding: var(--space-2) 0; }
 .message-copy p { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; }

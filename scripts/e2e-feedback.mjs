@@ -1,4 +1,4 @@
-// 应用内反馈 (2026-11-18 用户要求): 设置首页「反馈问题或建议」→ 选类型 → 写内容 → 联系方式 → 默认附诊断日志 → 提交。
+// 应用内反馈 (2026-11-18 用户要求): 设置首页「反馈与许愿」→ 选类型 → 写内容 → 联系方式 → 默认附诊断日志 → 提交。
 // 后端用 page.route 替身, 检查请求体; 再测失败时保留草稿、取消勾选不带日志、关于页入口。
 //   E2E_BASE=http://localhost:<端口> node scripts/e2e-feedback.mjs            (桌面界面, vite dev)
 //   E2E_MOBILE=1 E2E_BASE=http://localhost:<端口> node scripts/e2e-feedback.mjs (LIGHTREAD_UI=mobile 的 vite dev)
@@ -50,7 +50,7 @@ const step = async (name, fn) => {
 
 try {
   await p.goto(base + '/#/settings')
-  const dialog = p.getByRole('dialog', { name: '反馈问题或建议' })
+  const dialog = p.getByRole('dialog', { name: '反馈与许愿' })
 
   await step('settings home has the entry; dialog opens with email prefilled, logs checked', async () => {
     if (!mobile) await p.setViewportSize({ width: 390, height: 800 }) // 桌面窄屏同样是列表首页

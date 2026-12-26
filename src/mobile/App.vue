@@ -123,7 +123,7 @@ watch(immersive, (now, before) => {
 const allNavs = [
   { path: '/library', labelKey: 'nav.library', icon: 'M4 3v18M9 3v18M14 4l6 16M3 21h18' },
   { path: '/ai', labelKey: 'nav.ai', icon: 'M5 4h14a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H9l-5 3v-3a2 2 0 0 1-1-2V6a2 2 0 0 1 2-2zM12 7q.5 3.5 4 4-3.5.5-4 4-.5-3.5-4-4 3.5-.5 4-4z' },
-  { path: '/catalogs', labelKey: 'nav.catalogs', icon: 'M4 5h16v15H4zM8 2v6M16 2v6M4 10h16M8 14h8' },
+  { path: '/catalogs', labelKey: 'nav.catalogs', icon: 'M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18zM15.8 8.2l-2.3 5.3-5.3 2.3 2.3-5.3z' },
   { path: '/stats', labelKey: 'nav.stats', icon: 'M4 21V11M10 21V4M16 21V8M22 21H2' },
   // 互传: 手机底部标签栏已有 5 个, 不再挤第 6 个 (手机入口在藏书页「导入」菜单与设置页), 见 docs/device-transfer.md
   { path: '/transfer', labelKey: 'nav.transfer', desktopOnly: true, icon: 'M4 7h16m-5-4 5 4-5 4M20 17H4m5-4-5 4 5 4' },
@@ -132,7 +132,7 @@ const allNavs = [
 const navs = computed(() => allNavs.filter(n => n.path !== '/transfer' || settings.features.transfer))
 
 // 设置固定在侧栏左下角, 保持主导航干净
-const settingsNav = { path: '/settings', labelKey: 'nav.settings', icon: 'M9 3h6l1 3 3 1 2 5-2 5-3 1-1 3H9l-1-3-3-1-2-5 2-5 3-1zM16 12a4 4 0 1 0-8 0 4 4 0 0 0 8 0' }
+const settingsNav = { path: '/settings', labelKey: 'nav.settings', icon: 'M4 7h9M17 7h3M4 17h3M11 17h9M13 7a2 2 0 1 0 4 0 2 2 0 0 0-4 0M7 17a2 2 0 1 0 4 0 2 2 0 0 0-4 0' }
 </script>
 
 <template>
@@ -141,7 +141,7 @@ const settingsNav = { path: '/settings', labelKey: 'nav.settings', icon: 'M9 3h6
       <div class="logo" aria-hidden="true">
         <svg viewBox="0 0 48 48" width="30" height="30">
           <defs>
-            <linearGradient id="logo-bg" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#3B82FF" /><stop offset="1" stop-color="#0F4FE3" /></linearGradient>
+            <linearGradient id="logo-bg" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#3b74e6" /><stop offset="1" stop-color="#1f4db9" /></linearGradient>
           </defs>
           <rect width="48" height="48" rx="11" fill="url(#logo-bg)" />
           <g transform="translate(24 25.6) scale(1.5) translate(-12 -12.4)">
@@ -706,11 +706,17 @@ const settingsNav = { path: '/settings', labelKey: 'nav.settings', icon: 'M9 3h6
 
 
 @media (max-width: 720px) {
-  .sidebar { padding: 7px 8px calc(7px + var(--lr-safe-bottom)); box-shadow: none; }
-  .nav-item { font-size: 11px; gap: 5px; height: 50px; }
-  .nav-item svg { width: 24px; height: 24px; }
+  .sidebar { padding: 6px 8px calc(6px + var(--lr-safe-bottom)); border-top-color: var(--border); box-shadow: none; }
+  .nav-item { font-size: 11px; gap: 3px; height: 52px; }
+  .nav-item svg { box-sizing: content-box; width: 22px; height: 22px; padding: 3px 14px; border-radius: var(--radius-pill); transition: background var(--dur) var(--ease); }
+  .nav-item.router-link-active svg { background: var(--brand-light); }
   .nav-item.router-link-active::before { display: none; }
-  .sidebar-settings { height: 50px; }
+  .sidebar-settings { height: 52px; }
+  .sidebar-settings-badge { top: 2px; right: 10px; }
 }
 
+/* 触屏点过之后 :hover 会一直留着, 看起来像同时选中两项 */
+@media (hover: none) {
+  .nav-item:not(.router-link-active):hover { background: transparent; color: var(--text-2); }
+}
 </style>

@@ -11,7 +11,7 @@ import { AUTO_SPEED_LEVELS, AUTO_SPEED_STEPS, speedPosition, secondsAtPosition }
 import LevelSlider from '../../components/LevelSlider.vue'
 import { MQ, useMediaQuery } from '../../composables/useMediaQuery'
 import { createDoubleTap, tapZone } from '../../services/readerTapZone'
-import { TTS_RATE_MAX, TTS_RATE_MIN, TTS_RATE_STOPS, rateText } from '../../services/ttsRate'
+import { TTS_RATE_MAX, TTS_RATE_MIN, TTS_RATE_MINOR_STOPS, TTS_RATE_STOPS, rateText } from '../../services/ttsRate'
 import { pingUsage } from '../../services/usageStats'
 import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
 import { setVolumeKeyHandler } from '../../services/systemBars.ts'
@@ -22,6 +22,8 @@ import { useRoute, useRouter } from 'vue-router'
 import { getStorage, isTauri, type BookMeta, type AnnotationRec } from '../../storage'
 import { HIGHLIGHT_TEXT_MAX } from '../../services/annotationContext.ts'
 import { useNotesTools } from '../../composables/useNotesTools.ts'
+import { pdfNoteSource } from '../../services/notesImport'
+import NotesImportButton from '../../components/NotesImportButton.vue'
 import NotesExportDialog from '../../components/NotesExportDialog.vue'
 import QuoteCardDialog from '../../components/QuoteCardDialog.vue'
 import {
@@ -1521,6 +1523,13 @@ const notes = reactive(useNotesTools({
   getView: () => null,
   getSmartToc: () => [],
   lang: () => (settings.language === 'en' ? 'en' : 'zh'),
+  pdfSource: () => {
+    const doc = pdm
+    return doc && pdfNoteSource(pageCount.value, i => doc.text(i), (page, model, start, end) => {
+      const rects = rangeRects(model, start, end)
+      return rects.length ? encodeLoc(page, rects) : ''
+    })
+  },
   pdfLoc: cfi => {
     const loc = decodeLoc(cfi)
     return loc ? { page: loc.page, y: loc.rects[0]?.y ?? 0 } : null
@@ -4674,9 +4683,10 @@ onBeforeUnmount(() => clearTimeout(phoneBarsTimer))
             <button class="icon-btn anno-del" :title="t('reader.deleteHighlight')" @click.stop="removeAnnotation(a)" :aria-label="t('reader.deleteHighlight')"><svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true"><path fill="currentColor" d="M6.3 6.3a1 1 0 0 1 1.4 0L12 10.58l4.3-4.3a1 1 0 1 1 1.4 1.42L13.42 12l4.3 4.3a1 1 0 0 1-1.42 1.4L12 13.42l-4.3 4.3a1 1 0 0 1-1.4-1.42L10.58 12l-4.3-4.3a1 1 0 0 1 0-1.4z"/></svg></button>
           </div>
           <p v-if="!highlights.length" class="drawer-empty">{{ t('reader.highlightEmptyHint') }}</p>
-          <div v-if="highlights.length" class="anno-foot">
-            <button class="btn btn-sm btn-primary anno-copy-all" @click="notes.copyAll()">{{ t('notes.copyAll', { n: highlights.length }) }}</button>
-            <button class="btn btn-sm" @click="notes.openExport()">{{ t('notes.export') }}</button>
+          <div class="anno-foot">
+            <button v-if="highlights.length" class="btn btn-sm btn-primary anno-copy-all" @click="notes.copyAll()">{{ t('notes.copyAll', { n: highlights.length }) }}</button>
+            <button v-if="highlights.length" class="btn btn-sm" @click="notes.openExport()">{{ t('notes.export') }}</button>
+            <NotesImportButton :busy="notes.importing" @pick="notes.importMarkdown" />
           </div>
         </div>
       </aside>
@@ -5164,7 +5174,7 @@ onBeforeUnmount(() => clearTimeout(phoneBarsTimer))
           <template v-else><svg viewBox="0 0 24 24" width="14" height="14" aria-hidden="true"><path fill="currentColor" d="M8.5 5.2a1 1 0 0 1 1.02.03l9 5.95a1 1 0 0 1 0 1.66l-9 5.95A1 1 0 0 1 8 17.95V6.05a1 1 0 0 1 .5-.85z"/></svg>{{ ttsState === 'paused' ? t('common.resume') : t('tts.startReading') }}</template>
         </button>
         <button class="btn btn-sm" :disabled="ttsState === 'stopped'" @click="stopTTS"><svg viewBox="0 0 24 24" width="14" height="14" aria-hidden="true"><rect x="6.5" y="6.5" width="11" height="11" rx="2" fill="currentColor"/></svg>{{ t('common.stop') }}</button>
-        <button class="icon-btn" :title="t('common.close')" @click="ttsPanel = false; stopTTS()" :aria-label="t('common.close')"><svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true"><path fill="currentColor" d="M6.3 6.3a1 1 0 0 1 1.4 0L12 10.58l4.3-4.3a1 1 0 1 1 1.4 1.42L13.42 12l4.3 4.3a1 1 0 0 1-1.42 1.4L12 13.42l-4.3 4.3a1 1 0 0 1-1.4-1.42L10.58 12l-4.3-4.3a1 1 0 0 1 0-1.4z"/></svg></button>
+        <button class="icon-btn tts-close" :title="t('common.close')" @click="ttsPanel = false; stopTTS()" :aria-label="t('common.close')"><svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true"><path fill="currentColor" d="M6.3 6.3a1 1 0 0 1 1.4 0L12 10.58l4.3-4.3a1 1 0 1 1 1.4 1.42L13.42 12l4.3 4.3a1 1 0 0 1-1.42 1.4L12 13.42l-4.3 4.3a1 1 0 0 1-1.4-1.42L10.58 12l-4.3-4.3a1 1 0 0 1 0-1.4z"/></svg></button>
       </div>
       <div class="tts-row tts-rate-row">
         <label>{{ t('tts.rate') }}</label>
@@ -5173,7 +5183,7 @@ onBeforeUnmount(() => clearTimeout(phoneBarsTimer))
           :min="TTS_RATE_MIN"
           :max="TTS_RATE_MAX"
           :step="0.05"
-          :stops="TTS_RATE_STOPS.map(v => ({ value: v, label: v === 1 ? t('tts.rateNormal') : rateText(v) }))"
+          :stops="TTS_RATE_STOPS.map(v => ({ value: v, label: v === 1 ? t('tts.rateNormal') : rateText(v), minor: TTS_RATE_MINOR_STOPS.includes(v) }))"
           :label="t('tts.rate')"
         />
         <span class="tts-value">{{ rateText(settings.ttsRate) }}</span>
@@ -5728,8 +5738,8 @@ onBeforeUnmount(() => clearTimeout(phoneBarsTimer))
 }
 .reader-segment button.active {
   color: var(--brand);
-  background: var(--card);
-  box-shadow: 0 1px 3px rgba(22, 100, 255, 0.12), 0 0 0 1px rgba(22, 100, 255, 0.08);
+  background: var(--seg-active);
+  box-shadow: 0 1px 3px rgba(24, 52, 110, 0.14);
 }
 .reader-tool {
   flex-shrink: 0;
@@ -5768,7 +5778,7 @@ onBeforeUnmount(() => clearTimeout(phoneBarsTimer))
 .reader-tool.active {
   color: var(--brand);
   border-color: rgba(22, 100, 255, 0.18);
-  background: var(--brand-light, #e8f0ff);
+  background: var(--brand-light);
   box-shadow: inset 0 0 0 1px rgba(22, 100, 255, 0.04);
 }
 .reader-segment button:active,
@@ -5875,7 +5885,7 @@ onBeforeUnmount(() => clearTimeout(phoneBarsTimer))
   opacity: 0.35;
 }
 .icon-active {
-  background: var(--brand-light, #e8f0ff);
+  background: var(--brand-light);
   color: var(--brand);
 }
 .btn-active {
@@ -6599,6 +6609,7 @@ onBeforeUnmount(() => clearTimeout(phoneBarsTimer))
   color: var(--brand);
 }
 .anno-foot {
+  flex-wrap: wrap;
   display: flex;
   gap: var(--space-2);
   margin-top: var(--space-3);
@@ -6948,22 +6959,27 @@ onBeforeUnmount(() => clearTimeout(phoneBarsTimer))
 }
 .seg {
   display: flex;
-  border: 1px solid var(--border);
-  border-radius: 6px;
-  overflow: hidden;
+  flex: 1;
+  min-width: 0;
+  padding: 3px;
+  border: 0;
+  border-radius: var(--radius);
+  background: var(--surface-2);
 }
 .seg button {
   flex: 1;
   height: 28px;
   border: none;
-  background: var(--card);
+  border-radius: var(--radius-sm);
+  background: transparent;
   color: var(--text-2);
   font-size: 12.5px;
 }
 .seg button.active {
-  background: var(--brand-light, #e8f0ff);
+  background: var(--seg-active);
   color: var(--brand);
   font-weight: 500;
+  box-shadow: var(--shadow-sm);
 }
 .auto-panel {
   position: fixed;
@@ -6997,7 +7013,7 @@ onBeforeUnmount(() => clearTimeout(phoneBarsTimer))
   background: var(--bg);
 }
 .auto-collapse:hover {
-  background: var(--brand-light, #e8f0ff);
+  background: var(--brand-light);
 }
 .auto-float-enter-active,
 .auto-float-leave-active {
@@ -7038,7 +7054,7 @@ onBeforeUnmount(() => clearTimeout(phoneBarsTimer))
 }
 .splitter:hover,
 .splitter:active {
-  background: var(--brand-light, #e8f0ff);
+  background: var(--brand-light);
 }
 
 .pane-right {
@@ -7216,7 +7232,7 @@ onBeforeUnmount(() => clearTimeout(phoneBarsTimer))
   outline: 1px dashed rgba(64, 128, 255, 0.55);
 }
 .pm-block.pm-original {
-  background: #eef4ff;
+  background: #eef3fb;
   color: #333;
 }
 .pt-card {
@@ -7848,10 +7864,27 @@ onBeforeUnmount(() => clearTimeout(phoneBarsTimer))
     border-bottom-color: transparent;
   }
   .paper.is-phone .drawer-tabs {
-    gap: 20px;
+    flex: 1;
+    gap: 4px;
+    margin-right: 8px;
+    padding: 3px;
+    border-radius: var(--radius-pill);
+    background: var(--surface-2);
   }
   .paper.is-phone .drawer-tabs button {
-    font-size: 15px;
+    flex: 1;
+    border-radius: var(--radius-pill);
+    color: var(--text-2);
+    font-size: 14px;
+  }
+  .paper.is-phone .drawer-tabs button.active {
+    background: var(--seg-active);
+    color: var(--brand);
+    font-weight: 600;
+    box-shadow: var(--shadow-sm);
+  }
+  .paper.is-phone .drawer-tabs button::after {
+    display: none;
   }
   .paper.is-phone .thumbnail-drawer {
     display: grid;
@@ -7865,6 +7898,9 @@ onBeforeUnmount(() => clearTimeout(phoneBarsTimer))
     overflow-y: auto;
     gap: 16px;
     padding: 22px max(16px, var(--lr-safe-right)) calc(16px + var(--lr-safe-bottom)) max(16px, var(--lr-safe-left));
+  }
+  .paper.is-phone .tts-close {
+    margin-left: auto;
   }
   .paper.is-phone .tts-row label {
     width: 40px;
@@ -7897,7 +7933,7 @@ onBeforeUnmount(() => clearTimeout(phoneBarsTimer))
   .phone-sheet h3 {
     margin: 0 0 4px;
     color: var(--text);
-    font-size: 16px;
+    font-size: var(--fs-title);
     font-weight: 600;
   }
   /* 抽屉顶部的拖拽指示条 */

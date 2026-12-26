@@ -168,7 +168,7 @@ export function useDianjing(opts: UseDianjingOptions) {
     const mode = prefs.value.channel
     const provider = providerById(aiServiceId())
     const own = provider.id !== 'trial' && provider.id !== LOCAL_AI_PROVIDER && aiConfigured() && !settings.aiBaseUrl.startsWith(TRIAL_BASE_URL)
-    const ownChannel: DjChannel = { kind: 'own', baseUrl: settings.aiBaseUrl, apiKey: provider.needsKey || provider.id === 'custom' ? settings.aiApiKey : undefined, model: settings.aiModel }
+    const ownChannel: DjChannel = { kind: 'own', disableThinking: prefs.value.disableThinking, baseUrl: settings.aiBaseUrl, apiKey: provider.needsKey || provider.id === 'custom' ? settings.aiApiKey : undefined, model: settings.aiModel }
     if (mode === 'own') return own ? ownChannel : null
     if (mode === 'auto' && own) return ownChannel
     return { kind: 'builtin', baseUrl: TRIAL_BASE_URL }
@@ -321,7 +321,7 @@ export function useDianjing(opts: UseDianjingOptions) {
   watch(() => [prefs.value.density, opts.densityAmount?.(), prefs.value.kinds.key, prefs.value.kinds.term, prefs.value.kinds.note], () => engine.repaint())
   watch(() => opts.getThemeName(), () => engine.repaint())
   watch(() => prefs.value.fiction[opts.bookId], () => engine.refreshFiction())
-  watch(() => [settings.aiOffline, settings.aiProvider, settings.aiBaseUrl, settings.aiApiKey, settings.aiModel, prefs.value.channel], () => engine.resetErrors())
+  watch(() => [settings.aiOffline, settings.aiProvider, settings.aiBaseUrl, settings.aiApiKey, settings.aiModel, prefs.value.channel, prefs.value.disableThinking], () => engine.resetErrors())
   watch(card, c => { if (!c) selectionKey.value = null })
 
   // ---- ReaderView 事件 ----

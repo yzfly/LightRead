@@ -140,10 +140,12 @@ onBeforeUnmount(() => {
 }
 /* Hallmark · shared App sheet spacing · P5 H5 E4 S5 R5 V4 */
 .app-modal-handle { flex: none; width: 34px; height: 4px; margin: 10px auto 0; border-radius: var(--radius-pill); background: var(--border); }
-.app-modal-header { align-items: center; padding: var(--space-2) var(--space-4) var(--space-3); }
+.app-modal-header { align-items: center; padding: var(--space-3) var(--space-4) var(--space-3) var(--space-5); border-bottom: 0; }
 .app-modal-header > div { min-width: 0; flex: 1; }
-.app-modal-header h2 { font-size: 18px; overflow-wrap: anywhere; }
-.app-modal-close { background: transparent; }
+.app-modal-header h2 { font-size: var(--fs-title); font-weight: var(--fw-semibold); line-height: 1.35; overflow-wrap: anywhere; }
+.app-modal { border-color: transparent; }
+.app-modal-close { background: transparent; border-radius: var(--radius-pill); }
+.app-modal-close:active { background: var(--surface-2); }
 .app-modal-header:has(.app-modal-back) { padding-left: var(--space-2); gap: var(--space-1); }
 .app-modal-footer { padding: var(--space-4) var(--space-5); }
 .app-modal-footer :deep(.btn) { min-height: 48px; }

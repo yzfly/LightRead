@@ -225,7 +225,7 @@ let systemFontsLoading = false
     <header class="tp-head">
       <strong>{{ t('reader.dockTypography') }}</strong>
       <button class="tp-close" type="button" :title="t('common.close')" :aria-label="t('common.close')" @click="emit('close')">
-        <svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true"><path fill="currentColor" d="M6.3 6.3a1 1 0 0 1 1.4 0L12 10.58l4.3-4.3a1 1 0 1 1 1.4 1.42L13.42 12l4.3 4.3a1 1 0 0 1-1.42 1.4L12 13.42l-4.3 4.3a1 1 0 0 1-1.4-1.42L10.58 12l-4.3-4.3a1 1 0 0 1 0-1.4z"/></svg>
+        <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><path d="m6 6 12 12M18 6 6 18"/></svg>
       </button>
     </header>
 
@@ -753,9 +753,10 @@ let systemFontsLoading = false
   display: flex;
   flex: 1;
   min-width: 0;
-  border: 1px solid var(--border);
-  border-radius: var(--radius-sm);
-  overflow: hidden;
+  padding: 3px;
+  border: 0;
+  border-radius: var(--radius-pill);
+  background: var(--surface-2);
 }
 .seg button {
   flex: 1;
@@ -763,20 +764,19 @@ let systemFontsLoading = false
   height: 30px;
   padding: 0 4px;
   border: none;
-  background: var(--card);
+  border-radius: var(--radius-pill);
+  background: transparent;
   color: var(--text-2);
   font-size: 13px;
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
 }
-.seg button + button {
-  border-left: 1px solid var(--border);
-}
 .seg button.active {
-  background: var(--brand-light);
+  background: var(--seg-active);
   color: var(--brand);
   font-weight: 500;
+  box-shadow: var(--shadow-sm);
 }
 .step-btn {
   flex-shrink: 0;
@@ -964,12 +964,12 @@ let systemFontsLoading = false
 
 
 .settings-pop { background: var(--bg); gap: 18px; border: 0; }
-.tp-head { position: relative; justify-content: center; min-height: 44px; }
-.tp-head strong { font-size: 18px; }
-.tp-close { position: absolute; right: 0; width: 44px; height: 44px; }
+.tp-head { position: relative; justify-content: flex-start; min-height: 44px; }
+.tp-head strong { font-size: var(--fs-title); font-weight: var(--fw-semibold); }
+.tp-close { position: absolute; right: -8px; width: 44px; height: 44px; border-radius: var(--radius-pill); }
 .tp-tabs { display: flex; background: var(--surface-2); padding: 4px; border-radius: var(--radius-pill); }
 .tp-tabs button { border: 0; background: transparent; min-height: 40px; flex: 1; color: var(--text-2); border-radius: var(--radius-pill); }
-.tp-tabs button[aria-selected=true] { background: var(--card); color: var(--text); font-weight: 600; }
+.tp-tabs button[aria-selected=true] { background: var(--seg-active); color: var(--brand); font-weight: 600; box-shadow: var(--shadow-sm); }
 .tp-group { border: 0; border-radius: var(--radius-lg); background: var(--card); padding: 16px; gap: 14px; }
 .tp-title { display: none; }
 .set-row { min-height: 44px; }

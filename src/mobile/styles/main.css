@@ -32,10 +32,11 @@
   --shadow-3: var(--shadow-lg);
 
   /* 品牌 */
-  --brand: #0066cf;
-  --brand-hover: #0054ad;
-  --brand-active: #004590;
-  --brand-light: #dceeff;
+  /* 青花: 钴蓝为唯一强调色, 釉白打底, 文字用同一色相的墨蓝 */
+  --brand: #2456c9;
+  --brand-hover: #1d48ac;
+  --brand-active: #183c91;
+  --brand-light: #e4ecfd;
   --brand-soft: color-mix(in srgb, var(--brand) 10%, transparent);
   --on-brand: #ffffff;
   /* 二维码: 深色模式下也保持白底深色模块, 否则部分扫码器认不出反色码 (不在深色主题里重定义) */
@@ -43,17 +44,17 @@
   --qr-fg: #111418;
 
   /* 表面与文字 */
-  --bg: #f3f5f8;
+  --bg: #f3f7fd;
   --card: #ffffff;
-  --surface-2: #ebeff3;   /* 悬停 / 次级面板 */
-  --surface-3: #e6e8ec;   /* 按下 / 轨道 */
-  --text: #202a36;
-  --text-2: #535f6d;
-  --text-3: #697787;      /* ≥4.5:1 于白底 */
-  --border: #e3e7ed;
-  --border-strong: #cfd3da;
-  --overlay: rgba(17, 20, 26, 0.48);
-  --skeleton: #e9ebef;
+  --surface-2: #ebf1fa;   /* 悬停 / 次级面板 */
+  --surface-3: #dde6f4;   /* 按下 / 轨道 */
+  --text: #13213a;
+  --text-2: #475772;
+  --text-3: #5c6c88;      /* ≥4.5:1 于 --bg 与白底 */
+  --border: #e0e8f3;
+  --border-strong: #c4d1e4;
+  --overlay: rgba(12, 24, 52, 0.46);
+  --skeleton: #e6edf7;
   --skeleton-shine: rgba(255, 255, 255, 0.7);
 
   /* 手机书格: 无封面的生成封面 (纸色 + 墨色, 按书名哈希取一组) */
@@ -63,8 +64,8 @@
   --cover-paper-3: #ecdcd4; --cover-ink-3: #6a3b2e;
   --cover-paper-4: #e4dfec; --cover-ink-4: #45395c;
   --cover-paper-5: #e9e6df; --cover-ink-5: #3f3b33;
-  --cover-edge: rgba(29, 33, 41, 0.08);
-  --cover-shadow: 0 1px 2px rgba(29, 33, 41, 0.1), 0 6px 14px -4px rgba(29, 33, 41, 0.18);
+  --cover-edge: rgba(24, 52, 110, 0.08);
+  --cover-shadow: 0 1px 2px rgba(24, 52, 110, 0.1), 0 6px 14px -4px rgba(24, 52, 110, 0.18);
 
   /* 状态 */
   --danger: #e5383b;
@@ -74,12 +75,18 @@
   --warning: #b45309;
   --warning-soft: color-mix(in srgb, var(--warning) 10%, transparent);
 
-  /* 圆角 */
-  --radius-sm: 6px;
-  --radius: 8px;
-  --radius-icon: 10px;
-  --radius-lg: 14px;
-  --radius-xl: 22px;
+  /* 主视觉面 (继续阅读 / 今日阅读 / 关于): 钴蓝釉面 + 海水纹, 每屏最多一块, 用 .on-hero 换字色 */
+  --hero-wave: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='56' height='28' viewBox='0 0 56 28' fill='none' stroke='%23fff' stroke-opacity='.2'%3E%3Cpath d='M0 28a28 28 0 0 1 56 0M8 28a20 20 0 0 1 40 0M16 28a12 12 0 0 1 24 0M-28 14a28 28 0 0 1 56 0M-20 14a20 20 0 0 1 40 0M-12 14a12 12 0 0 1 24 0M28 14a28 28 0 0 1 56 0M36 14a20 20 0 0 1 40 0M44 14a12 12 0 0 1 24 0'/%3E%3C/svg%3E");
+  --hero-from: #1f4db9;
+  --hero-to: #3b74e6;
+  --hero: linear-gradient(100deg, var(--hero-from) 42%, rgba(31, 77, 185, 0.25)), var(--hero-wave), linear-gradient(var(--hero-to), var(--hero-to));
+
+  /* 圆角: 控件 12 · 卡片 18 · 底部面板 26 */
+  --radius-sm: 8px;
+  --radius: 12px;
+  --radius-icon: 12px;
+  --radius-lg: 18px;
+  --radius-xl: 26px;
   --radius-pill: 999px;
 
   /* 间距 (4pt 节奏) */
@@ -93,10 +100,18 @@
   --space-10: 40px;
 
   /* 阴影 */
-  --shadow-sm: 0 1px 2px rgba(29, 33, 41, 0.05);
-  --shadow: 0 2px 8px rgba(29, 33, 41, 0.06);
-  --shadow-md: 0 4px 14px rgba(29, 33, 41, 0.1);
-  --shadow-lg: 0 8px 28px rgba(29, 33, 41, 0.14);
+  --shadow-sm: 0 1px 2px rgba(24, 52, 110, 0.05);
+  --shadow: 0 2px 8px rgba(24, 52, 110, 0.06);
+  --shadow-md: 0 4px 14px rgba(24, 52, 110, 0.1);
+  --shadow-lg: 0 8px 28px rgba(24, 52, 110, 0.14);
+  /* 深蓝主视觉上的封面 */
+  --shadow-cover: 0 8px 20px -6px rgba(6, 18, 52, 0.55);
+  /* 深色下卡片的细边 */
+  --hairline: inset 0 0 0 1px var(--border);
+  /* 分段控件选中项: 浅色浮起为白, 深色浮起为更亮的一层 */
+  --seg-active: var(--card);
+  /* 反馈面板 (共享组件) 与 App 弹层标题对齐 */
+  --feedback-x: var(--space-5);
   --ring: 0 0 0 3px color-mix(in srgb, var(--brand) 28%, transparent);
 
   /* 动效 */
@@ -160,24 +175,28 @@
 
 :root[data-theme='dark'] {
   color-scheme: dark;
-  --brand: #5b8dff;
-  --brand-hover: #79a2ff;
-  --brand-active: #4a7af0;
-  --brand-light: #1c2a47;
+  --seg-active: var(--surface-3);
+  --brand: #8fb3ff;
+  --brand-hover: #a9c5ff;
+  --brand-active: #7aa2f7;
+  --brand-light: #1e3159;
   --brand-soft: color-mix(in srgb, var(--brand) 16%, transparent);
-  --on-brand: #ffffff;
+  --on-brand: #0b1c3f;
+  --hero-from: #1b3a80;
+  --hero-to: #2c57b0;
+  --hero: linear-gradient(100deg, var(--hero-from) 42%, rgba(27, 58, 128, 0.25)), var(--hero-wave), linear-gradient(var(--hero-to), var(--hero-to));
 
-  --bg: #121417;
-  --card: #1b1e23;
-  --surface-2: #23272e;
-  --surface-3: #2c313a;
-  --text: #e8eaee;
-  --text-2: #b0b7c2;
-  --text-3: #858e9b;
-  --border: #2b3038;
-  --border-strong: #3b414c;
-  --overlay: rgba(0, 0, 0, 0.6);
-  --skeleton: #262a31;
+  --bg: #0c1422;
+  --card: #141f32;
+  --surface-2: #1c2940;
+  --surface-3: #283750;
+  --text: #e7edf8;
+  --text-2: #aebbd1;
+  --text-3: #8a99b3;
+  --border: #22304a;
+  --border-strong: #37486a;
+  --overlay: rgba(2, 6, 16, 0.64);
+  --skeleton: #1c2940;
   --skeleton-shine: rgba(255, 255, 255, 0.06);
 
   --cover-paper-0: #3a3226; --cover-ink-0: #e6d5b8;
@@ -204,18 +223,18 @@
    普通声明里的 color-mix 由构建期 PostCSS 插件 (vite.legacy.ts) 自动插入回退。 */
 @supports not (color: color-mix(in srgb, red 50%, blue)) {
   :root {
-    --brand-soft: rgba(22, 100, 255, 0.1);
+    --brand-soft: rgba(36, 86, 201, 0.1);
     --danger-soft: rgba(229, 56, 59, 0.1);
     --success-soft: rgba(18, 138, 62, 0.1);
     --warning-soft: rgba(180, 83, 9, 0.1);
-    --ring: 0 0 0 3px rgba(22, 100, 255, 0.28);
+    --ring: 0 0 0 3px rgba(36, 86, 201, 0.28);
   }
   :root[data-theme='dark'] {
-    --brand-soft: rgba(91, 141, 255, 0.16);
+    --brand-soft: rgba(143, 179, 255, 0.16);
     --danger-soft: rgba(255, 107, 107, 0.1);
     --success-soft: rgba(74, 222, 128, 0.1);
     --warning-soft: rgba(245, 165, 36, 0.1);
-    --ring: 0 0 0 3px rgba(91, 141, 255, 0.28);
+    --ring: 0 0 0 3px rgba(143, 179, 255, 0.28);
   }
 }
 
@@ -529,12 +548,33 @@ input[type='radio'] {
 input[type='range'] {
   accent-color: var(--brand);
 }
+/* 复选框自绘: 系统默认的灰框在深色下偏褐, 与蓝白配色不合 */
+input[type='checkbox'] {
+  -webkit-appearance: none;
+  appearance: none;
+  flex-shrink: 0;
+  border: 1.5px solid var(--border-strong);
+  border-radius: var(--radius-xs);
+  background: var(--card) center / 78% no-repeat;
+}
+input[type='checkbox']:checked {
+  border-color: var(--brand);
+  background-color: var(--brand);
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16' fill='none' stroke='%23fff' stroke-width='2.4' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m3.5 8.5 3 3 6-7'/%3E%3C/svg%3E");
+}
+:root[data-theme='dark'] input[type='checkbox']:checked {
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16' fill='none' stroke='%230b1c3f' stroke-width='2.4' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m3.5 8.5 3 3 6-7'/%3E%3C/svg%3E");
+}
+input[type='checkbox']:focus-visible {
+  outline: none;
+  box-shadow: var(--ring);
+}
 
 /* 分段控件 (设置页等; 阅读器工具栏各自定义 .seg) */
 .segmented {
   display: inline-flex;
-  padding: 2px;
-  border: 1px solid var(--border);
+  padding: 3px;
+  border: 0;
   border-radius: var(--radius);
   background: var(--surface-2);
   flex-shrink: 0;
@@ -560,7 +600,7 @@ input[type='range'] {
   color: var(--text);
 }
 .segmented button.active {
-  background: var(--card);
+  background: var(--seg-active);
   color: var(--brand);
   box-shadow: var(--shadow-sm);
 }
@@ -568,20 +608,65 @@ input[type='range'] {
   outline: none;
   box-shadow: var(--ring);
 }
+/* 共享的阅读面板分段行 (components/ReaderSegment.vue) 在 App 里用同一种外观 */
+.segment-row .seg {
+  padding: 3px;
+  border: 0;
+  border-radius: var(--radius);
+  background: var(--surface-2);
+}
+.segment-row .seg button {
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: transparent;
+}
+.segment-row .seg button.active {
+  background: var(--seg-active);
+  box-shadow: var(--shadow-sm);
+}
 
 .card {
   background: var(--card);
   border-radius: var(--radius-lg);
-  box-shadow: var(--shadow);
-  border: 1px solid color-mix(in srgb, var(--border) 60%, transparent);
+  border: 1px solid transparent;
+}
+:root[data-theme='dark'] .card {
+  border-color: var(--border);
+}
+
+/* 主视觉面: 钴蓝釉面上的内容。只换令牌, 子元素照常用语义令牌, 不用逐个改色 */
+.on-hero,
+:root[data-theme='dark'] .on-hero {
+  --text: #ffffff;
+  --text-2: rgba(255, 255, 255, 0.86);
+  --text-3: rgba(255, 255, 255, 0.78);
+  --card: rgba(255, 255, 255, 0.14);
+  --surface-2: rgba(255, 255, 255, 0.14);
+  --surface-3: rgba(255, 255, 255, 0.24);
+  --border: rgba(255, 255, 255, 0.24);
+  --border-strong: rgba(255, 255, 255, 0.4);
+  --brand: #ffffff;
+  --brand-hover: #eef4ff;
+  --brand-active: #dbe7ff;
+  --brand-soft: rgba(255, 255, 255, 0.2);
+  --brand-light: rgba(255, 255, 255, 0.2);
+  --on-brand: #1f4db9;
+  --success: #ffffff;
+  --success-soft: rgba(255, 255, 255, 0.2);
+  --warning: #ffffff;
+  --warning-soft: rgba(255, 255, 255, 0.2);
+  --ring: 0 0 0 3px rgba(255, 255, 255, 0.5);
+  border: 0;
+  background: var(--hero);
+  color: var(--text);
 }
 
 .tag {
   display: inline-flex;
   align-items: center;
   height: 22px;
-  padding: 0 8px;
-  border-radius: var(--radius-sm);
+  padding: 0 9px;
+  border-radius: var(--radius-pill);
   font-size: 12px;
   font-weight: 500;
   background: var(--brand-light);
@@ -816,12 +901,13 @@ input[type='range'] {
 :root {
   --font-book: "Noto Serif SC", "Songti SC", "STSong", serif;
   --reader-paper: #fafafa;
-  --cover-paper-0: #c8dfcd;
-  --cover-paper-1: #c5d9e6;
-  --cover-paper-2: #efd0bf;
-  --cover-paper-3: #eae0c8;
-  --cover-paper-4: #dcd2e6;
-  --cover-paper-5: #d5dfd4;
+  /* 文字封面: 青花深浅六色, 两张深釉、四张浅釉 */
+  --cover-paper-0: #234fae; --cover-ink-0: #f2f6ff;
+  --cover-paper-1: #cfdff7; --cover-ink-1: #1d3f86;
+  --cover-paper-2: #eef3fb; --cover-ink-2: #2456c9;
+  --cover-paper-3: #18305f; --cover-ink-3: #dbe7ff;
+  --cover-paper-4: #b9d2ee; --cover-ink-4: #173a6b;
+  --cover-paper-5: #dfe7ee; --cover-ink-5: #33496b;
 }
 html, body { overflow-x: clip; }
 @media (pointer: coarse) {
@@ -842,3 +928,56 @@ html, body { overflow-x: clip; }
 .modal .btn { min-height: 44px; font-size: 14px; }
 .modal :is(.share-actions, .import-actions) { gap: var(--space-3); flex-wrap: wrap; }
 .modal :is(.share-actions, .import-actions) > .btn { min-height: 48px; }
+
+/* ==== 二级页与三级面板的统一规格 ====
+   1. 二级页顶栏 .sub-nav: 左返回、标题居中、右侧最多一个操作
+   2. 面板: 标题与内容间距一致; 底部按钮等宽铺满一行, 高 48
+   3. 选中态: 浅蓝底 + 勾, 不再叠描边与圆圈
+   4. 分段控件统一为胶囊形
+   选择器比各组件的 scoped 样式多一级, 共享组件只在 App 里换外观, 桌面不受影响。 */
+.nav-back { position: relative; z-index: 1; display: inline-flex; align-items: center; flex: none; height: 44px; padding: 0 10px 0 4px; border: 0; border-radius: var(--radius); background: none; color: var(--brand); font-size: 15px; }
+.nav-back:active { background: var(--brand-soft); }
+@media (max-width: 720px) {
+  header.sub-nav.sub-nav { position: relative; display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 0; min-height: 52px; margin-bottom: var(--space-3); }
+  .sub-nav > .nav-back { margin-left: calc(4px - var(--page-x)); }
+  .sub-nav.sub-nav.sub-nav h1, .sub-nav > .sub-nav-title { position: absolute; top: 0; left: 50%; max-width: 54%; height: 52px; margin: 0; overflow: hidden; transform: translateX(-50%); font-size: var(--fs-subtitle); font-weight: var(--fw-semibold); line-height: 52px; letter-spacing: 0; text-overflow: ellipsis; white-space: nowrap; }
+  .transfer > .sub-nav.sub-nav { margin-top: calc(-1 * var(--page-top)); }
+  .transfer .sub-nav .head-text { order: 3; flex: 1 1 100%; }
+  .transfer .sub-nav .subtitle { margin: 0; text-align: center; }
+  .manual > .sub-nav.sub-nav { padding: 0 var(--page-x); margin-bottom: 0; }
+  .catalog > .sub-nav.sub-nav { margin-top: calc(-1 * var(--page-top)); row-gap: var(--space-2); }
+  .catalog .sub-nav:not(.deep) .crumbs, .catalog .sub-nav .spacer { display: none; }
+  .catalog .sub-nav .crumbs { order: 3; flex: 1 1 100%; }
+  .catalog .sub-nav .dir-search { order: 4; flex: 1 1 100%; }
+  .catalog .sub-nav .dir-search .input { width: 100%; border-radius: var(--radius-pill); }
+  .catalog .sub-nav > .btn { order: 5; flex: 1 1 100%; min-height: 48px; }
+}
+.app-modal > .app-modal-body > :first-child:first-child { padding-top: var(--space-1); }
+.app-modal :is(.form-actions, .modal-actions, .pe-actions, .feedback-actions, .app-modal-footer > .actions) { display: flex; flex-wrap: wrap; gap: var(--space-3); width: 100%; }
+.app-modal :is(.form-actions, .modal-actions, .pe-actions, .feedback-actions, .app-modal-footer > .actions) > .btn { flex: 1 1 0; min-width: max-content; min-height: 48px; padding-inline: var(--space-3); justify-content: center; font-size: var(--fs-body); }
+.app-modal > .app-modal-footer > .btn { width: 100%; justify-content: center; font-size: var(--fs-body); }
+.app-modal > .app-modal-footer { border-top: 0; }
+.app-modal .app-modal-body .app-select-list { padding: 0 var(--space-3) var(--space-3); }
+.app-modal .app-modal-body .app-select-option { min-height: 52px; border-color: transparent; }
+.app-modal .app-modal-body .app-select-option[aria-pressed='true'] { border-color: transparent; background: var(--brand-soft); }
+.app-modal .app-modal-body .app-select-check:not(.multiple) { border-color: transparent; background: none; color: var(--brand); }
+.modal > h3 { font-size: var(--fs-title); }
+@media (max-width: 720px) {
+  .modal::before { content: ''; display: block; width: 34px; height: 4px; margin: -10px auto var(--space-4); border-radius: var(--radius-pill); background: var(--border); }
+  .modal :is(.import-actions, .share-actions, .modal-actions) > .btn { flex: 1 1 0; min-width: max-content; justify-content: center; }
+  /* 上传到私人书库: 与其他面板同样从底部升起 */
+  .upload-overlay.upload-overlay.upload-overlay { align-items: flex-end; padding: var(--lr-safe-top) 0 0; background: var(--overlay); -webkit-backdrop-filter: blur(2px); backdrop-filter: blur(2px); }
+  .upload-overlay.upload-overlay .upload-dialog { width: 100%; max-height: calc(90dvh - var(--lr-safe-top)); padding-bottom: var(--lr-safe-bottom); border: 0; border-radius: var(--radius-xl) var(--radius-xl) 0 0; }
+  .upload-overlay.upload-overlay .upload-dialog::before { content: ''; flex: none; width: 34px; height: 4px; margin: 10px auto 0; border-radius: var(--radius-pill); background: var(--border); }
+  .upload-overlay.upload-overlay .upload-header { padding: var(--space-3) var(--space-3) var(--space-3) var(--space-5); border-bottom: 0; }
+  .upload-overlay.upload-overlay .upload-header h2 { font-size: var(--fs-title); font-weight: var(--fw-semibold); }
+  .upload-overlay.upload-overlay .upload-header .btn { border: 0; background: none; color: var(--brand); }
+  .upload-overlay.upload-overlay .upload-body { padding: var(--space-1) var(--space-5) var(--space-4); }
+  .upload-overlay.upload-overlay .upload-footer { padding: var(--space-4) var(--space-5); border-top: 0; }
+}
+.segmented button { justify-content: center; }
+.segmented, .segment-row .seg.seg, .tts-row .seg.seg, .set-row .seg.seg { border-radius: var(--radius-pill); }
+.segmented button, .segment-row .seg.seg button, .tts-row .seg.seg button, .set-row .seg.seg button { border-radius: var(--radius-pill); }
+.ep-preview:is(details):not([open]) { padding-block: 0; }
+.app-modal .segmented button { flex: 1 0 auto; }
+.curated-back { margin-left: calc(-1 * var(--space-2)); }

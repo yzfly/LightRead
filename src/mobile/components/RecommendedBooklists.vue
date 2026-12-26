@@ -79,7 +79,7 @@ onMounted(async () => {
       <p class="curated-meta">{{ t('booklist.updatedOn', { date: collection.updated }) }}{{ collection.fromRemote ? '' : t('catalog.communityBundled') }}</p>
     </template>
     <template v-else>
-      <button class="btn curated-back" @click="openList()">‹ {{ t('booklist.curatedTitle') }}</button>
+      <button class="nav-back curated-back" @click="openList()"><svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true"><path fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" d="m15 6-6 6 6 6"/></svg>{{ t('booklist.curatedTitle') }}</button>
       <header class="curated-hero"><h2>{{ title(selected) }}</h2><p>{{ description(selected) }}</p>
         <p class="curated-meta">{{ selected.curator }} · {{ t('booklist.bookCount', { n: selected.books.length }) }} · {{ t('booklist.updatedOn', { date: selected.updated }) }}</p>
         <div class="curated-meta">{{ t('booklist.source') }}<button class="btn" @click="website(selected.source.url)">{{ selected.source.name }}</button>{{ selected.source.license }}</div>

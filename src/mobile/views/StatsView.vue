@@ -363,4 +363,8 @@ h1 {
   :deep(.segmented button) { min-width: 44px; min-height: 44px; }
   :deep(button.value.link) { min-width: 44px; min-height: 44px; }
 }
+/* 日历: 深格子上的日期用反白, 浅格子用正文色 */
+.stats :deep(.mc-cell:is(.l1, .l2)) { color: var(--text); }
+.stats :deep(.mc-cell.l3) { color: var(--on-brand); }
+.stats :deep(.mc-cell.l3::before) { opacity: 0.84; }
 </style>

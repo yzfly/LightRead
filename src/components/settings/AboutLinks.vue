@@ -6,7 +6,8 @@
 import { computed, nextTick, onMounted, ref } from 'vue'
 import { t } from '../../i18n'
 import { isTauri } from '../../storage/types'
-import { MIRROR_RELEASES_URL, RELEASES_URL, copyLink, openDownload } from '../../services/updater'
+import { RELEASES_URL, copyLink, openDownload } from '../../services/updater'
+import { CNB_RELEASES_URL } from '../../services/mirrorSources'
 import { toast } from '../../services/toast'
 import { AUTHOR_WECHAT, detectPlatform, preferredPackage, iosDownload, type PackageKind, type PlatformDownload, type PlatformId, type WechatGroup } from '../../services/aboutLinks'
 import { loadCommunity, loadPlatformDownloads } from '../../services/aboutLinksLoad'
@@ -16,6 +17,8 @@ import { isIosApp } from '../../services/iosShell'
 import { useDownloadArch } from '../../composables/useDownloadArch'
 import DiagnosticsPanel from './DiagnosticsPanel.vue'
 
+/** compact (App): 只列本机的安装包, 其他系统点一下再展开 */
+const props = defineProps<{ compact?: boolean }>()
 const PLATFORM_LABEL: Record<PlatformId, string> = {
   windows: 'Windows',
   mac: 'macOS',
@@ -58,6 +61,10 @@ const rows = computed(() => {
   const all = [...downloads.value, iosDownload()]
   return [...all.filter(d => d.platform === thisPlatform), ...all.filter(d => d.platform !== thisPlatform)]
 })
+
+const showAll = ref(false)
+const folded = computed(() => !!props.compact && !showAll.value && rows.value.some(d => d.platform === thisPlatform && d.packages.length))
+const shownRows = computed(() => (folded.value ? rows.value.filter(d => d.platform === thisPlatform) : rows.value))
 
 const expiresText = computed(() => {
   if (!group.value) return ''
@@ -114,7 +121,7 @@ onMounted(async () => {
       </div>
       <p v-if="downloadsState === 'failed'" class="state">{{ t('settings.downloadsFailed') }}</p>
       <div v-if="downloadsState !== 'loading'" class="rows">
-        <div v-for="d in rows" :key="d.platform" class="row" :data-platform="d.platform">
+        <div v-for="d in shownRows" :key="d.platform" class="row" :data-platform="d.platform">
           <div class="row-name">
             <span class="platform">{{ PLATFORM_LABEL[d.platform] }}</span>
             <span v-if="d.platform === thisPlatform" class="chip chip-brand">{{ t('settings.downloadsThisDevice') }}</span>
@@ -137,10 +144,11 @@ onMounted(async () => {
           </div>
         </div>
       </div>
+      <button v-if="folded" type="button" class="btn btn-sm show-all" @click="showAll = true">{{ t('settings.downloadsOthers') }}</button>
       <p class="more-links">
         <a href="javascript:void 0" @click="open(SITE_URL)">{{ t('settings.website') }}</a>
         <a href="javascript:void 0" @click="open(RELEASES_URL)">{{ t('settings.downloadsAll') }}</a>
-        <a href="javascript:void 0" @click="open(MIRROR_RELEASES_URL)">{{ t('settings.downloadsMirror') }}</a>
+        <a href="javascript:void 0" @click="open(CNB_RELEASES_URL)">{{ t('settings.downloadsMirror') }}</a>
       </p>
     </section>
 
@@ -251,6 +259,10 @@ onMounted(async () => {
   border-radius: var(--radius);
   color: var(--text-3);
   font-size: var(--fs-sm, 13px);
+}
+.show-all {
+  width: 100%;
+  margin-top: var(--space-2);
 }
 .more-links {
   display: flex;

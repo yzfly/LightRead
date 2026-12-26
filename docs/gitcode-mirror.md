@@ -1,5 +1,7 @@
 # GitCode 国内镜像
 
+> 2026-12-26 起国内首选 CNB，GitCode 是 CNB 不可用时的后备，也是旧版本应用唯一认识的国内镜像，每次发版仍要同步。选线路的规则和发版命令见 [cnb-mirror.md](cnb-mirror.md)。下面关于应用内换源顺序的描述以那篇为准。
+
 GitHub Release 公开后，自动把同一版本的全部安装包同步到 GitCode（`https://gitcode.com/langgpt/LightRead/releases`），给中国大陆用户提供更快的下载源。选择 GitCode 的原因见 `docs/research/cn-hosting-and-cosyvoice3.md` §A。
 
 **在负责人完成下面的「一次性设置」之前，这套机制不会做任何事。** 发版流程照常进行，镜像 job 会直接跳过；应用内更新器尝试 GitCode 失败后，会继续按原来的方式使用 GitHub。

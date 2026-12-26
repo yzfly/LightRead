@@ -34,7 +34,7 @@ Install with `brew install yzfly/tap/lightread` and upgrade with `brew upgrade y
 
 ## Download (fixed links, always the newest version)
 
-Each link answers with an HTTP 302 redirect to the newest installer. Append `?mirror=gitcode` to download from the China mirror (GitCode).
+Each link answers with an HTTP 302 redirect to the newest installer. Visitors in mainland China are sent to the CNB mirror automatically (falling back to GitCode, then GitHub); append `?mirror=cn` to ask for it or `?mirror=github` to skip it.
 
 - Windows x64 installer: https://code.jiangshu.ai/LightRead/download/windows
 - Windows ARM64 installer: https://code.jiangshu.ai/LightRead/download/windows-arm64
@@ -50,4 +50,4 @@ Each link answers with an HTTP 302 redirect to the newest installer. Append `?mi
 - iOS (TestFlight public beta, install the TestFlight app first): https://code.jiangshu.ai/LightRead/download/ios
 - Auto-detect from the browser: https://code.jiangshu.ai/LightRead/download/
 - Machine-readable versions and direct URLs (JSON): https://code.jiangshu.ai/LightRead/download/latest.json
-- All releases: https://github.com/yzfly/LightRead/releases (desktop tags vX.Y.Z; Android app tags app-vX.Y.Z) · China mirror: https://gitcode.com/langgpt/LightRead/releases
+- All releases: https://github.com/yzfly/LightRead/releases (desktop tags vX.Y.Z; Android app tags app-vX.Y.Z) · China mirrors: https://cnb.cool/langgpt/LightRead/-/releases (CNB, preferred), https://gitcode.com/langgpt/LightRead/releases

@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import NavBack from '../components/NavBack.vue'
 import AppSelect from '../components/AppSelect.vue'
 /**
  * 互传: 在自己的设备间发送文字 / 链接 / 文件 (轻阅账号或 WebDAV), 或用取件码临时传给任何设备.
@@ -207,7 +208,8 @@ onBeforeUnmount(() => {
 
 <template>
   <div class="transfer">
-    <header class="page-head">
+    <header class="page-head sub-nav">
+      <NavBack fallback="/settings" />
       <div class="head-text">
         <h1>{{ t('transfer.title') }}</h1>
         <p class="subtitle">{{ t('transfer.subtitle') }}</p>

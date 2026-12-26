@@ -20,6 +20,8 @@ import { useRoute, useRouter } from 'vue-router'
 import { getStorage, isTauri, type BookMeta, type AnnotationRec } from '../storage'
 import { HIGHLIGHT_TEXT_MAX } from '../services/annotationContext'
 import { useNotesTools } from '../composables/useNotesTools'
+import { pdfNoteSource } from '../services/notesImport'
+import NotesImportButton from '../components/NotesImportButton.vue'
 import NotesExportDialog from '../components/NotesExportDialog.vue'
 import QuoteCardDialog from '../components/QuoteCardDialog.vue'
 import {
@@ -1758,6 +1760,13 @@ const notes = reactive(useNotesTools({
   getView: () => null,
   getSmartToc: () => [],
   lang: () => (settings.language === 'en' ? 'en' : 'zh'),
+  pdfSource: () => {
+    const doc = pdm
+    return doc && pdfNoteSource(pageCount.value, i => doc.text(i), (page, model, start, end) => {
+      const rects = rangeRects(model, start, end)
+      return rects.length ? encodeLoc(page, rects) : ''
+    })
+  },
   pdfLoc: cfi => {
     const loc = decodeLoc(cfi)
     return loc ? { page: loc.page, y: loc.rects[0]?.y ?? 0 } : null
@@ -4727,9 +4736,10 @@ onBeforeUnmount(() => {
             <button class="icon-btn anno-del" :title="t('reader.deleteHighlight')" @click.stop="removeAnnotation(a)" :aria-label="t('reader.deleteHighlight')"><svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true"><path fill="currentColor" d="M6.3 6.3a1 1 0 0 1 1.4 0L12 10.58l4.3-4.3a1 1 0 1 1 1.4 1.42L13.42 12l4.3 4.3a1 1 0 0 1-1.42 1.4L12 13.42l-4.3 4.3a1 1 0 0 1-1.4-1.42L10.58 12l-4.3-4.3a1 1 0 0 1 0-1.4z"/></svg></button>
           </div>
           <p v-if="!highlights.length" class="drawer-empty">{{ t('reader.highlightEmptyHint') }}</p>
-          <div v-if="highlights.length" class="anno-foot">
-            <button class="btn btn-sm btn-primary anno-copy-all" @click="notes.copyAll()">{{ t('notes.copyAll', { n: highlights.length }) }}</button>
-            <button class="btn btn-sm" @click="notes.openExport()">{{ t('notes.export') }}</button>
+          <div class="anno-foot">
+            <button v-if="highlights.length" class="btn btn-sm btn-primary anno-copy-all" @click="notes.copyAll()">{{ t('notes.copyAll', { n: highlights.length }) }}</button>
+            <button v-if="highlights.length" class="btn btn-sm" @click="notes.openExport()">{{ t('notes.export') }}</button>
+            <NotesImportButton :busy="notes.importing" @pick="notes.importMarkdown" />
           </div>
         </div>
       </aside>
@@ -6738,6 +6748,7 @@ onBeforeUnmount(() => {
   color: var(--brand);
 }
 .anno-foot {
+  flex-wrap: wrap;
   display: flex;
   gap: var(--space-2);
   margin-top: var(--space-3);

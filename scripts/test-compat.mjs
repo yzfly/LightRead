@@ -350,7 +350,8 @@ test('polyfill chunk is the first module evaluated by the entry', { skip: !hasDi
   const html = readFileSync(join(dist, 'index.html'), 'utf8')
   const entries = [...html.matchAll(/<script type="module"[^>]*src="\/?([^"]+)"/g)].map(m => m[1])
   assert.equal(entries.length, 1, 'single module entry')
-  const entry = readFileSync(join(dist, entries[0]), 'utf8')
+  // Vite 会在入口最前面放一段预加载清单 (const __vite__mapDeps=…); import 先于它执行, 先去掉再看第一个 import
+  const entry = readFileSync(join(dist, entries[0]), 'utf8').replace(/^const __vite__mapDeps=[^\n]*\n/, '')
   const firstImport = /^import\s*(?:[^'"`]*?from\s*)?["'`]\.\/([^"'`]+)["'`]/.exec(entry)
   assert.ok(firstImport, 'entry starts with an import')
   assert.match(firstImport[1], /^polyfills-[\w-]+\.js$/, `entry must import the polyfill chunk first, got ${firstImport[1]}`)

@@ -55,7 +55,7 @@ await ctx.addInitScript(() => {
     const body = JSON.parse(init.body)
     qa.bodies.push(body)
     const dianjing = (body.max_tokens ?? body.max_completion_tokens) >= 1000
-    const message = { content: !dianjing ? 'OK' : qa.marks ? '[{"t":"key","s":"1.1","r":3}]' : '' }
+    const message = { content: !dianjing ? 'OK' : qa.marks || body.thinking?.type === 'disabled' ? '[{"t":"key","s":"1.1","r":3}]' : '' }
     return Response.json({ choices: [{ message, finish_reason: message.content ? 'stop' : 'length' }] })
   }
 })
@@ -113,6 +113,39 @@ try {
     assert.deepEqual(await indents(), ORIGINAL)
   })
 
+  await step('Markdown 书摘在空笔记面板导入，取消不写入，再导入不重复', async () => {
+    await p.reload()
+    await ready()
+    if (mobile) {
+      await p.locator('.content').dispatchEvent('click')
+      await p.locator('.dock button').filter({ hasText: '笔记' }).click()
+    } else await p.locator('button[title="笔记"]').first().click()
+    const choose = async () => {
+      const chooser = p.waitForEvent('filechooser')
+      await p.locator('.anno-import').click()
+      await (await chooser).setFiles({ name: '笔记.md', mimeType: 'text/markdown',
+        buffer: Buffer.from('> 床前明月光\n\n导入的想法\n\n> 这一段正文\n\n> 书中不存在') })
+    }
+    const stored = () => p.evaluate(async () => {
+      const store = await (await import('/src/storage/index.ts')).getStorage()
+      return store.listAnnotations(location.hash.split('/').at(-1).split('?')[0])
+    })
+    await choose()
+    await p.locator('.confirm-message').filter({ hasText: '跳过 2 条' }).waitFor()
+    await p.locator('.confirm-cancel').click()
+    assert.equal((await stored()).length, 0)
+    await choose()
+    await p.locator('.confirm-accept').click()
+    await p.getByText('导入的想法', { exact: true }).first().waitFor()
+    const [first] = await stored()
+    assert.match(first.cfi, /^epubcfi\(/)
+    assert.equal(first.note, '导入的想法')
+    await choose()
+    await p.getByText(/没有可新增的书摘/).first().waitFor()
+    assert.equal((await stored()).length, 1)
+    await shot('notes-import')
+  })
+
   await step('AI: 换到别家再换回来, 地址 / 名称 / Key 都在, 且不带给别家', async () => {
     await p.goto(`${base}/#/settings${mobile ? '?page=ai' : ''}`)
     const pick = async id => {
@@ -134,9 +167,20 @@ try {
     await shot('ai-ok')
     await p.evaluate(() => { window.__qa.marks = false })
     await run.click()
-    await p.getByText('模型把字数都用在思考上').waitFor()
+    await p.getByText(/模型达到输出上限/).waitFor()
     await shot('ai-thinking')
     assert.deepEqual((await p.evaluate(() => window.__qa.bodies.map(b => b.max_tokens ?? b.max_completion_tokens))).slice(-2), [1500, 8000])
+    const toggle = p.locator('.toggle-row').filter({ hasText: '点睛时关闭深度思考' })
+    await toggle.locator('input').check()
+    await p.waitForFunction(() => JSON.parse(localStorage.getItem('lightread-settings')).dianjing.disableThinking)
+    await run.click()
+    await p.getByText('点睛也可以用').waitFor()
+    const bodies = await p.evaluate(() => window.__qa.bodies.slice(-2))
+    assert.equal(bodies[0].thinking, undefined)
+    assert.deepEqual(bodies[1].thinking, { type: 'disabled' })
+    await p.reload()
+    await toggle.locator('input:checked').waitFor({ state: 'attached' })
+    await shot('ai-disable-thinking')
   })
 
   await step('书库地址是网页: 提示清楚, 再点一次仍可添加, 打开后可去浏览器', async () => {

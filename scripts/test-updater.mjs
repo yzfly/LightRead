@@ -1,4 +1,6 @@
 import assert from 'node:assert/strict'
+// 下载源按系统时区排序: 先固定在国外, 国内的规则在专门的用例里切换
+process.env.TZ = 'UTC'
 import { readFileSync } from 'node:fs'
 import { registerHooks } from 'node:module'
 import { after, beforeEach, test } from 'node:test'
@@ -264,6 +266,9 @@ test('slow GitHub metadata falls back to the mirror after 8 s, then retries GitH
 
 const GH_DL = 'https://github.com/yzfly/LightRead/releases/download'
 const GC_DL = 'https://gitcode.com/langgpt/LightRead/releases/download'
+const CNB_PAGE = 'https://cnb.cool/langgpt/LightRead/-/releases'
+const CNB_DL = `${CNB_PAGE}/download`
+const smart = (tag, name) => `https://code.jiangshu.ai/LightRead/download/file/${tag}/${name}?mirror=cn`
 const sha = bytes => createHash('sha256').update(bytes).digest('hex')
 const mirrorRelease = (tag, names, extra = {}) => ({
   tag_name: tag, name: `LightRead 轻阅 ${tag}`, prerelease: false, release_status: 'none',
@@ -295,27 +300,27 @@ test('mirror URLs are derived from the GitHub tag and file name', () => {
   assert.equal(parseReleaseDownloadUrl(`${GH_DL}/v1.8.0/%E0%A4%A`), null)
 })
 
-test('release page links map to GitCode only for this repository', () => {
+test('release page links map to the China route only for this repository', () => {
   assert.equal(RELEASES_URL, 'https://github.com/yzfly/LightRead/releases')
   assert.equal(MIRROR_RELEASES_URL, 'https://gitcode.com/langgpt/LightRead/releases')
   for (const link of [RELEASES_URL, `${RELEASES_URL}/`, `${RELEASES_URL}/latest`, `${RELEASES_URL}/tag/v1.8.0`]) {
-    assert.equal(mirrorLinkFor(link), MIRROR_RELEASES_URL, link)
+    assert.equal(mirrorLinkFor(link), CNB_PAGE, link)
   }
-  assert.equal(mirrorLinkFor(`${GH_DL}/v1.8.0/x.apk`), `${GC_DL}/v1.8.0/x.apk`)
-  assert.equal(mirrorLinkFor(`${GC_DL}/v1.8.0/x.apk`), null)
+  for (const base of [GH_DL, GC_DL, CNB_DL]) assert.equal(mirrorLinkFor(`${base}/v1.8.0/x.apk`), smart('v1.8.0', 'x.apk'))
   assert.equal(mirrorLinkFor('https://github.com/yzfly/LightRead/issues'), null)
   assert.equal(mirrorLinkFor('https://github.com/yzfly/LightRead/releasesx'), null)
   assert.equal(mirrorLinkFor('https://github.com/yzfly/LightRead/blob/main/docs/ambient-sources.md'), null)
 })
 
-test('download plan tries GitHub fast, then GitCode, then GitHub with the old patience', () => {
+test('download plan tries GitHub fast, then CNB, then GitCode, then GitHub with the old patience', () => {
   const plan = downloadPlan(`${GH_DL}/v1.8.0/app.dmg`)
   assert.deepEqual(plan.map(step => [step.source, step.url, step.connect]), [
     ['github', `${GH_DL}/v1.8.0/app.dmg`, 8_000],
+    ['cnb', `${CNB_DL}/v1.8.0/app.dmg`, 8_000],
     ['gitcode', `${GC_DL}/v1.8.0/app.dmg`, 15_000],
     ['github', `${GH_DL}/v1.8.0/app.dmg`, 30_000],
   ])
-  assert.deepEqual(downloadPlan(`${GC_DL}/v1.8.0/app.dmg`).map(step => step.source), ['gitcode', 'github'])
+  assert.deepEqual(downloadPlan(`${GC_DL}/v1.8.0/app.dmg`).map(step => step.source), ['cnb', 'gitcode', 'github'])
   assert.deepEqual(downloadPlan('https://example.com/x.zip').map(step => step.url), ['https://example.com/x.zip'])
 })
 
@@ -362,7 +367,7 @@ test('GitHub failure falls back to GitCode metadata and release links follow the
   await openDownload(RELEASES_URL)
   await openDownload(`${GH_DL}/v1.4.0/${apk.name}`)
   await openDownload('https://github.com/yzfly/LightRead/issues')
-  assert.deepEqual(state.opened, [MIRROR_RELEASES_URL, `${GC_DL}/v1.4.0/${apk.name}`, 'https://github.com/yzfly/LightRead/issues'])
+  assert.deepEqual(state.opened, [CNB_PAGE, smart('v1.4.0', apk.name), 'https://github.com/yzfly/LightRead/issues'])
 
   // GitHub 恢复后链接回到 GitHub
   state.fetcher = async () => json(release())
@@ -398,7 +403,7 @@ test('missing mirror (not set up yet) keeps the old GitHub behaviour via the pat
   await assert.rejects(checkUpdate(true), /github down/)
 })
 
-test('installer download falls back to GitCode and is verified against SHA256SUMS', async () => {
+test('installer download falls back through CNB to GitCode and is verified against SHA256SUMS', async () => {
   const bytes = new TextEncoder().encode('installer-bytes')
   const progress = []
   state.fetcher = route([
@@ -412,7 +417,8 @@ test('installer download falls back to GitCode and is verified against SHA256SUM
   assert.deepEqual([...state.written[0].data], [...bytes])
   assert.equal(progress.at(-1).fraction, 1)
   assert.deepEqual(state.calls.map(c => c[0]), [
-    `${GH_DL}/v1.4.0/app.dmg`, `${GC_DL}/v1.4.0/app.dmg`, `${GH_DL}/v1.4.0/SHA256SUMS`, `${GC_DL}/v1.4.0/SHA256SUMS`,
+    `${GH_DL}/v1.4.0/app.dmg`, `${CNB_DL}/v1.4.0/app.dmg`, `${GC_DL}/v1.4.0/app.dmg`,
+    `${GH_DL}/v1.4.0/SHA256SUMS`, `${CNB_DL}/v1.4.0/SHA256SUMS`, `${GC_DL}/v1.4.0/SHA256SUMS`,
   ])
 })
 
@@ -420,7 +426,7 @@ test('mirror downloads with a wrong or missing checksum are rejected and never w
   const bytes = new TextEncoder().encode('tampered')
   state.fetcher = route([
     [/SHA256SUMS$/, async () => text(`${'0'.repeat(64)}  app.dmg\n`)],
-    [/^https:\/\/gitcode\.com\//, async () => binary(bytes)],
+    [/^https:\/\/cnb\.cool\//, async () => binary(bytes)],
   ])
   await assert.rejects(downloadInstaller(`${GC_DL}/v1.4.0/app.dmg`, 'app.dmg', () => {}), /update\.checksumMismatch/)
   // 校验失败不换源重试
@@ -428,7 +434,7 @@ test('mirror downloads with a wrong or missing checksum are rejected and never w
 
   state.fetcher = route([
     [/SHA256SUMS$/, async () => { throw new Error('地址不存在 (404)') }],
-    [/^https:\/\/gitcode\.com\//, async () => binary(bytes)],
+    [/^https:\/\/cnb\.cool\//, async () => binary(bytes)],
   ])
   await assert.rejects(downloadInstaller(`${GC_DL}/v1.4.0/app.dmg`, 'app.dmg', () => {}), /update\.checksumUnavailable/)
   assert.equal(state.written.length, 0)
@@ -524,7 +530,7 @@ test('in-app install is offered on desktop and in the Android app, but not in ph
 test('Android downloads natively, falls back to GitCode, verifies SHA256SUMS, then opens the installer', async () => {
   const bridge = fakeBridge()
   state.proxy = 'socks5://127.0.0.1:1080'
-  state.invoker = nativeDownloads({ fail: [/^https:\/\/github\.com\//] })
+  state.invoker = nativeDownloads({ fail: [/^https:\/\/github\.com\//, /^https:\/\/cnb\.cool\//] })
   state.fetcher = route([
     [/^https:\/\/github\.com\/.*\/SHA256SUMS$/, async () => { throw new Error('github down') }],
     [/^https:\/\/gitcode\.com\/.*\/SHA256SUMS$/, async () => text(`${ANDROID_SHA}  ${APK}\n`)],
@@ -534,10 +540,11 @@ test('Android downloads natively, falls back to GitCode, verifies SHA256SUMS, th
   assert.equal(path, `/cache/updates/${APK}`)
   assert.deepEqual(downloadsOf().map(a => [a.url, a.connectMs, a.stallMs, a.fileName, a.proxy]), [
     [`${GH_DL}/v1.4.0/${APK}`, 8_000, 15_000, APK, 'socks5://127.0.0.1:1080'],
+    [`${CNB_DL}/v1.4.0/${APK}`, 8_000, 15_000, APK, 'socks5://127.0.0.1:1080'],
     [`${GC_DL}/v1.4.0/${APK}`, 15_000, 30_000, APK, 'socks5://127.0.0.1:1080'],
   ])
-  // 只有第一次 GitHub 尝试带「起步太慢」规则
-  assert.deepEqual(downloadsOf().map(a => [a.minRate, a.rateWindowMs]), [[256 * 1024, 10_000], [null, null]])
+  // 第一次 GitHub 与 CNB 带「起步太慢」规则, 后备源不限速
+  assert.deepEqual(downloadsOf().map(a => [a.minRate, a.rateWindowMs]), [[256 * 1024, 10_000], [256 * 1024, 10_000], [null, null]])
   assert.deepEqual(finishesOf(), [true])
   // 安装包本身不经过 WebView 的 fetch, 只取校验清单
   assert.ok(state.calls.every(c => c[0].endsWith('/SHA256SUMS')))
@@ -569,19 +576,20 @@ test('Android refuses to install a download that does not match SHA256SUMS', asy
   assert.equal(downloadErrorMessage(new Error('network: dns')), 'update.downloadFailed')
 })
 
-test('after GitHub was unreachable, downloads and checksums go to GitCode first', async () => {
+test('after GitHub was unreachable, downloads and checksums go to CNB first', async () => {
   state.storage.set('lightread-update-source', JSON.stringify({ source: 'gitcode', at: Date.now() }))
   assert.equal(githubUnreachable(), true)
   assert.deepEqual(downloadPlan(`${GH_DL}/v1.8.0/app.apk`).map(step => [step.source, step.url]), [
+    ['cnb', `${CNB_DL}/v1.8.0/app.apk`],
     ['gitcode', `${GC_DL}/v1.8.0/app.apk`],
     ['github', `${GH_DL}/v1.8.0/app.apk`],
   ])
   fakeBridge()
   state.invoker = nativeDownloads()
-  state.fetcher = route([[/^https:\/\/gitcode\.com\/.*\/SHA256SUMS$/, async () => text(`${ANDROID_SHA}  ${APK}\n`)]])
+  state.fetcher = route([[/^https:\/\/cnb\.cool\/.*\/SHA256SUMS$/, async () => text(`${ANDROID_SHA}  ${APK}\n`)]])
   await downloadInstaller(`${GH_DL}/v1.4.0/${APK}`, APK, () => {})
-  assert.deepEqual(downloadsOf().map(a => a.url), [`${GC_DL}/v1.4.0/${APK}`])
-  assert.deepEqual(state.calls.map(c => c[0]), [`${GC_DL}/v1.4.0/SHA256SUMS`])
+  assert.deepEqual(downloadsOf().map(a => a.url), [`${CNB_DL}/v1.4.0/${APK}`])
+  assert.deepEqual(state.calls.map(c => c[0]), [`${CNB_DL}/v1.4.0/SHA256SUMS`])
 })
 
 test('without install permission the user is sent to settings and the install resumes on return', async () => {
@@ -619,7 +627,7 @@ test('a vanished download asks for a fresh download', async () => {
   await assert.rejects(openInstaller(`/cache/updates/${APK}`), /update\.installerMissing/)
 })
 
-test('phone browsers open GitHub when it answers quickly, otherwise the GitCode mirror', async t => {
+test('phone browsers open GitHub when it answers quickly, otherwise the China route', async t => {
   state.native = false
   const opens = []
   const popup = { opener: {}, location: { href: '' } }
@@ -643,7 +651,7 @@ test('phone browsers open GitHub when it answers quickly, otherwise the GitCode 
   t.mock.timers.tick(WEB_PROBE_MS)
   await slow
   assert.equal(probeSignal.aborted, true)
-  assert.equal(popup.location.href, `${GC_DL}/v1.4.0/${APK}`)
+  assert.equal(popup.location.href, smart('v1.4.0', APK))
 
   // 已知 GitHub 不通: 不再探测, 直接开镜像; 非安装包链接原样打开
   opens.length = 0
@@ -653,7 +661,7 @@ test('phone browsers open GitHub when it answers quickly, otherwise the GitCode 
   state.storage.set('lightread-update-source', JSON.stringify({ source: 'gitcode', at: Date.now() }))
   await openDownload(link)
   assert.equal(probes, 0)
-  assert.deepEqual(opens, [[RELEASES_URL, '_blank', 'noopener'], [`${GC_DL}/v1.4.0/${APK}`, '_blank', 'noopener']])
+  assert.deepEqual(opens, [[RELEASES_URL, '_blank', 'noopener'], [smart('v1.4.0', APK), '_blank', 'noopener']])
 })
 
 test('Android project patch adds the install permission once and keeps the cache shareable', async () => {
@@ -692,7 +700,7 @@ test('a GitHub download that starts too slowly switches to the mirror', async t 
   const path = await downloadInstaller(`${GH_DL}/v1.4.0/app.dmg`, 'app.dmg', () => {})
   assert.equal(path, '/dl/app.dmg')
   assert.deepEqual([...state.written[0].data], [...bytes])
-  assert.deepEqual(state.calls.map(c => c[0]).slice(0, 2), [`${GH_DL}/v1.4.0/app.dmg`, `${GC_DL}/v1.4.0/app.dmg`])
+  assert.deepEqual(state.calls.map(c => c[0]).slice(0, 3), [`${GH_DL}/v1.4.0/app.dmg`, `${CNB_DL}/v1.4.0/app.dmg`, `${GC_DL}/v1.4.0/app.dmg`])
 })
 
 test('GitCode downloads get the app User-Agent (browser UA is answered with 418), other sites keep the browser UA', async () => {
@@ -864,4 +872,50 @@ test('web update check still works when the browser hides its processor architec
   state.fetcher = async () => json(release([exe], '1.5.0'))
   assert.equal(pickRecommendedDownload([exe]), null)
   assert.equal((await checkUpdate(true)).version, '1.5.0')
+})
+
+// 2026-12-26: 国内先走 CNB, 额度用完 (报错或限速) 时换 GitCode。
+test('in mainland China downloads start at CNB and leave it on errors, throttling or a missing file', async t => {
+  process.env.TZ = 'Asia/Shanghai'
+  t.after(() => { process.env.TZ = 'UTC' })
+  const url = `${GH_DL}/v1.4.0/app.dmg`
+  assert.deepEqual(downloadPlan(url).map(step => step.source), ['cnb', 'gitcode', 'github'])
+  const bytes = new TextEncoder().encode('installer-bytes')
+  const sums = [/^https:\/\/github\.com\/.*SHA256SUMS$/, async () => text(`${sha(bytes)}  app.dmg\n`)]
+  const files = () => state.calls.map(c => c[0]).filter(u => !u.endsWith('SHA256SUMS')).map(u => new URL(u).host)
+
+  state.fetcher = route([sums, [/^https:\/\/cnb\.cool\//, async () => binary(bytes)]])
+  await downloadInstaller(url, 'app.dmg', () => {})
+  assert.deepEqual(files(), ['cnb.cool'])
+
+  state.calls.length = 0
+  state.fetcher = route([sums,
+    [/^https:\/\/cnb\.cool\//, async () => { throw new Error('402 quota exceeded') }],
+    [/^https:\/\/gitcode\.com\//, async () => binary(bytes)]])
+  await downloadInstaller(url, 'app.dmg', () => {})
+  assert.deepEqual(files(), ['cnb.cool', 'gitcode.com'])
+
+  state.calls.length = 0
+  let now = 1_800_000_000_000
+  t.mock.method(Date, 'now', () => (now += 4_000))
+  state.fetcher = route([sums,
+    [/^https:\/\/cnb\.cool\//, async () => new Response(new ReadableStream({
+      pull(controller) { controller.enqueue(new Uint8Array(10)) },
+    }), { headers: { 'content-length': String(70 * 1048576) } })],
+    [/^https:\/\/gitcode\.com\//, async () => binary(bytes)]])
+  await downloadInstaller(url, 'app.dmg', () => {})
+  assert.deepEqual(files(), ['cnb.cool', 'gitcode.com'])
+
+  await openDownload(RELEASES_URL)
+  await openDownload(url)
+  assert.deepEqual(state.opened, [CNB_PAGE, smart('v1.4.0', 'app.dmg')])
+})
+
+test('CNB requests carry no Origin (it answers 403 to any), and only CNB is treated that way', async () => {
+  const { isCnbUrl } = await import('../src/services/mirrorSources.ts')
+  assert.equal(isCnbUrl(`${CNB_DL}/v1.4.0/app.dmg`), true)
+  assert.equal(isCnbUrl('https://asset.cnb.cool/x'), true)
+  for (const url of ['https://notcnb.cool/x', 'https://cnb.cool.evil.example/x', 'http://cnb.cool/x', 'https://x.example/?u=https://cnb.cool/']) assert.equal(isCnbUrl(url), false, url)
+  assert.match(readFileSync(new URL('../src/services/net.ts', import.meta.url), 'utf8'), /isTauri\(\) && isCnbUrl\(url\) \? \{ origin: '' \}/)
+  assert.match(readFileSync(new URL('../src-tauri/Cargo.toml', import.meta.url), 'utf8'), /tauri-plugin-http = \{[^\n]*"unsafe-headers"/)
 })

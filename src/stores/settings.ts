@@ -225,6 +225,8 @@ export interface DianjingPrefs {
   kinds: { key: boolean; term: boolean; note: boolean; kw: boolean }
   /** 通道: auto (已配置自己的密钥则用自己的, 否则内置) / builtin / own */
   channel: 'auto' | 'builtin' | 'own'
+  /** 仅给自选服务的点睛请求发送关闭思考的参数。 */
+  disableThinking: boolean
   /** 体裁手动设置 (bookId → 叙事 / 非叙事), 未设置时自动识别 */
   fiction: Record<string, 'fiction' | 'nonfiction'>
   /** 章首要义卡 */
@@ -543,6 +545,7 @@ const defaults: SettingsState = {
     densityFine: undefined,
     kinds: { key: true, term: true, note: true, kw: true },
     channel: 'auto',
+    disableThinking: false,
     fiction: {},
     chapterCard: true,
   },
@@ -719,6 +722,7 @@ function load(): SettingsState {
       merged.dianjing.level = m.level
       merged.readingMode.wordGuide.enabled = m.wordGuideEnabled
     }
+    merged.dianjing.disableThinking = merged.dianjing.disableThinking === true
     merged.dianjing.level = normalizeLevel(merged.dianjing.level)
     // 基础版「标什么」: 新增字段, 已有存档保持原来的词与词 (新安装默认重点词); 不需要升版本
     merged.readingMode.wordGuide.mark = savedBasicMark(saved.readingMode?.wordGuide?.mark)

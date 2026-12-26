@@ -14,7 +14,7 @@ EPUB / PDF / MOBI / AZW3 / TXT 全格式 · 点睛阅读 · 多种阅读模式 �
 [![Downloads](https://img.shields.io/github/downloads/yzfly/LightRead/total)](https://github.com/yzfly/LightRead/releases)
 [![License: AGPL v3+](https://img.shields.io/badge/License-AGPL_v3%2B-blue.svg)](LICENSE)
 
-**[官网](https://code.jiangshu.ai/LightRead/)** · **[下载桌面版](https://code.jiangshu.ai/LightRead/#download)** · **[下载安卓 App](https://code.jiangshu.ai/LightRead/download/android)** · [国内镜像（GitCode）](https://gitcode.com/langgpt/LightRead/releases) · [使用手册](https://code.jiangshu.ai/LightRead/manual/) · [反馈建议](https://github.com/yzfly/LightRead/issues)
+**[官网](https://code.jiangshu.ai/LightRead/)** · **[下载桌面版](https://code.jiangshu.ai/LightRead/#download)** · **[下载安卓 App](https://code.jiangshu.ai/LightRead/download/android)** · [国内下载（CNB）](https://cnb.cool/langgpt/LightRead/-/releases) · [使用手册](https://code.jiangshu.ai/LightRead/manual/) · [反馈建议](https://github.com/yzfly/LightRead/issues)
 
 Windows · macOS · Linux · Android · iOS（TestFlight 测试版）· 网页 PWA
 
@@ -130,11 +130,12 @@ Windows · macOS · Linux · Android · iOS（TestFlight 测试版）· 网页 P
 
 | 渠道 | 地址 | 适合 |
 | --- | --- | --- |
-| 官网固定链接 | `https://code.jiangshu.ai/LightRead/download/<平台>`：[Windows x64](https://code.jiangshu.ai/LightRead/download/windows) · [Windows ARM64](https://code.jiangshu.ai/LightRead/download/windows-arm64) · [mac](https://code.jiangshu.ai/LightRead/download/mac) · [mac-intel](https://code.jiangshu.ai/LightRead/download/mac-intel) · [Linux x64](https://code.jiangshu.ai/LightRead/download/linux) · [Linux ARM64](https://code.jiangshu.ai/LightRead/download/linux-arm64) · [linux-deb](https://code.jiangshu.ai/LightRead/download/linux-deb) · [linux-rpm](https://code.jiangshu.ai/LightRead/download/linux-rpm) · [android](https://code.jiangshu.ai/LightRead/download/android) · [ios](https://code.jiangshu.ai/LightRead/download/ios)（TestFlight） | 链接不变，始终下载最新版；加 `?mirror=gitcode` 走国内镜像 |
+| 官网固定链接 | `https://code.jiangshu.ai/LightRead/download/<平台>`：[Windows x64](https://code.jiangshu.ai/LightRead/download/windows) · [Windows ARM64](https://code.jiangshu.ai/LightRead/download/windows-arm64) · [mac](https://code.jiangshu.ai/LightRead/download/mac) · [mac-intel](https://code.jiangshu.ai/LightRead/download/mac-intel) · [Linux x64](https://code.jiangshu.ai/LightRead/download/linux) · [Linux ARM64](https://code.jiangshu.ai/LightRead/download/linux-arm64) · [linux-deb](https://code.jiangshu.ai/LightRead/download/linux-deb) · [linux-rpm](https://code.jiangshu.ai/LightRead/download/linux-rpm) · [android](https://code.jiangshu.ai/LightRead/download/android) · [ios](https://code.jiangshu.ai/LightRead/download/ios)（TestFlight） | 链接不变，始终下载最新版；国内访问自动走国内线路，也可以加 `?mirror=cn` 指定 |
 | GitHub Releases · 桌面版 | [github.com/yzfly/LightRead/releases/latest](https://github.com/yzfly/LightRead/releases/latest) | Windows、macOS、Linux |
 | GitHub Releases · 安卓 App | [以 `app-v` 开头的版本](https://github.com/yzfly/LightRead/releases?q=app-v&expanded=true) | Android 手机、平板 |
-| GitCode 国内镜像 | [gitcode.com/langgpt/LightRead/releases](https://gitcode.com/langgpt/LightRead/releases) | 访问 GitHub 慢时使用，桌面版与 App 均有 |
-| 应用内更新 | 设置 → 关于 → 检查更新 | 已安装用户；GitHub 访问不了时自动改用 GitCode 镜像 |
+| CNB 国内下载 | [cnb.cool/langgpt/LightRead](https://cnb.cool/langgpt/LightRead/-/releases) | 国内首选，桌面版与 App 均有 |
+| GitCode 国内镜像 | [gitcode.com/langgpt/LightRead/releases](https://gitcode.com/langgpt/LightRead/releases) | CNB 不可用时使用 |
+| 应用内更新 | 设置 → 关于 → 检查更新 | 已安装用户；国内先用 CNB，不可用时自动换 GitCode、GitHub |
 | 源码构建 / 网页版 | 见下方「开发者：从源码运行」 | 自行部署网页 PWA 或二次开发 |
 
 按设备选择安装包（`x.y.z` 为版本号）：

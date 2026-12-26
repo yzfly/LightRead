@@ -88,7 +88,9 @@ try {
   await p.getByRole('textbox', { name: /验证码/ }).fill((await (await code).json()).devCode)
   await p.locator('.conn-card', { hasText: 'reader@example.com' }).waitFor()
   if (mobile) await p.locator('.pl-back').click()
-  await p.locator('.wish-row').click()
+  // App: 许愿箱收在「反馈与许愿」面板里; 桌面和网页版是单独的入口
+  if (mobile && !(await p.locator('.wish-row:visible').count())) await p.locator('.feedback-row').click()
+  await p.locator('.wish-row:visible').click()
   const box = p.getByRole('dialog', { name: '许愿箱' })
   const shot = async (name) => {
     if (process.env.WISH_SCREENSHOTS)

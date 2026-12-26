@@ -2,11 +2,12 @@
  * 版本检查与更新下载:
  *  - 通过 GitHub Releases API 获取最新版本, 与当前版本比较
  *  - GitHub 不通或超时时自动改用 GitCode 国内镜像 (docs/gitcode-mirror.md); 镜像未开通时行为与以前一致
+ *  - 安装包: 国内先 CNB, 再 GitCode, 最后 GitHub (docs/cnb-mirror.md); 其他地区先 GitHub
  *  - 桌面端经 Rust HTTP (支持代理), Web 端直接 fetch (GitHub / GitCode API 均允许 CORS)
  *  - 缓存仅用于快速显示提示，启动和点击更新时均重新查询
  *  - 应用内下载安装: 桌面在内存里下载后写入「下载」文件夹; 安卓由 Rust 流式写入应用缓存
  *    (src-tauri/src/app_update.rs), 校验后经 MainActivity 的 window.LightReadUpdater 拉起系统安装器
- *  - 网页版下载安装包前快速探测 GitHub, 慢或不通就打开 GitCode 镜像
+ *  - 网页版下载安装包前快速探测 GitHub, 慢或不通就走国内线路
  */
 import { detectPlatform, downloadArch, LINUX_PACKAGES } from './aboutLinks.ts'
 import { isTauri } from '../storage/types'
@@ -14,6 +15,7 @@ import { fetchRemote, remoteProxy } from './net'
 import { t } from '../i18n'
 import { toast } from './toast'
 import { createUpdateCheck, UPDATE_CACHE_TTL, clearPendingInstall, PENDING_KEY, pendingInstaller } from './updateCheck.ts'
+import { CNB_DOWNLOAD_BASE, CNB_RELEASES_URL, cnbDownloadUrl, inMainlandChina, smartDownloadUrl } from './mirrorSources.ts'
 export { clearPendingInstall }
 
 const REPO = 'yzfly/LightRead'
@@ -38,6 +40,8 @@ const CHECKSUM_FILE = 'SHA256SUMS'
  * 开始 rateWindow 后平均速度低于 minRate (字节/秒) 就换 GitCode。0 表示不限。
  */
 export const SOURCE_TIMEOUTS = {
+  /** CNB: 额度用完可能是报错, 也可能是限速, 两种都换下一个源 */
+  cnb: { connect: 8_000, stall: 15_000, minRate: 256 * 1024, rateWindow: 10_000 },
   primary: { connect: 8_000, stall: 15_000, minRate: 256 * 1024, rateWindow: 10_000 },
   mirror: { connect: 15_000, stall: 30_000, minRate: 0, rateWindow: 0 },
   patient: { connect: 30_000, stall: 60_000, minRate: 0, rateWindow: 0 },
@@ -50,6 +54,7 @@ export const updatesManagedBy = (): string =>
   typeof __APP_DISTRIBUTION__ !== 'undefined' ? __APP_DISTRIBUTION__ : ''
 
 export type ReleaseSource = 'github' | 'gitcode'
+export type DownloadSource = ReleaseSource | 'cnb'
 
 export interface ReleaseAsset {
   name: string
@@ -196,9 +201,9 @@ export function mirrorDownloadUrl(tag: string, name: string): string {
   return `${MIRROR_DOWNLOAD_BASE}${encodeURIComponent(tag)}/${encodeURIComponent(name)}`
 }
 
-/** 识别 GitHub / GitCode 的 Release 附件地址 */
-export function parseReleaseDownloadUrl(url: string): { source: ReleaseSource; tag: string; name: string } | null {
-  for (const [source, base] of [['github', GITHUB_DOWNLOAD_BASE], ['gitcode', MIRROR_DOWNLOAD_BASE]] as const) {
+/** 识别 GitHub / CNB / GitCode 的 Release 附件地址 */
+export function parseReleaseDownloadUrl(url: string): { source: DownloadSource; tag: string; name: string } | null {
+  for (const [source, base] of [['github', GITHUB_DOWNLOAD_BASE], ['cnb', CNB_DOWNLOAD_BASE], ['gitcode', MIRROR_DOWNLOAD_BASE]] as const) {
     if (!url.startsWith(base)) continue
     const parts = url.slice(base.length).split(/[?#]/)[0].split('/')
     if (parts.length !== 2) return null
@@ -212,12 +217,12 @@ export function parseReleaseDownloadUrl(url: string): { source: ReleaseSource; t
 }
 
 /**
- * 同一安装包的下载尝试顺序: GitHub 快速 → GitCode → GitHub 耐心;
+ * 同一安装包的下载尝试顺序: GitHub 快速 → CNB → GitCode → GitHub 耐心; 国内省去第一步;
  * 元数据已来自 GitCode, 或最近一次检查更新时 GitHub 不通, 就先走镜像。其他地址只按原样下载。
  */
 export interface DownloadStep {
   url: string
-  source: ReleaseSource | null
+  source: DownloadSource | null
   connect: number
   stall: number
   minRate: number
@@ -225,30 +230,25 @@ export interface DownloadStep {
 }
 
 export function downloadPlan(url: string): DownloadStep[] {
-  const { primary, mirror, patient } = SOURCE_TIMEOUTS
+  const { primary, cnb, mirror, patient } = SOURCE_TIMEOUTS
   const parsed = parseReleaseDownloadUrl(url)
   if (!parsed) return [{ url, source: null, ...patient }]
   const github = `${GITHUB_DOWNLOAD_BASE}${encodeURIComponent(parsed.tag)}/${encodeURIComponent(parsed.name)}`
-  const gitcode = mirrorDownloadUrl(parsed.tag, parsed.name)
-  return parsed.source === 'github' && !githubUnreachable()
-    ? [
-        { url, source: 'github', ...primary },
-        { url: gitcode, source: 'gitcode', ...mirror },
-        { url, source: 'github', ...patient },
-      ]
-    : [
-        { url: gitcode, source: 'gitcode', ...mirror },
-        { url: github, source: 'github', ...patient },
-      ]
+  const steps: DownloadStep[] = [
+    { url: cnbDownloadUrl(parsed.tag, parsed.name), source: 'cnb', ...cnb },
+    { url: mirrorDownloadUrl(parsed.tag, parsed.name), source: 'gitcode', ...mirror },
+    { url: github, source: 'github', ...patient },
+  ]
+  return parsed.source === 'github' && !preferMirror() ? [{ url: github, source: 'github', ...primary }, ...steps] : steps
 }
 
-/** GitHub 不通时, 把本项目的 Release 页面/附件链接换成 GitCode 对应地址; 其他链接返回 null */
+/** 国内线路: 安装包交给 download-worker 选源 (CNB → GitCode → GitHub), 发布页换成 CNB; 其他链接返回 null */
 export function mirrorLinkFor(url: string): string | null {
   const download = parseReleaseDownloadUrl(url)
-  if (download) return download.source === 'github' ? mirrorDownloadUrl(download.tag, download.name) : null
-  const path = url.startsWith(RELEASES_URL) ? url.slice(RELEASES_URL.length).split(/[?#]/)[0] : null
-  if (path === null) return null
-  return /^(\/|\/latest\/?|\/tag\/[^/]+\/?)?$/.test(path) ? MIRROR_RELEASES_URL : null
+  if (download) return smartDownloadUrl(download.tag, download.name)
+  const base = [RELEASES_URL, MIRROR_RELEASES_URL].find(page => url.startsWith(page))
+  if (!base) return null
+  return /^(\/|\/latest\/?|\/tag\/[^/]+\/?)?$/.test(url.slice(base.length).split(/[?#]/)[0]) ? CNB_RELEASES_URL : null
 }
 
 /** 解析 `sha256sum` 输出 (支持二进制模式的 `*` 前缀) */
@@ -318,6 +318,9 @@ export function githubUnreachable(): boolean {
   }
 }
 
+/** 先走国内源: 在大陆, 或最近一次检查更新时 GitHub 不通 */
+export const preferMirror = () => inMainlandChina() || githubUnreachable()
+
 export interface DownloadOption {
   kind: string
   label: string
@@ -362,13 +365,13 @@ export function pickRecommendedDownload(assets: ReleaseAsset[], ua = navigator.u
   return pickDownloads(assets, ua, arch).find(item => item.recommended) ?? null
 }
 
-/** 网页版: 安装包下载前探测 GitHub 的时限; 超过就改开 GitCode 镜像 */
+/** 网页版: 安装包下载前探测 GitHub 的时限; 超过就走国内线路 */
 export const WEB_PROBE_MS = 3_500
 
 /** 桌面 / 安卓应用交给系统浏览器打开, Web 端新开标签页 */
 export async function openDownload(link: string) {
-  // GitHub 不通时, 发布页与安装包链接改开 GitCode 镜像
-  const known = (githubUnreachable() && mirrorLinkFor(link)) || link
+  // 在国内或 GitHub 不通时, 发布页与安装包链接改走国内线路
+  const known = (preferMirror() && mirrorLinkFor(link)) || link
   if (isTauri()) {
     const { openUrl } = await import('@tauri-apps/plugin-opener')
     await openUrl(known)
@@ -380,7 +383,7 @@ export async function openDownload(link: string) {
     return
   }
   // 网页版安装包: 先在点击当下打开空白页 (之后再开会被拦截), 再用几秒探测 GitHub,
-  // 连得上就用 GitHub, 慢或不通就用 GitCode, 方便国内手机下载。
+  // 连得上就用 GitHub, 慢或不通就走国内线路。
   const win = window.open('', '_blank')
   const url = await probeReachable(link, WEB_PROBE_MS) ? link : mirror
   if (!win) {
@@ -444,7 +447,7 @@ function toProgress(received: number, total: number): DownloadProgress {
 }
 
 /**
- * 应用内下载安装包: GitHub 连不上或卡住时换 GitCode 镜像, 下载后按 SHA256SUMS 校验。
+ * 应用内下载安装包: 按 downloadPlan 换源 (CNB / GitCode / GitHub), 下载后按 SHA256SUMS 校验。
  * 桌面端经 Rust 原生 HTTP 下载到系统下载文件夹 (自动使用设置页配置的网络代理);
  * 安卓由 Rust 流式写入应用缓存, 返回的路径交给 openInstaller。
  */
@@ -520,7 +523,7 @@ async function verifyDownload(url: string, digest: () => Promise<string>): Promi
   const expected = (await loadChecksums(asset.tag))?.get(asset.name)
   if (!expected) {
     // 旧行为: GitHub 直连不强制校验; 第三方镜像没有校验值则拒绝
-    if (asset.source === 'gitcode') throw new IntegrityError(t('update.checksumUnavailable'))
+    if (asset.source !== 'github') throw new IntegrityError(t('update.checksumUnavailable'))
     return
   }
   if (await digest() !== expected) throw new IntegrityError(t('update.checksumMismatch'))
@@ -581,7 +584,7 @@ async function downloadOnce(step: DownloadStep, onProgress: (p: DownloadProgress
 
 /** 优先取 GitHub 上的校验清单 (信任锚), 不通再取镜像上的; 最近 GitHub 不通时先取镜像, 免得多等 */
 async function loadChecksums(tag: string): Promise<Map<string, string> | null> {
-  const { primary, mirror } = SOURCE_TIMEOUTS
+  const { primary, cnb: cnbLimits, mirror } = SOURCE_TIMEOUTS
   const fetchSums = async (url: string, ms: number) => {
     const controller = new AbortController()
     const text = await deadline(
@@ -596,7 +599,8 @@ async function loadChecksums(tag: string): Promise<Map<string, string> | null> {
   try {
     const github = () => fetchSums(`${GITHUB_DOWNLOAD_BASE}${encodeURIComponent(tag)}/${CHECKSUM_FILE}`, primary.connect)
     const gitcode = () => fetchSums(mirrorDownloadUrl(tag, CHECKSUM_FILE), mirror.connect)
-    return await firstSuccess(githubUnreachable() ? [gitcode, github] : [github, gitcode])
+    const cnb = () => fetchSums(cnbDownloadUrl(tag, CHECKSUM_FILE), cnbLimits.connect)
+    return await firstSuccess(githubUnreachable() ? [cnb, gitcode, github] : [github, cnb, gitcode])
   } catch {
     return null
   }

@@ -26,7 +26,7 @@ export function useAiConnectionTest() {
     aiTestResult.value = ''
   }
   watch(() => [settings.aiProvider, settings.aiOffline, settings.aiBaseUrl, settings.aiModel,
-    settings.aiApiKey, settings.aiLocalModel, settings.httpProxy, settings.corsProxy], reset, { flush: 'sync' })
+    settings.aiApiKey, settings.dianjing.disableThinking, settings.aiLocalModel, settings.httpProxy, settings.corsProxy], reset, { flush: 'sync' })
   onBeforeUnmount(reset)
 
   /** 对话能用不代表点睛能用 (要按格式输出, 推理模型还可能写不完): 自己的服务另测一次, 说清哪样能用 */
@@ -39,6 +39,7 @@ export function useAiConnectionTest() {
     const timeout = setTimeout(stop, DIANJING_SECONDS * 1000)
     try {
       await streamDianjing({ mode: 'mark', lang: 'zh', book: {}, text: SAMPLE }, {
+        disableThinking: settings.dianjing.disableThinking,
         kind: 'own', baseUrl: settings.aiBaseUrl, model: settings.aiModel,
         apiKey: provider.needsKey || provider.id === 'custom' ? settings.aiApiKey : undefined,
       }, () => {}, own.signal)

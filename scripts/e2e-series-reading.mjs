@@ -203,6 +203,8 @@ try {
     await click('.app-modal-footer .btn-primary')
     await click('.edit-series')
     await click('.detach')
+    // App: 普通书单的「设为合集」在标题行「⋯」菜单里
+    if (mobile) await page.getByRole('button', { name: '书单操作', exact: true }).click()
     await page.locator('.edit-series', { hasText: '设为合集' }).waitFor()
     assert.equal(await page.locator('.delete-series').count(), 0)
     await click('.edit-series')

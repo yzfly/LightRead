@@ -1405,11 +1405,12 @@ async function removeSource(s: CatalogSourceRec) {
 
     <!-- 目录浏览 -->
     <template v-else>
-      <header class="toolbar dir-toolbar">
-        <button class="btn btn-sm" @click="breadcrumbs.length > 1 ? gotoCrumb(breadcrumbs.length - 2) : backToSources()">
-          <svg viewBox="0 0 24 24" width="14" height="14" aria-hidden="true"><path fill="currentColor" d="M14.7 6.3a1 1 0 0 1 0 1.4L10.42 12l4.3 4.3a1 1 0 0 1-1.42 1.4l-5-5a1 1 0 0 1 0-1.4l5-5a1 1 0 0 1 1.42 0z"/></svg>
+      <header class="toolbar dir-toolbar sub-nav" :class="{ deep: breadcrumbs.length > 1 }">
+        <button class="nav-back" @click="breadcrumbs.length > 1 ? gotoCrumb(breadcrumbs.length - 2) : backToSources()">
+          <svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true"><path fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" d="m15 6-6 6 6 6"/></svg>
           {{ t('common.back') }}
         </button>
+        <span class="sub-nav-title" aria-hidden="true">{{ breadcrumbs.at(-1)?.title }}</span>
         <nav class="crumbs" aria-label="Breadcrumb">
           <button class="crumb" @click="backToSources">{{ t('catalog.title') }}</button>
           <template v-for="(c, i) in breadcrumbs" :key="i">
@@ -2030,11 +2031,11 @@ async function removeSource(s: CatalogSourceRec) {
     border-color var(--dur) var(--ease),
     transform var(--dur) var(--ease);
 }
-.source-card:hover {
+@media (hover: hover) { .source-card:hover {
   box-shadow: var(--shadow-md);
   border-color: color-mix(in srgb, var(--brand) 30%, var(--border));
   transform: translateY(-1px);
-}
+} }
 .source-card:focus-visible {
   outline: none;
   box-shadow: var(--ring), var(--shadow-md);
@@ -2422,10 +2423,10 @@ async function removeSource(s: CatalogSourceRec) {
     box-shadow var(--dur) var(--ease),
     border-color var(--dur) var(--ease);
 }
-.nav-card:hover {
+@media (hover: hover) { .nav-card:hover {
   box-shadow: var(--shadow-md);
   border-color: color-mix(in srgb, var(--brand) 30%, var(--border));
-}
+} }
 .nav-card:focus-visible {
   outline: none;
   box-shadow: var(--ring), var(--shadow-md);
@@ -2605,9 +2606,9 @@ async function removeSource(s: CatalogSourceRec) {
   .empty-icon.spinner svg {
     animation-duration: 2.4s;
   }
-  .source-card:hover {
+  @media (hover: hover) { .source-card:hover {
     transform: none;
-  }
+  } }
 }
 
 @media (max-width: 720px) {
@@ -2881,10 +2882,10 @@ async function removeSource(s: CatalogSourceRec) {
     background: none;
     box-shadow: none;
   }
-  .source-card:hover {
+  @media (hover: hover) { .source-card:hover {
     transform: none;
     box-shadow: none;
-  }
+  } }
   .source-card:active,
   .add-source-card:active {
     background: var(--surface-2);
@@ -2969,7 +2970,7 @@ async function removeSource(s: CatalogSourceRec) {
 @media (max-width: 720px) {
   .page-title h1 { font-size: var(--page-title); letter-spacing: -.5px; }
   .uni-section { border: 0; box-shadow: none; border-radius: var(--radius-lg); }
-  .uni-field { background: var(--surface-2); border-radius: var(--radius-pill); }
+  .uni-field { background: var(--card); border-radius: var(--radius-pill); }
   .source-card { box-shadow: none; border-color: transparent; border-radius: var(--radius-lg); }
 }
 
@@ -2999,9 +3000,12 @@ async function removeSource(s: CatalogSourceRec) {
 .personal-booklist-row > svg { flex: none; color: var(--text-3); }
 .personal-booklist-empty { padding: var(--space-4); border-radius: var(--radius-lg); background: var(--card); }
 .personal-booklist-empty p { margin: 0 0 var(--space-3); font-size: 14px; line-height: 1.7; color: var(--text-3); }
-.catalog-secondary { margin-top: var(--space-6); padding: var(--space-4); border: 1px solid var(--border); border-radius: var(--radius-lg); }
-.catalog-secondary > summary { display: flex; align-items: center; justify-content: space-between; gap: var(--space-3); min-height: 44px; color: var(--text); font-size: 16px; font-weight: 600; cursor: pointer; }
-.catalog-secondary > summary span { color: var(--text-3); font-size: 12px; font-weight: 400; }
+.catalog-secondary { margin-top: var(--space-6); padding: var(--space-2) var(--space-4); border-radius: var(--radius-lg); background: var(--card); }
+.catalog-secondary > summary { display: flex; align-items: center; justify-content: space-between; gap: var(--space-3); min-height: 48px; color: var(--text); font-size: 15px; font-weight: 500; list-style: none; cursor: pointer; }
+.catalog-secondary > summary::-webkit-details-marker { display: none; }
+.catalog-secondary > summary::after { content: ''; flex: none; width: 7px; height: 7px; margin: 0 4px 4px 0; border: solid var(--text-3); border-width: 0 1.8px 1.8px 0; transform: rotate(45deg); }
+.catalog-secondary[open] > summary::after { margin: 4px 4px 0 0; transform: rotate(-135deg); }
+.catalog-secondary > summary span { margin-left: auto; color: var(--text-3); font-size: 12px; font-weight: 400; }
 .catalog-secondary[open] > summary { margin-bottom: var(--space-4); }
 .catalog-secondary .section-head { flex-wrap: wrap; gap: var(--space-3); }
 .catalog-secondary .section-actions { flex-wrap: wrap; }
@@ -3013,24 +3017,29 @@ async function removeSource(s: CatalogSourceRec) {
 
 /* Compact rows follow the approved prototype; every provider remains reachable. */
 .source-group .source-grid { border: 0; border-radius: var(--radius-lg); box-shadow: none; }
-.source-group .section-head h2, .personal-booklists .section-head h2 { font-size: 20px; }
+.source-group .section-head h2, .personal-booklists .section-head h2 { font-size: 17px; }
 .public-source-row { min-height: 60px; padding: var(--space-3) var(--space-4); }
 .public-source-row:first-child { border-top: 0; }
-.main-public-source .source-icon { width: 20px; height: 24px; background: transparent; color: var(--text); }
+.main-public-source .source-icon { width: 34px; height: 34px; border-radius: var(--radius-icon); background: var(--brand-light); color: var(--brand); }
 .main-public-source strong { min-width: 0; flex: 1; font-weight: 500; overflow-wrap: anywhere; }
 .main-public-source small { flex: none; margin: 0; font-size: 13px; }
 .extra-public-sources { border-top: 1px solid var(--border); }
-.extra-public-sources summary { min-height: 44px; padding: var(--space-3) var(--space-4); color: var(--text-3); font-size: 13px; cursor: pointer; }
+.extra-public-sources summary { display: flex; align-items: center; justify-content: space-between; min-height: 48px; padding: var(--space-3) var(--space-4); color: var(--brand); font-size: 14px; list-style: none; cursor: pointer; }
+.extra-public-sources summary::-webkit-details-marker { display: none; }
+.extra-public-sources summary::after { content: ''; width: 7px; height: 7px; margin: 0 4px 4px 0; border: solid currentColor; border-width: 0 1.8px 1.8px 0; transform: rotate(45deg); }
+.extra-public-sources[open] summary::after { margin: 4px 4px 0 0; transform: rotate(-135deg); }
 .personal-booklist-row { border-color: transparent; }
-.personal-booklist-row .source-icon { background: transparent; color: var(--text-2); }
+.personal-booklist-row .source-icon { border-radius: var(--radius-icon); background: var(--brand-light); color: var(--brand); }
 @media (max-width: 720px) {
-  .page-title p { display: block; margin-top: var(--space-2); color: var(--text-3); font-size: 13px; }
-  .add-source-btn { width: 44px; height: 44px; background: transparent; color: var(--text-2); box-shadow: none; border: 0; }
-  .uni-input { background: var(--surface-2); border-radius: var(--radius-pill); box-shadow: none; font-size: 14px; }
+  .page-head { margin-bottom: var(--space-2); }
+  .page-title p { display: block; margin-top: 2px; color: var(--text-3); font-size: 12px; }
+  .add-source-btn { width: 44px; height: 44px; background: var(--brand); color: var(--on-brand); box-shadow: none; border: 0; }
+  .uni-input { background: var(--card); border-color: transparent; border-radius: var(--radius-pill); box-shadow: none; font-size: 14px; }
   .uni-submit { background: transparent; color: var(--brand); }
   .source-search-hint { display: none; }
-  .source-group { margin-top: var(--space-6); }
-  .source-group .add-source-card { min-height: 88px; justify-content: flex-start; padding: var(--space-4); color: var(--text); }
+  .source-group { margin-top: var(--space-5); }
+  .source-group .add-source-card .add-icon { display: grid; place-items: center; width: 34px; height: 34px; border-radius: var(--radius-icon); background: var(--brand-light); color: var(--brand); }
+  .source-group .add-source-card { min-height: 68px; justify-content: flex-start; padding: var(--space-4); color: var(--text); }
   .add-source-card .add-text strong { color: var(--text); font-weight: 500; }
   .add-source-card .add-text span { display: block; margin-top: var(--space-1); font-size: 12px; color: var(--text-3); }
 }
@@ -3039,4 +3048,11 @@ async function removeSource(s: CatalogSourceRec) {
   .uni-input { min-height: 52px; }
   .uni-submit { min-height: 44px; }
 }
+/* 搜索范围: 和其他选择面板一样是整行 + 右侧勾选框 */
+.source-scope-options { padding: 0 var(--space-3) var(--space-3); }
+.source-scope-options .uni-scopes { gap: 2px; }
+.source-scope-options .check-chip { min-height: 50px; padding: 0 var(--space-3); border: 0; border-radius: var(--radius-lg); background: none; color: var(--text); font-size: var(--fs-body); gap: var(--space-3); }
+.source-scope-options .check-chip.on { background: var(--brand-soft); color: var(--text); }
+.source-scope-options .check-chip input { position: static; order: 2; width: 22px; height: 22px; margin: 0 0 0 auto; opacity: 1; }
+.source-scope-options .chip-check { display: none; }
 </style>

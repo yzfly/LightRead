@@ -64,6 +64,8 @@ function close() {
 <template>
   <AppModal :title="t('feedback.title')" :description="t('feedback.desc')" initial-focus="#feedback-text" @close="close">
     <form class="feedback" @submit.prevent="submit">
+      <!-- App 在这里放许愿箱入口; 桌面不传, 界面不变 -->
+      <slot name="extra" :close="close" />
       <div class="segmented feedback-kind" role="group" :aria-label="t('feedback.kind')">
         <button
           v-for="k in FEEDBACK_KINDS"
@@ -121,7 +123,7 @@ function close() {
 }
 @media (max-width: 720px) {
   .feedback {
-    padding-inline: var(--space-4);
+    padding-inline: var(--feedback-x, var(--space-4));
   }
 }
 .feedback-kind {

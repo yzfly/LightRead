@@ -176,6 +176,7 @@ export const SETTINGS_SYNC_SPEC: SettingsSpec = {
     densityFine: LOCAL,
     kinds: SYNC,
     channel: SYNC,
+    disableThinking: SYNC,
     /** 键是本机书 id */
     fiction: LOCAL,
     chapterCard: SYNC,

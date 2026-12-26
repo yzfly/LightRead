@@ -4,6 +4,7 @@
  *  - Web 端走浏览器 fetch, 目标站不支持 CORS 时可配置 CORS 代理模板
  *  - 书源可配 HTTP Basic 鉴权 (calibre-web 等需登录的源)
  */
+import { isCnbUrl } from './mirrorSources.ts'
 import { isTauri } from '../storage/types'
 import { useSettings } from '../stores/settings'
 import { accountApiBase } from './account'
@@ -70,6 +71,8 @@ export async function fetchRemote(
     // 部分站点 (如古登堡) 拦截非浏览器 UA, GitCode 附件反而拦浏览器 UA (见 remoteUserAgent.ts);
     // 浏览器环境此头会被忽略, 桌面端由 Rust 发送
     'user-agent': remoteUserAgent(url),
+    // plugin-http 会自动补 Origin, CNB 见到就回 403; 空值表示不带 (Cargo 特性 unsafe-headers)
+    ...(isTauri() && isCnbUrl(url) ? { origin: '' } : {}),
     ...authHeader(auth),
     ...(init.headers ?? {}),
   }

@@ -19,6 +19,8 @@ watch([() => settings.aiExplainPrompt, fallback], ([saved]) => {
   box.value = syncExplainPrompt(box.value, saved, fallback.value)
 })
 /** 发给 AI 的话 (示例): 跟着框里正在写的字变 */
+/** compact: 示例默认折叠 (App 设置页) */
+defineProps<{ compact?: boolean }>()
 const preview = computed(() => explainPrompt(t('settings.aiExplainPromptSample'), lang.value, box.value.draft))
 
 // 输入框跟着内容长高 (上限见样式), 不用自己拖
@@ -90,10 +92,10 @@ function reset() {
       @blur="onBlur"
     />
     <p class="field-hint">{{ t('settings.aiExplainPromptHint') }}</p>
-    <div class="ep-preview">
-      <p class="ep-preview-label">{{ t('settings.aiExplainPromptPreview') }}</p>
+    <component :is="compact ? 'details' : 'div'" class="ep-preview">
+      <component :is="compact ? 'summary' : 'p'" class="ep-preview-label">{{ t('settings.aiExplainPromptPreview') }}</component>
       <p class="ep-preview-text">{{ preview }}</p>
-    </div>
+    </component>
   </div>
 </template>
 
@@ -169,4 +171,5 @@ function reset() {
   white-space: pre-wrap;
   overflow-wrap: anywhere;
 }
+summary.ep-preview-label { min-height: var(--tap-min, 44px); line-height: var(--tap-min, 44px); cursor: pointer; }
 </style>

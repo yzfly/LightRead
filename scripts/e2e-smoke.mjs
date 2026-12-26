@@ -57,7 +57,8 @@ writeFileSync(widePdfPath, pdfContent.replaceAll('/MediaBox [0 0 612 792]', '/Me
 
 const browserType = process.env.ENGINE === 'webkit' ? webkit : chromium
 const browser = await browserType.launch()
-const page = await browser.newPage({ viewport: { width: 1280, height: 800 }, deviceScaleFactor: 2 })
+// 时区固定在国外: 国内时区的下载会走国内线路 (见 scripts/test-updater.mjs)
+const page = await browser.newPage({ viewport: { width: 1280, height: 800 }, deviceScaleFactor: 2, timezoneId: 'UTC' })
 page.setDefaultTimeout(15000)
 // 缓存里是 99.0，启动检查返回 99.1，点提示时已有 99.2。下载也留在测试环境中。
 let latestVersion = '99.1.0'

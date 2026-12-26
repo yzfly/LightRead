@@ -171,6 +171,9 @@ const offlineText = computed(() => {
         <p v-if="serviceLine" class="aichat-via">{{ serviceLine }}</p>
       </div>
       <router-link v-if="help" class="manual-link" to="/manual">{{ t('manual.title') }}</router-link>
+      <button v-if="help" type="button" class="aichat-icon ai-settings" :title="t('ai.openSettings')" :aria-label="t('ai.openSettings')" @click="openAiSettings">
+        <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" aria-hidden="true"><path d="M4 7h9M17 7h3M4 17h3M11 17h9M13 7a2 2 0 1 0 4 0 2 2 0 0 0-4 0M7 17a2 2 0 1 0 4 0 2 2 0 0 0-4 0"/></svg>
+      </button>
       <button v-if="turns.length" type="button" class="aichat-icon" :title="t('ai.clear')" :aria-label="t('ai.clear')" @click="clear">
         <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 7h16M10 11v6M14 11v6M6 7l1 12a2 2 0 0 0 2 2h6a2 2 0 0 0 2-2l1-12M9 7V4h6v3"/></svg>
       </button>
@@ -320,7 +323,7 @@ const offlineText = computed(() => {
   flex-shrink: 0;
 }
 .help .aichat-head { padding-right: 0; }
-.help .aichat-head h3 { font-size: 22px; }
+.help .aichat-head h3 { font-size: var(--page-title); letter-spacing: -.5px; line-height: 1.3; }
 .manual-link {
   display: inline-flex;
   align-items: center;

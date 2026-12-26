@@ -5,7 +5,7 @@
  *  - 金句卡片 (QuoteCardDialog): 来自选区、划线或面板条目
  * 视图只负责把按钮与两个对话框接到这里.
  */
-import { computed, ref, shallowRef, watch, type Ref } from 'vue'
+import { computed, onScopeDispose, ref, shallowRef, watch, type Ref } from 'vue'
 import { getStorage, type AnnotationRec, type BookMeta } from '../storage'
 import { resolveAnnotations, toNoteItems, type ResolvedAnnotation } from '../services/annotationContext'
 import { buildNotesExport, noteToClipboard, DEFAULT_NOTES_OPTIONS, type NoteItem, type NotesBook } from '../services/notesExport'
@@ -14,6 +14,8 @@ import { HIGHLIGHT_COLORS } from '../services/readerTheme'
 import type { QuoteCardData } from '../services/quoteCard'
 import { toast } from '../services/toast'
 import { t } from '../i18n'
+import { askConfirm } from '../services/confirm'
+import { epubNoteSource, locateNotes, parseMarkdownNotes, type NoteSource } from '../services/notesImport'
 
 export interface NotesToolsDeps {
   meta: Ref<BookMeta | null | undefined>
@@ -27,6 +29,7 @@ export interface NotesToolsDeps {
    * PDF: 由位置串取页码与纵坐标 (PaperReaderView 的 decodeLoc). 提供时按页码 + 坐标排序、按页分组,
    * 不走 foliate 的章节解析.
    */
+  pdfSource?: () => NoteSource | null
   pdfLoc?: (cfi: string) => { page: number; y: number } | null
 }
 
@@ -134,6 +137,58 @@ export function useNotesTools(deps: NotesToolsDeps) {
     }
   }
 
+  const importing = ref(false)
+  let disposed = false
+  onScopeDispose(() => { disposed = true })
+
+  async function importMarkdown(file: File) {
+    const meta = deps.meta.value
+    if (!meta || importing.value) return
+    const cancelled = () => disposed || deps.meta.value?.id !== meta.id
+    importing.value = true
+    let saved = 0
+    try {
+      if (file.size > 2 * 1024 * 1024) return toast(t('notes.importLimit'), 'error')
+      const entries = parseMarkdownNotes(await file.text())
+      if (cancelled()) return
+      if (!entries.length) return toast(t('notes.importFormat'), 'error')
+      if (entries.length > 1000) return toast(t('notes.importLimit'), 'error')
+      const view = deps.getView()
+      const source = deps.pdfSource ? deps.pdfSource() : view?.book && epubNoteSource(view)
+      if (!source) return toast(t('notes.importFailed', { n: 0 }), 'error')
+      const highlights = () => deps.annotations.value.filter(a => a.kind !== 'bookmark')
+      const matched = await locateNotes(entries, source, highlights(), cancelled)
+      if (cancelled()) return
+      if (!matched.length) return toast(t('notes.noMatches'), 'error')
+      const confirm = await askConfirm(t('notes.importReview', {
+        title: meta.title, n: matched.length, skipped: entries.length - matched.length,
+      }), { title: t('notes.importTitle'), confirmLabel: t('notes.import') })
+      if (!confirm || cancelled()) return
+      const storage = await getStorage()
+      const existing = new Set(highlights().map(a => a.cfi))
+      for (const { cfi, text, note } of matched) {
+        if (cancelled()) return
+        if (existing.has(cfi)) continue
+        const rec: Omit<AnnotationRec, 'id'> = {
+          bookId: meta.id, kind: 'highlight', cfi, text, note, color: 'yellow', createdAt: Date.now(),
+        }
+        const id = await storage.addAnnotation(rec)
+        saved++
+        if (cancelled()) return
+        deps.annotations.value.push({ ...rec, id })
+        try { await view?.addAnnotation({ value: cfi, color: rec.color }) } catch { /* 重新打开时重绘 */ }
+      }
+      if (!cancelled()) {
+        toast(t('notes.importDone', { n: saved }), 'success')
+        void refresh()
+      }
+    } catch {
+      if (!cancelled()) toast(t('notes.importFailed', { n: saved }), 'error')
+    } finally {
+      importing.value = false
+    }
+  }
+
   async function openExport() {
     exportOpen.value = true
     void refresh()
@@ -167,7 +222,7 @@ export function useNotesTools(deps: NotesToolsDeps) {
 
   return {
     book, noteItems, highlightGroups, highlightCount, resolving,
-    exportOpen, card,
+    exportOpen, card, importing, importMarkdown,
     refresh, copyAll, copyOne, openExport, cardFromAnnotation, cardFromSelection, fullText,
   }
 }

@@ -297,7 +297,7 @@ function onAutoSpeedExact(e: Event) {
     <header class="rm-head">
       <strong>{{ t('readingMode.title') }}</strong>
       <button class="rm-close" type="button" :title="t('common.close')" :aria-label="t('common.close')" @click="close">
-        <svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true"><path fill="currentColor" d="M6.3 6.3a1 1 0 0 1 1.4 0L12 10.58l4.3-4.3a1 1 0 1 1 1.4 1.42L13.42 12l4.3 4.3a1 1 0 0 1-1.42 1.4L12 13.42l-4.3 4.3a1 1 0 0 1-1.4-1.42L10.58 12l-4.3-4.3a1 1 0 0 1 0-1.4z"/></svg>
+        <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><path d="m6 6 12 12M18 6 6 18"/></svg>
       </button>
     </header>
 
@@ -1273,8 +1273,9 @@ function onAutoSpeedExact(e: Event) {
   align-items: baseline;
 }
 .rm-guide-title small {
-  font-weight: 400;
-  font-size: inherit;
+  color: var(--text-3);
+  font-size: var(--fs-caption);
+  font-weight: var(--fw-regular);
 }
 .rm-guides {
   border: 1px solid var(--border);
@@ -1404,9 +1405,9 @@ function onAutoSpeedExact(e: Event) {
 
 
 .rm-panel { background: var(--bg); border: 0; gap: 20px; }
-.rm-head { position: relative; justify-content: center; min-height: 44px; }
-.rm-head strong { font-size: 18px; }
-.rm-close { position: absolute; right: 0; width: 44px; height: 44px; }
+.rm-head { position: relative; justify-content: flex-start; min-height: 44px; }
+.rm-head strong { font-size: var(--fs-title); font-weight: var(--fw-semibold); }
+.rm-close { position: absolute; right: -8px; width: 44px; height: 44px; border-radius: var(--radius-pill); }
 .rm-guides { background: var(--card); border-radius: var(--radius-lg); overflow: clip; }
 .rm-guide-main { padding: 16px; min-height: 76px; }
 .rm-guide + .rm-guide { border-color: var(--bg); }
@@ -1415,7 +1416,7 @@ function onAutoSpeedExact(e: Event) {
 .rm-card-main { min-height: 88px; background: transparent; border: 0; padding: 8px 0; gap: 8px; }
 .rm-card-main svg { box-sizing: content-box; padding: 10px; background: var(--card); border-radius: 50%; }
 .rm-card.on .rm-card-main { background: transparent; }
-.rm-card.on .rm-card-main svg { background: var(--brand-light); color: var(--brand); }
+.rm-card.on .rm-card-main svg { background: none; color: inherit; }
 .rm-card-name { font-size: 12px; white-space: nowrap; }
 .rm-card-state { display: none; }
 .rm-card-info { position: static; display: flex; margin: 0 auto; min-width: 44px; min-height: 32px; justify-content: center; align-items: center; }
@@ -1436,6 +1437,7 @@ function onAutoSpeedExact(e: Event) {
 .rm-panel :slotted(.dj-toggle) { padding: 16px; background: var(--card); border-radius: var(--radius-lg); }
 
 
-.rm-cards { display: grid; grid-template-columns: repeat(5,minmax(0,1fr)); gap: 6px; }.rm-card { padding: 0; background: none; border: 0; }.rm-card-main { min-height: 94px; width: 100%; padding: 10px 2px; gap: 7px; border: 1px solid var(--border); border-radius: 12px; background: var(--card); color: var(--text-2); }.rm-card.on .rm-card-main { border-color: var(--brand); background: var(--brand-light); color: var(--brand); }.rm-card-main > svg { padding: 0; background: none; border-radius: 0; width: 22px; height: 22px; }.rm-card-state { display: block; font-size: var(--fs-caption); line-height: 1.4; opacity: 1; }.rm-card-name { font-size: 12px; }.rm-card.on .rm-card-state::before { content: '✓ '; }.rm-scene-summary { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding-top: 14px; }.rm-scene-summary strong { font-size: 13px; }.rm-scene-summary p { font-size: 12px; color: var(--text-3); line-height: 1.7; margin: 4px 0 0; }.rm-scene-summary button { flex-shrink: 0; min-height: 44px; border: 0; background: none; color: var(--brand); padding: 8px 0 8px 8px; }.rm-detail { padding: 20px; margin: 0; border: 0; border-radius: 0; background: var(--card); }.rm-detail .rm-toggle,.rm-detail .rm-tune,.rm-detail .segmented button { min-height: 44px; }
+.rm-cards { display: grid; grid-template-columns: repeat(5,minmax(0,1fr)); gap: 6px; }.rm-card { padding: 0; background: none; border: 0; }.rm-card-main { min-height: 94px; width: 100%; padding: 10px 2px; gap: 7px; border: 1px solid transparent; border-radius: var(--radius); background: var(--card); color: var(--text-2); }.rm-card.on .rm-card-main { border-color: transparent; background: var(--brand); color: var(--on-brand); }.rm-card-main > svg { padding: 0; background: none; border-radius: 0; width: 22px; height: 22px; }.rm-card-state { display: block; font-size: var(--fs-caption); line-height: 1.4; opacity: 1; }.rm-card-name { font-size: 12px; }.rm-card.on .rm-card-state::before { content: '✓ '; }.rm-scene-summary { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding-top: 14px; }.rm-scene-summary strong { font-size: 13px; }.rm-scene-summary p { font-size: 12px; color: var(--text-3); line-height: 1.7; margin: 4px 0 0; }.rm-scene-summary button { flex-shrink: 0; min-height: 44px; border: 0; background: none; color: var(--brand); padding: 8px 0 8px 8px; }.rm-detail { padding: 20px; margin: 0; border: 0; border-radius: 0; background: var(--card); }.rm-detail .rm-toggle,.rm-detail .rm-tune,.rm-detail .segmented button { min-height: 44px; }
 
+.rm-guide-title small { font-size: var(--fs-caption); }
 </style>

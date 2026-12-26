@@ -956,7 +956,7 @@ async function batchClearTags() {
     <p v-if="!phone" class="add-books-hint">{{ t(touchPrimary ? 'library.addFormatsHintTouch' : 'library.addFormatsHint') }}<span v-if="activeBooklist"> · {{ t('library.addIntoBooklist', { name: activeBooklist.name }) }}</span></p>
 
     <!-- 手机: 继续阅读 (最近打开的书) -->
-    <section v-if="resumeBook && settings.features.resumeCard !== 'off' && !showBooklistOverview && !activeBooklistId" class="resume card" :class="{ 'cover-only': settings.features.resumeCard === 'cover' }" role="button" tabindex="0" :aria-label="`${t('library.continueReading')}: ${resumeBook.title}`" @click="openBook(resumeBook)" @keydown.enter.prevent="openBook(resumeBook)">
+    <section v-if="resumeBook && settings.features.resumeCard !== 'off' && !showBooklistOverview && !activeBooklistId" class="resume card on-hero" :class="{ 'cover-only': settings.features.resumeCard === 'cover' }" role="button" tabindex="0" :aria-label="`${t('library.continueReading')}: ${resumeBook.title}`" @click="openBook(resumeBook)" @keydown.enter.prevent="openBook(resumeBook)">
       <div class="resume-cover" aria-hidden="true">
         <BookCover :title="shortTitle(resumeBook.title)" :author="shortAuthor(resumeBook.author)" :src="library.coverUrls[resumeBook.id]" />
       </div>
@@ -1033,8 +1033,16 @@ async function batchClearTags() {
       </div>
     </div>
 
+    <nav v-if="!paperMode && library.loaded && !manageMode" class="shelf-filters" :aria-label="t('v2.readingStatus')">
+      <button v-for="state in shelfChoices" :key="state" :class="{ active: !showBooklistOverview && !activeBooklistId && shelfStatus === state }" :aria-pressed="!showBooklistOverview && !activeBooklistId && shelfStatus === state" @click="showBooklistOverview = false; activeBooklistId = ''; shelfStatus = state">{{ t(`v2.shelf.${state}`) }}</button>
+      <button :class="{ active: showBooklistOverview || (!!activeBooklistId && !inSeries) }" :aria-pressed="showBooklistOverview || (!!activeBooklistId && !inSeries)" @click="showBooklists">{{ t('library.booklists') }}</button>
+    </nav>
+    <div v-if="showBooklistOverview && !paperMode" class="booklist-overview-head"><h2>{{ t('v2.myBooklists') }}</h2><button v-if="library.booklists.length" class="list-text-btn" @click="openBooklistManage">{{ t('library.manage') }}</button></div>
+    <SeriesEditor ref="seriesEditor" @saved="seriesSaved" />
+    <SeriesShelf v-if="!paperMode && library.loaded && !manageMode && (kindBooks.length || library.booklists.some(isSeries)) && !showBooklistOverview && (!activeBooklistId || inSeries)" :active="activeBooklistId" :deleting="deleting" @edit="id => seriesEditor?.edit(id)" @delete="deleteBooklist" @read="openBook" @open="openBooklist" />
+
     <!-- 手机: 列表标题 (范围 · 数量 / 排序 / 选择) -->
-    <div v-if="library.loaded && (kindBooks.length || activeBooklist) && !manageMode && !showBooklistOverview && (phone || activeBooklist)" class="list-head">
+    <div v-if="library.loaded && (kindBooks.length || activeBooklist) && !manageMode && !showBooklistOverview && (phone || activeBooklist)" class="list-head" :class="{ 'in-list': activeBooklist && !inSeries }">
       <button v-if="activeBooklist && !inSeries" class="list-text-btn list-back" :aria-label="t('v2.backToBooklists')" @click="showBooklists">‹ {{ t('library.booklists') }}</button><span class="list-scope">{{ listScope }}</span>
       <AppSelect v-model="sortBy" class="list-sort" :aria-label="t('common.sortBy')">
         <option v-if="inSeries" value="series">{{ t('series.sort') }}</option>
@@ -1048,14 +1056,6 @@ async function batchClearTags() {
       </button>
       <button class="list-text-btn" @click="toggleManage">{{ t('library.select') }}</button>
     </div>
-
-      <div v-if="showBooklistOverview && !paperMode" class="booklist-overview-head"><h2>{{ t('v2.myBooklists') }}</h2><button v-if="library.booklists.length" class="list-text-btn" @click="openBooklistManage">{{ t('library.manage') }}</button></div>
-    <nav v-if="!paperMode && library.loaded && !manageMode" class="shelf-filters" :aria-label="t('v2.readingStatus')">
-      <button v-for="state in shelfChoices" :key="state" :class="{ active: !showBooklistOverview && !activeBooklistId && shelfStatus === state }" :aria-pressed="!showBooklistOverview && !activeBooklistId && shelfStatus === state" @click="showBooklistOverview = false; activeBooklistId = ''; shelfStatus = state">{{ t(`v2.shelf.${state}`) }}</button>
-      <button :class="{ active: showBooklistOverview || (!!activeBooklistId && !inSeries) }" :aria-pressed="showBooklistOverview || (!!activeBooklistId && !inSeries)" @click="showBooklists">{{ t('library.booklists') }}</button>
-    </nav>
-    <SeriesEditor ref="seriesEditor" @saved="seriesSaved" />
-    <SeriesShelf v-if="!paperMode && library.loaded && !manageMode && (kindBooks.length || library.booklists.some(isSeries)) && !showBooklistOverview" :active="activeBooklistId" :deleting="deleting" @edit="id => seriesEditor?.edit(id)" @delete="deleteBooklist" @read="openBook" @open="openBooklist" />
 
     <!-- 手机选择模式: 顶部「取消 · 已选 N 本 · 全选」 -->
     <div v-if="phone && manageMode" class="phone-selectbar">
@@ -1414,6 +1414,10 @@ async function batchClearTags() {
           <span class="sheet-ico"><svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M7 18H5a4 4 0 0 1-.6-8 7 7 0 0 1 13.4-2 5 5 0 0 1 1.2 10h-2M12 20V10m-4 4 4-4 4 4"/></svg></span>
           <span class="sheet-text"><span class="sheet-label">{{ t('library.uploadBooklist') }}</span></span>
         </button>
+        <button v-if="!isSeries(activeBooklist)" class="sheet-row edit-series" :disabled="deleting" @click="booklistAction(() => seriesEditor?.edit(activeBooklist!.id))">
+          <span class="sheet-ico"><svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" aria-hidden="true"><path d="M4 5h5v15H4zM10 4h5v16h-5zM17 5l4 1-3 14-4-1" /></svg></span>
+          <span class="sheet-text"><span class="sheet-label">{{ t('series.convert') }}</span><span class="sheet-desc">{{ t('series.intro') }}</span></span>
+        </button>
         <button class="sheet-row" @click="booklistAction(openBooklistManage)">
           <span class="sheet-ico"><svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><path d="M4 6h16M4 12h16M4 18h10"/></svg></span>
           <span class="sheet-text"><span class="sheet-label">{{ t('library.manageBooklists') }}</span></span>
@@ -1517,11 +1521,6 @@ async function batchClearTags() {
     <!-- 管理书单 -->
     <AppModal v-if="showBooklistManage" :title="t('library.manageBooklists')" @close="showBooklistManage = false">
       <div class="booklist-modal dialog-content">
-        <div class="modal-title-row">
-          <button class="btn btn-sm" @click="showBooklistManage = false; openCreateBooklist()">
-            {{ t('library.newBooklist') }}
-          </button>
-        </div>
         <p class="modal-description">{{ t('library.manageBooklistsHint') }}</p>
         <div class="booklist-manage-list" data-order-list>
           <div v-for="(item, index) in orderedBooklists" :key="item.id" class="booklist-manage-row">
@@ -1549,6 +1548,9 @@ async function batchClearTags() {
             {{ t('library.noBooklists') }}
           </p>
         </div>
+        <button class="btn manage-create" @click="showBooklistManage = false; openCreateBooklist()">
+          <span aria-hidden="true">＋</span>{{ t('library.newBooklist') }}
+        </button>
       </div>
     </AppModal>
 
@@ -2658,8 +2660,8 @@ async function batchClearTags() {
   }
   .paper-chip.active,
   :root[data-theme='dark'] .paper-chip.active {
-    background: var(--text);
-    color: var(--bg);
+    background: var(--brand);
+    color: var(--on-brand);
   }
   .paper-chip.ghost {
     background: none;
@@ -2980,21 +2982,22 @@ async function batchClearTags() {
 
 
 @media (max-width: 720px) {
-  .toolbar { margin-bottom: 24px; background: var(--bg); backdrop-filter: none; }
-  .toolbar h1 { font-size: 28px; letter-spacing: -.5px; }
-  .search-field .search { height: 46px; border-radius: var(--radius-pill); background: var(--surface-2); box-shadow: none; font-size: 14px; }
-  .add-fab { background: transparent; color: var(--text-2); box-shadow: none; width: 44px; height: 44px; }
-  .resume { padding: 20px; gap: 20px; margin: 0 0 28px; box-shadow: none; border-radius: var(--radius-lg); align-items: center; }
-  .resume-cover { width: 90px; height: 128px; box-shadow: none; }
+  .toolbar { margin-bottom: 10px; background: var(--bg); backdrop-filter: none; }
+  .search-field .search { height: 46px; border-radius: var(--radius-pill); background: var(--card); box-shadow: none; font-size: 14px; }
+  .add-fab { width: 44px; height: 44px; margin: 0; background: var(--brand); color: var(--on-brand); box-shadow: none; }
+  .add-fab::before { display: none; }
+  .resume { padding: 18px; gap: 18px; margin: 0 0 18px; box-shadow: none; border-radius: var(--radius-lg); align-items: stretch; }
+  .resume:active { background: var(--hero); opacity: .94; }
+  .resume-cover { width: 84px; height: 122px; aspect-ratio: auto; box-shadow: var(--shadow-cover); }
   .resume-cover::after { display: none; }
-  .resume-title { font-size: 20px; margin: 6px 0; }
-  .resume-go { height: 40px; }
-  .resume-track { display: none; }
-  .resume-foot { flex-wrap: wrap; padding-top: 12px; gap: 10px; }
-  .resume-pct { order: 1; }
-  .list-head { margin-bottom: 16px; }
+  .resume-info { padding-block: 2px; }
+  .resume-eyebrow { font-size: 12px; }
+  .resume-title { font-size: 19px; margin: 4px 0 2px; }
+  .resume-go { height: 36px; padding: 0 18px; order: 3; }
+  .resume-foot { padding-top: 12px; gap: 10px; }
+  .list-head { margin-bottom: 10px; }
   .list-scope { font-size: 17px; font-weight: 600; color: var(--text); }
-  .grid { column-gap: 20px; row-gap: 26px; }
+  .grid { column-gap: 18px; row-gap: 24px; }
 }
 @media (max-width: 380px) {
   .resume { gap: 14px; padding: 16px; }
@@ -3005,16 +3008,19 @@ async function batchClearTags() {
 
 
 
-.shelf-filters { display: flex; gap: 6px; margin: 0 0 18px; overflow-x: auto; scrollbar-width: none; }
-.shelf-filters button { flex: 1; min-width: max-content; min-height: 44px; border: 0; border-radius: var(--radius-pill); background: transparent; color: var(--text-2); padding: 8px 12px; }
-.shelf-filters button.active { color: var(--brand); background: var(--brand-light); font-weight: 600; }
+.shelf-filters { display: flex; gap: 4px; margin: 0 0 16px; padding: 4px; border-radius: var(--radius-pill); background: var(--surface-2); overflow-x: auto; scrollbar-width: none; }
+.shelf-filters button { flex: 1; min-width: max-content; min-height: 40px; border: 0; border-radius: var(--radius-pill); background: transparent; color: var(--text-2); padding: 6px 12px; }
+.shelf-filters button.active { color: var(--brand); background: var(--seg-active); font-weight: 600; box-shadow: var(--shadow-sm); }
 @media (min-width: 721px) { .shelf-filters { max-width: 480px; } }
 @media (max-width: 720px) {
-  .toolbar { padding-top: 24px; top: -92px; }
-  .heading { display: grid; grid-template-columns: minmax(0,1fr) auto; height: auto; min-height: 70px; gap: 4px 8px; }
+
+  /* 吸顶时标题区整块滚出: top 必须等于 -(padding-top + .heading 高度); 行高写死, 免得系统字体更高时内容溢出、吸顶后露出一截 */
+  .toolbar { --head-h: 56px; padding-top: 16px; top: calc(-16px - var(--head-h)); }
+  .heading { display: grid; grid-template-columns: minmax(0,1fr) auto; height: var(--head-h); align-content: center; gap: 0 8px; overflow: hidden; }
+  .heading h1, .heading h1 a { line-height: 34px; min-height: 0; }
   .heading h1 { grid-area: 1/1; font-size: clamp(21px, 6.5vw, 26px); }
-  .count { grid-area: 2/1; padding: 0; align-self: start; font-size: 13px; }
-  .today-link { grid-area: 1/2/3/3; margin: 0; font-size: 12px; }
+  .count { grid-area: 2/1; padding: 0; align-self: start; font-size: 12px; line-height: 18px; }
+  .today-link, .today-link.done { grid-area: 1/2/3/3; margin: 0; font-size: 12px; align-self: center; }
   .list-text-btn, .list-sort { min-height: 44px; }
 }
 @media (max-width: 390px) {
@@ -3028,23 +3034,34 @@ async function batchClearTags() {
 
 
 /* Hallmark · approved v3 booklist flow · pre-emit critique: P4 H5 E4 S5 R5 V4 */
-.booklist-overview { margin-top: var(--space-4); }
-.booklist-overview-head { display: flex; align-items: center; justify-content: space-between; gap: var(--space-3); margin: var(--space-5) 0 var(--space-3); }
+.booklist-overview { margin-top: var(--space-1); }
+.booklist-overview-head { display: flex; align-items: center; justify-content: space-between; gap: var(--space-3); min-height: 44px; margin: 0; }
 .booklist-overview-head h2 { margin: 0; font-size: 20px; font-weight: 650; }
 .booklist-tiles { display: grid; gap: var(--space-3); }
 .booklist-tile { display: flex; align-items: center; gap: var(--space-4); width: 100%; min-height: 74px; padding: var(--space-4); border: 1px solid transparent; border-radius: var(--radius-lg); background: var(--card); color: var(--text); text-align: left; cursor: pointer; }
-.booklist-tile-icon { display: grid; place-items: center; flex: none; width: 32px; height: 32px; color: var(--text-2); }
+.booklist-tile-icon { display: grid; place-items: center; flex: none; width: 44px; height: 44px; border-radius: var(--radius); background: var(--brand-light); color: var(--brand); }
 .booklist-tile-copy { display: grid; gap: var(--space-1); flex: 1; min-width: 0; }
 .booklist-tile-copy strong { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 16px; font-weight: 600; }
 .booklist-tile-copy small { font-size: 13px; color: var(--text-3); }
 .booklist-tile-chevron { flex: none; color: var(--text-3); }
 .booklist-tile:active { background: var(--surface-2); }
 .booklist-tile:focus-visible { outline: 2px solid var(--brand); outline-offset: 2px; }
-.booklist-tile:nth-child(even) { background: var(--surface-2); }
 .booklist-create { border-radius: var(--radius-pill); width: 100%; min-height: 48px; margin-top: var(--space-4); gap: var(--space-2); white-space: nowrap; }
 .booklist-overview-empty { margin: var(--space-6) 0; color: var(--text-3); font-size: 14px; line-height: 1.7; }
 .list-back { flex: none; white-space: nowrap; }
 @media (hover: hover) { .booklist-tile:hover { border-color: var(--brand); } }
 
 .resume.cover-only { width: fit-content; padding: var(--space-2); }
+/* 书单里: 第一行 返回 + 书单名 + 操作, 第二行 排序 + 选择 */
+@media (max-width: 720px) {
+  .list-head.in-list { flex-wrap: wrap; }
+  .list-head.in-list .list-back { order: 1; margin-left: calc(-1 * var(--space-2)); }
+  .list-head.in-list .list-scope { order: 2; flex: 1 1 0; font-size: var(--fs-title); }
+  .list-head.in-list .list-icon-btn { order: 3; width: 44px; height: 44px; }
+  .list-head.in-list::after { content: ''; order: 4; flex-basis: 100%; }
+  .list-head.in-list .list-sort { order: 5; margin: 0 auto 0 calc(-1 * var(--space-2)); }
+  .list-head.in-list > .list-text-btn:last-of-type { order: 6; }
+}
+.manage-create { width: 100%; min-height: 48px; margin-top: var(--space-4); color: var(--brand); justify-content: center; }
+.modal-description { margin-top: 0; font-size: var(--fs-small); }
 </style>

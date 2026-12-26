@@ -26,6 +26,7 @@ export interface DjChannel {
   apiKey?: string
   /** own: 模型名; builtin 由服务端决定 (响应头 x-dj-model) */
   model?: string
+  disableThinking?: boolean
 }
 
 export interface DjStreamResult {
@@ -45,6 +46,17 @@ const REASONING_MAX_TOKENS = 8000
 const needsMoreTokens = new Set<string>()
 
 const isSiliconFlow = (url: string) => /siliconflow\.(cn|com)/i.test(url)
+
+/** 自定义网关可能使用模型别名。只有明确拒绝当前字段时，才尝试另一种协议。 */
+function thinkingOptions(base: string, model: string, disable?: boolean): Record<string, unknown>[] {
+  const flag = { enable_thinking: false }
+  if (!disable) return isSiliconFlow(base) ? [flag] : [{}]
+  const typed = { thinking: { type: 'disabled' } }
+  if (/(^|\/)gpt-5\.[1-9]/i.test(model)) return [{ reasoning_effort: 'none' }, {}]
+  if (/(^|\/)(gpt-5|o[1-9])/i.test(model)) return [{ reasoning_effort: 'minimal' }, {}]
+  if (isSiliconFlow(base) || /dashscope\./i.test(base) || /qwen/i.test(model)) return [flag, typed, {}]
+  return [typed, flag, {}]
+}
 
 /** 把底层错误归类: 网络断开 / 中止 / 其他 */
 function classify(e: unknown): DjError {
@@ -127,10 +139,12 @@ export async function streamDianjing(
     const base = channel.baseUrl.trim().replace(/\/+$/, '')
     const model = channel.model?.trim()
     if (!base || !model) throw new DjError('config', 'AI not configured')
-    const reasoningKey = `${base}\n${model}`
+    const variants = thinkingOptions(base, model, channel.disableThinking)
+    let variant = 0
+    const reasoningKey = `${base}\n${model}\n${!!channel.disableThinking}`
     for (;;) {
       const roomy = needsMoreTokens.has(reasoningKey)
-      const chatBody = buildChatBody(body, model, { thinkingFlag: isSiliconFlow(base) ? undefined : false })
+      const chatBody = buildChatBody(body, model, { thinkingFlag: false })
       if (roomy) chatBody.max_tokens = REASONING_MAX_TOKENS
       const res = await fetchRemote(chatCompletionsUrl(base), undefined, {
         method: 'POST',
@@ -139,12 +153,22 @@ export async function streamDianjing(
           accept: 'text/event-stream, application/json',
           ...(channel.apiKey?.trim() ? { authorization: `Bearer ${channel.apiKey.trim()}` } : {}),
         },
-        body: JSON.stringify(compatibleChatBody(chatBody)),
+        body: JSON.stringify({ ...compatibleChatBody(chatBody), ...variants[variant] }),
         signal,
         raw: true,
       })
       if (res.status === 429) throw new DjError('providerRate', 'provider rate limit', 429)
-      if (!res.ok) throw await readError(res)
+      if (!res.ok) {
+        const error = await readError(res)
+        const field = Object.keys(variants[variant])[0]
+        if (variant + 1 < variants.length && (res.status === 400 || res.status === 422)
+            && error.message.toLowerCase().includes(field)
+            && /unsupported|not supported|not (?:allowed|permitted)|unknown|unrecognized|unexpected|invalid|extra inputs|不支持|未知|无效/i.test(error.message)) {
+          variant++
+          continue
+        }
+        throw error
+      }
       let truncated = false
       try {
         for await (const text of readChatStream(res, info => { truncated = info.truncated })) {

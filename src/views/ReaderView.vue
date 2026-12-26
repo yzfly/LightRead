@@ -105,6 +105,7 @@ import { countSpeechChars, recordPace, paceCps, humanizeDuration, finishClock, t
 import { sendSelectionToDevices } from '../services/transfer'
 import { HIGHLIGHT_TEXT_MAX, hitsAnnotation } from '../services/annotationContext'
 import { useNotesTools } from '../composables/useNotesTools'
+import NotesImportButton from '../components/NotesImportButton.vue'
 import NotesExportDialog from '../components/NotesExportDialog.vue'
 import QuoteCardDialog from '../components/QuoteCardDialog.vue'
 import { vAutofocus } from '../directives/autofocus'
@@ -3952,9 +3953,10 @@ onBeforeUnmount(() => {
             <p v-if="!bookmarks.length" class="panel-empty">{{ t('reader.bookmarkEmptyHint') }}</p>
           </template>
         </div>
-        <div v-if="annoTab === 'highlight' && highlights.length" class="anno-foot">
-          <button class="btn btn-sm btn-primary anno-copy-all" @click="notes.copyAll()">{{ t('notes.copyAll', { n: highlights.length }) }}</button>
-          <button class="btn btn-sm" @click="notes.openExport()">{{ t('notes.export') }}</button>
+        <div v-if="annoTab === 'highlight'" class="anno-foot">
+          <button v-if="highlights.length" class="btn btn-sm btn-primary anno-copy-all" @click="notes.copyAll()">{{ t('notes.copyAll', { n: highlights.length }) }}</button>
+          <button v-if="highlights.length" class="btn btn-sm" @click="notes.openExport()">{{ t('notes.export') }}</button>
+          <NotesImportButton :busy="notes.importing" @pick="notes.importMarkdown" />
         </div>
       </template>
 
@@ -4597,6 +4599,7 @@ onBeforeUnmount(() => {
   color: var(--brand);
 }
 .anno-foot {
+  flex-wrap: wrap;
   display: flex;
   gap: var(--space-2);
   padding-top: var(--space-3);

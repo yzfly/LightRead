@@ -98,6 +98,7 @@ function evidenceLines(row: Evidence): string[] {
     <AiChatPanel :chat="chat" help :agent="agent" :choosing="!scope">
       <template #access>
         <div class="access">
+          <span class="access-mark on-hero" aria-hidden="true"><svg viewBox="0 0 24 24" width="26" height="26" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3l1.8 5.2L19 10l-5.2 1.8L12 17l-1.8-5.2L5 10l5.2-1.8zM18.5 16l.8 2.2 2.2.8-2.2.8-.8 2.2-.8-2.2-2.2-.8 2.2-.8z"/></svg></span>
           <h2>{{ t('agent.welcome') }}</h2>
           <p>{{ t('agent.access') }}</p>
           <p>{{ t(chat.state.value.kind === 'ready' && !chat.state.value.online ? 'agent.local' : 'agent.online') }}</p>
@@ -143,14 +144,26 @@ function evidenceLines(row: Evidence): string[] {
 .access {
   display: flex;
   flex-direction: column;
-  gap: 16px;
-  max-width: 460px;
-  margin: auto;
-  padding: 24px 0;
+  gap: 14px;
+  width: 100%;
+  max-width: 520px;
+  max-height: 100%;
+  margin: var(--space-5) auto auto;
+  padding: var(--space-5);
+  border-radius: var(--radius-lg);
+  background: var(--card);
   overflow-y: auto;
   line-height: 1.65;
 }
-.access h2 { font-size: 21px; }
+.access-mark {
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: 52px;
+  height: 52px;
+  border-radius: var(--radius-lg);
+}
+.access h2 { font-size: var(--fs-title); }
 .access p, .access label { color: var(--text-2); font-size: 15px; }
 .access label { display: flex; align-items: center; gap: 10px; min-height: 44px; }
 .access input { width: 24px; height: 24px; flex-shrink: 0; accent-color: var(--brand); }

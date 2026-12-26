@@ -92,7 +92,7 @@ const continueProgress = computed(() => props.continueBook?.progress == null ? n
 </script>
 
 <template>
-  <section class="card today" :class="{ reached }" aria-labelledby="stats-today-status">
+  <section class="card today on-hero" :class="{ reached }" aria-labelledby="stats-today-status">
     <header class="today-heading"><strong>{{ t('v2.todayReading') }}</strong>          <button
             ref="pillEl"
             type="button"
@@ -561,7 +561,7 @@ const continueProgress = computed(() => props.continueBook?.progress == null ? n
   }
 }
 
-.today { padding: 20px; gap: 18px; background: var(--card); }.today-heading { display: flex; align-items: center; justify-content: space-between; gap: 8px; }.today-heading > strong { font-size: 14px; font-weight: 600; }.goal-pill { min-height: 44px; font-size: 12px; padding: 6px 8px; }.today-main { gap: 18px; flex-direction: row; text-align: start; }.ring { width: 112px; height: 112px; }.ring-track,.ring-fill { stroke-width: 6; }.reached .ring-fill { stroke: var(--brand); }.ring-done { background: none; color: var(--brand); padding: 0; font-size: 11px; }.ring-value .n { font-size: 27px; }.ring-value .u { font-size: 10px; }.ring-goal { font-size: 10px; }.today-text { align-items: flex-start; }.status { font-size: 17px; line-height: 1.6; font-weight: 500; }.sub { font-size: 12px; line-height: 1.7; }.streak-chip { background: none; color: var(--text-2); padding: 0; font-size: 12px; font-weight: 400; }.streak-chip svg { display: none; }.chips { margin-top: 0; }.continue { border-top: 1px solid var(--border); border-radius: 0; background: none; padding: 16px 0 0; gap: 10px; }.continue-btn { background: none; border: 1px solid var(--border); color: var(--brand); min-height: 44px; padding: 8px 10px; }.continue-btn svg { display: none; }.continue-title { font-size: 14px; }.goal-opt { min-height: 44px; }
+.today { padding: 20px; gap: 18px; }.today-heading { display: flex; align-items: center; justify-content: space-between; gap: 8px; }.today-heading > strong { font-size: 14px; font-weight: 600; }.goal-pill { min-height: 44px; font-size: 12px; padding: 6px 8px; }.today-main { gap: 18px; flex-direction: row; text-align: start; }.ring { width: 112px; height: 112px; }.ring-track,.ring-fill { stroke-width: 6; }.reached .ring-fill { stroke: var(--brand); }.ring-done { background: none; color: var(--brand); padding: 0; font-size: 11px; }.ring-value .n { font-size: 27px; }.ring-value .u { font-size: 10px; }.ring-goal { font-size: 10px; }.today-text { align-items: flex-start; }.status { font-size: 17px; line-height: 1.6; font-weight: 500; }.sub { font-size: 12px; line-height: 1.7; }.streak-chip { background: none; color: var(--text-2); padding: 0; font-size: 12px; font-weight: 400; }.streak-chip svg { display: none; }.chips { margin-top: 0; }.continue { border-top: 1px solid var(--border); border-radius: 0; background: none; padding: 16px 0 0; gap: 10px; }.continue-btn { background: none; border: 1px solid var(--border); color: var(--brand); min-height: 44px; padding: 8px 10px; }.continue-btn svg { display: none; }.continue-title { font-size: 14px; }.goal-opt { min-height: 44px; }
 @media(max-width:359px) { .today { padding: 16px; }.today-main { gap: 12px; }.ring { width: 100px; height: 100px; }.status { font-size: 15px; }.ring-value .n { font-size: 24px; }.goal-pill { max-width: 170px; white-space: normal; }.continue-btn { font-size: 12px; } }
 
 </style>

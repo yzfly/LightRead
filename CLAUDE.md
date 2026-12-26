@@ -224,7 +224,7 @@ sync-server/           轻阅账号后端 (Cloudflare Worker + D1 + R2, sync.jia
 
 - 官网 https://code.jiangshu.ai/LightRead/ 是对外唯一入口：GitHub 仓库 homepage、README、应用「关于」页与手册的「在网页上看」都指向它；以后 App 的说明页、帮助链接一律跳官网（地址集中在 `src/services/siteLinks.ts`）。页面同时写给人和 AI 看：JSON-LD、`llms.txt` / `llms-full.txt`、每章 `.md` 原文、sitemap。
 - 源码 `site/index.html`（手写首页，读书气质 + 磨砂玻璃）+ `scripts/build-site.mjs`（把 `docs/manual` 等渲染成 `manual/*.html`、`docs/*.html`，输出 `site-dist/`）。`.github/workflows/pages.yml` 在 site / 手册 / 版本文件改动后发布到 GitHub Pages。新增站内文档要同时改 `build-site.mjs` 的 `PAGES` 与 `siteLinks.ts`（`npm run test:site-links` 校验）。
-- 固定下载链接 `https://code.jiangshu.ai/LightRead/download/<windows|windows-arm64|mac|mac-intel|linux|linux-deb|linux-rpm|linux-arm64|linux-arm64-deb|linux-arm64-rpm|android>` 始终 302 到最新版（`?mirror=gitcode` 走镜像，`/download/latest.json` 给机器读），由 Cloudflare Worker `download-worker/`（路由 `code.jiangshu.ai/LightRead/download*`）提供，版本挑选复用 `src/services/aboutLinks.ts`，发版后无需改动。部署：`cd download-worker && CLOUDFLARE_API_TOKEN=$(cat ~/.config/tokenssh-ai/cloudflare-workers-token) npx wrangler deploy -c wrangler.jsonc`。
+- 固定下载链接 `https://code.jiangshu.ai/LightRead/download/<windows|windows-arm64|mac|mac-intel|linux|linux-deb|linux-rpm|linux-arm64|linux-arm64-deb|linux-arm64-rpm|android>` 始终 302 到最新版（大陆访问自动走 CNB，`?mirror=cn|gitcode|github` 指定线路，`/download/latest.json` 给机器读），由 Cloudflare Worker `download-worker/`（路由 `code.jiangshu.ai/LightRead/download*`）提供，版本挑选复用 `src/services/aboutLinks.ts`，发版后无需改动。部署：`cd download-worker && CLOUDFLARE_API_TOKEN=$(cat ~/.config/tokenssh-ai/cloudflare-workers-token) npx wrangler deploy -c wrangler.jsonc`。
 
 ## 账号后端部署
 
@@ -279,6 +279,7 @@ sync-server/           轻阅账号后端 (Cloudflare Worker + D1 + R2, sync.jia
 
 ### 镜像与保留
 
+- **国内先 CNB，再 GitCode，最后 GitHub（2026-12-26 用户要求，见 `docs/cnb-mirror.md`）**：GitHub Release 公开后在本机运行 `scripts/mirror-cn.sh vX.Y.Z app-vX.Y.Z`，同时传 CNB（`langgpt/LightRead`，本机 `cnb` CLI 已登录）和 GitCode，都逐个回下载校验、可重复执行。CNB 额度用完时下载会怎样官方没写明，所以 `download-worker` 跳转前实际取文件的第一个字节，应用按报错 / 卡住 / 过慢换源，不要改成只认某个错误码。换源规则改动后要重新部署 `download-worker`。CNB 拒绝带 `Origin` 的请求，应用请求它时去掉这个头。
 - **GitCode**（`langgpt/LightRead`，GitCode 没有 yzfly 用户；应用内 `MIRROR_REPO` 指向它；上面的 `tts-models` Release 只给已发布的旧版本下载 Kokoro 语音包，新代码不再引用，旧版本没人用之前保留）：公开后由 `mirror-gitcode` job 同步，逐个回下载校验 SHA-256，`SHA256SUMS` 最后上传；更新器只采用带 `SHA256SUMS` 的镜像版本。未配置 secret `GITCODE_TOKEN` 时（当前就是这样），release workflow 结束后**直接**在本机运行 `scripts/mirror-gitcode-cli.sh <tag>`（幂等）：本机 GitCode CLI 已登录 langgpt（`~/.config/gc/auth.json`），缺 tag 时脚本自己推送，不需要再找令牌、查 jiangshu-infra 或等 pull 镜像。桌面和 App 各保留最新版。镜像校验完成后，脚本只列出旧版。清理 GitCode 旧安装包一律通过 MacAir 的 Ego Browser 操作，按完整标签核对后只删旧发行版，保留 Git 标签、字体和语音资源。镜像失败不影响 GitHub Release，不要把镜像变成 publish 的前置条件。详见 `docs/gitcode-mirror.md`。
 - **包管理器**（winget `yzfly.LightRead`、Homebrew `lightread`、AUR `lightread-bin`、Flathub `io.github.yzfly.LightRead`）：清单在 `packaging/`，桌面版公开后 `distribute.yml` 用 `packaging/bump.mjs` 换到新版本并推给各渠道，没配 secret 的渠道跳过；只推 GitHub latest。首次上架要主人手动做，步骤与 secret 见 `docs/distribution.md`。Flatpak 构建设 `LIGHTREAD_DISTRIBUTION=flatpak`（前端 `updatesManagedBy()`，不检查更新）并用 Cargo 特性 `portal-dialog`（对话框走 xdg-desktop-portal，清单不申请文件系统权限）；新增更新入口或文件选择时两种构建都要考虑。
 - **GitHub**（2026-10-05 用户定）：每条线保留最新版与各小版本的最后一版，其余 Release 删除，git tag 保留。

@@ -99,6 +99,7 @@ import { countSpeechChars, recordPace, paceCps, humanizeDuration, finishClock, t
 import { sendSelectionToDevices } from '../../services/transfer/index.ts'
 import { HIGHLIGHT_TEXT_MAX, hitsAnnotation } from '../../services/annotationContext.ts'
 import { useNotesTools } from '../../composables/useNotesTools.ts'
+import NotesImportButton from '../../components/NotesImportButton.vue'
 import NotesExportDialog from '../../components/NotesExportDialog.vue'
 import QuoteCardDialog from '../../components/QuoteCardDialog.vue'
 import { pdfOpenView } from '../../services/pdfReflow/viewMode'
@@ -2756,6 +2757,7 @@ onBeforeUnmount(() => tapGate.cancel())
 
 /** 第一次用单手翻页时说明一次手势 (每台设备一次) */
 const ONE_HAND_TIP_KEY = 'lightread.oneHandTip'
+let hideOneHandTip: (() => void) | undefined
 function showOneHandTip() {
   try {
     if (localStorage.getItem(ONE_HAND_TIP_KEY)) return
@@ -2763,7 +2765,7 @@ function showOneHandTip() {
   } catch {
     return
   }
-  toast(t('reader.oneHandTip'))
+  hideOneHandTip = toast(t('reader.oneHandTip'))
 }
 
 /**
@@ -3483,6 +3485,8 @@ onBeforeUnmount(() => {
   view?.close?.()
   view?.remove()
 })
+/** 打开任何面板就收起单手翻页提示, 免得盖住面板标题 (sheetOpen 依赖 modes / dj, 所以放在最后) */
+watch(() => sheetOpen.value || jumpOpen.value, open => { if (open) hideOneHandTip?.() })
 </script>
 
 <template>
@@ -4046,9 +4050,10 @@ onBeforeUnmount(() => {
             <p v-if="!bookmarks.length" class="panel-empty">{{ t('reader.bookmarkEmptyHint') }}</p>
           </template>
         </div>
-        <div v-if="annoTab === 'highlight' && highlights.length" class="anno-foot">
-          <button class="btn btn-sm btn-primary anno-copy-all" @click="notes.copyAll()">{{ t('notes.copyAll', { n: highlights.length }) }}</button>
-          <button class="btn btn-sm" @click="notes.openExport()">{{ t('notes.export') }}</button>
+        <div v-if="annoTab === 'highlight'" class="anno-foot">
+          <button v-if="highlights.length" class="btn btn-sm btn-primary anno-copy-all" @click="notes.copyAll()">{{ t('notes.copyAll', { n: highlights.length }) }}</button>
+          <button v-if="highlights.length" class="btn btn-sm" @click="notes.openExport()">{{ t('notes.export') }}</button>
+          <NotesImportButton :busy="notes.importing" @pick="notes.importMarkdown" />
         </div>
       </template>
 
@@ -4060,9 +4065,9 @@ onBeforeUnmount(() => {
           <input v-model="searchQuery" class="input" type="search" :placeholder="t('reader.searchPlaceholder')" />
         </form>
         <div class="search-opts">
-          <button type="button" class="search-opt" :class="{ active: searchOpts.caseSensitive }" :title="t('reader.matchCase')" @click="toggleSearchOpt('caseSensitive')">Aa</button>
-          <button type="button" class="search-opt" :class="{ active: searchOpts.wholeWord }" :title="t('reader.wholeWord')" @click="toggleSearchOpt('wholeWord')">\b</button>
-          <button type="button" class="search-opt" :class="{ active: searchOpts.regex }" :title="t('reader.useRegex')" @click="toggleSearchOpt('regex')">.*</button>
+          <button type="button" class="search-opt" :class="{ active: searchOpts.caseSensitive }" :title="t('reader.matchCase')" :aria-pressed="searchOpts.caseSensitive" @click="toggleSearchOpt('caseSensitive')">{{ t('reader.matchCase') }}</button>
+          <button type="button" class="search-opt" :class="{ active: searchOpts.wholeWord }" :title="t('reader.wholeWord')" :aria-pressed="searchOpts.wholeWord" @click="toggleSearchOpt('wholeWord')">{{ t('reader.wholeWord') }}</button>
+          <button type="button" class="search-opt" :class="{ active: searchOpts.regex }" :title="t('reader.useRegex')" :aria-pressed="searchOpts.regex" @click="toggleSearchOpt('regex')">{{ t('reader.useRegex') }}</button>
           <span v-if="searching" class="search-count">{{ Math.round(searchProgress * 100) }}%</span>
           <span v-else-if="searchQuery && searchResults.length" class="search-count">
             {{ t('reader.resultCount', { n: searchResults.length }) }}{{ searchTruncated ? '+' : '' }}
@@ -4671,6 +4676,7 @@ onBeforeUnmount(() => {
   color: var(--brand);
 }
 .anno-foot {
+  flex-wrap: wrap;
   display: flex;
   gap: var(--space-2);
   padding-top: var(--space-3);
@@ -4692,20 +4698,24 @@ onBeforeUnmount(() => {
   display: flex;
   gap: 4px;
   margin-bottom: 10px;
+  padding: 3px;
+  border-radius: var(--radius-pill);
+  background: var(--surface-2);
 }
 .anno-tabs button {
   flex: 1;
   height: 30px;
   border: none;
-  border-radius: 6px;
+  border-radius: var(--radius-pill);
   background: none;
   color: var(--text-2);
   font-size: 13px;
 }
 .anno-tabs button.active {
-  background: var(--brand-light);
+  background: var(--seg-active);
   color: var(--brand);
-  font-weight: 500;
+  font-weight: 600;
+  box-shadow: var(--shadow-sm);
 }
 .note-input {
   width: 100%;
@@ -5019,20 +5029,20 @@ onBeforeUnmount(() => {
 }
 .search-opts {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: 6px;
   margin-bottom: 8px;
 }
 .search-opt {
-  height: 24px;
-  min-width: 30px;
-  padding: 0 6px;
+  height: 44px;
+  min-width: 52px;
+  padding: 0 var(--space-3);
   border: 1px solid var(--border);
-  border-radius: 5px;
+  border-radius: var(--radius-pill);
   background: var(--card);
   color: var(--text-3);
-  font-size: 12px;
-  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: var(--fs-small);
 }
 .search-opt.active {
   background: var(--brand-light);
@@ -5078,22 +5088,26 @@ onBeforeUnmount(() => {
 .seg {
   display: flex;
   flex: 1;
-  border: 1px solid var(--border);
-  border-radius: 6px;
-  overflow: hidden;
+  min-width: 0;
+  padding: 3px;
+  border: 0;
+  border-radius: var(--radius-pill);
+  background: var(--surface-2);
 }
 .seg button {
   flex: 1;
   height: 30px;
   border: none;
-  background: var(--card);
+  border-radius: var(--radius-pill);
+  background: transparent;
   color: var(--text-2);
   font-size: 13px;
 }
 .seg button.active {
-  background: var(--brand-light);
+  background: var(--seg-active);
   color: var(--brand);
   font-weight: 500;
+  box-shadow: var(--shadow-sm);
 }
 .bar.hidden {
   opacity: 0;
@@ -5297,8 +5311,9 @@ onBeforeUnmount(() => {
 }
 
 
-.reader-panel-close { position: absolute; top: 10px; right: 12px; z-index: 1; }
-.panel > h3, .panel .anno-tabs { padding-right: 38px; min-height: 40px; }
+.reader-panel-close { position: absolute; top: 16px; right: 12px; z-index: 1; border-radius: var(--radius-pill); }
+.panel > h3, .panel .anno-tabs { margin-right: 48px; min-height: 44px; }
+.panel > h3 { display: flex; align-items: center; font-size: var(--fs-title); font-weight: var(--fw-semibold); }
 .listen-entry { position: absolute; z-index: 10; bottom: calc(var(--footer-h) + var(--safe-bottom) + 20px); right: max(20px, var(--lr-safe-right)); border: 1px solid var(--border); background: var(--card); color: var(--text-2); border-radius: var(--radius-pill); padding: 12px; display: flex; gap: 8px; align-items: center; min-height: 48px; box-shadow: var(--shadow-sm); }
 .tts-panel { width: min(460px, calc(100% - 24px)); background: var(--bg); color: var(--text); gap: 18px; border: 0; }
 .tts-head { min-height: 44px; flex-shrink: 0; }
@@ -5354,8 +5369,9 @@ onBeforeUnmount(() => {
 @media (prefers-reduced-motion: reduce) { .listen-line-enter-active, .listen-line-leave-active { transition: none; } }
 .listen-setting-body { padding: 20px; display: flex; flex-direction: column; gap: 20px; }
 .listen-setting-body .tts-row .input { min-height: 44px; height: auto; }
-.listen-setting-body .seg { flex-wrap: wrap; gap: 8px; }
-.listen-setting-body .seg button { min-height: 44px; flex: 1 0 60px; border-radius: var(--radius-pill); }
+.listen-setting-body .seg { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: var(--space-2); padding: 0; border: 0; background: none; }
+.listen-setting-body .seg button { height: 48px; justify-content: center; border-radius: var(--radius-lg); background: var(--surface-2); color: var(--text); font-size: var(--fs-body); }
+.listen-setting-body .seg button.active { background: var(--brand-soft); color: var(--brand); outline: 1.5px solid var(--brand); outline-offset: -1.5px; }
 @media (max-width: 720px) {
   .bar.top { background: var(--card); }
   .bar-actions { gap: 0; }
@@ -5365,7 +5381,8 @@ onBeforeUnmount(() => {
   .tts-panel::before { display: none; }
   .tts-head { position: sticky; top: calc(-8px - var(--safe-top)); background: var(--bg); z-index: 1; padding-block: 4px; }
   .listen-cover { width: clamp(120px, 19vh, 172px); height: clamp(168px, 26.6vh, 241px); }
-  .panel { background: var(--bg); border: 0; }
+  .panel { background: var(--bg); border: 0; padding: 18px max(20px, var(--lr-safe-right)) calc(16px + var(--safe-bottom)) max(20px, var(--lr-safe-left)); }
+  .dock button { border-radius: var(--radius); }
   .listen-entry span { display: none; }
 }
 
@@ -5387,7 +5404,7 @@ onBeforeUnmount(() => {
 
 
 .reader { --footer-h: 144px; }
-.progress-meta { display: flex; align-items: center; justify-content: space-between; gap: 12px; min-width: 0; min-height: 32px; width: 100%; }.progress-chapter { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--text-3); font-size: 11px; }.progress-meta .progress-label { flex: 0 0 auto; min-width: 0; max-width: none; width: auto; white-space: nowrap; font-variant-numeric: tabular-nums; font-size: 12px; padding: 4px 0 4px 8px; height: 32px; }.page-number { white-space: nowrap; }.progress-row { display: grid; grid-template-columns: 44px minmax(0,1fr) 44px; gap: 4px; width: 100%; }.slider-wrap { width: 100%; min-width: 0; }.slider { width: 100%; height: 44px; }.bar.bottom { gap: 0; }
+.progress-meta { padding-inline: 12px; display: flex; align-items: center; justify-content: space-between; gap: 12px; min-width: 0; min-height: 32px; width: 100%; }.progress-chapter { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--text-3); font-size: 11px; }.progress-meta .progress-label { flex: 0 0 auto; min-width: 0; max-width: none; width: auto; white-space: nowrap; font-variant-numeric: tabular-nums; font-size: 12px; padding: 4px 0 4px 8px; height: 32px; }.page-number { white-space: nowrap; }.progress-row { display: grid; grid-template-columns: 44px minmax(0,1fr) 44px; gap: 4px; width: 100%; }.slider-wrap { width: 100%; min-width: 0; }.slider { width: 100%; height: 44px; }.bar.bottom { gap: 0; }
 .jump-pop.progress-settings { position: static; inset: auto; width: auto; max-width: none; padding: 20px; box-shadow: none; border: 0; border-radius: 0; display: grid; gap: 14px; }.jump-overview { display: flex; align-items: center; justify-content: space-between; gap: 12px; font-variant-numeric: tabular-nums; }.jump-overview > div { display: grid; gap: 6px; }.jump-overview small { font-size: 12px; color: var(--text-3); }.jump-overview strong { font-size: 32px; font-weight: 600; }.jump-overview > span { font-size: 12px; color: var(--text-2); text-align: end; }.jump-chapter { margin: 0; font-size: 13px; color: var(--text-2); line-height: 1.6; overflow-wrap: anywhere; }.jump-slider { width: 100%; height: 44px; margin: 0; accent-color: var(--brand); }.jump-tabs { display: flex; }.jump-tabs button { flex: 1; min-height: 44px; }.jump-field-label { font-size: 13px; }.jump-form { min-width: 0; }.jump-input { min-height: 44px; min-width: 0; }.jump-total { white-space: nowrap; }.jump-form .btn,.jump-undo { min-height: 44px; }.jump-meta,.jump-hint { margin: 0; line-height: 1.7; }
 .listen-cover { width: 132px; height: 185px; margin: 4px auto; }.listen-hero h2 { font-size: 18px; }.listen-options { display: grid; grid-template-columns: repeat(3,minmax(0,1fr)); gap: 8px; }.listen-options button { border: 1px solid var(--border); border-radius: 12px; background: var(--card); gap: 5px; padding: 12px 4px; min-height: 82px; }.listen-options svg { width: 18px; height: 18px; }.listen-options small { font-size: 11px; color: var(--text-3); }.listen-options strong { font-size: 13px; font-weight: 600; color: var(--text); max-width: 100%; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }.tts-progress-head,.tts-progress-sub { flex-wrap: wrap; gap: 4px 12px; }.tts-progress-eta { margin-left: auto; }.tts-progress-sub > span { white-space: normal; }.listen-setting-body .tts-row { min-width: 0; }.tts-panel { padding-inline: max(20px,var(--lr-safe-left)); }
 /* 横屏手机 (高度不足 500px): 侧边面板只有约 270px 高, 封面会占掉大半, 播放键要滚两屏才看到。

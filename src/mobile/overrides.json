@@ -5,6 +5,7 @@
   "components/BookCard.vue",
   "components/ConfirmHost.vue",
   "components/DianjingToggle.vue",
+  "components/NavBack.vue",
   "components/ReadingModePanel.vue",
   "components/ToastHost.vue",
   "components/TypographyPanel.vue",
