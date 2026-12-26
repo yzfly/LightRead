@@ -92,7 +92,7 @@ const continueProgress = computed(() => props.continueBook?.progress == null ? n
 </script>
 
 <template>
-  <section class="card today on-hero" :class="{ reached }" aria-labelledby="stats-today-status">
+  <section class="card today" :class="{ reached }" aria-labelledby="stats-today-status">
     <header class="today-heading"><strong>{{ t('v2.todayReading') }}</strong>          <button
             ref="pillEl"
             type="button"

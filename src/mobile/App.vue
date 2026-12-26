@@ -141,7 +141,7 @@ const settingsNav = { path: '/settings', labelKey: 'nav.settings', icon: 'M4 7h9
       <div class="logo" aria-hidden="true">
         <svg viewBox="0 0 48 48" width="30" height="30">
           <defs>
-            <linearGradient id="logo-bg" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#3b74e6" /><stop offset="1" stop-color="#1f4db9" /></linearGradient>
+            <linearGradient id="logo-bg" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#3B82FF" /><stop offset="1" stop-color="#0F4FE3" /></linearGradient>
           </defs>
           <rect width="48" height="48" rx="11" fill="url(#logo-bg)" />
           <g transform="translate(24 25.6) scale(1.5) translate(-12 -12.4)">
@@ -709,7 +709,6 @@ const settingsNav = { path: '/settings', labelKey: 'nav.settings', icon: 'M4 7h9
   .sidebar { padding: 6px 8px calc(6px + var(--lr-safe-bottom)); border-top-color: var(--border); box-shadow: none; }
   .nav-item { font-size: 11px; gap: 3px; height: 52px; }
   .nav-item svg { box-sizing: content-box; width: 22px; height: 22px; padding: 3px 14px; border-radius: var(--radius-pill); transition: background var(--dur) var(--ease); }
-  .nav-item.router-link-active svg { background: var(--brand-light); }
   .nav-item.router-link-active::before { display: none; }
   .sidebar-settings { height: 52px; }
   .sidebar-settings-badge { top: 2px; right: 10px; }

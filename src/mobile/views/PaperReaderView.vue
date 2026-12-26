@@ -7232,7 +7232,7 @@ onBeforeUnmount(() => clearTimeout(phoneBarsTimer))
   outline: 1px dashed rgba(64, 128, 255, 0.55);
 }
 .pm-block.pm-original {
-  background: #eef3fb;
+  background: #eef4ff;
   color: #333;
 }
 .pt-card {

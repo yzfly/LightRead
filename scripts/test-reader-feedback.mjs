@@ -951,3 +951,20 @@ import './test-feedback-20261225.mjs'
 
 // 2026-12-25 换设备后需要把 Markdown 书摘和想法导回同一本书。
 import './test-notes-import.mjs'
+
+// 2026-12-26 (App 2.26.0, feedback 119b9b47, 4b5242a1, c46e2199): the all-blue palette with a large blue
+// "continue reading" / "today" panel felt heavy; readers asked for the earlier neutral look.
+test('App palette stays neutral: grey surfaces, no large coloured panel', () => {
+  const css = read('src/mobile/styles/main.css')
+  const spread = hex => { const c = [1, 3, 5].map(i => parseInt(hex.slice(i, i + 2), 16)); return Math.max(...c) - Math.min(...c) }
+  for (const head of ['\n:root {', "\n:root[data-theme='dark'] {"]) {
+    const block = css.slice(css.indexOf(head), css.indexOf('\n}', css.indexOf(head)))
+    for (const token of ['bg', 'card', 'surface-2', 'surface-3', 'border']) {
+      const hex = new RegExp(`--${token}: (#[0-9a-f]{6});`).exec(block)[1]
+      assert.ok(spread(hex) <= 16, `--${token} ${hex} is tinted`)
+    }
+  }
+  for (const file of ['views/LibraryView.vue', 'components/stats/TodayCard.vue', 'views/SettingsView.vue', 'styles/main.css']) {
+    assert.doesNotMatch(read(`src/mobile/${file}`), /on-hero|--hero\b/, file)
+  }
+})

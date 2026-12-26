@@ -1578,7 +1578,7 @@ const APPEARANCE_OPTIONS = [
     <section v-show="showSection('about')" id="settings-about" class="card section" aria-labelledby="settings-about-heading">
       <h2 id="settings-about-heading" tabindex="-1">{{ t('settings.about') }}</h2>
 
-      <div class="app-identity on-hero">
+      <div class="app-identity">
         <img class="app-icon" src="/icon-192.png" alt="LightRead" />
         <div class="app-meta">
           <div class="app-name">
@@ -3436,10 +3436,10 @@ h2:focus {
 .pl-group { border-radius: var(--radius-lg); box-shadow: none; }
 .pl-label { padding: var(--space-5) var(--space-1) var(--space-2); font-weight: var(--fw-medium); }
 .pl-row { min-height: 60px; padding: 12px 16px; }
-.pl-ico { width: 34px; height: 34px; border-radius: var(--radius-icon); background: var(--brand-light); color: var(--brand); }
+.pl-ico { width: 34px; height: 34px; border-radius: var(--radius-icon); background: var(--surface-2); color: var(--text); }
 .pl-row + .pl-row::before { left: 62px; }
 :root[data-theme='dark'] :is(.pl-account, .pl-group) { box-shadow: var(--hairline); }
-.wish-entry { width: 100%; min-height: 56px; display: flex; align-items: center; gap: var(--space-3); padding: var(--space-3) var(--space-4); border: 0; border-radius: var(--radius); background: var(--brand-light); color: var(--text); text-align: left; }
+.wish-entry { width: 100%; min-height: 56px; display: flex; align-items: center; gap: var(--space-3); padding: var(--space-3) var(--space-4); border: 0; border-radius: var(--radius); background: var(--surface-2); color: var(--text); text-align: left; }
 
 /* 二级页: 分区本身不再是一张大卡片, 由里面的组各自成卡 */
 .section-foot { margin: 0; padding: var(--space-3) 0; font-size: var(--fs-caption); line-height: 1.6; color: var(--text-3); }
@@ -3452,9 +3452,7 @@ h2:focus {
   .group-card { margin-bottom: var(--space-3); padding: var(--space-4); border-radius: var(--radius-lg); background: var(--card); }
   .group-card > :deep(:first-child) { margin-top: 0; }
   .group-card .ai-actions { padding-bottom: 0; margin-bottom: calc(-1 * var(--space-2)); }
-  .app-identity.on-hero { margin: 0 0 var(--space-3); padding: var(--space-5) var(--space-4); border-radius: var(--radius-lg); }
-  .app-identity.on-hero .env-chip { background: var(--surface-2); color: var(--text-2); }
-  .app-identity.on-hero .app-icon { box-shadow: none; outline: 2px solid var(--border-strong); }
+  .phone-sub .app-identity { margin: 0 0 var(--space-3); padding: var(--space-5) var(--space-4); border-radius: var(--radius-lg); }
   .phone-sub #settings-about :deep(.about-links-block) { gap: var(--space-3); margin: 0 0 var(--space-3); }
   .phone-sub #settings-about :deep(.block) { padding: var(--space-4); border-radius: var(--radius-lg); background: var(--card); }
   .phone-sub #settings-about :deep(:is(.block-title, .diagnostics-title)) { margin-bottom: var(--space-3); color: var(--text); font-size: var(--fs-subtitle); }

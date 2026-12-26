@@ -32,11 +32,11 @@
   --shadow-3: var(--shadow-lg);
 
   /* 品牌 */
-  /* 青花: 钴蓝为唯一强调色, 釉白打底, 文字用同一色相的墨蓝 */
-  --brand: #2456c9;
-  --brand-hover: #1d48ac;
-  --brand-active: #183c91;
-  --brand-light: #e4ecfd;
+  /* Neutral greys with one restrained blue accent. Readers rejected the all-blue 2.26.0 palette (2026-12-26): no large blue areas */
+  --brand: #0066cf;
+  --brand-hover: #0054ad;
+  --brand-active: #004590;
+  --brand-light: #dceeff;
   --brand-soft: color-mix(in srgb, var(--brand) 10%, transparent);
   --on-brand: #ffffff;
   /* 二维码: 深色模式下也保持白底深色模块, 否则部分扫码器认不出反色码 (不在深色主题里重定义) */
@@ -44,17 +44,17 @@
   --qr-fg: #111418;
 
   /* 表面与文字 */
-  --bg: #f3f7fd;
+  --bg: #f3f5f8;
   --card: #ffffff;
-  --surface-2: #ebf1fa;   /* 悬停 / 次级面板 */
-  --surface-3: #dde6f4;   /* 按下 / 轨道 */
-  --text: #13213a;
-  --text-2: #475772;
-  --text-3: #5c6c88;      /* ≥4.5:1 于 --bg 与白底 */
-  --border: #e0e8f3;
-  --border-strong: #c4d1e4;
-  --overlay: rgba(12, 24, 52, 0.46);
-  --skeleton: #e6edf7;
+  --surface-2: #ebeff3;   /* 悬停 / 次级面板 */
+  --surface-3: #e6e8ec;   /* 按下 / 轨道 */
+  --text: #202a36;
+  --text-2: #535f6d;
+  --text-3: #697787;      /* ≥4.5:1 于白底 */
+  --border: #e3e7ed;
+  --border-strong: #cfd3da;
+  --overlay: rgba(17, 20, 26, 0.48);
+  --skeleton: #e9ebef;
   --skeleton-shine: rgba(255, 255, 255, 0.7);
 
   /* 手机书格: 无封面的生成封面 (纸色 + 墨色, 按书名哈希取一组) */
@@ -64,8 +64,8 @@
   --cover-paper-3: #ecdcd4; --cover-ink-3: #6a3b2e;
   --cover-paper-4: #e4dfec; --cover-ink-4: #45395c;
   --cover-paper-5: #e9e6df; --cover-ink-5: #3f3b33;
-  --cover-edge: rgba(24, 52, 110, 0.08);
-  --cover-shadow: 0 1px 2px rgba(24, 52, 110, 0.1), 0 6px 14px -4px rgba(24, 52, 110, 0.18);
+  --cover-edge: rgba(29, 33, 41, 0.08);
+  --cover-shadow: 0 1px 2px rgba(29, 33, 41, 0.1), 0 6px 14px -4px rgba(29, 33, 41, 0.18);
 
   /* 状态 */
   --danger: #e5383b;
@@ -74,12 +74,6 @@
   --success-soft: color-mix(in srgb, var(--success) 10%, transparent);
   --warning: #b45309;
   --warning-soft: color-mix(in srgb, var(--warning) 10%, transparent);
-
-  /* 主视觉面 (继续阅读 / 今日阅读 / 关于): 钴蓝釉面 + 海水纹, 每屏最多一块, 用 .on-hero 换字色 */
-  --hero-wave: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='56' height='28' viewBox='0 0 56 28' fill='none' stroke='%23fff' stroke-opacity='.2'%3E%3Cpath d='M0 28a28 28 0 0 1 56 0M8 28a20 20 0 0 1 40 0M16 28a12 12 0 0 1 24 0M-28 14a28 28 0 0 1 56 0M-20 14a20 20 0 0 1 40 0M-12 14a12 12 0 0 1 24 0M28 14a28 28 0 0 1 56 0M36 14a20 20 0 0 1 40 0M44 14a12 12 0 0 1 24 0'/%3E%3C/svg%3E");
-  --hero-from: #1f4db9;
-  --hero-to: #3b74e6;
-  --hero: linear-gradient(100deg, var(--hero-from) 42%, rgba(31, 77, 185, 0.25)), var(--hero-wave), linear-gradient(var(--hero-to), var(--hero-to));
 
   /* 圆角: 控件 12 · 卡片 18 · 底部面板 26 */
   --radius-sm: 8px;
@@ -100,12 +94,10 @@
   --space-10: 40px;
 
   /* 阴影 */
-  --shadow-sm: 0 1px 2px rgba(24, 52, 110, 0.05);
-  --shadow: 0 2px 8px rgba(24, 52, 110, 0.06);
-  --shadow-md: 0 4px 14px rgba(24, 52, 110, 0.1);
-  --shadow-lg: 0 8px 28px rgba(24, 52, 110, 0.14);
-  /* 深蓝主视觉上的封面 */
-  --shadow-cover: 0 8px 20px -6px rgba(6, 18, 52, 0.55);
+  --shadow-sm: 0 1px 2px rgba(29, 33, 41, 0.05);
+  --shadow: 0 2px 8px rgba(29, 33, 41, 0.06);
+  --shadow-md: 0 4px 14px rgba(29, 33, 41, 0.1);
+  --shadow-lg: 0 8px 28px rgba(29, 33, 41, 0.14);
   /* 深色下卡片的细边 */
   --hairline: inset 0 0 0 1px var(--border);
   /* 分段控件选中项: 浅色浮起为白, 深色浮起为更亮的一层 */
@@ -176,27 +168,24 @@
 :root[data-theme='dark'] {
   color-scheme: dark;
   --seg-active: var(--surface-3);
-  --brand: #8fb3ff;
-  --brand-hover: #a9c5ff;
-  --brand-active: #7aa2f7;
-  --brand-light: #1e3159;
+  --brand: #5b8dff;
+  --brand-hover: #79a2ff;
+  --brand-active: #4a7af0;
+  --brand-light: #1c2a47;
   --brand-soft: color-mix(in srgb, var(--brand) 16%, transparent);
-  --on-brand: #0b1c3f;
-  --hero-from: #1b3a80;
-  --hero-to: #2c57b0;
-  --hero: linear-gradient(100deg, var(--hero-from) 42%, rgba(27, 58, 128, 0.25)), var(--hero-wave), linear-gradient(var(--hero-to), var(--hero-to));
+  --on-brand: #ffffff;
 
-  --bg: #0c1422;
-  --card: #141f32;
-  --surface-2: #1c2940;
-  --surface-3: #283750;
-  --text: #e7edf8;
-  --text-2: #aebbd1;
-  --text-3: #8a99b3;
-  --border: #22304a;
-  --border-strong: #37486a;
-  --overlay: rgba(2, 6, 16, 0.64);
-  --skeleton: #1c2940;
+  --bg: #121417;
+  --card: #1b1e23;
+  --surface-2: #23272e;
+  --surface-3: #2c313a;
+  --text: #e8eaee;
+  --text-2: #b0b7c2;
+  --text-3: #858e9b;
+  --border: #2b3038;
+  --border-strong: #3b414c;
+  --overlay: rgba(0, 0, 0, 0.6);
+  --skeleton: #262a31;
   --skeleton-shine: rgba(255, 255, 255, 0.06);
 
   --cover-paper-0: #3a3226; --cover-ink-0: #e6d5b8;
@@ -223,18 +212,18 @@
    普通声明里的 color-mix 由构建期 PostCSS 插件 (vite.legacy.ts) 自动插入回退。 */
 @supports not (color: color-mix(in srgb, red 50%, blue)) {
   :root {
-    --brand-soft: rgba(36, 86, 201, 0.1);
+    --brand-soft: rgba(22, 100, 255, 0.1);
     --danger-soft: rgba(229, 56, 59, 0.1);
     --success-soft: rgba(18, 138, 62, 0.1);
     --warning-soft: rgba(180, 83, 9, 0.1);
-    --ring: 0 0 0 3px rgba(36, 86, 201, 0.28);
+    --ring: 0 0 0 3px rgba(22, 100, 255, 0.28);
   }
   :root[data-theme='dark'] {
-    --brand-soft: rgba(143, 179, 255, 0.16);
+    --brand-soft: rgba(91, 141, 255, 0.16);
     --danger-soft: rgba(255, 107, 107, 0.1);
     --success-soft: rgba(74, 222, 128, 0.1);
     --warning-soft: rgba(245, 165, 36, 0.1);
-    --ring: 0 0 0 3px rgba(143, 179, 255, 0.28);
+    --ring: 0 0 0 3px rgba(91, 141, 255, 0.28);
   }
 }
 
@@ -548,7 +537,7 @@ input[type='radio'] {
 input[type='range'] {
   accent-color: var(--brand);
 }
-/* 复选框自绘: 系统默认的灰框在深色下偏褐, 与蓝白配色不合 */
+/* Own checkbox: the system one turns brownish in dark mode */
 input[type='checkbox'] {
   -webkit-appearance: none;
   appearance: none;
@@ -563,7 +552,7 @@ input[type='checkbox']:checked {
   background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16' fill='none' stroke='%23fff' stroke-width='2.4' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m3.5 8.5 3 3 6-7'/%3E%3C/svg%3E");
 }
 :root[data-theme='dark'] input[type='checkbox']:checked {
-  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16' fill='none' stroke='%230b1c3f' stroke-width='2.4' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m3.5 8.5 3 3 6-7'/%3E%3C/svg%3E");
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16' fill='none' stroke='%23fff' stroke-width='2.4' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m3.5 8.5 3 3 6-7'/%3E%3C/svg%3E");
 }
 input[type='checkbox']:focus-visible {
   outline: none;
@@ -632,33 +621,6 @@ input[type='checkbox']:focus-visible {
 }
 :root[data-theme='dark'] .card {
   border-color: var(--border);
-}
-
-/* 主视觉面: 钴蓝釉面上的内容。只换令牌, 子元素照常用语义令牌, 不用逐个改色 */
-.on-hero,
-:root[data-theme='dark'] .on-hero {
-  --text: #ffffff;
-  --text-2: rgba(255, 255, 255, 0.86);
-  --text-3: rgba(255, 255, 255, 0.78);
-  --card: rgba(255, 255, 255, 0.14);
-  --surface-2: rgba(255, 255, 255, 0.14);
-  --surface-3: rgba(255, 255, 255, 0.24);
-  --border: rgba(255, 255, 255, 0.24);
-  --border-strong: rgba(255, 255, 255, 0.4);
-  --brand: #ffffff;
-  --brand-hover: #eef4ff;
-  --brand-active: #dbe7ff;
-  --brand-soft: rgba(255, 255, 255, 0.2);
-  --brand-light: rgba(255, 255, 255, 0.2);
-  --on-brand: #1f4db9;
-  --success: #ffffff;
-  --success-soft: rgba(255, 255, 255, 0.2);
-  --warning: #ffffff;
-  --warning-soft: rgba(255, 255, 255, 0.2);
-  --ring: 0 0 0 3px rgba(255, 255, 255, 0.5);
-  border: 0;
-  background: var(--hero);
-  color: var(--text);
 }
 
 .tag {
@@ -901,13 +863,13 @@ input[type='checkbox']:focus-visible {
 :root {
   --font-book: "Noto Serif SC", "Songti SC", "STSong", serif;
   --reader-paper: #fafafa;
-  /* 文字封面: 青花深浅六色, 两张深釉、四张浅釉 */
-  --cover-paper-0: #234fae; --cover-ink-0: #f2f6ff;
-  --cover-paper-1: #cfdff7; --cover-ink-1: #1d3f86;
-  --cover-paper-2: #eef3fb; --cover-ink-2: #2456c9;
-  --cover-paper-3: #18305f; --cover-ink-3: #dbe7ff;
-  --cover-paper-4: #b9d2ee; --cover-ink-4: #173a6b;
-  --cover-paper-5: #dfe7ee; --cover-ink-5: #33496b;
+  /* Generated covers: six soft paper colours */
+  --cover-paper-0: #c8dfcd;
+  --cover-paper-1: #c5d9e6;
+  --cover-paper-2: #efd0bf;
+  --cover-paper-3: #eae0c8;
+  --cover-paper-4: #dcd2e6;
+  --cover-paper-5: #d5dfd4;
 }
 html, body { overflow-x: clip; }
 @media (pointer: coarse) {

@@ -956,7 +956,7 @@ async function batchClearTags() {
     <p v-if="!phone" class="add-books-hint">{{ t(touchPrimary ? 'library.addFormatsHintTouch' : 'library.addFormatsHint') }}<span v-if="activeBooklist"> · {{ t('library.addIntoBooklist', { name: activeBooklist.name }) }}</span></p>
 
     <!-- 手机: 继续阅读 (最近打开的书) -->
-    <section v-if="resumeBook && settings.features.resumeCard !== 'off' && !showBooklistOverview && !activeBooklistId" class="resume card on-hero" :class="{ 'cover-only': settings.features.resumeCard === 'cover' }" role="button" tabindex="0" :aria-label="`${t('library.continueReading')}: ${resumeBook.title}`" @click="openBook(resumeBook)" @keydown.enter.prevent="openBook(resumeBook)">
+    <section v-if="resumeBook && settings.features.resumeCard !== 'off' && !showBooklistOverview && !activeBooklistId" class="resume card" :class="{ 'cover-only': settings.features.resumeCard === 'cover' }" role="button" tabindex="0" :aria-label="`${t('library.continueReading')}: ${resumeBook.title}`" @click="openBook(resumeBook)" @keydown.enter.prevent="openBook(resumeBook)">
       <div class="resume-cover" aria-hidden="true">
         <BookCover :title="shortTitle(resumeBook.title)" :author="shortAuthor(resumeBook.author)" :src="library.coverUrls[resumeBook.id]" />
       </div>
@@ -2660,8 +2660,8 @@ async function batchClearTags() {
   }
   .paper-chip.active,
   :root[data-theme='dark'] .paper-chip.active {
-    background: var(--brand);
-    color: var(--on-brand);
+    background: var(--text);
+    color: var(--bg);
   }
   .paper-chip.ghost {
     background: none;
@@ -2983,12 +2983,11 @@ async function batchClearTags() {
 
 @media (max-width: 720px) {
   .toolbar { margin-bottom: 10px; background: var(--bg); backdrop-filter: none; }
-  .search-field .search { height: 46px; border-radius: var(--radius-pill); background: var(--card); box-shadow: none; font-size: 14px; }
-  .add-fab { width: 44px; height: 44px; margin: 0; background: var(--brand); color: var(--on-brand); box-shadow: none; }
+  .search-field .search { height: 46px; border-radius: var(--radius-pill); background: var(--surface-2); box-shadow: none; font-size: 14px; }
+  .add-fab { width: 44px; height: 44px; margin: 0; background: transparent; color: var(--text-2); box-shadow: none; }
   .add-fab::before { display: none; }
   .resume { padding: 18px; gap: 18px; margin: 0 0 18px; box-shadow: none; border-radius: var(--radius-lg); align-items: stretch; }
-  .resume:active { background: var(--hero); opacity: .94; }
-  .resume-cover { width: 84px; height: 122px; aspect-ratio: auto; box-shadow: var(--shadow-cover); }
+  .resume-cover { width: 84px; height: 122px; aspect-ratio: auto; box-shadow: none; }
   .resume-cover::after { display: none; }
   .resume-info { padding-block: 2px; }
   .resume-eyebrow { font-size: 12px; }
@@ -3039,7 +3038,7 @@ async function batchClearTags() {
 .booklist-overview-head h2 { margin: 0; font-size: 20px; font-weight: 650; }
 .booklist-tiles { display: grid; gap: var(--space-3); }
 .booklist-tile { display: flex; align-items: center; gap: var(--space-4); width: 100%; min-height: 74px; padding: var(--space-4); border: 1px solid transparent; border-radius: var(--radius-lg); background: var(--card); color: var(--text); text-align: left; cursor: pointer; }
-.booklist-tile-icon { display: grid; place-items: center; flex: none; width: 44px; height: 44px; border-radius: var(--radius); background: var(--brand-light); color: var(--brand); }
+.booklist-tile-icon { display: grid; place-items: center; flex: none; width: 44px; height: 44px; border-radius: var(--radius); background: var(--surface-2); color: var(--text-2); }
 .booklist-tile-copy { display: grid; gap: var(--space-1); flex: 1; min-width: 0; }
 .booklist-tile-copy strong { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 16px; font-weight: 600; }
 .booklist-tile-copy small { font-size: 13px; color: var(--text-3); }

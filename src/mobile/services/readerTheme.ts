@@ -17,7 +17,7 @@ export interface ReaderThemeColors {
 export type ReaderThemeName = Exclude<ReaderPrefs['theme'], 'auto'>
 
 export const READER_THEMES: Record<ReaderThemeName, ReaderThemeColors> = {
-  light: { bg: '#fafafa', fg: '#20252c', link: '#2456c9' },
+  light: { bg: '#fafafa', fg: '#20252c', link: '#0066cf' },
   sepia: { bg: '#faf3e7', fg: '#453c2c', link: '#8f6c2e' },
   green: { bg: '#e6efdf', fg: '#243528', link: '#1e6b4a' },
   dark: { bg: '#17181a', fg: '#c5c8ce', link: '#6a9bff' },

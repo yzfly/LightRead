@@ -98,7 +98,7 @@ function evidenceLines(row: Evidence): string[] {
     <AiChatPanel :chat="chat" help :agent="agent" :choosing="!scope">
       <template #access>
         <div class="access">
-          <span class="access-mark on-hero" aria-hidden="true"><svg viewBox="0 0 24 24" width="26" height="26" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3l1.8 5.2L19 10l-5.2 1.8L12 17l-1.8-5.2L5 10l5.2-1.8zM18.5 16l.8 2.2 2.2.8-2.2.8-.8 2.2-.8-2.2-2.2-.8 2.2-.8z"/></svg></span>
+          <span class="access-mark" aria-hidden="true"><svg viewBox="0 0 24 24" width="26" height="26" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3l1.8 5.2L19 10l-5.2 1.8L12 17l-1.8-5.2L5 10l5.2-1.8zM18.5 16l.8 2.2 2.2.8-2.2.8-.8 2.2-.8-2.2-2.2-.8 2.2-.8z"/></svg></span>
           <h2>{{ t('agent.welcome') }}</h2>
           <p>{{ t('agent.access') }}</p>
           <p>{{ t(chat.state.value.kind === 'ready' && !chat.state.value.online ? 'agent.local' : 'agent.online') }}</p>
@@ -162,6 +162,7 @@ function evidenceLines(row: Evidence): string[] {
   width: 52px;
   height: 52px;
   border-radius: var(--radius-lg);
+  background: var(--surface-2);
 }
 .access h2 { font-size: var(--fs-title); }
 .access p, .access label { color: var(--text-2); font-size: 15px; }

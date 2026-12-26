@@ -2970,7 +2970,7 @@ async function removeSource(s: CatalogSourceRec) {
 @media (max-width: 720px) {
   .page-title h1 { font-size: var(--page-title); letter-spacing: -.5px; }
   .uni-section { border: 0; box-shadow: none; border-radius: var(--radius-lg); }
-  .uni-field { background: var(--card); border-radius: var(--radius-pill); }
+  .uni-field { background: var(--surface-2); border-radius: var(--radius-pill); }
   .source-card { box-shadow: none; border-color: transparent; border-radius: var(--radius-lg); }
 }
 
@@ -3020,7 +3020,7 @@ async function removeSource(s: CatalogSourceRec) {
 .source-group .section-head h2, .personal-booklists .section-head h2 { font-size: 17px; }
 .public-source-row { min-height: 60px; padding: var(--space-3) var(--space-4); }
 .public-source-row:first-child { border-top: 0; }
-.main-public-source .source-icon { width: 34px; height: 34px; border-radius: var(--radius-icon); background: var(--brand-light); color: var(--brand); }
+.main-public-source .source-icon { width: 34px; height: 34px; border-radius: var(--radius-icon); background: var(--surface-2); color: var(--text-2); }
 .main-public-source strong { min-width: 0; flex: 1; font-weight: 500; overflow-wrap: anywhere; }
 .main-public-source small { flex: none; margin: 0; font-size: 13px; }
 .extra-public-sources { border-top: 1px solid var(--border); }
@@ -3029,16 +3029,16 @@ async function removeSource(s: CatalogSourceRec) {
 .extra-public-sources summary::after { content: ''; width: 7px; height: 7px; margin: 0 4px 4px 0; border: solid currentColor; border-width: 0 1.8px 1.8px 0; transform: rotate(45deg); }
 .extra-public-sources[open] summary::after { margin: 4px 4px 0 0; transform: rotate(-135deg); }
 .personal-booklist-row { border-color: transparent; }
-.personal-booklist-row .source-icon { border-radius: var(--radius-icon); background: var(--brand-light); color: var(--brand); }
+.personal-booklist-row .source-icon { border-radius: var(--radius-icon); background: var(--surface-2); color: var(--text-2); }
 @media (max-width: 720px) {
   .page-head { margin-bottom: var(--space-2); }
   .page-title p { display: block; margin-top: 2px; color: var(--text-3); font-size: 12px; }
-  .add-source-btn { width: 44px; height: 44px; background: var(--brand); color: var(--on-brand); box-shadow: none; border: 0; }
-  .uni-input { background: var(--card); border-color: transparent; border-radius: var(--radius-pill); box-shadow: none; font-size: 14px; }
+  .add-source-btn { width: 44px; height: 44px; background: transparent; color: var(--text-2); box-shadow: none; border: 0; }
+  .uni-input { background: var(--surface-2); border-color: transparent; border-radius: var(--radius-pill); box-shadow: none; font-size: 14px; }
   .uni-submit { background: transparent; color: var(--brand); }
   .source-search-hint { display: none; }
   .source-group { margin-top: var(--space-5); }
-  .source-group .add-source-card .add-icon { display: grid; place-items: center; width: 34px; height: 34px; border-radius: var(--radius-icon); background: var(--brand-light); color: var(--brand); }
+  .source-group .add-source-card .add-icon { display: grid; place-items: center; width: 34px; height: 34px; border-radius: var(--radius-icon); background: var(--surface-2); color: var(--text-2); }
   .source-group .add-source-card { min-height: 68px; justify-content: flex-start; padding: var(--space-4); color: var(--text); }
   .add-source-card .add-text strong { color: var(--text); font-weight: 500; }
   .add-source-card .add-text span { display: block; margin-top: var(--space-1); font-size: 12px; color: var(--text-3); }
