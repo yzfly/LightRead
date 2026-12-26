@@ -95,6 +95,9 @@ try {
     await p.evaluate(() => { window.__qa.empty = true })
     await probe.click()
     await p.locator('#settings-ai .ai-result.error').waitFor()
+    // 2026-12-26: on a phone the message slid 8 px under the button and its first line was cut
+    const [button, message] = [await probe.boundingBox(), await p.locator('#settings-ai .ai-result').boundingBox()]
+    assert.ok(message.y >= button.y + button.height, `test result overlaps the button: ${message.y} < ${button.y + button.height}`)
     await p.evaluate(() => { window.__qa.empty = false })
     await probe.click()
     await p.locator('#settings-ai .ai-result:not(.error)').waitFor()

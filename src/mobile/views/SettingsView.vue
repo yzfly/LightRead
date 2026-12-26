@@ -3452,6 +3452,8 @@ h2:focus {
   .group-card { margin-bottom: var(--space-3); padding: var(--space-4); border-radius: var(--radius-lg); background: var(--card); }
   .group-card > :deep(:first-child) { margin-top: 0; }
   .group-card .ai-actions { padding-bottom: 0; margin-bottom: calc(-1 * var(--space-2)); }
+  /* The row above pulls the card edge up; the test result must not slide under the button with it */
+  .group-card .ai-result { margin: var(--space-4) 0 0; }
   .phone-sub .app-identity { margin: 0 0 var(--space-3); padding: var(--space-5) var(--space-4); border-radius: var(--radius-lg); }
   .phone-sub #settings-about :deep(.about-links-block) { gap: var(--space-3); margin: 0 0 var(--space-3); }
   .phone-sub #settings-about :deep(.block) { padding: var(--space-4); border-radius: var(--radius-lg); background: var(--card); }
