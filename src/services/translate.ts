@@ -109,7 +109,7 @@ export async function* translateText(req: TranslateRequest, opts: TranslateOptio
   }
   if (route === 'login') throw new TranslateError('login', 'login required')
   if (route === 'own') {
-    yield* chatStream(translateMessages(req), opts.signal, { temperature: 0.3, maxTokens: translateMaxTokens(req.text) })
+    yield* chatStream(translateMessages(req), opts.signal, { temperature: 0.3, maxTokens: translateMaxTokens(req.text), disableThinking: useSettings().dianjing.disableThinking })
     return
   }
   const token = accountState.token

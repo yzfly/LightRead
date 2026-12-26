@@ -6,7 +6,7 @@
  *  - SSE 流式输出
  */
 import { reactive } from 'vue'
-import { fetchRemote } from './net'
+import { requestChat, type AiMessage, type ChatService } from './aiRequest'
 import { useSettings } from '../stores/settings'
 import { t } from '../i18n'
 import { LOCAL_AI_BASE_URL, LOCAL_AI_PROVIDER } from './localChatCore'
@@ -24,6 +24,9 @@ export interface AiProviderPreset {
   /** 申请 Key 的入口 */
   docsUrl?: string
 }
+
+export { chatCompletionsUrl, compatibleChatBody } from './aiRequest'
+export type { AiMessage } from './aiRequest'
 
 /** 内置试用通道 (Cloudflare Worker 中转, 密钥在服务端): 开箱即用, 有限速 */
 export const TRIAL_BASE_URL = 'https://lightread-ai.jiangshu.ai/v1'
@@ -113,31 +116,6 @@ export const AI_PROVIDERS: AiProviderPreset[] = [
 export const providerById = (id: string) =>
   AI_PROVIDERS.find(p => p.id === id) ?? AI_PROVIDERS[0]
 
-export interface AiMessage {
-  role: 'system' | 'user' | 'assistant'
-  content: string
-}
-
-/** Normalize a user-entered OpenAI-compatible base URL. Some providers copy
- * the full endpoint into their docs, while others expect the `/v1` base. */
-export function chatCompletionsUrl(baseUrl: string): string {
-  if (!/^https?:\/\/[^/]/i.test(baseUrl.trim())) throw new Error(t('ai.badUrl'))
-  const url = new URL(baseUrl.trim())
-  const path = url.pathname.replace(/\/+$/, '')
-  url.pathname = /\/chat\/completions$/i.test(path) ? path : path + '/chat/completions'
-  url.hash = ''
-  return url.toString()
-}
-
-/** 部分推理模型拒绝 temperature 和旧的 max_tokens，在发送前选对参数，避免重复计费。 */
-export function compatibleChatBody(body: {
-  model: string; messages: AiMessage[]; stream: boolean; temperature: number; max_tokens?: number
-}) {
-  if (!/(^|\/)(?:gpt-(?:[5-9]|\d{2,})|o[1-9])(?:[.-]|$)/i.test(body.model)) return body
-  const { temperature, max_tokens, ...rest } = body
-  return max_tokens ? { ...rest, max_completion_tokens: max_tokens } : rest
-}
-
 /** 匿名设备标识: 首启生成随机 id, 仅用于试用通道按设备限额, 不含任何个人信息 */
 export function trialDeviceId(): string {
   try {
@@ -165,6 +143,19 @@ interface CloudService {
   baseUrl: string
   model: string
   apiKey: string
+}
+
+/** The reader's own online service, or null while the built-in or offline AI is selected or the setup is incomplete */
+export function ownAiService(): { id: string; host: string; service: ChatService } | null {
+  if (useSettings().aiOffline) return null
+  const { preset, ...service } = cloudService()
+  if (preset.id === 'trial' || preset.id === LOCAL_AI_PROVIDER || service.baseUrl.startsWith(TRIAL_BASE_URL)) return null
+  if (!service.model || (preset.needsKey && !service.apiKey)) return null
+  try {
+    return { id: preset.id, host: new URL(service.baseUrl).host, service }
+  } catch {
+    return null
+  }
 }
 
 function trialService(): CloudService {
@@ -255,6 +246,14 @@ const keepsProfile = (id: string) => id !== 'trial' && id !== LOCAL_AI_PROVIDER
 /** 一次回答正常写完: truncated 表示写到了长度上限 (本机模型的 token 上限, 或服务端返回 finish_reason = length) */
 export type ChatDone = (info: { truncated: boolean }) => void
 
+export interface ChatOptions {
+  temperature?: number
+  maxTokens?: number
+  /** Fixed-format tasks (translation, marking) do not need the model to think first */
+  disableThinking?: boolean
+  onDone?: ChatDone
+}
+
 /**
  * 流式对话。逐段 yield 增量文本; 非 2xx 时抛出带服务端信息的错误。
  * 服务端不支持流式时回退整段返回。
@@ -262,7 +261,7 @@ export type ChatDone = (info: { truncated: boolean }) => void
 export async function* chatStream(
   messages: AiMessage[],
   signal?: AbortSignal,
-  opts: { temperature?: number; maxTokens?: number; onDone?: ChatDone } = {},
+  opts: ChatOptions = {},
 ): AsyncGenerator<string> {
   const state = aiState()
   const fallback = state.kind === 'ready' && state.fallback
@@ -276,26 +275,13 @@ export async function* chatStream(
     return
   }
   const cloud = fallback ? trialService() : cloudService()
-  const url = chatCompletionsUrl(cloud.baseUrl)
-  const res = await fetchRemote(url, undefined, {
-    method: 'POST',
-    headers: {
-      'content-type': 'application/json',
-      accept: 'text/event-stream, application/json',
-      ...(cloud.apiKey ? { authorization: `Bearer ${cloud.apiKey}` } : {}),
-      // 试用通道: 携带匿名设备标识用于每日配额
-      ...(cloud.baseUrl.startsWith(TRIAL_BASE_URL) ? { 'x-device-id': deviceId() } : {}),
-    },
-    body: JSON.stringify(compatibleChatBody({
-      model: cloud.model,
-      messages,
-      stream: true,
-      temperature: opts.temperature ?? 0.6,
-      ...(opts.maxTokens ? { max_tokens: opts.maxTokens } : {}),
-    })),
-    signal,
-    raw: true,
-  })
+  const res = await requestChat({ ...cloud, disableThinking: opts.disableThinking }, {
+    model: cloud.model,
+    messages,
+    stream: true,
+    temperature: opts.temperature ?? 0.6,
+    ...(opts.maxTokens ? { max_tokens: opts.maxTokens } : {}),
+  }, signal, cloud.baseUrl.startsWith(TRIAL_BASE_URL) ? { 'x-device-id': deviceId() } : {}) // 试用通道: 匿名设备标识用于每日配额
   yield* readChatStream(res, opts.onDone)
 }
 

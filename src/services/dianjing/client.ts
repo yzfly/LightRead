@@ -3,7 +3,8 @@
  * (OpenAI 兼容接口, 提示词由同一个 prompt.ts 拼装)。两路都是流式, 逐行回调。
  */
 import { fetchRemote } from '../net'
-import { EmptyReplyError, TRIAL_BASE_URL, chatCompletionsUrl, compatibleChatBody, readChatStream, trialDeviceId } from '../ai'
+import { EmptyReplyError, TRIAL_BASE_URL, readChatStream, trialDeviceId } from '../ai'
+import { requestChat } from '../aiRequest'
 import { buildChatBody, DJ_MODEL, PROMPT_VERSION, type DjRequest } from './prompt.ts'
 import { NdjsonParser, type RawItem } from './protocol.ts'
 
@@ -45,18 +46,8 @@ const REASONING_MAX_TOKENS = 8000
 /** 这次运行里已知要放宽的服务 + 模型, 之后不再先白试一次 */
 const needsMoreTokens = new Set<string>()
 
+/** SiliconFlow bills thinking and always accepts the switch, so Dianjing turns it off there by default */
 const isSiliconFlow = (url: string) => /siliconflow\.(cn|com)/i.test(url)
-
-/** 自定义网关可能使用模型别名。只有明确拒绝当前字段时，才尝试另一种协议。 */
-function thinkingOptions(base: string, model: string, disable?: boolean): Record<string, unknown>[] {
-  const flag = { enable_thinking: false }
-  if (!disable) return isSiliconFlow(base) ? [flag] : [{}]
-  const typed = { thinking: { type: 'disabled' } }
-  if (/(^|\/)gpt-5\.[1-9]/i.test(model)) return [{ reasoning_effort: 'none' }, {}]
-  if (/(^|\/)(gpt-5|o[1-9])/i.test(model)) return [{ reasoning_effort: 'minimal' }, {}]
-  if (isSiliconFlow(base) || /dashscope\./i.test(base) || /qwen/i.test(model)) return [flag, typed, {}]
-  return [typed, flag, {}]
-}
 
 /** 把底层错误归类: 网络断开 / 中止 / 其他 */
 function classify(e: unknown): DjError {
@@ -139,36 +130,15 @@ export async function streamDianjing(
     const base = channel.baseUrl.trim().replace(/\/+$/, '')
     const model = channel.model?.trim()
     if (!base || !model) throw new DjError('config', 'AI not configured')
-    const variants = thinkingOptions(base, model, channel.disableThinking)
-    let variant = 0
+    const service = { baseUrl: base, model, apiKey: channel.apiKey, disableThinking: channel.disableThinking || isSiliconFlow(base) }
     const reasoningKey = `${base}\n${model}\n${!!channel.disableThinking}`
     for (;;) {
       const roomy = needsMoreTokens.has(reasoningKey)
       const chatBody = buildChatBody(body, model, { thinkingFlag: false })
       if (roomy) chatBody.max_tokens = REASONING_MAX_TOKENS
-      const res = await fetchRemote(chatCompletionsUrl(base), undefined, {
-        method: 'POST',
-        headers: {
-          'content-type': 'application/json',
-          accept: 'text/event-stream, application/json',
-          ...(channel.apiKey?.trim() ? { authorization: `Bearer ${channel.apiKey.trim()}` } : {}),
-        },
-        body: JSON.stringify({ ...compatibleChatBody(chatBody), ...variants[variant] }),
-        signal,
-        raw: true,
-      })
+      const res = await requestChat(service, chatBody, signal)
       if (res.status === 429) throw new DjError('providerRate', 'provider rate limit', 429)
-      if (!res.ok) {
-        const error = await readError(res)
-        const field = Object.keys(variants[variant])[0]
-        if (variant + 1 < variants.length && (res.status === 400 || res.status === 422)
-            && error.message.toLowerCase().includes(field)
-            && /unsupported|not supported|not (?:allowed|permitted)|unknown|unrecognized|unexpected|invalid|extra inputs|不支持|未知|无效/i.test(error.message)) {
-          variant++
-          continue
-        }
-        throw error
-      }
+      if (!res.ok) throw await readError(res)
       let truncated = false
       try {
         for await (const text of readChatStream(res, info => { truncated = info.truncated })) {
