@@ -4,8 +4,10 @@
  */
 import { strToU8, zipSync } from 'fflate'
 import { isTauri } from '../storage/types'
+import { setFeatureLogSink } from './featureLog.ts'
+import { systemEngine } from './androidSpeech'
 import {
-  RingBuffer, bundleName, feedbackUrl, formatLine, makeLine, redact,
+  RingBuffer, bundleName, diagnosticSettings, feedbackUrl, formatLine, makeLine, redact,
   type DiagnosticsEnv, type LogLevel, type LogLine,
 } from './diagnosticsCore'
 
@@ -51,6 +53,7 @@ export function logEvent(level: LogLevel, area: string, ...parts: unknown[]) {
 export function installDiagnostics() {
   if (installed) return
   installed = true
+  setFeatureLogSink((level, area, message) => logEvent(level, area, message))
   for (const level of ['warn', 'error'] as const) {
     const original = console[level].bind(console)
     console[level] = (...args: unknown[]) => {
@@ -106,8 +109,12 @@ export async function diagnosticsEnv(): Promise<DiagnosticsEnv> {
   }
 }
 
+function readStoredSettings(): unknown {
+  try { return JSON.parse(localStorage.getItem('lightread-settings') || 'null') } catch { return null }
+}
+
 /**
- * 打成 zip: 日志 (再脱敏一次) + 系统信息。不含书籍、划线、设置和密钥。
+ * 打成 zip: 日志 (再脱敏一次) + 系统信息 + 几项与故障有关的设置 (diagnosticSettings 列出的)。不含书籍、划线和密钥。
  * latestOnly: 只带当前日志 lightread.log, 不带轮转出的历史 (应用内反馈的包太大时用)
  */
 export async function buildDiagnosticsBundle(opts: { latestOnly?: boolean } = {}): Promise<{ blob: Blob; fileName: string }> {
@@ -139,6 +146,8 @@ export async function buildDiagnosticsBundle(opts: { latestOnly?: boolean } = {}
     cpus: navigator.hardwareConcurrency,
     deviceMemoryGb: nav.deviceMemory,
     jsHeap: perf.memory && { limit: perf.memory.jsHeapSizeLimit, used: perf.memory.usedJSHeapSize },
+    speechEngine: systemEngine(),
+    settings: diagnosticSettings(readStoredSettings()),
     exportedAt: new Date().toISOString(),
   }, null, 2))
   const blob = new Blob([zipSync(files) as Uint8Array<ArrayBuffer>], { type: 'application/zip' })

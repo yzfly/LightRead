@@ -9,6 +9,7 @@
  *    (src-tauri/src/app_update.rs), 校验后经 MainActivity 的 window.LightReadUpdater 拉起系统安装器
  *  - 网页版下载安装包前快速探测 GitHub, 慢或不通就走国内线路
  */
+import { logged } from './featureLog.ts'
 import { detectPlatform, downloadArch, LINUX_PACKAGES } from './aboutLinks.ts'
 import { isTauri } from '../storage/types'
 import { fetchRemote, remoteProxy } from './net'
@@ -451,7 +452,13 @@ function toProgress(received: number, total: number): DownloadProgress {
  * 桌面端经 Rust 原生 HTTP 下载到系统下载文件夹 (自动使用设置页配置的网络代理);
  * 安卓由 Rust 流式写入应用缓存, 返回的路径交给 openInstaller。
  */
-export async function downloadInstaller(
+export function downloadInstaller(
+  url: string, fileName: string, onProgress: (p: DownloadProgress) => void,
+): Promise<string> {
+  return logged('update', 'download', {}, () => fetchInstaller(url, fileName, onProgress))
+}
+
+async function fetchInstaller(
   url: string,
   fileName: string,
   onProgress: (p: DownloadProgress) => void,

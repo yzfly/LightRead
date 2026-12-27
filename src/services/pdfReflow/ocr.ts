@@ -1,3 +1,4 @@
+import { logged } from '../featureLog.ts'
 import { MIN_LAYER_CHARS } from './classify.ts'
 import { hasScanRaster, isBadChar } from './extract.ts'
 import { lineText } from './layout.ts'
@@ -57,7 +58,7 @@ export async function readScanPage(
   if (signal?.aborted) throw new DOMException('Aborted', 'AbortError')
   if (!lines) {
     const scale = 1280 / Math.max(page.w, page.h)
-    const result = await ocr.recognize(render(scale), signal)
+    const result = await logged('ocr', 'page', {}, () => ocr.recognize(render(scale), signal), r => ({ lines: r.length }))
     lines = []
     for (const { box, text } of result) {
       if (!text.trim() || box.length !== 4 || !box.every(Number.isFinite)) continue

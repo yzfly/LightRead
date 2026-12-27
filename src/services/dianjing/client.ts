@@ -2,6 +2,7 @@
  * 点睛阅读的网络层: 内置通道 (relay `/v1/dianjing`, 提示词在服务端) 或用户自己的密钥直连
  * (OpenAI 兼容接口, 提示词由同一个 prompt.ts 拼装)。两路都是流式, 逐行回调。
  */
+import { logged } from '../featureLog.ts'
 import { fetchRemote } from '../net'
 import { EmptyReplyError, TRIAL_BASE_URL, readChatStream, trialDeviceId } from '../ai'
 import { requestChat } from '../aiRequest'
@@ -99,7 +100,14 @@ async function pump(res: Response, onText: (s: string) => void, signal?: AbortSi
  * 发一次点睛请求, 逐行回调原始条目 (校验 / 锚定由调用方做)。
  * 失败抛 DjError; 中途断流时已回调的条目仍有效, 但调用方不应写缓存。
  */
-export async function streamDianjing(
+export function streamDianjing(
+  req: Omit<DjRequest, 'promptVersion'>, channel: DjChannel, onItem: (raw: RawItem) => void, signal?: AbortSignal,
+): Promise<DjStreamResult> {
+  return logged('spotlight', 'chunk', { channel: channel.kind }, () => streamChunk(req, channel, onItem, signal),
+    r => ({ good: r.good, bad: r.bad }))
+}
+
+async function streamChunk(
   req: Omit<DjRequest, 'promptVersion'>,
   channel: DjChannel,
   onItem: (raw: RawItem) => void,

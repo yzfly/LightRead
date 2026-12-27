@@ -1,3 +1,4 @@
+import { logged } from './featureLog.ts'
 import { restoreBookFile } from './importName'
 import { getStorage, type BookMeta, type LocalFileRef, type NewBookMeta } from '../storage'
 import { t } from '../i18n'
@@ -127,6 +128,14 @@ export interface MetaOverrides {
 
 /** 导入单个文件到藏书库; overrides 来自书源目录的元数据, 优先于文件内嵌信息 */
 export async function importFile(
+  file: File, source = '本地导入', overrides?: MetaOverrides, staged?: LocalFileRef,
+): Promise<ImportResult> {
+  const format = detectReadableFormat(file.name) ?? 'unknown'
+  return logged('import', 'book', { format, kb: Math.round(file.size / 1024) }, () => importOne(file, source, overrides, staged),
+    r => r.ok ? {} : { outcome: 'rejected' })
+}
+
+async function importOne(
   file: File,
   source = '本地导入',
   overrides?: MetaOverrides,
@@ -188,7 +197,7 @@ export async function importFile(
     }
   } catch (e: any) {
     // 底层报错 (如 Cannot read properties of null) 对读者没用, 原文留在控制台
-    console.warn('[import]', file.name, e)
+    console.warn('[import] parse failed', format, e)
     return { ok: false, fileName: file.name, error: t('library.importParseFailed') }
   }
 
@@ -214,7 +223,7 @@ export async function importFile(
       })
       if (m.cover) await storage.setCover!(bookId, m.cover)
     } catch (e) {
-      console.warn('[import]', file.name, e)
+      console.warn('[import] parse failed', format, e)
       await storage.deleteBook(bookId).catch(() => { /* 尽力撤回 */ })
       return { ok: false, fileName: file.name, error: t('library.importParseFailed') }
     }
@@ -228,7 +237,7 @@ export async function importFile(
       if (m.cover) await storage.setCover!(bookId, m.cover)
     } catch (e) {
       // 原生与 wasm 都打不开 (加密 / 无图片): 撤回入库, 与原来一样报解析失败
-      console.warn('[import]', file.name, e)
+      console.warn('[import] parse failed', format, e)
       await storage.deleteBook(bookId).catch(() => { /* 尽力撤回 */ })
       return { ok: false, fileName: file.name, error: t('library.importParseFailed') }
     }

@@ -5,7 +5,9 @@ Read the section you are about to touch. Each one exists because something broke
 ## Diagnostics and feedback
 
 - Desktop and App write a local rolling log (`src-tauri/src/diagnostics.rs`: `lightread.log`, 1 MB per file, 4 old files). Frontend errors go through `services/diagnostics.ts`; the web version only keeps a memory buffer.
-- Redaction runs on write and on export (`diagnosticsCore.ts`; every new rule needs a test). Logs are never uploaded automatically. Never log book text, highlights or settings. Failure paths of new features use `logEvent`.
+- Redaction runs on write and on export (`diagnosticsCore.ts`; every new rule needs a test). Logs are never uploaded automatically. Never log book text, titles, file names, highlights or anything the reader typed. Only the settings listed in `DIAGNOSTIC_SETTINGS` go into the bundle.
+- **Every feature leaves one line per finished operation** through `services/featureLog.ts` (`logged(area, event, fields, run)` or `logFeature`): numbers, booleans and short codes, how long it took, how it ended. Existing areas: `reader open`, `listen session` (`listenStats.ts`: first sound, pauses between sentences, stalls, retries, speech engine), `ai request`, `spotlight chunk`, `import book`, `catalog page/download`, `sync run`, `backup export/import`, `ocr page`, `update download`. New features add theirs. `logEvent` stays for details of failures.
+- `node scripts/feedback-digest.mjs --logs <dir>` groups the reports by phone and speech engine and shows failed operations.
 - In-app feedback: `components/FeedbackDialog.vue` → `services/feedback.ts` → `POST /v1/feedback`. Attaching the log is ticked by default. API and retention: `docs/account-api.md`; privacy text: `docs/privacy.md`.
 - Unattended review every three days: `scripts/feedback-review/run.sh` (user timer `lightread-feedback-review.timer`), report in `~/.local/state/lightread-feedback-review/latest/report.md`, fixes on local branch `feedback-review/<date>`. By hand: `node scripts/feedback-digest.mjs` or the admin page.
 

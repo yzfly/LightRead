@@ -2,7 +2,7 @@
 // 拉取读者反馈 (应用内「反馈问题或建议」), 按类型列出, 供每三天一次的集中查看。
 //   node scripts/feedback-digest.mjs                 # 列出状态为「新的」的反馈 (Markdown)
 //   node scripts/feedback-digest.mjs --all --since 2026-11-01
-//   node scripts/feedback-digest.mjs --logs <目录>   # 同时下载附带的诊断日志 (zip), 每条一个文件
+//   node scripts/feedback-digest.mjs --logs <目录>   # 同时下载附带的诊断日志 (zip), 每条一个文件; 并按机型 / 语音引擎归类
 //   node scripts/feedback-digest.mjs --json          # 原始 JSON
 //   node scripts/feedback-digest.mjs --mark-seen     # 列完把这些反馈标为「已看」(不会自动动手改代码)
 // 管理员令牌: 环境变量 LIGHTREAD_ADMIN_TOKEN, 否则读 ~/.config/lightread/stats-admin-token (值不输出)。
@@ -10,6 +10,7 @@
 import { readFile, mkdir, writeFile } from 'node:fs/promises'
 import { homedir } from 'node:os'
 import { join } from 'node:path'
+import { digestDevice, digestTable } from './feedback-devices.mjs'
 
 const args = process.argv.slice(2)
 const flag = name => args.includes(name)
@@ -39,7 +40,11 @@ if (Number.isNaN(since)) {
   console.error(`--since 不是日期: ${sinceArg}`)
   process.exit(2)
 }
-const { items, counts } = await (await call(`/v1/admin/feedback?limit=200&status=${status}&since=${since}`)).json()
+const { items: all, counts } = await (await call(`/v1/admin/feedback?limit=200&status=${status}&since=${since}`)).json()
+
+// The notice sent for each report used to come back through the wish mailbox as a new wish
+const items = all.filter(it => !(/^发件人（未验证） noreply@/.test(it.text) && it.text.includes('轻阅新读者反馈 ·')))
+const echoes = all.length - items.length
 
 const logDir = opt('--logs')
 if (logDir) {
@@ -48,6 +53,7 @@ if (logDir) {
     const buf = Buffer.from(await (await call(`/v1/admin/feedback/${it.id}/log`)).arrayBuffer())
     it.logFile = join(logDir, `feedback-${it.id.slice(0, 8)}.zip`)
     await writeFile(it.logFile, buf)
+    it.device = digestDevice(buf)
   }
 }
 
@@ -57,7 +63,7 @@ if (flag('--json')) {
   const KIND = { bug: '问题', feature: '建议', wish: '许愿', other: '其他' }
   const time = ms => new Date(ms).toLocaleString('zh-CN', { timeZone: 'Asia/Shanghai', hour12: false })
   console.log(`# 读者反馈 (${status === 'new' ? '新的' : '全部'}, ${items.length} 条)\n`)
-  console.log(`各状态合计: ${Object.entries(counts).map(([k, v]) => `${k} ${v}`).join(' · ') || '无'}\n`)
+  console.log(`各状态合计: ${Object.entries(counts).map(([k, v]) => `${k} ${v}`).join(' · ') || '无'}${echoes ? ` (已略过 ${echoes} 条自己的通知邮件)` : ''}\n`)
   for (const kind of ['bug', 'feature', 'wish', 'other']) {
     const group = items.filter(i => i.kind === kind)
     if (!group.length) continue
@@ -69,12 +75,15 @@ if (flag('--json')) {
       if (it.logSize) meta.push(it.logFile ? `日志: ${it.logFile}` : `日志 ${Math.ceil(it.logSize / 1024)} KB`)
       if (it.status !== 'new') meta.push(`状态: ${it.status}`)
       console.log(`- **#${it.id.slice(0, 8)}** ${meta.join(' · ')}`)
+      if (it.device) console.log(`  设备: ${it.device.summary}`)
       console.log(`  ${it.text.replace(/\n/g, '\n  ')}`)
       if (it.note) console.log(`  > 备注: ${it.note}`)
       console.log()
     }
   }
 }
+
+if (logDir && !flag('--json')) console.log(digestTable(items))
 
 if (flag('--mark-seen')) {
   for (const it of items.filter(i => i.status === 'new')) {

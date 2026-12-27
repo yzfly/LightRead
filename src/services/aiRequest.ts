@@ -4,6 +4,7 @@
  * Response parsing stays in ai.ts (readChatStream).
  */
 import { fetchRemote } from './net'
+import { errorCode, logFeature, serviceName } from './featureLog.ts'
 import { t } from '../i18n'
 
 export interface AiMessage {
@@ -64,6 +65,27 @@ const REJECTED = /unsupported|not supported|not (?:allowed|permitted)|unknown|un
  * thinking parameter is retried with the next variant. `headers` is for channel-specific extras.
  */
 export async function requestChat(service: ChatService, body: ChatBody, signal?: AbortSignal, headers: Record<string, string> = {}): Promise<Response> {
+  const started = performance.now()
+  // Until the answer begins; the model's name only for public services, a private one may say who runs it
+  const line = (fields: { status?: number; error?: string }) => {
+    const name = serviceName(service.baseUrl)
+    logFeature('ai', 'request', {
+      service: name, model: name === 'custom' || name === 'local' ? undefined : service.model,
+      chars: body.messages.reduce((sum, m) => sum + m.content.length, 0), stream: body.stream,
+      ms: Math.round(performance.now() - started), ...fields,
+    }, fields.error !== undefined && fields.error !== 'cancelled' || (fields.status ?? 0) >= 400 ? 'warn' : 'info')
+  }
+  try {
+    const res = await sendChat(service, body, signal, headers)
+    line({ status: res.status })
+    return res
+  } catch (error) {
+    line({ error: signal?.aborted ? 'cancelled' : errorCode(error) })
+    throw error
+  }
+}
+
+async function sendChat(service: ChatService, body: ChatBody, signal?: AbortSignal, headers: Record<string, string> = {}): Promise<Response> {
   const url = chatCompletionsUrl(service.baseUrl)
   const key = service.apiKey?.trim()
   const variants = thinkingOptions(service)

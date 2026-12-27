@@ -101,3 +101,20 @@ export function bundleName(version: string, now = new Date()): string {
   const stamp = now.toISOString().slice(0, 19).replace(/[-:]/g, '').replace('T', '-')
   return `lightread-diagnostics-${version}-${stamp}.zip`
 }
+
+/** The settings that explain how the app behaves. Listed one by one: keys, addresses, names and prompts never belong here */
+const DIAGNOSTIC_SETTINGS = [
+  'ttsEngine', 'ttsRate', 'ttsWaitForNetwork', 'cloudTtsProvider', 'mimoRegion', 'bailianRegion', 'minimaxRegion',
+  'appearance', 'language', 'pdfReflowDefault', 'aiProvider', 'aiOffline',
+  'reader.theme', 'reader.flow', 'reader.fontSize', 'reader.lineHeight',
+] as const
+
+export function diagnosticSettings(stored: unknown): Record<string, string | number | boolean> {
+  const out: Record<string, string | number | boolean> = {}
+  for (const path of DIAGNOSTIC_SETTINGS) {
+    const value = path.split('.').reduce<unknown>((at, key) => (at as Record<string, unknown> | null)?.[key], stored)
+    if (typeof value === 'number' || typeof value === 'boolean') out[path] = value
+    else if (typeof value === 'string' && /^[\w.-]{1,32}$/.test(value)) out[path] = value
+  }
+  return out
+}

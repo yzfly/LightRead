@@ -4,6 +4,7 @@
  * 当前导出是符合 OKF v0.1 的开放知识包；导入仍兼容早期 JSON v1/v2 备份。
  * 开放 Profile 见 docs/library-okf-profile.md。
  */
+import { logged } from './featureLog.ts'
 import { zipSync, unzipSync, strToU8, strFromU8 } from 'fflate'
 import { parseDocument, stringify } from 'yaml'
 import {
@@ -635,7 +636,11 @@ function nativePacker(storage: Awaited<ReturnType<typeof getStorage>>, root: str
 }
 
 /** 导出藏书包 (网页 / App): 整包在内存里打好, 交给浏览器下载 */
-export async function exportBackup(onProgress?: (msg: string) => void): Promise<Blob> {
+export function exportBackup(onProgress?: (msg: string) => void): Promise<Blob> {
+  return logged('backup', 'export', {}, () => exportBackupNow(onProgress), b => ({ kb: Math.round(b.size / 1024) }))
+}
+
+async function exportBackupNow(onProgress?: (msg: string) => void): Promise<Blob> {
   const storage = await getStorage()
   const entries = await buildBackupEntries(storage, memoryPacker(storage), onProgress)
   // 书籍文件通常已压缩，容器使用 store 模式，优先速度并避免无意义的重复压缩。
@@ -649,7 +654,11 @@ export async function exportBackup(onProgress?: (msg: string) => void): Promise<
  * 桌面版导出藏书包到 `dest` (绝对路径): 清单在前端生成, 书和封面由原生层流式写进 ZIP,
  * 不受 WebView 内存限制 (src-tauri/src/backup_zip.rs)。包的内容与 exportBackup 相同。
  */
-export async function exportBackupToFile(dest: string, onProgress?: (msg: string) => void): Promise<void> {
+export function exportBackupToFile(dest: string, onProgress?: (msg: string) => void): Promise<void> {
+  return logged('backup', 'export', {}, () => exportBackupToFileNow(dest, onProgress))
+}
+
+async function exportBackupToFileNow(dest: string, onProgress?: (msg: string) => void): Promise<void> {
   const storage = await getStorage()
   const root = getLibraryRoot().replace(/\/+$/, '')
   const entries = await buildBackupEntries(storage, nativePacker(storage, root), onProgress)
@@ -947,7 +956,11 @@ async function nativeArchive(storage: LibraryStorage, src: string): Promise<Arch
 }
 
 /** 导入藏书包 (网页 / App): 整包读进内存解压 */
-export async function importBackup(
+export function importBackup(file: File, onProgress?: (msg: string) => void): Promise<{ books: number; annotations: number; sources: number }> {
+  return logged('backup', 'import', {}, () => importBackupNow(file, onProgress), r => ({ ...r }))
+}
+
+async function importBackupNow(
   file: File,
   onProgress?: (msg: string) => void,
 ): Promise<{ books: number; annotations: number; sources: number }> {
@@ -960,7 +973,11 @@ export async function importBackup(
  * 桌面版从 `src` (绝对路径) 导入藏书包: 只有清单等文本进 WebView, 书在原生层校验 SHA-256 后
  * 直接解到书库 (src-tauri/src/backup_zip.rs)。结果与 importBackup 相同。
  */
-export async function importBackupFromFile(
+export function importBackupFromFile(src: string, onProgress?: (msg: string) => void): Promise<{ books: number; annotations: number; sources: number }> {
+  return logged('backup', 'import', {}, () => importBackupFromFileNow(src, onProgress), r => ({ ...r }))
+}
+
+async function importBackupFromFileNow(
   src: string,
   onProgress?: (msg: string) => void,
 ): Promise<{ books: number; annotations: number; sources: number }> {

@@ -2,6 +2,7 @@
  * 同步对外接口 (设置页 / App 壳调用). 实现在 engine.ts.
  * 导出签名是 UI 依赖的契约, 不要改.
  */
+import { logged } from '../featureLog.ts'
 import { reactive } from 'vue'
 import type { SyncRemote, SyncResult } from './types'
 import { BookFileError, isUnreachableError } from './types.ts'
@@ -142,7 +143,7 @@ export async function syncNow(): Promise<SyncResult> {
         const target = step()
         if (!target) continue
         try {
-          const r = await runSync({
+          const r = await logged('sync', 'run', { via: target.remote.kind, files: target.syncFiles }, () => runSync({
             storage,
             remote: target.remote,
             store: syncStore(),
@@ -155,7 +156,7 @@ export async function syncNow(): Promise<SyncResult> {
             deleteBook: id => library.removeBook(id),
             readingLog: readingLogSyncPort(),
             settings: settingsPort(),
-          })
+          }), r => ({ applied: r.applied, down: r.downloadedBooks, up: r.uploadedFiles, pending: r.pendingBooks, devices: r.devices }))
           result = combineResults(result, r)
         } catch (err) {
           // 会话失效: 清除本地登录 (设置页随之回到登录表单), 错误照常报告

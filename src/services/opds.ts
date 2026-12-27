@@ -1,4 +1,5 @@
 /** OPDS 目录客户端: 基于 foliate-js 的协议解析 */
+import { logged } from './featureLog.ts'
 import { getFeed, SYMBOL } from 'foliate-js/opds.js'
 import { fetchXml, fetchBlob, type RequestAuth } from './net'
 import { detectFormat } from './format'
@@ -89,7 +90,12 @@ function toPublication(pub: any, baseUrl: string): OpdsPublication {
   }
 }
 
-export async function loadOpdsPage(url: string, auth?: RequestAuth, signal?: AbortSignal): Promise<OpdsPage> {
+export function loadOpdsPage(url: string, auth?: RequestAuth, signal?: AbortSignal): Promise<OpdsPage> {
+  return logged('catalog', 'page', { signedIn: !!auth }, () => readOpdsPage(url, auth, signal),
+    p => ({ books: p.publications.length, folders: p.navigation.length }))
+}
+
+async function readOpdsPage(url: string, auth?: RequestAuth, signal?: AbortSignal): Promise<OpdsPage> {
   const doc = await fetchXml(url, auth, signal ? { signal } : undefined)
   const feed = getFeed(doc)
 
@@ -205,7 +211,8 @@ export async function downloadToLibrary(
   auth?: RequestAuth,
   kind?: 'book' | 'paper',
 ) {
-  const { blob, contentType } = await fetchBlob(acq.href, auth)
+  const { blob, contentType } = await logged('catalog', 'download', { signedIn: !!auth }, () => fetchBlob(acq.href, auth),
+    r => ({ kb: Math.round(r.blob.size / 1024), type: r.contentType.split(';')[0] }))
   const htmlMime = /^(?:text\/html|application\/xhtml\+xml)(?:\s*;|\s*$)/i
   const expectsHtml = htmlMime.test(acq.type.trim()) || /^(?:html?|xhtml)$/i.test(acq.label.trim())
   if (!expectsHtml) {
