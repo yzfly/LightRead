@@ -184,3 +184,5 @@ If LightRead earns a place in your reading routine, **[give it a Star](https://g
 [GNU AGPL v3.0 or later](LICENSE). Third-party components retain their respective licenses.
 
 Thanks to [foliate-js](https://github.com/johnfactotum/foliate-js), [MuPDF](https://mupdf.com/), [PDFium](https://pdfium.googlesource.com/pdfium/), [BabelDOC](https://github.com/funstory-ai/BabelDOC), [jieba](https://github.com/fxsjy/jieba), and [DeepSeek-R1](https://huggingface.co/deepseek-ai/DeepSeek-R1).
+
+Special thanks to [@SODA-d](https://github.com/SODA-d) for providing an API token to support testing LightRead’s AI features.
