@@ -14,7 +14,7 @@ You are in a separate git worktree of LightRead on `feedback-review/<date>` (fro
 1. Classify each item: bug, feature request, other, duplicate, not enough information. Merge items about the same thing.
 2. **Bugs**: find the cause in logs and code. Fix what can be fixed reliably on this branch, with tests run on t9, one commit per problem naming the source (`#issue` or `feedback <first 8 of id>`). Do not force changes that are large, risky, not reproducible or need a device: explain and give the next step.
 3. **Feature requests** (including `kind: wish`): find the real need and check whether the app already does it (then say how to answer the reader). Otherwise assess: need, proposal (entry, interaction, files), effort, risks, recommendation. **Do not implement.**
-4. Update in-app feedback: fixed → `planned` with "fixed on <branch>, commit <short hash>, not released"; others → `seen` with a one-line conclusion. `POST https://sync.jiangshu.ai/v1/admin/feedback/<id>`, JSON `{status, note}`. The admin token is in `~/.config/lightread/stats-admin-token`; never print it.
+4. Update in-app feedback: fixed → `planned` with "fixed on <branch>, commit <short hash>, not released"; others → `seen` with a one-line conclusion. `POST https://sync.jiangshu.ai/v1/admin/feedback/<id>`, JSON `{status, note, reply, fixedIn}`. `note` is internal. The reader sees `reply` and `fixedIn` in the app: leave both empty and put a draft in the report. The admin token is in `~/.config/lightread/stats-admin-token`; never print it.
 
 ## Never
 

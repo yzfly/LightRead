@@ -67,3 +67,42 @@ export function bytesToBase64(bytes: Uint8Array): string {
   for (let i = 0; i < bytes.length; i += CHUNK) s += String.fromCharCode(...bytes.subarray(i, i + CHUNK))
   return btoa(s)
 }
+
+/** A report sent from this device; the id is what lets it ask how things are going */
+export interface SentFeedback {
+  id: string
+  at: number
+  text: string
+  status: string
+  reply: string
+  fixedIn: string
+}
+export const FEEDBACK_KEEP = 30
+const SHOWN_TEXT = 80
+const UUID = /^[0-9a-f-]{36}$/
+
+export function parseSent(raw: string | null): SentFeedback[] {
+  try {
+    const list = JSON.parse(raw ?? '[]')
+    return Array.isArray(list) ? list.filter(x => UUID.test(x?.id) && typeof x.text === 'string' && Number.isFinite(x.at)) : []
+  } catch { return [] }
+}
+
+export function addSent(list: SentFeedback[], id: unknown, text: string, now: number): SentFeedback[] {
+  if (typeof id !== 'string' || !UUID.test(id)) return list
+  const short = text.trim().replace(/\s+/g, ' ')
+  return [{ id, at: now, text: short.length > SHOWN_TEXT ? short.slice(0, SHOWN_TEXT) + '…' : short, status: 'new', reply: '', fixedIn: '' }, ...list].slice(0, FEEDBACK_KEEP)
+}
+
+export function mergeStatus(list: SentFeedback[], items: unknown): SentFeedback[] {
+  if (!Array.isArray(items)) return list
+  const byId = new Map(items.map(x => [x?.id, x]))
+  const text = (v: unknown, fallback: string) => typeof v === 'string' ? v : fallback
+  return list.map(s => {
+    const now = byId.get(s.id)
+    return now ? { ...s, status: text(now.status, s.status), reply: text(now.reply, s.reply), fixedIn: text(now.fixedIn, s.fixedIn) } : s
+  })
+}
+
+const STATUS_KEYS = ['new', 'seen', 'planned', 'done', 'wontfix']
+export const feedbackStatusKey = (status: string) => `feedback.status.${STATUS_KEYS.includes(status) ? status : 'seen'}`

@@ -192,7 +192,9 @@ CREATE TABLE IF NOT EXISTS feedback (
   note          TEXT    NOT NULL DEFAULT '',    -- 维护者备注 (结论 / 对应提交)
   source        TEXT    NOT NULL DEFAULT 'app', -- app|email|agent|web
   priority      TEXT    NOT NULL DEFAULT 'p2',  -- p0|p1|p2|p3
-  wish_id       TEXT                              -- 关联许愿箱会话
+  wish_id       TEXT,  -- 关联许愿箱会话
+  reply         TEXT    NOT NULL DEFAULT '',  -- shown to the reader who sent it
+  fixed_in      TEXT    NOT NULL DEFAULT ''   -- version that contains the fix
 );
 CREATE INDEX IF NOT EXISTS feedback_created ON feedback(created_at);
 CREATE INDEX IF NOT EXISTS feedback_status ON feedback(status, created_at);

@@ -22,7 +22,7 @@ import { routeWishes, expireWishes } from './wishes'
 import ADMIN_HTML from './admin.html'
 import { MAX_STATS_DAYS, beijingDay, computeStats, djRollupStatements, parsePing, recordPing, rollupStatements } from './stats'
 import { accountTransferCleanup, cleanupExpired, isTransferRoute, routeDrops, routeTransfers } from './transfer'
-import { cleanupFeedbackLogs, feedbackLog, listFeedback, notifyNewFeedback, submitFeedback, updateFeedback } from './feedback'
+import { cleanupFeedbackLogs, feedbackLog, feedbackStatus, listFeedback, notifyNewFeedback, submitFeedback, updateFeedback } from './feedback'
 
 // ---- 运行时类型 (只声明用到的部分, 免装 @cloudflare/workers-types) ----
 
@@ -686,6 +686,7 @@ async function route(request: Request, env: Env, waitUntil: (promise: Promise<un
     const now = Date.now()
     return submitFeedback(request, env, session?.account ?? null, beijingDay(now), secondsToBeijingMidnight(now), waitUntil)
   }
+  if (method === 'POST' && pathname === '/v1/feedback/status') return feedbackStatus(request, env.DB)
   if (pathname === '/v1/admin/feedback' || pathname.startsWith('/v1/admin/feedback/')) {
     if (!(await isAdmin(request, env))) return json(401, { error: 'unauthorized' }, NO_STORE)
     if (method === 'GET' && pathname === '/v1/admin/feedback') return listFeedback(env.DB, search)

@@ -18,6 +18,8 @@ export type FeedbackStatus = (typeof FEEDBACK_STATUSES)[number]
 const MAX_TEXT = 4000
 const MAX_CONTACT = 200
 const MAX_NOTE = 2000
+const MAX_REPLY = 1000
+const MAX_STATUS_IDS = 50
 /** 诊断包 zip 上限 (解码后); 客户端超过时只带当前日志 */
 export const MAX_FEEDBACK_LOG = 2.5 * 1024 * 1024
 /** 请求体上限: base64 膨胀 4/3 再留余量给文字 */
@@ -270,6 +272,8 @@ interface FeedbackRow {
   source: string
   priority: string
   wish_id: string | null
+  reply: string
+  fixed_in: string
 }
 
 const toItem = (r: FeedbackRow) => ({
@@ -287,6 +291,8 @@ const toItem = (r: FeedbackRow) => ({
   source: r.source || 'app',
   priority: r.priority || 'p2',
   wishId: r.wish_id,
+  reply: r.reply ?? '',
+  fixedIn: r.fixed_in ?? '',
 })
 
 const NO_STORE = { 'cache-control': 'no-store' }
@@ -408,6 +414,16 @@ export async function updateFeedback(request: Request, db: D1Database, id: strin
     args.push(body.note)
     sets.push(`note = ?${args.length}`)
   }
+  if (body.reply !== undefined) {
+    if (typeof body.reply !== 'string' || body.reply.length > MAX_REPLY) return json(400, { error: 'invalid_reply' }, NO_STORE)
+    args.push(body.reply.trim())
+    sets.push(`reply = ?${args.length}`)
+  }
+  if (body.fixedIn !== undefined) {
+    if (typeof body.fixedIn !== 'string' || !/^(\d{1,4}(\.\d{1,4}){1,3})?$/.test(body.fixedIn)) return json(400, { error: 'invalid_version' }, NO_STORE)
+    args.push(body.fixedIn)
+    sets.push(`fixed_in = ?${args.length}`)
+  }
   if (!sets.length) return json(400, { error: 'invalid_body' }, NO_STORE)
   args.push(id)
   const row = await db
@@ -416,6 +432,25 @@ export async function updateFeedback(request: Request, db: D1Database, id: strin
     .first<FeedbackRow>()
   if (!row) return json(404, { error: 'not_found' }, NO_STORE)
   return json(200, toItem(row), NO_STORE)
+}
+
+/**
+ * POST /v1/feedback/status { ids }: how the reader's own reports are going. The random id, known only to the device
+ * that sent the report, is the key. Only status, public reply and version: never the text, the contact or the note.
+ */
+export async function feedbackStatus(request: Request, db: D1Database): Promise<Response> {
+  const raw = await readBody(request, 8 * 1024)
+  let body: unknown
+  try { body = raw ? JSON.parse(new TextDecoder().decode(raw)) : undefined } catch { /* rejected below */ }
+  const ids = isObj(body) && Array.isArray(body.ids) ? body.ids : []
+  if (!ids.length || ids.length > MAX_STATUS_IDS || !ids.every(id => typeof id === 'string' && ID_RE.test(id))) {
+    return json(400, { error: 'invalid_ids' }, NO_STORE)
+  }
+  const rows = await db
+    .prepare(`SELECT id, status, reply, fixed_in FROM feedback WHERE id IN (${ids.map((_, i) => `?${i + 1}`).join(',')})`)
+    .bind(...ids)
+    .all<Pick<FeedbackRow, 'id' | 'status' | 'reply' | 'fixed_in'>>()
+  return json(200, { items: rows.results.map(r => ({ id: r.id, status: r.status, reply: r.reply, fixedIn: r.fixed_in })) }, NO_STORE)
 }
 
 /** 定时清理: 180 天前的反馈删日志 (文字保留) */

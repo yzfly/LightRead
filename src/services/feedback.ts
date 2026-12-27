@@ -7,7 +7,8 @@ import { t } from '../i18n'
 import { accountApiBase, accountState, isLoggedIn } from './account'
 import { buildDiagnosticsBundle, diagnosticsEnv, logEvent } from './diagnostics'
 import {
-  FEEDBACK_MAX_LOG, bytesToBase64, feedbackErrorKey, feedbackPayload, feedbackProblem, type FeedbackDraft,
+  FEEDBACK_MAX_LOG, bytesToBase64, feedbackErrorKey, feedbackPayload, feedbackProblem, addSent, mergeStatus, parseSent,
+  type FeedbackDraft, type SentFeedback,
 } from './feedbackCore'
 
 export class FeedbackError extends Error {}
@@ -49,5 +50,34 @@ export async function sendFeedback(draft: FeedbackDraft): Promise<void> {
     logEvent('warn', 'feedback', 'send rejected', res.status)
     throw new FeedbackError(t(feedbackErrorKey(res.status)))
   }
+  const { id } = await res.json().catch(() => ({})) as { id?: unknown }
+  storeSent(addSent(sentFeedback(), id, draft.text, Date.now()))
   logEvent('info', 'feedback', 'sent', draft.kind, log ? `log ${log.length}` : 'no log')
+}
+
+const SENT_KEY = 'lightread-feedback-sent'
+export function sentFeedback(): SentFeedback[] {
+  try { return parseSent(localStorage.getItem(SENT_KEY)) } catch { return [] }
+}
+function storeSent(list: SentFeedback[]) {
+  try { localStorage.setItem(SENT_KEY, JSON.stringify(list)) } catch { /* only the list of past reports is lost */ }
+}
+
+/** Status and replies for this device's reports; what is stored stays when the service cannot be reached */
+export async function refreshSentFeedback(): Promise<SentFeedback[]> {
+  const list = sentFeedback()
+  if (!list.length) return list
+  try {
+    const res = await fetch(`${accountApiBase()}/v1/feedback/status`, {
+      method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ ids: list.map(s => s.id) }),
+    })
+    if (!res.ok) throw Object.assign(new Error('feedback status'), { status: res.status })
+    // Read again: a report may have been sent meanwhile
+    const next = mergeStatus(sentFeedback(), (await res.json()).items)
+    storeSent(next)
+    return next
+  } catch (e) {
+    logEvent('warn', 'feedback', 'status failed', (e as { status?: number }).status ?? 'network')
+    return sentFeedback()
+  }
 }

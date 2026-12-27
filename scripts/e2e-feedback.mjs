@@ -26,6 +26,7 @@ const errors = []
 p.on('pageerror', e => errors.push(e.message))
 
 const sent = []
+const asked = []
 let reply = 201
 await p.route('https://sync.e2e.test/**', async route => {
   const req = route.request()
@@ -36,6 +37,13 @@ await p.route('https://sync.e2e.test/**', async route => {
       status: reply,
       headers: { 'content-type': 'application/json', 'access-control-allow-origin': '*' },
       body: JSON.stringify(reply === 201 ? { id: '00000000-0000-4000-8000-000000000001' } : { error: 'rate_limited', retryAfter: 60 }),
+    })
+  }
+  if (new URL(req.url()).pathname === '/v1/feedback/status') {
+    asked.push(JSON.parse(req.postData() || '{}').ids)
+    return route.fulfill({
+      status: 200, headers: { 'content-type': 'application/json', 'access-control-allow-origin': '*' },
+      body: JSON.stringify({ items: [{ id: '00000000-0000-4000-8000-000000000001', status: 'done', reply: '新版里可以这样分组了', fixedIn: '2.26.2' }] }),
     })
   }
   // 其他账号接口 (同步等) 一律当作没连上, 不影响反馈
@@ -83,7 +91,7 @@ try {
     await dialog.locator('input[type=text]').fill('  wx: reader_1  ')
     await dialog.getByRole('button', { name: '提交' }).click()
     await dialog.waitFor({ state: 'detached' })
-    await p.getByText('已收到，谢谢你的反馈').waitFor()
+    await p.getByText('已收到，谢谢').waitFor()
     const { body, auth } = sent.at(-1)
     assert.equal(auth, 'Bearer tok_e2e_feedback_0123456789')
     assert.equal(body.kind, 'feature')
@@ -98,6 +106,14 @@ try {
     await p.locator('.feedback-row').click()
     await dialog.waitFor()
     assert.equal(await dialog.locator('textarea').inputValue(), '')
+  })
+
+  await step('the reader sees status, reply and version of their own report', async () => {
+    const mine = dialog.getByRole('region', { name: '我的反馈' })
+    await mine.getByText('新版里可以这样分组了').waitFor()
+    assert.match(await mine.innerText(), /希望能按作者分组书架[\s\S]*已完成 · 2\.26\.2 版起生效/)
+    assert.deepEqual(asked.at(-1), ['00000000-0000-4000-8000-000000000001'])
+    if (process.env.E2E_OUT) { await mine.scrollIntoViewIfNeeded(); await p.screenshot({ path: `${process.env.E2E_OUT}/feedback-${mobile ? 'mobile' : 'desktop'}.png` }) }
   })
 
   await step('unchecking logs sends text only', async () => {

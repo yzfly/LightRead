@@ -658,6 +658,8 @@ footer { margin-top: 24px; color: var(--text-3); font-size: 12px; text-align: ce
         '<p class="fb-text">' + esc(it.text) + '</p>' +
         '<div class="fb-actions"><select aria-label="状态">' + opts + '</select>' +
         '<input type="text" aria-label="备注" placeholder="备注（结论 / 对应提交）" value="' + esc(it.note || '') + '">' +
+        '<input type="text" data-f="reply" maxlength="1000" aria-label="给读者的回复" placeholder="给读者的回复（读者能看到）" value="' + esc(it.reply || '') + '">' +
+        '<input type="text" data-f="fixed" aria-label="修复版本" placeholder="修复版本，如 2.26.2" value="' + esc(it.fixedIn || '') + '">' +
         '<button class="btn" type="button" data-act="save">保存</button>' +
         (it.logSize ? '<button class="btn link" type="button" data-act="log">下载日志 (' + Math.ceil(it.logSize / 1024) + ' KB)</button>' : '') +
         '</div></div>'
@@ -684,7 +686,7 @@ footer { margin-top: 24px; color: var(--text-3); font-size: 12px; text-align: ce
     authed('/v1/admin/feedback/' + id, {
       method: 'POST',
       headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({ status: item.querySelector('select').value, note: item.querySelector('input').value }),
+      body: JSON.stringify({ status: item.querySelector('select').value, note: item.querySelector('input').value, reply: item.querySelector('[data-f=reply]').value, fixedIn: item.querySelector('[data-f=fixed]').value.trim().replace(/^v/i, '') }),
     })
       .then(function (res) { if (!res.ok) throw new Error('HTTP ' + res.status); btn.textContent = '已保存' })
       .catch(function (err) { alert('保存失败：' + err.message) })

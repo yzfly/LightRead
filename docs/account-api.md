@@ -182,15 +182,16 @@ drops     (id TEXT PK, code TEXT UNIQUE, account_id TEXT NULL, owner_hash TEXT, 
 | 方法 路径 | 请求 | 成功 | 失败 |
 |-----------|------|------|------|
 | `POST /v1/feedback` | `{ kind, text, contact?, version, platform, log? }`（见下） | `201 { id }` | `400 invalid_kind / invalid_text / invalid_log / invalid_feedback`；`413 too_large`；`429 rate_limited`（每 IP 每北京日 10 条，`retryAfter` 到北京时间零点） |
+| `POST /v1/feedback/status` | `{ ids }`（1–50 个自己提交时拿到的编号，匿名可用） | `200 { items: [{ id, status, reply, fixedIn }] }`，不含正文、联系方式和备注 | `400 invalid_ids` |
 | `GET /v1/admin/feedback?status=new&since=<ms>&limit=100` | `ADMIN_TOKEN`；`status` 为 `new / seen / planned / done / wontfix / all`（默认 all），`limit` ≤200，新的在前 | `200 { items, counts }` | `401`；`400 invalid_status / invalid_since` |
 | `GET /v1/admin/feedback/<id>/log` | `ADMIN_TOKEN` | `200` zip | `401`；`404 not_found` |
-| `POST /v1/admin/feedback/<id>` | `ADMIN_TOKEN`；`{ status?, note? }`（备注 ≤2000 字） | `200` 更新后的条目 | `401`；`400 invalid_status / invalid_note / invalid_body`；`404` |
+| `POST /v1/admin/feedback/<id>` | `ADMIN_TOKEN`；`{ status?, note?, reply?, fixedIn? }`（备注 ≤2000 字，只给维护者看；`reply` ≤1000 字与修复版本 `fixedIn` 会显示给提交的读者） | `200` 更新后的条目 | `401`；`400 invalid_status / invalid_note / invalid_body`；`404` |
 | `POST /v1/admin/feedback/notify-new` | 作者会话或 `ADMIN_TOKEN`；把当前 `new` 反馈汇总发到作者邮箱 | `200 { sent, count }` | `401`；`502 email_failed` |
 
 - `kind`：`bug | feature | wish | other`（`wish` 为许愿箱投递的愿望，列表里带正文）；`text` 去首尾空白后 1–4000 字；`contact` ≤200 字（默认填账号邮箱，可清空）；`version` / `platform` ≤32 字
 - `log`：用户勾选「同时提交诊断日志」（默认勾选）时附上的诊断包 zip（与「导出诊断日志」同一份，写入与导出各脱敏一次），base64，解码后 ≤2.5 MB 且以 `PK` 开头；客户端超过 2.4 MB 时只带当前日志 `lightread.log`
 - 存储：D1 表 `feedback`（`migrations/0003_feedback.sql`），日志存 R2 `feedback/<id>.zip`；**180 天后定时任务删日志，文字保留**；注销账号时反馈与账号脱钩（`account_id` / `account_email` 置空）
-- 条目字段：`id, createdAt, kind, text, contact, version, platform, accountEmail, logSize, status, note`
+- 条目字段：`id, createdAt, kind, text, contact, version, platform, accountEmail, logSize, status, note, reply, fixedIn`
 - 访问范围：以上 `/v1/admin/feedback` 接口只认作者会话和 `ADMIN_TOKEN`，读者账号与匿名请求一律 `401`。反馈与愿望的原文、联系方式、账号和日志不得写进任何公开内容（提交、代码、测试、文档、issue、PR、Release 说明）
 - 查看：管理页 <https://sync.jiangshu.ai/admin> 最下面的「读者反馈」（改状态、写备注、下载日志），或 `node scripts/feedback-digest.mjs`（`--all`、`--since 2026-11-01`、`--logs <目录>`、`--json`、`--mark-seen`）。维护者每三天集中看一次新反馈，分成问题 / 建议 / 其他，**用户确认后才动手实现**
 

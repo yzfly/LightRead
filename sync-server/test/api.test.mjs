@@ -1555,3 +1555,16 @@ test('许愿箱：匿名入口仅收文字，附件、超长内容和超过日�
   for (let i = 0; i < 3; i++) assert.equal((await submit('匿名')).status, 201)
   assert.equal((await submit('重复')).status, 429)
 })
+
+test('反馈: 读者凭自己的编号看状态与回复, 看不到备注和内容', async () => {
+  const { id } = await jsonOf(await call('POST', '/v1/feedback', { body: { kind: 'bug', text: '回复测试', contact: 'x@example.com' } }))
+  const headers = { authorization: `Bearer ${ADMIN_TOKEN}` }
+  const upd = body => call('POST', `/v1/admin/feedback/${id}`, { headers, body })
+  const status = ids => call('POST', '/v1/feedback/status', { body: { ids } })
+  assert.deepEqual(await jsonOf(await status([id])), { items: [{ id, status: 'new', reply: '', fixedIn: '' }] })
+  assert.equal((await upd({ status: 'done', note: 'internal', reply: ' 已修好 ', fixedIn: '2.26.2' })).status, 200)
+  assert.deepEqual(await jsonOf(await status([id, randomUUID()])), { items: [{ id, status: 'done', reply: '已修好', fixedIn: '2.26.2' }] })
+  assert.equal((await upd({ fixedIn: 'next' })).status, 400)
+  assert.equal((await upd({ reply: 'x'.repeat(1001) })).status, 400)
+  for (const ids of [[], ['nope'], Array.from({ length: 51 }, () => randomUUID()), 'x']) assert.equal((await status(ids)).status, 400)
+})
