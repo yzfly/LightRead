@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { errorCode, logFeature } from '../services/featureLog.ts'
 import { readerWidth } from '../services/readerPaper'
 import { scheduleListenTimer } from '../services/audioQueue'
 import { explainQuestion } from '../services/explainPrompt'
@@ -41,7 +42,8 @@ import { readingArea, followTarget, jumpLine, isOnScreen, followHeld, scrollMoti
 import { EDGE_VOICES, edgeAvailable } from '../services/edgeTts'
 import ListenNetworkOption from '../components/ListenNetworkOption.vue'
 import CloudTtsConfig from '../components/CloudTtsConfig.vue'
-import { cloudSignature, cloudErrorCode, cloudErrorTextKey } from '../services/cloudTts'
+import { cloudErrorCode, cloudErrorTextKey } from '../services/cloudTts'
+import { LISTEN_RATE_SOURCE, listenVoiceSources } from '../services/listenVoiceSources'
 import SapiVoiceSelect from '../components/SapiVoiceSelect.vue'
 import { sapiPlatform } from '../services/sapiTts'
 import QwenVoiceRow from '../components/QwenVoiceRow.vue'
@@ -2167,7 +2169,7 @@ onBeforeUnmount(() => {
 // 换音色 / 倍速 / 引擎: 从正在读的这一句开头按新设置重读 (拖语速滑条时停手 0.4 秒再重读一次);
 // 暂停中改的, 继续时从这句开头读
 let settingsRestartTimer: (() => void) | undefined
-watch(() => [settings.ttsEngine, settings.ttsRate, settings.edgeVoice, settings.qwenVoice, localVoiceReady(), settings.ttsVoice, cloudSignature(settings), settings.sapiVoice, settings.minimaxApiKey, settings.doubaoApiKey, settings.doubaoAppId, settings.bailianApiKey, settings.mimoApiKey, settings.customApiKey] as const, (next, prev) => {
+watch(listenVoiceSources(settings, localVoiceReady), (next, prev) => {
   if (ttsState.value === 'stopped') return
   settingsRestartTimer?.()
   listenPlayer.prepareRestart()
@@ -2179,7 +2181,7 @@ watch(() => [settings.ttsEngine, settings.ttsRate, settings.edgeVoice, settings.
     restartOnResume = false
     restartCurrentSentence()
   }
-  if (next[1] !== prev[1]) settingsRestartTimer = scheduleListenTimer(restart, 400)
+  if (next[LISTEN_RATE_SOURCE] !== prev[LISTEN_RATE_SOURCE]) settingsRestartTimer = scheduleListenTimer(restart, 400)
   else restart()
 })
 
@@ -3225,6 +3227,7 @@ watch(() => modes.progressActive.value, on => {
 function resetAutoScrollClock() { autoClock.reset() }
 
 onMounted(async () => {
+  const openedAt = performance.now()
   document.addEventListener('visibilitychange', resetAutoScrollClock)
   // 匿名使用统计: 今天打开过书 (每天一次, 设置 → 隐私 可关闭)
   void pingUsage(true)
@@ -3350,10 +3353,12 @@ onMounted(async () => {
       try { localStorage.setItem(layoutKey, TEXT_EPUB_LAYOUT) } catch { /* 忽略 */ }
     }
     loading.value = false
+    logFeature('reader', 'open', { format: meta.value?.format, sections: view.book?.sections?.length, layout: view.book?.rendition?.layout, ms: Math.round(performance.now() - openedAt), outcome: 'ok' })
     if (flattenToc(toc.value).length <= 1) void applySmartToc()
     // 设置了「打开图书时自动进入摸鱼模式」
     autoEnterStealth()
   } catch (e: any) {
+    logFeature('reader', 'open', { format: meta.value?.format, ms: Math.round(performance.now() - openedAt), outcome: 'failed', error: errorCode(e) }, 'warn')
     console.error(e)
     error.value = e?.message ?? t('reader.cantOpenBook')
   } finally {

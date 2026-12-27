@@ -980,3 +980,88 @@ test('Spotlight never replaces the reader\'s own AI service with the built-in on
   assert.match(channel, /!settings\.aiOffline && aiServiceId\(\) !== 'trial'\)\) return null/)
   assert.ok(channel.indexOf('return null') < channel.indexOf("kind: 'builtin'"))
 })
+
+// 2026-12-26: tapping Settings while a book was being read aloud stopped it; Library and AI did not. Settings refreshes
+// the on-device model status, and the reader in the background took that for a change of voice and dropped its audio.
+test('Refreshing the model status does not restart speech; a real change of voice does', async () => {
+  const { nextTick, reactive, watch } = await import('vue')
+  const { LISTEN_RATE_SOURCE, listenVoiceSources } = await import('../src/services/listenVoiceSources.ts')
+  const settings = reactive({ ttsEngine: 'edge', ttsRate: 1, edgeVoice: 'a', qwenVoice: 'b', cloudTtsProvider: 'mimo', mimoVoice: 'c' })
+  const llm = reactive({ models: [{ installed: true }] })
+  const restarts = []
+  const stop = watch(listenVoiceSources(settings, () => llm.models.some(m => m.installed)), (next, prev) => {
+    restarts.push(next[LISTEN_RATE_SOURCE] !== prev[LISTEN_RATE_SOURCE] ? 'rate' : 'voice')
+  })
+  const after = async change => { restarts.length = 0; change(); await nextTick(); return [...restarts] }
+  assert.deepEqual(await after(() => { llm.models = [{ installed: true }] }), [])
+  assert.deepEqual(await after(() => { llm.models = [] }), [], 'the online voice does not depend on the model')
+  assert.deepEqual(await after(() => { settings.ttsEngine = 'qwen' }), ['voice'])
+  assert.deepEqual(await after(() => { llm.models = [{ installed: true }] }), ['voice'])
+  assert.deepEqual(await after(() => { llm.models = [{ installed: true }] }), [])
+  assert.deepEqual(await after(() => { settings.ttsRate = 1.5 }), ['rate'])
+  stop()
+  for (const dir of ['src', 'src/mobile']) {
+    assert.match(read(dir + '/views/ReaderView.vue'), /watch\(listenVoiceSources\(settings, localVoiceReady\), /)
+  }
+})
+
+// 2026-12-26: Xiaomi MiMo read aloud for a while, then kept "reconnecting"; stopping and starting again worked at once.
+test('MiMo chunks fit a slow link, and a busy service is retried with backoff', async () => {
+  const { cloudChunkProfile, isTransientCloudError } = await import('../src/services/cloudTts.ts')
+  const { WEIGHT_PER_SECOND } = await import('../src/services/listenPlan.ts')
+  const { onlineRetryPolicy, synthWithRetry } = await import('../src/services/listenRecovery.ts')
+  // MiMo answers when the whole chunk is done, and the phone fetches two at a time: about 30 seconds of speech each
+  assert.ok(cloudChunkProfile({ cloudTtsProvider: 'mimo' }).max / WEIGHT_PER_SECOND < 35)
+  assert.match(read('src-tauri/src/cloud_tts.rs'), /"audio": \{ "format": "mp3", "voice": req\.voice \}/)
+  const policy = onlineRetryPolicy({ kind: 'cloud', retryable: isTransientCloudError })
+  const run = async (code, times) => {
+    let calls = 0
+    const warn = console.warn
+    console.warn = () => {}
+    try {
+      return await synthWithRetry(async () => { if (++calls <= times) throw new Error(`cloud_tts:${code}:`); return calls }, {
+        enabled: () => true, active: () => true, paused: () => false, waiting() {}, delay: async () => {}, ...policy,
+      })
+    } finally { console.warn = warn }
+  }
+  assert.equal(await run('rate', 5), 6)
+  assert.equal(await run('server', 5), 6)
+  assert.equal(await run('network', 100), 101)
+  await assert.rejects(run('rate', 100), /cloud_tts:rate/, 'a limit that does not lift is reported')
+  await assert.rejects(run('quota', 1), /cloud_tts:quota/)
+})
+
+// 2026-12-27 feedback 96e89363: with the system voice, listening on Android was choppy, with a pause after every sentence.
+test('Android gets the next sentences ahead of time, in order, and pause still repeats the current one', async () => {
+  const { createAndroidSpeech } = await import('../src/services/androidSpeech.ts')
+  const events = [], calls = []
+  const player = createAndroidSpeech({
+    speak: (...a) => calls.push(['now', a[0], a[4]]), enqueue: (...a) => calls.push(['next', a[0], a[4]]), stop: () => calls.push(['stop']),
+  })
+  const add = text => player.enqueue(text, 'voice', 'zh-CN', 1, () => events.push(`+${text}`), r => events.push(`${r}:${text}`))
+  add('A'); add('B'); add('C')
+  assert.deepEqual(calls.map(c => c.slice(0, 2)), [['now', 'A'], ['next', 'B'], ['next', 'C']], 'B and C wait inside the engine')
+  player.event(calls[0][2], 'start'); player.event(calls[0][2], 'done'); player.event(calls[1][2], 'start')
+  assert.equal(calls.length, 3, 'nothing is sent again')
+  player.pause()
+  for (const c of calls.slice(1, 3)) player.event(c[2], 'error') // Android reports what stop() dropped
+  player.resume()
+  assert.deepEqual(calls.slice(3).map(c => c.slice(0, 2)), [['stop'], ['now', 'B'], ['next', 'C']])
+  player.event(calls[4][2], 'done'); player.event(calls[5][2], 'start'); player.cancel()
+  assert.deepEqual(events, ['+A', 'done:A', '+B', 'done:B', '+C', 'cancelled:C'])
+  assert.match(read('src-tauri/android/MainActivity.kt'), /fun enqueue\([^)]*\) =\s*say\([^)]*QUEUE_ADD\)/)
+})
+
+// Feedback 96e89363, 2026-12-26: read-aloud sounds choppy in a PDF. Every printed line ended in a space, also in the
+// middle of a Chinese sentence, and speech engines pause at a space.
+test('a PDF is read aloud without a pause at every line end', async () => {
+  const { pdfSpeechText } = await import('../src/services/pdfSpeechText.ts')
+  assert.equal(pdfSpeechText('人不过是一根芦\n苇，是自然界最\r\n脆弱的东西；\n但他会思想。\n'), '人不过是一根芦苇，是自然界最脆弱的东西；但他会思想。')
+  assert.equal(pdfSpeechText('他 用 iPhone\n读书，共 3\n本'), '他用 iPhone 读书，共 3 本', 'spaces around Latin words and digits stay')
+  assert.equal(pdfSpeechText('Man is but\na  reed.'), 'Man is but a reed.')
+  assert.equal(pdfSpeechText('the most fee\u0002\nble thing'), 'the most feeble thing', 'PDFium marks a word broken at the line end')
+  assert.equal(pdfSpeechText('나는 책을\n읽는다'), '나는 책을 읽는다', 'Korean separates words with spaces')
+  for (const dir of ['src/views', 'src/mobile/views']) {
+    assert.match(read(`${dir}/PaperReaderView.vue`), /pdm \? pdfSpeechText\(pdm\.pageText\(n - 1\)\)/)
+  }
+})

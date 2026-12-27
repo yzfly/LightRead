@@ -133,7 +133,10 @@ test('配置签名: 换音色或模型会变, 换 Key 不进缓存键', () => {
 test('MiMo 请求: 使用官方音色、模型和本机 Key', () => {
   const mimo = { ...base, cloudTtsProvider: 'mimo', mimoApiKey: ' mi-key ', mimoVoice: 'Chloe' }
   const req = buildCloudRequest(mimo, '正文', 1.5)
-  assert.deepEqual(req, { provider: 'mimo', apiKey: 'mi-key', voice: 'Chloe', text: '正文', rate: 1.5, model: 'mimo-v2.5-tts', proxy: undefined })
+  assert.deepEqual(req, { provider: 'mimo', apiKey: 'mi-key', voice: 'Chloe', text: '正文', rate: 1.5, model: 'mimo-v2.5-tts', region: 'api', proxy: undefined })
+  for (const region of ['api', 'cn', 'sgp', 'ams']) assert.equal(buildCloudRequest({ ...mimo, mimoRegion: region }, '正文', 1).region, region)
+  assert.notEqual(cloudSignature({ ...mimo, mimoRegion: 'sgp' }), cloudSignature(mimo), 'another address: read the sentence again')
+  assert.equal(cloudErrorTextKey('auth', 'mimo'), 'tts.cloudError.authMimo')
 })
 
 test('更换自定义语音服务地址时清除旧站点的凭据，同一站点的路径调整不受影响', async () => {

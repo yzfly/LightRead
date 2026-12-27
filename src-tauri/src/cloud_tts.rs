@@ -17,8 +17,21 @@ const MINIMAX_GLOBAL: &str = "https://api.minimax.io";
 const DOUBAO: &str = "https://openspeech.bytedance.com";
 const MINIMAX_PATH: &str = "/v1/t2a_v2";
 const DOUBAO_PATH: &str = "/api/v3/tts/unidirectional";
-const MIMO: &str = "https://api.xiaomimimo.com";
+/// MiMo addresses (mimo.mi.com/docs, checked 2026-12-26): one for pay-as-you-go keys, one per Token Plan cluster
+fn mimo_host(region: Option<&str>) -> &'static str {
+    match region {
+        Some("cn") => "https://token-plan-cn.xiaomimimo.com",
+        Some("sgp") => "https://token-plan-sgp.xiaomimimo.com",
+        Some("ams") => "https://token-plan-ams.xiaomimimo.com",
+        _ => "https://api.xiaomimimo.com",
+    }
+}
 const MIMO_PATH: &str = "/v1/chat/completions";
+/// Give up on a connection that has gone silent. A phone that changes network, or a VPN that drops a flow, gives no
+/// error: the request just hung until the overall limit while the audio ran out (2026-12-26). It covers the wait
+/// for the first byte too: MiMo starts to answer within 6 to 9 s, whether the text has 60 or 400 characters. With 45 s
+/// a hung request outlasted the audio in stock and left 41 s of silence (K30, 2026-12-27).
+const IDLE_LIMIT: Duration = Duration::from_secs(20);
 const DOUBAO_OK: i64 = 20_000_000;
 /// 百炼的 DashScope 域名: 只凭 API Key 就能调用 (业务空间专属域名还要读者再填一个业务空间 ID)
 const BAILIAN_CN: &str = "https://dashscope.aliyuncs.com";
@@ -81,6 +94,8 @@ fn minimax_body(req: &CloudTtsRequest) -> Value {
     })
 }
 
+/// MP3 is about 7 times smaller than the WAV MiMo also offers. As base64 WAV one second of speech is 64 KB, more than
+/// a phone on a slow route downloads in a second, so listening always ran dry (measured on a K30, 2026-12-26).
 fn mimo_body(req: &CloudTtsRequest) -> Value {
     json!({
         "model": req.model.as_deref().unwrap_or("mimo-v2.5-tts"),
@@ -88,13 +103,29 @@ fn mimo_body(req: &CloudTtsRequest) -> Value {
             { "role": "user", "content": "请自然、清晰地朗读下面的文字。" },
             { "role": "assistant", "content": req.text },
         ],
-        "audio": { "format": "wav", "voice": req.voice },
+        "audio": { "format": "mp3", "voice": req.voice },
         "stream": false,
     })
 }
 
 fn is_wav(bytes: &[u8]) -> bool {
     bytes.len() > 44 && bytes.starts_with(b"RIFF") && &bytes[8..12] == b"WAVE"
+}
+
+fn is_mp3(bytes: &[u8]) -> bool {
+    bytes.starts_with(b"ID3") || (bytes.len() > 4 && bytes[0] == 0xff && bytes[1] & 0xe0 == 0xe0)
+}
+
+/// Decode speech (mono; stereo is mixed down) so that its speed can be changed on the device
+fn mp3_to_wav(bytes: &[u8]) -> Option<Vec<u8>> {
+    let audio = nanomp3::decode_all::<i16>(bytes);
+    let channels = audio.channels?.num() as usize;
+    let samples: Vec<i16> = audio
+        .samples
+        .chunks_exact(channels)
+        .map(|c| (c.iter().map(|&s| s as i32).sum::<i32>() / channels as i32) as i16)
+        .collect();
+    (!samples.is_empty() && audio.sample_rate > 0).then(|| stretch::write_wav(&samples, audio.sample_rate))
 }
 
 fn custom_endpoint(req: &CloudTtsRequest) -> Result<reqwest::Url, String> {
@@ -373,9 +404,10 @@ async fn bailian_synthesize(http: &reqwest::Client, req: &CloudTtsRequest, base:
     Ok(stretch::stretch_wav(raw, rate))
 }
 
-fn client(proxy: Option<&str>, fixed_endpoint: bool) -> Result<reqwest::Client, String> {
+fn client(proxy: Option<&str>, fixed_endpoint: bool, idle: Duration) -> Result<reqwest::Client, String> {
     let mut builder = reqwest::Client::builder()
         .connect_timeout(Duration::from_secs(10))
+        .read_timeout(idle)
         .timeout(Duration::from_secs(90));
     if fixed_endpoint {
         builder = builder.redirect(reqwest::redirect::Policy::none());
@@ -418,20 +450,28 @@ async fn synthesize_at(req: &CloudTtsRequest, base: Option<&str>, cache: Option<
     if req.api_key.trim().is_empty() {
         return Err(fail("missing_key", ""));
     }
-    let http = client(req.proxy.as_deref(), matches!(req.provider.as_str(), "custom" | "mimo"))?;
+    let http = client(req.proxy.as_deref(), matches!(req.provider.as_str(), "custom" | "mimo"), if req.provider == "mimo" { IDLE_LIMIT } else { Duration::from_secs(90) })?;
     match req.provider.as_str() {
         "mimo" => {
-            let host = base.unwrap_or(MIMO);
+            let host = base.unwrap_or_else(|| mimo_host(req.region.as_deref()));
             let builder = http.post(format!("{host}{MIMO_PATH}")).header("api-key", req.api_key.trim());
             let (status, bytes) = send(builder, &mimo_body(req)).await?;
             if let Some(error) = status_error(status, "") {
                 return Err(error);
             }
-            let wav = mimo_audio(&bytes)?;
-            if !is_wav(&wav) {
-                return Err(fail("bad_response", "invalid MiMo WAV"));
+            let audio = mimo_audio(&bytes)?;
+            let rate = req.rate.clamp(0.5, 2.0) as f32;
+            if is_wav(&audio) {
+                return Ok(stretch::stretch_wav(audio, rate));
             }
-            Ok(stretch::stretch_wav(wav, req.rate.clamp(0.5, 2.0) as f32))
+            if !is_mp3(&audio) {
+                return Err(fail("bad_response", "invalid MiMo audio"));
+            }
+            if (rate - 1.0).abs() < 0.02 {
+                return Ok(audio);
+            }
+            let wav = mp3_to_wav(&audio).ok_or_else(|| fail("bad_response", "invalid MiMo MP3"))?;
+            Ok(stretch::stretch_wav(wav, rate))
         }
         "custom" => {
             let endpoint = custom_endpoint(req)?;
@@ -490,7 +530,7 @@ async fn synthesize_at(req: &CloudTtsRequest, base: Option<&str>, cache: Option<
     }
 }
 
-/// 合成一段文本, 返回音频字节流 (MiniMax / 豆包是 mp3, 百炼 / MiMo 是 wav)
+/// 合成一段文本, 返回音频字节流 (MiniMax / 豆包是 mp3, 百炼是 wav, MiMo 原速是 mp3、变速后是 wav)
 #[tauri::command]
 pub async fn cloud_tts_synthesize(app: tauri::AppHandle, request: CloudTtsRequest) -> Result<tauri::ipc::Response, String> {
     let cache = crate::local_llm::cloud_speech_cache_dir(&app).ok();
@@ -773,7 +813,58 @@ mod tests {
         let payload: Value = serde_json::from_str(body).unwrap();
         assert_eq!(payload["model"], "mimo-v2.5-tts");
         assert_eq!(payload["audio"]["voice"], req.voice);
+        assert_eq!(payload["audio"]["format"], "mp3");
         assert_eq!(payload["messages"][1]["content"], req.text);
+    }
+
+    /// testdata/mimo-hello.mp3: MiMo reading the app's own preview sentence
+    #[tokio::test]
+    async fn mimo_mp3_passes_through_and_changes_speed() {
+        let mp3 = include_bytes!("testdata/mimo-hello.mp3").to_vec();
+        let data = base64::engine::general_purpose::STANDARD.encode(&mp3);
+        let reply = json!({"choices":[{"message":{"audio":{"data":data}}}]}).to_string();
+        let mut req = request("mimo");
+        req.rate = 1.0;
+        let (base, _) = serve_once("200 OK", reply.clone()).await;
+        assert_eq!(synthesize_at(&req, Some(&base), None).await.unwrap(), mp3);
+        let (hz, normal) = stretch::parse_wav(&mp3_to_wav(&mp3).unwrap()).unwrap();
+        assert_eq!(hz, 24000);
+        assert!((8..30).contains(&(normal.len() / 24000)), "{} samples", normal.len());
+        assert!(normal.iter().any(|s| s.unsigned_abs() > 3000), "not silence");
+        req.rate = 1.5;
+        let (base, _) = serve_once("200 OK", reply).await;
+        let (_, fast) = stretch::parse_wav(&synthesize_at(&req, Some(&base), None).await.unwrap()).unwrap();
+        assert!((normal.len() as f32 / fast.len() as f32 - 1.5).abs() < 0.1);
+        assert!(mp3_to_wav(b"\xff\xfb").is_none());
+    }
+
+    #[test]
+    fn mimo_has_one_address_per_plan_and_cluster() {
+        assert_eq!(mimo_host(None), "https://api.xiaomimimo.com");
+        assert_eq!(mimo_host(Some("api")), "https://api.xiaomimimo.com");
+        for region in ["cn", "sgp", "ams"] {
+            assert_eq!(mimo_host(Some(region)), format!("https://token-plan-{region}.xiaomimimo.com"));
+        }
+    }
+
+    /// 2026-12-26: a connection that dies halfway without an error must fail soon, so that the retry can start
+    #[tokio::test]
+    async fn silent_connection_fails_as_network_error() {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url = format!("http://{}/", listener.local_addr().unwrap());
+        let server = tokio::spawn(async move {
+            let (mut socket, _) = listener.accept().await.unwrap();
+            let mut buf = [0u8; 4096];
+            let _ = socket.read(&mut buf).await;
+            socket.write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 1000\r\n\r\n{").await.unwrap();
+            tokio::time::sleep(Duration::from_secs(20)).await;
+        });
+        let started = std::time::Instant::now();
+        let http = client(None, true, Duration::from_millis(300)).unwrap();
+        let error = send(http.post(url), &json!({})).await.unwrap_err();
+        assert!(error.starts_with("cloud_tts:network:"), "{error}");
+        assert!(started.elapsed() < Duration::from_secs(5));
+        server.abort();
     }
 
     #[tokio::test]

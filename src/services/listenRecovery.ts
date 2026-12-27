@@ -6,7 +6,8 @@ export async function synthWithRetry<T>(synth: () => Promise<T>, opts: {
   waiting(value: boolean): void
   delay(ms: number): Promise<void>
   retryable(error: unknown): boolean
-  recoverable?(error: unknown): boolean
+  recoverable?(error: unknown, failures: number): boolean
+  failed?(error: unknown): void
 }) {
   let failures = 0
   let announced = false
@@ -17,7 +18,10 @@ export async function synthWithRetry<T>(synth: () => Promise<T>, opts: {
       } catch (error) {
         if (!opts.retryable(error) || !opts.active()) throw error
         failures++
-        const recover = () => opts.enabled() && (opts.recoverable?.(error) ?? true)
+        opts.failed?.(error)
+        // Retries are silent otherwise: leave the reason in the diagnostic log
+        console.warn(`speech request failed (${failures})`, String((error as Error)?.message ?? error))
+        const recover = () => opts.enabled() && (opts.recoverable?.(error, failures) ?? true)
         if (failures > 1 && !recover()) throw error
         if (!announced && recover()) {
           announced = true
@@ -44,12 +48,17 @@ export function sleepCountdown(deadline: number, now: number) {
   return [Math.floor(seconds / 60), seconds % 60].map(n => String(n).padStart(2, '0')).join(':')
 }
 
-/** Network outages can recover unattended. Credentials, service limits and invalid audio need attention. */
+/** A busy service (429, 5xx) is retried with backoff for about two minutes, then reported */
+const BUSY_RETRIES = 15
+
+/** Network outages can recover unattended. Credentials, balance and invalid audio need attention. */
 export function onlineRetryPolicy(engine: { kind: string; retryable?(error: unknown): boolean; unproven?(): boolean }) {
   return {
     retryable: (error: unknown) => engine.kind === 'edge' || !!engine.retryable?.(error),
-    recoverable: (error: unknown) => engine.kind === 'edge'
-      ? !/构造请求失败|未返回音频|HTTP error: 4(?!08|29)/i.test(String(error))
-      : /^cloud_tts:network:/.test(String((error as Error)?.message ?? error)) && !engine.unproven?.(),
+    recoverable: (error: unknown, failures = 1) => {
+      if (engine.kind === 'edge') return !/构造请求失败|未返回音频|HTTP error: 4(?!08|29)/i.test(String(error))
+      const code = /^cloud_tts:(network|rate|server):/.exec(String((error as Error)?.message ?? error))?.[1]
+      return !!code && !engine.unproven?.() && (code === 'network' || failures <= BUSY_RETRIES)
+    },
   }
 }

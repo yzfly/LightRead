@@ -53,6 +53,8 @@ futures-util = "0.3.32"
 sha2 = "0.10.9"
 # 导入时分块写书 (library_files.rs): 安卓 IPC 上 base64 比 JSON 数字数组小 3 倍多
 base64 = "0.22"
+# MiMo speech arrives as MP3; its speed is changed on the device (cloud_tts.rs). Pure Rust, MIT / Apache-2.0
+nanomp3 = { version = "0.2", default-features = false, features = ["std"] }
 crc32fast = "1.5"
 flate2 = "1.1"
 # TXT → EPUB 原生转换 (txt_epub.rs): 与前端 TextDecoder 同为 WHATWG 编码规范

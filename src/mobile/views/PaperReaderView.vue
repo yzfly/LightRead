@@ -47,6 +47,7 @@ import {
   wordRange,
   textRuns,
 } from '../../services/pdfium'
+import { pdfSpeechText } from '../../services/pdfSpeechText'
 import { blobPdfData, largeStoredPdf } from '../../services/pdfSource'
 import { initMupdf } from '../../services/mupdf'
 import { PdfRenderClient, paintRenderedPage } from '../../services/pdfRender/client'
@@ -3238,7 +3239,7 @@ function copyInstall() {
 
 /** 页文本 (听书 / AI 上下文) */
 async function pageTextFor(n: number): Promise<string> {
-  return pdm ? pdm.pageText(n - 1).replace(/\s+/g, ' ').trim() : ''
+  return pdm ? pdfSpeechText(pdm.pageText(n - 1)) : ''
 }
 
 /** Agent 快照使用零基页索引，并保留页内换行供全文结构化阅读。 */

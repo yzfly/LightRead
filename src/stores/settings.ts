@@ -322,6 +322,8 @@ export interface SettingsState {
   bailianRegion: 'cn' | 'intl'
   bailianVoice: string
   bailianApiKey: string
+  /** MiMo address: pay-as-you-go, or the Token Plan cluster in China / Singapore / Europe */
+  mimoRegion: 'api' | 'cn' | 'sgp' | 'ams'
   mimoVoice: string
   mimoApiKey: string
   customApiKey: string
@@ -487,6 +489,7 @@ const defaults: SettingsState = {
   bailianRegion: 'cn',
   bailianVoice: 'Cherry',
   bailianApiKey: '',
+  mimoRegion: 'api',
   mimoVoice: '冰糖',
   mimoApiKey: '',
   customApiKey: '',

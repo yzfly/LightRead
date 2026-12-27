@@ -116,6 +116,7 @@ export const SETTINGS_SYNC_SPEC: SettingsSpec = {
   customModel: SECRET,
   customVoice: SECRET,
   customUrl: SECRET,
+  mimoRegion: SECRET,
   mimoApiKey: SECRET,
   mimoVoice: SYNC,
   /** 网络环境相关: 代理只对这台设备 / 这个浏览器有意义 */

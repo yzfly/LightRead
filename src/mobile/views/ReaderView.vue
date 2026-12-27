@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { errorCode, logFeature } from '../../services/featureLog.ts'
 import { readerWidth } from '../../services/readerPaper'
 import type { EpubSource } from '../../services/foliateBook'
 import { scheduleListenTimer } from '../../services/audioQueue'
@@ -46,7 +47,7 @@ import { setListenMediaKeyHandler } from '../services/listenKeepAlive.ts'
 import { SentenceCursor, loadListenBookmark, saveListenBookmark, agoBucket, bookmarkQuote, bookmarkSnippet, type CursorPos, type ListenBookmark } from '../../services/readAloud.ts'
 import { readingArea, followTarget, jumpLine, isOnScreen, followHeld, scrollMotion, prefersReducedMotion, type Area } from '../../services/readingFocus.ts'
 import { edgeAvailable } from '../../services/edgeTts.ts'
-import { cloudSignature } from '../../services/cloudTts'
+import { LISTEN_RATE_SOURCE, listenVoiceSources } from '../../services/listenVoiceSources'
 import VoicePickerSheet from '../components/VoicePickerSheet.vue'
 import { useVoiceSummary } from '../composables/useVoiceSummary.ts'
 import TtsRateControl from '../components/TtsRateControl.vue'
@@ -2243,7 +2244,7 @@ useListenKeepAlive(keepAliveState, () => meta.value?.title ?? '', keepAliveText)
 // 换音色 / 倍速 / 引擎: 从正在读的这一句开头按新设置重读 (拖语速滑条时停手 0.4 秒再重读一次);
 // 暂停中改的, 继续时从这句开头读
 let settingsRestartTimer: (() => void) | undefined
-watch(() => [settings.ttsEngine, settings.ttsRate, settings.edgeVoice, settings.qwenVoice, localVoiceReady(), settings.ttsVoice, cloudSignature(settings), settings.minimaxApiKey, settings.doubaoApiKey, settings.doubaoAppId, settings.bailianApiKey, settings.mimoApiKey, settings.customApiKey] as const, (next, prev) => {
+watch(listenVoiceSources(settings, localVoiceReady), (next, prev) => {
   if (ttsState.value === 'stopped') return
   settingsRestartTimer?.()
   listenPlayer.prepareRestart()
@@ -2255,7 +2256,7 @@ watch(() => [settings.ttsEngine, settings.ttsRate, settings.edgeVoice, settings.
     restartOnResume = false
     restartCurrentSentence()
   }
-  if (next[1] !== prev[1]) settingsRestartTimer = scheduleListenTimer(restart, 400)
+  if (next[LISTEN_RATE_SOURCE] !== prev[LISTEN_RATE_SOURCE]) settingsRestartTimer = scheduleListenTimer(restart, 400)
   else restart()
 })
 
@@ -3337,6 +3338,7 @@ onBeforeUnmount(() => {
 })
 
 onMounted(async () => {
+  const openedAt = performance.now()
   document.addEventListener('visibilitychange', resetAutoScrollClock)
   // 匿名使用统计: 今天打开过书 (每天一次, 设置 → 隐私 可关闭)
   void pingUsage(true)
@@ -3453,9 +3455,11 @@ onMounted(async () => {
       try { localStorage.setItem(layoutKey, TEXT_EPUB_LAYOUT) } catch { /* 忽略 */ }
     }
     loading.value = false
+    logFeature('reader', 'open', { format: meta.value?.format, sections: view.book?.sections?.length, layout: view.book?.rendition?.layout, ms: Math.round(performance.now() - openedAt), outcome: 'ok' })
     noticeMissingReaderFont(settings, () => openTypography('text'))
     if (flattenToc(toc.value).length <= 1) void applySmartToc()
   } catch (e: any) {
+    logFeature('reader', 'open', { format: meta.value?.format, ms: Math.round(performance.now() - openedAt), outcome: 'failed', error: errorCode(e) }, 'warn')
     console.error(e)
     error.value = e?.message ?? t('reader.cantOpenBook')
   } finally {

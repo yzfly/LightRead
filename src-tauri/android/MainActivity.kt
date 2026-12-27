@@ -207,23 +207,43 @@ class MainActivity : TauriActivity() {
       runOnUiThread { webView?.evaluateJavascript("window.__lightreadNativeTtsDone?.($token, '$state')", null) }
     }
     @JavascriptInterface fun available(): Boolean = ready
+    /** For the diagnostic log: how speech behaves depends on the phone's engine more than on the phone */
+    @JavascriptInterface fun engine(): String = runCatching {
+      val name = tts?.defaultEngine ?: return ""
+      val version = runCatching { packageManager.getPackageInfo(name, 0).versionName }.getOrNull()?.substringBefore(' ')
+      if (version == null) name else "$name/$version"
+    }.getOrDefault("")
     @JavascriptInterface fun voices(): String {
       if (!ready) return "[]"
       return tts?.voices?.joinToString(prefix = "[", postfix = "]") { v ->
         "{\"name\":${org.json.JSONObject.quote(v.name)},\"lang\":${org.json.JSONObject.quote(v.locale.toLanguageTag())}}"
       } ?: "[]"
     }
-    @JavascriptInterface fun speak(text: String, voiceName: String, lang: String, rate: Float, id: String) {
+    /** Looking up the voice list asks the engine's process every time: only when the voice changes */
+    private var voiceKey: String? = null
+    @JavascriptInterface fun speak(text: String, voiceName: String, lang: String, rate: Float, id: String) =
+      say(text, voiceName, lang, rate, id, TextToSpeech.QUEUE_FLUSH)
+    /** Read after what is already queued, so that there is no pause between sentences */
+    @JavascriptInterface fun enqueue(text: String, voiceName: String, lang: String, rate: Float, id: String) =
+      say(text, voiceName, lang, rate, id, TextToSpeech.QUEUE_ADD)
+    @Synchronized private fun say(text: String, voiceName: String, lang: String, rate: Float, id: String, mode: Int) {
       val engine = tts
       if (!ready || engine == null) return callback(id, "error")
       val result = runCatching {
-        val voice = engine.voices?.firstOrNull { it.name == voiceName }
-        if (voice != null) engine.voice = voice
-        else engine.language = Locale.forLanguageTag(lang.ifBlank { "zh-CN" })
+        val key = "$voiceName|$lang"
+        if (voiceKey != key) {
+          val voice = engine.voices?.firstOrNull { it.name == voiceName }
+          if (voice != null) engine.voice = voice
+          else engine.language = Locale.forLanguageTag(lang.ifBlank { "zh-CN" })
+          voiceKey = key
+        }
         engine.setSpeechRate(rate.coerceIn(0.5f, 2f))
-        engine.speak(text, TextToSpeech.QUEUE_FLUSH, null, id)
+        engine.speak(text, mode, null, id)
       }.getOrDefault(TextToSpeech.ERROR)
-      if (result != TextToSpeech.SUCCESS) callback(id, "error")
+      if (result != TextToSpeech.SUCCESS) {
+        voiceKey = null
+        callback(id, "error")
+      }
     }
     @JavascriptInterface fun stop() { tts?.stop() }
     fun release() { ready = false; tts?.stop(); tts?.shutdown(); tts = null }

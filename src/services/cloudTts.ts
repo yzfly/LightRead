@@ -114,15 +114,24 @@ export const CLOUD_SERVICES = [
   { value: 'doubao', label: 'tts.cloudDoubao', provider: 'doubao' },
   { value: 'bailian-cn', label: 'tts.cloudBailianCn', provider: 'bailian', region: 'cn' },
   { value: 'bailian-intl', label: 'tts.cloudBailianIntl', provider: 'bailian', region: 'intl' },
-  { value: 'mimo', label: 'tts.cloudMimo', provider: 'mimo' },
+  { value: 'mimo', label: 'tts.cloudMimo', provider: 'mimo', region: 'api' },
+  { value: 'mimo-cn', label: 'tts.cloudMimoCn', provider: 'mimo', region: 'cn' },
+  { value: 'mimo-sgp', label: 'tts.cloudMimoSgp', provider: 'mimo', region: 'sgp' },
+  { value: 'mimo-ams', label: 'tts.cloudMimoAms', provider: 'mimo', region: 'ams' },
   { value: 'custom', label: 'tts.cloudCustom', provider: 'custom' },
 ] as const
 export type CloudService = typeof CLOUD_SERVICES[number]['value']
 
-type ServiceSettings = Pick<CloudTtsSettings, 'cloudTtsProvider' | 'minimaxRegion' | 'bailianRegion'>
+/**
+ * MiMo addresses (mimo.mi.com/docs, checked 2026-12-26): pay-as-you-go keys (sk-) have one address, routed by region
+ * on Xiaomi's side; Token Plan keys (tp- / ttp-) have one per cluster. The two kinds of key are not interchangeable.
+ */
+export type MimoRegion = 'api' | 'cn' | 'sgp' | 'ams'
+
+type ServiceSettings = Pick<CloudTtsSettings, 'cloudTtsProvider' | 'minimaxRegion' | 'bailianRegion' | 'mimoRegion'>
 
 export function cloudServiceOf(s: ServiceSettings): CloudService {
-  if (s.cloudTtsProvider === 'mimo') return 'mimo'
+  if (s.cloudTtsProvider === 'mimo') return !s.mimoRegion || s.mimoRegion === 'api' ? 'mimo' : `mimo-${s.mimoRegion}`
   if (s.cloudTtsProvider === 'custom') return 'custom'
   if (s.cloudTtsProvider === 'doubao') return 'doubao'
   if (s.cloudTtsProvider === 'bailian') return s.bailianRegion === 'intl' ? 'bailian-intl' : 'bailian-cn'
@@ -134,6 +143,7 @@ export function applyCloudService(s: ServiceSettings, value: CloudService): void
   s.cloudTtsProvider = service.provider
   if (service.provider === 'minimax') s.minimaxRegion = service.region
   if (service.provider === 'bailian') s.bailianRegion = service.region
+  if (service.provider === 'mimo') s.mimoRegion = service.region
 }
 
 /**
@@ -142,9 +152,16 @@ export function applyCloudService(s: ServiceSettings, value: CloudService): void
  */
 const BAILIAN_CHUNK_PROFILE: ChunkProfile = { firstMax: 60, target: 220, max: 270, minParagraph: 16 }
 
+/**
+ * MiMo answers only when the whole chunk is done. At the common size (400 characters, 90 seconds of speech) two chunks
+ * at a time never arrived within the time limit on a phone, and every retry asked for the same chunk again, while
+ * stopping and starting began with a short one and worked (K30, 2026-12-26). At most about 30 seconds of speech now.
+ */
+const MIMO_CHUNK_PROFILE: ChunkProfile = { firstMax: 60, target: 100, max: 140, minParagraph: 16 }
+
 /** 这家服务商要用自己的分块尺寸时返回它; 否则用 CHUNK_PROFILES.cloud */
 export const cloudChunkProfile = (s: Pick<CloudTtsSettings, 'cloudTtsProvider'>): ChunkProfile | undefined =>
-  s.cloudTtsProvider === 'bailian' ? BAILIAN_CHUNK_PROFILE : undefined
+  s.cloudTtsProvider === 'bailian' ? BAILIAN_CHUNK_PROFILE : s.cloudTtsProvider === 'mimo' ? MIMO_CHUNK_PROFILE : undefined
 
 /** 服务商接受的最高语速; 超过的按此合成 (百炼没有语速参数, 由原生层变速, 上限相同) */
 export const CLOUD_RATE_MAX = 2
@@ -163,6 +180,7 @@ export interface CloudTtsSettings {
   bailianRegion: 'cn' | 'intl'
   bailianVoice: string
   bailianApiKey: string
+  mimoRegion: MimoRegion
   mimoVoice: string
   mimoApiKey: string
   customApiKey: string
@@ -180,7 +198,7 @@ export interface CloudTtsRequest {
   text: string
   rate: number
   model?: string
-  region?: 'cn' | 'global' | 'intl'
+  region?: 'cn' | 'global' | 'intl' | MimoRegion
   appId?: string
   resourceId?: string
   proxy?: string
@@ -222,6 +240,7 @@ export function cloudErrorCode(error: unknown): CloudErrorCode | null {
  */
 export function cloudErrorTextKey(code: CloudErrorCode, provider: string | undefined): string {
   if (code === 'auth' && (provider === 'bailian' || provider === 'minimax')) return 'tts.cloudError.authRegion'
+  if (code === 'auth' && provider === 'mimo') return 'tts.cloudError.authMimo'
   return `tts.cloudError.${code}`
 }
 
@@ -267,7 +286,7 @@ export function buildCloudRequest(s: CloudTtsSettings, text: string, rate: numbe
   if (s.cloudTtsProvider === 'mimo') {
     const apiKey = s.mimoApiKey.trim()
     if (!apiKey) throw new CloudTtsError('missing_key')
-    return { provider: 'mimo', apiKey, voice: s.mimoVoice.trim() || DEFAULT_MIMO_VOICE, text, rate: clamped, model: MIMO_MODEL, proxy }
+    return { provider: 'mimo', apiKey, voice: s.mimoVoice.trim() || DEFAULT_MIMO_VOICE, text, rate: clamped, model: MIMO_MODEL, region: s.mimoRegion || 'api', proxy }
   }
   if (s.cloudTtsProvider === 'doubao') {
     const apiKey = s.doubaoApiKey.trim()
@@ -302,7 +321,7 @@ export function buildCloudRequest(s: CloudTtsSettings, text: string, rate: numbe
 /** 影响合成结果的配置 (不含 Key): 用作缓存键, 变化时重读当前句 */
 export function cloudSignature(s: CloudTtsSettings): string {
   if (s.cloudTtsProvider === 'custom') return `custom|${speechEndpoint(s.customUrl) ?? ''}|${s.customModel}|${s.customVoice}`
-  if (s.cloudTtsProvider === 'mimo') return `mimo|${s.mimoVoice}`
+  if (s.cloudTtsProvider === 'mimo') return `mimo|${s.mimoRegion || 'api'}|${s.mimoVoice}`
   if (s.cloudTtsProvider === 'doubao') return `doubao|${s.doubaoVoice}`
   if (s.cloudTtsProvider === 'bailian') return `bailian|${s.bailianRegion}|${s.bailianVoice}`
   return `minimax|${s.minimaxRegion}|${s.minimaxModel}|${s.minimaxVoice}`
@@ -322,5 +341,7 @@ export async function cloudSynthesize(s: CloudTtsSettings, text: string, rate: n
   const { invoke } = await import('@tauri-apps/api/core')
   const bytes = await invoke<ArrayBuffer>('cloud_tts_synthesize', { request })
   if (request.endpoint) workingEndpoints.add(request.endpoint)
-  return new Blob([bytes], { type: request.provider === 'bailian' || request.provider === 'mimo' || request.provider === 'custom' ? 'audio/wav' : 'audio/mpeg' })
+  // The same service can answer in either format (MiMo is MP3 at normal speed, WAV once its speed was changed here)
+  const wav = String.fromCharCode(...new Uint8Array(bytes).subarray(0, 4)) === 'RIFF'
+  return new Blob([bytes], { type: wav ? 'audio/wav' : 'audio/mpeg' })
 }

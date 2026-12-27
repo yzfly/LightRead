@@ -1,5 +1,6 @@
 import { onlineRetryPolicy, synthWithRetry } from './listenRecovery.ts'
-import { androidSpeech } from './androidSpeech.ts'
+import { androidSpeech, systemEngine } from './androidSpeech.ts'
+import { ListenStats } from './listenStats.ts'
 /**
  * 听书播放器: 把阅读器给出的句子流变成连续不断的语音。
  *
@@ -118,6 +119,7 @@ export class ListenPlayer {
   private _state: ListenState = 'idle'
   /** play/stop 递增; 旧会话的异步回调据此作废 */
   private session = 0
+  private stats: ListenStats | null = null
   private source: SentenceSource | null = null
   /** 当前引擎循环对 invalidate() 的处理 */
   private invalidateHook: (() => void) | null = null
@@ -153,7 +155,7 @@ export class ListenPlayer {
 
   constructor(cb: ListenCallbacks) {
     this.cb = cb
-    this.ticker = new MarkTicker(key => this.cb.onSentenceStart(key))
+    this.ticker = new MarkTicker(key => { this.stats?.sentence(); this.cb.onSentenceStart(key) })
   }
 
   get state(): ListenState {
@@ -181,6 +183,7 @@ export class ListenPlayer {
     // 浏览器的系统语音暂停后, cancel 不会解除暂停 (Chrome): 新排的句子会一直静音, 先恢复
     try { if (typeof speechSynthesis !== 'undefined' && speechSynthesis.paused) (androidSpeech() ?? speechSynthesis).resume() } catch { /* 无系统语音 */ }
     const session = this.session
+    this.stats = new ListenStats(listenDetails())
     this.active = true
     this.source = new SentenceSource(feed)
     this.ensureContext()
@@ -192,6 +195,7 @@ export class ListenPlayer {
 
   pause(): void {
     if (!this.active || this.paused) return
+    this.stats?.paused()
     this.paused = true
     this.ctx?.suspend().catch(() => {})
     this.element?.pause()
@@ -299,6 +303,7 @@ export class ListenPlayer {
   private setWaiting(waiting: boolean) {
     if (this.waiting === waiting) return
     this.waiting = waiting
+    this.stats?.wait(waiting)
     this.refresh()
     this.cb.onBuffering?.(waiting)
   }
@@ -310,6 +315,8 @@ export class ListenPlayer {
    */
   private halt(release = false) {
     this.session++
+    this.stats?.end()
+    this.stats = null
     this.prefetching?.prefetcher.cancel()
     this.prefetching?.cancel?.()
     this.prefetching = null
@@ -383,6 +390,7 @@ export class ListenPlayer {
     try {
       for (;;) {
         const engine = neuralEngine()
+        this.stats?.engine(engine?.kind ?? 'system')
         const outcome = engine ? await this.runNeural(session, engine) : await this.runSystem(session)
         if (!alive() || outcome === 'stopped') return
         if (outcome === 'finished') break
@@ -391,6 +399,7 @@ export class ListenPlayer {
       // 等最后一块播完, 句子标记都已触发
       if (!(await waitForClock(this.clock, this.tail, alive))) return
       this.ticker.tick()
+      this.stats?.finish('finished')
       this.halt(true)
       this.cb.onEnd('finished')
     } catch (e) {
@@ -401,6 +410,8 @@ export class ListenPlayer {
         if (!(await waitForClock(this.clock, this.tail, alive))) return
         this.ticker.tick()
       }
+      this.stats?.failed(e instanceof FeedError ? e.cause : e)
+      this.stats?.finish('error')
       this.halt(true)
       this.cb.onEnd('error', e instanceof FeedError ? e.cause : e)
     }
@@ -464,6 +475,7 @@ export class ListenPlayer {
             if (!(await waitForClock(this.clock, this.tail, alive))) continue
             throw e
           }
+          this.stats?.failed(e)
           reportNeuralFailure(e)
           if (this.cb.canUseSystemSpeech?.() === false && !neuralEngine()) {
             // Finish audio already scheduled, then report the original service error.
@@ -533,7 +545,10 @@ export class ListenPlayer {
     // 这一轮已经结束 (停止 / 换设置): 不再发新的合成, 免得占着引擎
     if (!alive()) throw new DOMException('aborted', 'AbortError')
     const session = this.session
-    const blob = await synthWithRetry(() => engine.synth(chunk.text), {
+    const stats = this.stats
+    let started = 0
+    const blob = await synthWithRetry(() => { started = performance.now(); return engine.synth(chunk.text) }, {
+      failed: error => stats?.retry(error),
       active: alive,
       paused: () => this.paused,
       enabled: () => !engine.local && useSettings().ttsWaitForNetwork,
@@ -545,6 +560,7 @@ export class ListenPlayer {
         this.cb.onNetworkWait?.(this.reconnecting > 0)
       },
     })
+    stats?.chunk(performance.now() - started, estimateSeconds(chunkWeight(chunk), rate), blob.size)
     if (!alive()) throw new DOMException('Stopped', 'AbortError')
     const ctx = this.ctx
     if (ctx && !this.webAudioOff && alive()) {
@@ -731,11 +747,13 @@ export class ListenPlayer {
         if (item.started || !live()) return
         item.started = true
         this.setWaiting(false)
+        this.stats?.sentence()
         this.cb.onSentenceStart(s.key)
       }
       const done = () => {
         if (!live()) return
         start()
+        this.stats?.sentenceDone()
         remove(item)
         // 换设置: 这一句读完就撤下浏览器里已排队的旧设置句子
         if (invalidated) cancelQueued()
@@ -812,6 +830,21 @@ export class ListenPlayer {
       if (live() && queue.length) cancelQueued()
       if (alive()) this.systemActive = false
     }
+  }
+}
+
+/** The voice itself only for system speech: it names the engine's voice, never something the reader typed */
+function listenDetails() {
+  const s = useSettings()
+  const cloud = s.ttsEngine === 'cloud' ? s.cloudTtsProvider : undefined
+  return {
+    chosen: s.ttsEngine,
+    service: cloud,
+    region: cloud === 'mimo' ? s.mimoRegion : cloud === 'bailian' ? s.bailianRegion : cloud === 'minimax' ? s.minimaxRegion : undefined,
+    systemEngine: s.ttsEngine === 'system' ? systemEngine() : undefined,
+    voice: s.ttsEngine === 'system' ? s.ttsVoice || 'auto' : undefined,
+    rate: s.ttsRate,
+    waitForNetwork: s.ttsWaitForNetwork,
   }
 }
 
