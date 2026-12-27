@@ -14,7 +14,7 @@ Read before you touch the area:
 
 ## Working rules
 
-- **English** for conversation, conventions, commit messages, code comments and new developer docs (2026-12-26). The product itself stays bilingual: UI copy, manual and reader-facing release notes keep Chinese and English.
+- **English** for conversation, conventions, commit messages, code comments and new developer docs (2026-12-26). The product is international (2026-12-26): Chinese and English are always complete, and the interface supports further languages.
 - **No AI authors** (2026-12-25). No AI assistant is ever an author, committer or co-author, and no "Generated with" lines, in commits, PRs or releases. This overrides tool defaults. Human co-authors stay. `.githooks/commit-msg` is a safety net: run `git config core.hooksPath .githooks` once per clone.
 - **The repository is public.** Reader feedback, contact details, accounts and logs never go into commits, code, tests, docs, issues, PRs or release notes. Describe the problem in your own words and cite `feedback <first 8 of id>`. The originals are for the owner only.
 - Pushing, merging PRs, tagging, publishing, deploying, replying to or closing issues need the owner's go-ahead.
@@ -74,7 +74,7 @@ scripts/                             tests, builds, release checks
 - Colours only through semantic tokens (`--bg --card --surface-2 --text --text-2 --text-3 --border --brand --brand-light --danger --success …`); dark mode redefines them under `data-theme="dark"`. Style steps only through `--fs-*`, `--fw-*`, `--radius-*`, `--space-*`, `--shadow-1/2/3`, no new raw px (`check:style-tokens`, [style plan](docs/design/style-convergence.md)).
 - **The look is minimal and neutral**: grey surfaces, one restrained blue accent, no large coloured panels. Readers rejected the blue 2.26.0 App palette (2026-12-26).
 - Reading theme (`settings.reader.theme`) and app appearance (`settings.appearance`) are separate settings. Only the theme `auto` follows the appearance.
-- All copy goes through `t()` with keys in **four** dictionaries: `src/i18n/{zh,en}.ts` and `src/mobile/i18n/{zh,en}.ts` (`check:i18n-keys`). Do not name a `v-for` variable `t`. Interface text longer than two lines on a phone gets shortened, but never cut risk notices, book text or error details.
+- All copy goes through `t()` with keys in **four** dictionaries: `src/i18n/{zh,en}.ts` and `src/mobile/i18n/{zh,en}.ts` (`check:i18n-keys`). Further languages are `src/i18n/locales/<id>.json`, made with `scripts/i18n-locales.mjs` (after changing Chinese copy run it with `--hant`; `check:locales`). Never compare `settings.language` with `'zh'` or `'en'`: ask `src/i18n/locale.ts`. Do not name a `v-for` variable `t`. Interface text longer than two lines on a phone gets shortened, but never cut risk notices, book text or error details.
 - Look for all similar places first and unify them. That is not a licence to redesign: keep the layout of pages nobody asked to change. The page designs the owner chose (phone pages 2026-10-17/18, desktop library "desk" 2026-10-26, Windows shell 2026-11-08) stay.
 - Use `AppSelect`, `AppModal`, `askConfirm`; no native `<select>`, `alert`, `confirm`, `prompt`. `.segmented` is the global segmented control; readers have their own scoped `.seg`, do not merge them.
 - Icons are inline SVG with `aria-hidden="true"`, no emoji. Icon buttons need `aria-label` or `title`. Nothing may depend on hover on touch devices.

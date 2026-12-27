@@ -17,12 +17,12 @@ Restart `vite preview` after every `vite build`: the Cloudflare plugin caches th
 
 | Area | Commands |
 |---|---|
-| Release gates | `test:reader-feedback`, `corpus:fetch` + `test:format-corpus`, `check:i18n-keys`, `check:style-tokens` |
+| Release gates | `test:reader-feedback`, `corpus:fetch` + `test:format-corpus`, `check:i18n-keys`, `check:locales`, `check:style-tokens` |
 | Smoke | `npm run build && npx vite preview --port 4173 --strictPort &` then `e2e` (~35 steps), `e2e:mobile` (15 phones; `STRICT=1` fails on errors) |
 | Book colours | `e2e:highlight-style`, see [reader-color-compat.md](../reader-color-compat.md) |
 | AI | `scripts/test-custom-ai-feedback.mjs`, `test:ai-prompts`, `test:local-chat`, `test:key-words`, `test:paper-agent`, `test:paper-context`, `e2e:ai-prompts` |
 | Translation | `test:translate`, `test:bilingual`, `test:book-translate`, `e2e:translate`, `e2e:book-translate`, `e2e:book-translate-api` |
-| Listening | `test:tts`, `test:read-aloud`, `test:cloud-tts`, `test:listen-eta`, `test:reading-focus`, `e2e:listen-settings` |
+| Listening | `test:tts`, `test:read-aloud`, `test:cloud-tts`, `test:voice-chat`, `e2e:voice-chat`, `test:listen-eta`, `test:reading-focus`, `e2e:listen-settings` |
 | Reading | `test:reading-modes`, `test:reader-pages`, `test:reader-tap-zone`, `test:auto-scroll`, `e2e:continuous-scroll`, `scripts/e2e-page-turn.mjs`, `scripts/e2e-reopen-position.mjs` |
 | PDF | `test:pdf-render`, `test:pdf-reflow`, `test:pdf-text-size`, `test:pdf-ocr-web`, `e2e:pdf-reflow`, `e2e:scan-ocr`, `e2e:pdf-crash` |
 | Library | `test:book-info`, `test:display-title`, `test:cover-repair`, `test:booklists`, `test:book-sources`, `test:opds-library`, `test:library-upload`, `test:folder-pick`, `test:native-drop`, `test:convert-epub`, `test:plain-text` |

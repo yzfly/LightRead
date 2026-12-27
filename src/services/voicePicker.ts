@@ -83,6 +83,7 @@ export const SHORTLISTS = {
     male: ['zh_male_ruyaqingnian_uranus_bigtts', 'zh_male_ruyayichen_uranus_bigtts', 'zh_male_yuanboxiaoshu_uranus_bigtts', 'zh_male_shenyeboke_uranus_bigtts', 'zh_male_cixingjieshuonan_uranus_bigtts', 'zh_male_xuanyijieshuo_uranus_bigtts'],
   },
   mimo: { female: ['冰糖', '茉莉', 'Mia', 'Chloe'], male: ['苏打', '白桦', 'Milo', 'Dean'] },
+  openai: { female: ['marin', 'coral', 'sage', 'shimmer', 'alloy'], male: ['cedar', 'ash', 'ballad', 'echo', 'verse'] },
   custom: { female: [], male: [] },
   bailian: {
     female: ['Cherry', 'Serena', 'Maia', 'Elias', 'Seren', 'Bellona'],

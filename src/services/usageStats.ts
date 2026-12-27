@@ -7,6 +7,7 @@
  * 不含书名、正文、书的 ID、具体的词、账号; IP 服务端只用于限流, 不落库。
  * 网络失败静默跳过, 不重试、不排队。
  */
+import { textLang } from '../i18n/locale.ts'
 import { useSettings } from '../stores/settings'
 import { isTauri } from '../storage/types'
 
@@ -62,7 +63,7 @@ export async function pingUsage(reader = false): Promise<void> {
     id: installId(),
     platform: detectPlatform(navigator.userAgent, isTauri()),
     version: __APP_VERSION__,
-    lang: settings.language === 'en' ? 'en' : 'zh',
+    lang: textLang(settings.language),
     reader,
   }
   const dj = pendingDj()

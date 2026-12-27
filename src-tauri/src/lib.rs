@@ -11,6 +11,7 @@ mod babeldoc;
 mod calibre;
 mod comic;
 mod cloud_tts;
+mod openai_tts;
 #[cfg(not(feature = "mas"))]
 mod edge_tts;
 mod sapi_tts;

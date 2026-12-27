@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { localeTag, LOCALES } from '../i18n/locale.ts'
 import { askConfirm } from '../services/confirm'
 import AppSelect from '../components/AppSelect.vue'
 import AppModal from '../components/AppModal.vue'
@@ -44,6 +45,8 @@ import { FONT_FAMILIES, resolveReaderColors } from '../services/readerTheme'
 import { listSystemFonts } from '../services/fonts'
 import { windowChrome } from '../services/windowChrome'
 import { WINDOW_ZOOM_OPTIONS } from '../services/windowZoom'
+import ColumnResizer from '../components/ColumnResizer.vue'
+import { SETTINGS_NAV_WIDTH, columnWidth } from '../services/columnWidths'
 import { resolvedTheme } from '../services/appearance'
 import { aiServiceId, chooseAiService, providerById } from '../services/ai'
 import { useAiConnectionTest } from '../composables/useAiConnectionTest'
@@ -67,6 +70,8 @@ import {
 const wishOpen = ref(false)
 const feedbackOpen = ref(false)
 const settings = useSettings()
+const LANGUAGE_OPTIONS = LOCALES.map(l => ({ value: l.id, label: l.name }))
+const languageLabel = computed(() => LOCALES.find(l => l.id === settings.language)?.name ?? LOCALES[0].name)
 
 // ---- 摸鱼模式: 老板键用「点按后按下新组合键」录制, 格式与原生全局快捷键一致 ----
 const stealthAvailable = stealthSupported()
@@ -376,7 +381,7 @@ const syncTicker = window.setInterval(() => (syncNowTick.value = Date.now()), 30
 onBeforeUnmount(() => window.clearInterval(syncTicker))
 
 function formatSyncTime(at: number, now: number): string {
-  const locale = settings.language === 'en' ? 'en' : 'zh-CN'
+  const locale = localeTag(settings.language)
   const diff = now - at
   if (diff < 60_000) return t('sync.justNow')
   if (diff < 3_600_000) {
@@ -449,17 +454,30 @@ watch(() => settings.syncSettings, on => {
 })
 
 // ---- 分区导航 (吸顶, 随滚动高亮当前分区) ----
+const navWidth = computed({ get: () => columnWidth(settings.settingsNavWidth, SETTINGS_NAV_WIDTH), set: v => { settings.settingsNavWidth = v } })
 const navSections = computed(() => [
-  { id: 'sync', label: t('settings.syncSection') },
+  { id: 'sync', label: t('settings.navSync') },
   { id: 'general', label: t('settings.general') },
   { id: 'features', label: t('settings.features') },
   { id: 'reading', label: t('settings.navReading') },
-  { id: 'ai', label: t('settings.aiTitle') },
-  ...(paperAgentRuntimeAvailable() ? [{ id: 'agents', label: t('settings.paperAgentsTitle') }] : []),
+  { id: 'ai', label: t('settings.navAi') },
+  ...(paperAgentRuntimeAvailable() ? [{ id: 'agents', label: t('settings.navAgents') }] : []),
   { id: 'data', label: t('settings.data') },
   { id: 'network', label: t('settings.network') },
   { id: 'about', label: t('settings.about') },
 ])
+/** Icons of the category list beside the sections (wide windows) */
+const SECTION_ICONS: Record<string, string> = {
+  sync: 'M12 4a4 4 0 1 0 0 8 4 4 0 0 0 0-8zM4.5 20a7.5 7.5 0 0 1 15 0',
+  general: 'M4 7h9M17 7h3M15 4.5v5M4 17h3M11 17h9M9 14.5v5',
+  features: 'M4 4h6v6H4zM14 4h6v6h-6zM4 14h6v6H4zM17 14v6M14 17h6',
+  reading: 'M12 6.5C10 5 7 4.5 3.5 4.8v13.4c3.5-.3 6.500.2 8.500 1.800 2-1.600 5-2.100 8.500-1.800V4.800C17 4.500 14 5 12 6.500zM12 6.500V20',
+  ai: 'M12 3l1.8 5.2L19 10l-5.2 1.800L12 17l-1.800-5.200L5 10l5.200-1.800zM18.500 16.500v4M16.500 18.500h4',
+  agents: 'M4 5h16v11H4zM8 20h8M12 16v4M8 9l2 2-2 2M13 13h3',
+  data: 'M4 6.500C4 5 7.600 4 12 4s8 1 8 2.500S16.400 9 12 9 4 8 4 6.500zM4 6.500v11C4 19 7.600 20 12 20s8-1 8-2.500v-11M4 12c0 1.500 3.600 2.500 8 2.500s8-1 8-2.500',
+  network: 'M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18zM3 12h18M12 3c2.500 2.500 3.500 5.500 3.500 9s-1 6.500-3.500 9c-2.500-2.500-3.500-5.500-3.500-9S9.500 5.500 12 3z',
+  about: 'M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18zM12 11v5M12 7.800v.2',
+}
 const activeSection = ref('sync')
 const rootEl = ref<HTMLElement>()
 const navEl = ref<HTMLElement>()
@@ -471,7 +489,9 @@ let spyLockUntil = 0
 function updateActiveSection() {
   spyFrame = 0
   if (!scroller || Date.now() < spyLockUntil) return
-  const navBottom = navEl.value?.getBoundingClientRect().bottom ?? 0
+  // A row of categories covers the top of the page, the list beside it (wide windows) does not
+  const nav = navEl.value?.getBoundingClientRect()
+  const navBottom = !nav ? 0 : nav.height > nav.width ? nav.top : nav.bottom
   let current = navSections.value[0]?.id ?? ''
   for (const s of navSections.value) {
     const el = document.getElementById(`settings-${s.id}`)
@@ -872,11 +892,10 @@ const APPEARANCE_OPTIONS = [
 </script>
 
 <template>
-  <div ref="rootEl" class="settings" :class="{ 'phone-sub': !!phonePage }">
+  <div ref="rootEl" class="settings" :class="{ 'phone-sub': !!phonePage }" :style="{ '--nav-w': `${navWidth}px` }">
     <template v-if="!phone">
       <div class="settings-heading">
         <h1>{{ t('settings.title') }}</h1>
-        <button class="btn btn-sm wish-row" :title="t(loggedIn ? 'wish.desc':'wish.login')" @click="loggedIn ? wishOpen = true : jumpTo('sync')">{{ t('wish.title') }}</button>
       </div>
 
       <nav ref="navEl" class="settings-nav" :aria-label="t('settings.navLabel')">
@@ -889,7 +908,15 @@ const APPEARANCE_OPTIONS = [
           :aria-current="activeSection === s.id ? 'true' : undefined"
           :data-section="s.id"
           @click="jumpTo(s.id)"
-        >{{ s.label }}</button>
+        >
+          <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path :d="SECTION_ICONS[s.id]" /></svg>
+          {{ s.label }}
+        </button>
+        <button type="button" class="nav-chip wish-row" :title="t(loggedIn ? 'wish.desc':'wish.login')" @click="loggedIn ? wishOpen = true : jumpTo('sync')">
+          <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 5h14v11h-7l-4 3.5V16H5z" /></svg>
+          {{ t('settings.navWish') }}
+        </button>
+        <ColumnResizer v-model="navWidth" class="nav-resizer" v-bind="SETTINGS_NAV_WIDTH" :label="t('nav.resize')" />
       </nav>
     </template>
 
@@ -946,7 +973,7 @@ const APPEARANCE_OPTIONS = [
         <button type="button" class="pl-row" @click="phoneSheet = 'language'">
           <span class="pl-ico tone-brand" aria-hidden="true"><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 5h9M8.5 3v2M6 5c1 4 4 7 7 8M11 5c-1 4-4 7-7 8M13 21l4-9 4 9M14.5 18h5"/></svg></span>
           <span class="pl-text"><span class="pl-title">{{ t('settings.language') }}</span></span>
-          <span class="pl-value">{{ settings.language === 'en' ? 'English' : '中文' }}</span><svg class="pl-chev" viewBox="0 0 24 24" width="16" height="16" aria-hidden="true"><path fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" d="m9 6 6 6-6 6"/></svg>
+          <span class="pl-value">{{ languageLabel }}</span><svg class="pl-chev" viewBox="0 0 24 24" width="16" height="16" aria-hidden="true"><path fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" d="m9 6 6 6-6 6"/></svg>
         </button>
       </div>
 
@@ -1309,10 +1336,7 @@ const APPEARANCE_OPTIONS = [
         <div class="row-text">
           <div class="row-title">{{ t('settings.language') }}</div>
         </div>
-        <div class="segmented" role="group" :aria-label="t('settings.language')">
-          <button :aria-pressed="settings.language === 'zh'" :class="{ active: settings.language === 'zh' }" @click="settings.language = 'zh'">中文</button>
-          <button :aria-pressed="settings.language === 'en'" :class="{ active: settings.language === 'en' }" @click="settings.language = 'en'">English</button>
-        </div>
+        <AppSelect v-model="settings.language" :options="LANGUAGE_OPTIONS" :aria-label="t('settings.language')" />
       </div>
       <div class="row">
         <div class="row-text">
@@ -1949,7 +1973,7 @@ const APPEARANCE_OPTIONS = [
     <AppModal v-if="phoneSheet === 'language'" :title="t('settings.language')" @close="phoneSheet = ''">
       <div class="ps-list" role="radiogroup" :aria-label="t('settings.language')">
         <button
-          v-for="opt in [{ value: 'zh', label: '中文' }, { value: 'en', label: 'English' }] as const"
+          v-for="opt in LANGUAGE_OPTIONS"
           :key="opt.value"
           type="button"
           role="radio"
@@ -2121,12 +2145,15 @@ h1 {
   display: none;
 }
 .nav-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
   flex-shrink: 0;
   height: 32px;
-  padding: 0 14px;
-  border: 1px solid var(--border);
-  border-radius: var(--radius-pill);
-  background: var(--card);
+  padding: 0 12px;
+  border: none;
+  border-radius: var(--radius);
+  background: none;
   color: var(--text-2);
   font-size: 13px;
   font-weight: 500;
@@ -2137,14 +2164,16 @@ h1 {
     color var(--dur-fast) var(--ease),
     border-color var(--dur-fast) var(--ease);
 }
+.nav-chip svg { display: none; flex-shrink: 0; }
+.nav-resizer { display: none; }
 .nav-chip:hover {
+  background: color-mix(in srgb, var(--text) 5%, transparent);
   color: var(--text);
-  border-color: var(--border-strong);
 }
 .nav-chip.active {
-  background: var(--brand);
-  border-color: var(--brand);
-  color: var(--on-brand);
+  background: color-mix(in srgb, var(--text) 8%, transparent);
+  color: var(--text);
+  font-weight: var(--fw-semibold);
 }
 .nav-chip:focus-visible {
   outline: none;
@@ -2182,6 +2211,8 @@ h2:focus {
   padding: 12px 0;
 }
 .row + .row,
+.row + .toggle-row,
+.toggle-row + .row,
 .row + .busy + .row {
   border-top: 1px solid color-mix(in srgb, var(--border) 70%, transparent);
 }
@@ -3070,8 +3101,8 @@ h2:focus {
   color: var(--success);
 }
 .update-card {
-  border: 1px solid var(--brand-light);
-  background: linear-gradient(135deg, var(--brand-light), transparent 70%);
+  border: 1px solid var(--border);
+  background: var(--surface-2);
   border-radius: var(--radius);
   padding: 14px 16px;
   margin-bottom: 12px;
@@ -3171,9 +3202,9 @@ h2:focus {
   gap: 12px;
   padding: 14px 16px;
   margin: 4px 0 16px;
-  border: 1px solid var(--brand-light);
+  border: 1px solid var(--border);
   border-radius: var(--radius);
-  background: linear-gradient(135deg, var(--brand-light), var(--card) 72%);
+  background: var(--surface-2);
 }
 .star-mark {
   width: 36px;
@@ -3231,6 +3262,97 @@ h2:focus {
   .spinning { animation: none; }
   .switch-track, .switch-track::after, .more-chevron { transition: none; }
   .agents-body, .agents-section.open .agents-body, .agents-chevron, .agents-summary { transition: none; }
+}
+
+/* ================= Wide window: category list on the left, titles above their cards ================= */
+@media (min-width: 960px) {
+  .settings {
+    --section-title: 40px;
+    --heading-h: calc(var(--page-top) + var(--control-h) + var(--space-3));
+    display: grid;
+    grid-template-columns: var(--nav-w) minmax(0, 1fr);
+    column-gap: var(--space-6);
+    align-content: start;
+    max-width: calc(var(--page-max-narrow) + var(--nav-w) + var(--space-6) + 2 * var(--page-x));
+  }
+  .settings > * { grid-column: 2; }
+  /* Stays on top, so that cards never slide under the window buttons */
+  .settings-heading {
+    position: sticky;
+    top: 0;
+    z-index: 4;
+    grid-column: 1 / -1;
+    height: var(--heading-h);
+    margin: calc(-1 * var(--page-top)) calc(-1 * var(--page-x)) 0;
+    padding: var(--page-top) calc(var(--page-x) + var(--chrome-inset-right)) var(--space-3) var(--page-x);
+    background: var(--bg);
+  }
+  .settings-nav {
+    grid-column: 1;
+    grid-row: 2 / span 40;
+    align-self: start;
+    top: var(--heading-h);
+    flex-direction: column;
+    gap: 2px;
+    margin: 0;
+    padding: 0;
+    box-shadow: none;
+    background: none;
+    overflow: visible;
+  }
+  .nav-chip {
+    gap: 10px;
+    height: var(--control-h);
+    font-size: var(--fs-body);
+  }
+  .nav-resizer {
+    display: block;
+    right: calc(-1 * var(--space-4));
+  }
+  .nav-chip svg { display: block; }
+  .nav-chip.active svg { color: var(--brand); }
+  .nav-chip.wish-row {
+    position: relative;
+    margin-top: 17px;
+  }
+  .nav-chip.wish-row::before {
+    content: '';
+    position: absolute;
+    inset: -9px 12px auto;
+    border-top: 1px solid var(--border);
+  }
+
+  .section {
+    scroll-margin-top: var(--heading-h);
+    margin-bottom: var(--space-6);
+  }
+  /* The card is painted behind the rows and starts below the title; the collapsible section stays one card */
+  .section:not(.agents-section) {
+    position: relative;
+    isolation: isolate;
+    padding: 0 var(--space-5) 6px;
+    border-color: transparent;
+    background: none;
+    box-shadow: none;
+  }
+  .section:not(.agents-section)::before {
+    content: '';
+    position: absolute;
+    z-index: -1;
+    inset: var(--section-title) 0 0;
+    border: 1px solid color-mix(in srgb, var(--border) 60%, transparent);
+    border-radius: var(--radius-lg);
+    background: var(--card);
+  }
+  .section:not(.agents-section) > h2 {
+    height: var(--section-title);
+    margin: 0 calc(-1 * var(--space-5)) 6px;
+    padding: 0 2px;
+    line-height: 32px;
+  }
+  .section:not(.agents-section) > h2 + :is(.section-desc, .field, .ai-fields) { padding-top: var(--space-3); }
+  .section.agents-section { box-shadow: none; }
+  .row, .toggle-row { min-height: 60px; }
 }
 
 /* ================= 平板 / 窄窗口 ================= */

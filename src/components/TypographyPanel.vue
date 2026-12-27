@@ -484,6 +484,10 @@ let systemFontsLoading = false
   gap: 12px;
   color: var(--text);
 }
+/* Room for "Paragraph", so that English words are not split */
+.settings-pop:lang(en) {
+  --tp-label: 72px;
+}
 .tp-head {
   display: flex;
   align-items: center;

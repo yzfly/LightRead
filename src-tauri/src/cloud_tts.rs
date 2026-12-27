@@ -11,6 +11,7 @@ use std::time::Duration;
 
 use crate::local_llm::speech_cache;
 use crate::local_llm::stretch;
+use crate::openai_tts;
 
 const MINIMAX_CN: &str = "https://api.minimax.cn";
 const MINIMAX_GLOBAL: &str = "https://api.minimax.io";
@@ -56,7 +57,7 @@ pub struct CloudTtsRequest {
     endpoint: Option<String>,
 }
 
-fn fail(code: &str, detail: impl std::fmt::Display) -> String {
+pub(crate) fn fail(code: &str, detail: impl std::fmt::Display) -> String {
     let detail: String = detail.to_string().chars().take(200).collect();
     format!("cloud_tts:{code}:{detail}")
 }
@@ -418,6 +419,22 @@ async fn bailian_synthesize(http: &reqwest::Client, req: &CloudTtsRequest, base:
     Ok(stretch::stretch_wav(raw, rate))
 }
 
+/// Read at normal speed and kept like that: another speed is made on the device, without paying for the speech again
+async fn openai_synthesize(req: &CloudTtsRequest, base: Option<&str>, cache: Option<&Path>) -> Result<Vec<u8>, String> {
+    let model = req.model.as_deref().unwrap_or(openai_tts::DEFAULT_MODEL);
+    let rate = req.rate.clamp(0.5, 2.0) as f32;
+    let cached = cache.map(|dir| speech_cache::entry(dir, &format!("openai:{model}"), &req.voice, "", 1.0, &req.text));
+    if let Some(raw) = cached.as_deref().and_then(speech_cache::read) {
+        return Ok(stretch::stretch_wav(raw, rate));
+    }
+    let speech = openai_tts::Speech { key: req.api_key.trim(), model, voice: &req.voice, proxy: req.proxy.as_deref(), idle: IDLE_LIMIT };
+    let raw = stretch::write_wav(&openai_tts::read_aloud(&speech, &req.text, base).await?, openai_tts::SAMPLE_RATE);
+    if let (Some(dir), Some(path)) = (cache, &cached) {
+        speech_cache::write(dir, path, &raw);
+    }
+    Ok(stretch::stretch_wav(raw, rate))
+}
+
 fn client(proxy: Option<&str>, fixed_endpoint: bool, idle: Duration) -> Result<reqwest::Client, String> {
     let mut builder = reqwest::Client::builder()
         .connect_timeout(Duration::from_secs(10))
@@ -540,6 +557,7 @@ async fn synthesize_at(req: &CloudTtsRequest, base: Option<&str>, cache: Option<
             doubao_audio(&post(builder, &doubao_body(req)).await?)
         }
         "bailian" => bailian_synthesize(&http, req, base, cache).await,
+        "openai" => openai_synthesize(req, base, cache).await,
         other => Err(fail("bad_response", format!("未知服务商 {other}"))),
     }
 }

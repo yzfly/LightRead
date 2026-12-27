@@ -43,12 +43,15 @@ export function mostlyChinese(text: string): boolean {
 }
 
 /**
- * 实际目标语言: 自动时中文译成英文, 其他语言译成界面语言 (中文界面为简体中文);
+ * 实际目标语言: 自动时译成界面语言; 中文界面 (简体 / 繁体) 下中文译成英文;
  * 目标是简体中文而原文就是中文时改译英文, 免得原样返回。
  */
-export function resolveTarget(text: string, target: TranslateTarget, uiLang: 'zh' | 'en'): TranslateLang {
+export function resolveTarget(text: string, target: TranslateTarget, uiLang: string): TranslateLang {
   const zh = mostlyChinese(text)
-  if (target === 'auto') return zh ? 'en' : uiLang === 'en' ? 'en' : 'zh-Hans'
+  if (target === 'auto') {
+    const own = uiLang === 'zh' ? 'zh-Hans' : uiLang in LANG_NAMES ? uiLang as TranslateLang : 'en'
+    return zh && (own === 'zh-Hans' || own === 'zh-Hant') ? 'en' : own
+  }
   // 中文译成简体中文没有意义 (繁简互转可用正文的「简繁转换」, 繁体目标保留)
   if (zh && target === 'zh-Hans') return 'en'
   return target

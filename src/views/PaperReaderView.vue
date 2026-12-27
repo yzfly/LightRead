@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { textLang } from '../i18n/locale.ts'
 import ListenNetworkOption from '../components/ListenNetworkOption.vue'
 import { cloudErrorCode, cloudErrorTextKey } from '../services/cloudTts'
 import { useListeningSession } from '../composables/useListeningSession'
@@ -1761,7 +1762,7 @@ const notes = reactive(useNotesTools({
   annotations,
   getView: () => null,
   getSmartToc: () => [],
-  lang: () => (settings.language === 'en' ? 'en' : 'zh'),
+  lang: () => (textLang(settings.language)),
   pdfSource: () => {
     const doc = pdm
     return doc && pdfNoteSource(pageCount.value, i => doc.text(i), (page, model, start, end) => {
@@ -2574,7 +2575,7 @@ async function runSelTr(text: string) {
   const session = ++selTrSession
   try {
     // 论文划词 → 学术翻译; 藏书划词 → AI 解读 (中文书场景)
-    const lang = settings.language === 'en' ? 'en' : 'zh'
+    const lang = textLang(settings.language)
     const messages: AiMessage[] = isPaper.value
       ? [
           { role: 'system', content: SEL_PROMPT },
@@ -2583,7 +2584,7 @@ async function runSelTr(text: string) {
       : [
           {
             role: 'system',
-            content: withInitialPrompt(readerSystemPrompt({ title: meta.value?.title, author: meta.value?.author }, '', lang), settings.aiInitialPrompt),
+            content: withInitialPrompt(readerSystemPrompt({ title: meta.value?.title, author: meta.value?.author }, '', settings.language), settings.aiInitialPrompt),
           },
           { role: 'user', content: explainPrompt(text, lang, settings.aiExplainPrompt) },
         ]
@@ -5189,7 +5190,7 @@ onBeforeUnmount(() => {
       v-if="notes.exportOpen && meta"
       :book="notes.book"
       :items="notes.noteItems"
-      :lang="settings.language === 'en' ? 'en' : 'zh'"
+      :lang="textLang(settings.language)"
       @close="notes.exportOpen = false"
     />
     <QuoteCardDialog v-if="notes.card && cardCover !== undefined" :data="notes.card" :cover-url="cardCover || undefined" @close="notes.card = null" />

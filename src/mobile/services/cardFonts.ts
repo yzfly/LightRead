@@ -2,6 +2,7 @@
  * 金句卡片可选字体 (App): 宋体、楷体、得意黑用「更多字体」里的思源宋体 / 霞鹜文楷 / 得意黑 (按需下载, 不随安装包分发),
  * 没下载时先用系统字体; 黑体用系统字体。
  */
+import { textLang } from '../../i18n/locale.ts'
 import type { CardFontChoice } from '../../services/cardFontChoice'
 import type { useSettings } from '../../stores/settings'
 import { addFontFace, type CustomFont } from './fonts'
@@ -29,7 +30,7 @@ export function cardFontChoice(def: CardFontDef, settings: ReturnType<typeof use
   return {
     kind: 'missing',
     family: choice.family,
-    font: settings.language === 'en' ? resource.nameEn : resource.name,
+    font: textLang(settings.language) === 'en' ? resource.nameEn : resource.name,
     bytes: resource.bytes,
     install: (signal, progress) => installFontResource(settings, resource, signal, progress),
   }

@@ -1,4 +1,5 @@
 // 划词「AI 解读」: 默认要求 + 读者自定义的提示词 (设置里的 aiExplainPrompt)、设置页输入框的状态、浮卡放在哪
+import { textLang } from '../i18n/locale.ts'
 
 /** 自定义解读提示词里代表选中文字的占位符 */
 export const EXPLAIN_TEXT_SLOT = '{text}'
@@ -34,8 +35,8 @@ export function withInitialPrompt(base: string, initial = ''): string {
   return instructions ? base + '\n\n' + instructions : base
 }
 
-export function explainQuestion(text: string, lang: 'zh' | 'en', custom: string, label: string) {
-  const content = explainPrompt(text, lang, custom)
+export function explainQuestion(text: string, locale: string, custom: string, label: string) {
+  const content = explainPrompt(text, textLang(locale), custom)
   return custom.trim() ? { content } : { content, label, quote: text }
 }
 

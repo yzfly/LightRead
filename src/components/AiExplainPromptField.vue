@@ -2,6 +2,7 @@
 // 「AI 服务」里的解读提示词: 读者可以改划词「AI 解读」默认问的那句话 (桌面与 App 的设置页共用)。
 // 框里的字与存下的设置分开 (services/explainPrompt.ts 的 explainPromptBox): 删空时不会立刻被默认的那句填回。
 // 下面给一段预览: 拿一句示例代替选中的文字, 看发给 AI 的是什么。
+import { textLang } from '../i18n/locale.ts'
 import { computed, nextTick, onMounted, ref, watch } from 'vue'
 import { useSettings } from '../stores/settings'
 import { t } from '../i18n'
@@ -11,7 +12,7 @@ import {
 } from '../services/explainPrompt'
 
 const settings = useSettings()
-const lang = computed(() => (settings.language === 'en' ? 'en' : 'zh'))
+const lang = computed(() => (textLang(settings.language)))
 const fallback = computed(() => defaultExplainInstruction(lang.value))
 const custom = computed(() => settings.aiExplainPrompt.trim() !== '')
 const box = ref(explainPromptBox(settings.aiExplainPrompt, fallback.value))

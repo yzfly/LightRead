@@ -6,6 +6,7 @@
  * - 正在回答时又问 (划词「AI 解读」、点睛「展开」): 停下当前的回答, 问新的, 不再把新问题丢掉。
  * - AI 还没准备好 (离线 AI 没下载、闪退后停用, 联网服务没填好): 问题先存着, 准备好了自动发出。
  */
+import { textLang } from '../i18n/locale.ts'
 import { computed, onBeforeUnmount, reactive, toRef, watch } from 'vue'
 import { aiSession, aiState, chatStream, type AiMessage } from '../services/ai.ts'
 import { withInitialPrompt } from '../services/explainPrompt.ts'
@@ -14,6 +15,7 @@ import { LOCAL_AI_PROVIDER, stripThink } from '../services/localChatCore.ts'
 import { localChatCold, retryLocalChat } from '../services/localLlm.ts'
 import { aiErrorText } from '../services/aiErrorCore.ts'
 import { toast } from '../services/toast.ts'
+import type { SpokenTurn } from '../services/voiceChatCore.ts'
 import { useSettings } from '../stores/settings.ts'
 import { t } from '../i18n/index.ts'
 
@@ -102,7 +104,7 @@ export function useReaderChat(bookId: ChatId, systemPrompt: () => string, respon
     let messages: AiMessage[]
     if (cont) {
       reply = cont
-      messages = [...history(), { role: 'user', content: continueAnswerPrompt(stripThink(cont.content), settings.language === 'en' ? 'en' : 'zh') }]
+      messages = [...history(), { role: 'user', content: continueAnswerPrompt(stripThink(cont.content), textLang(settings.language)) }]
       reply.status = 'streaming'
       reply.truncated = false
       reply.error = undefined
@@ -220,6 +222,15 @@ export function useReaderChat(bookId: ChatId, systemPrompt: () => string, respon
     ask(content, extra)
   }
 
+  /** What was said in a voice conversation joins the chat, so that both can go on from it */
+  function addSpoken(spoken: readonly SpokenTurn[]) {
+    for (const { role, text } of spoken) {
+      chat.turns.push(role === 'user' ? { id: chat.nextId++, role, content: text } : { id: chat.nextId++, role, content: text, status: 'done' })
+    }
+  }
+  const spokenHistory = (): SpokenTurn[] => history().slice(1).map(m => ({ role: m.role as SpokenTurn['role'], text: m.content }))
+  const system = () => history()[0].content
+
   // 上一次离开时没收好的回答 (不应发生): 当作已停止
   if (streaming.value) stop()
 
@@ -235,7 +246,7 @@ export function useReaderChat(bookId: ChatId, systemPrompt: () => string, respon
   // 离开阅读页: 停下正在写的回答 (对话留在模块里, 回到这本书还在)
   onBeforeUnmount(stop)
 
-  return { turns, pending, state, streaming, ask, stop, regenerate, continueAnswer, clear, useTrialForNow, retryOffline, flushPending }
+  return { turns, pending, state, streaming, ask, stop, regenerate, continueAnswer, clear, useTrialForNow, retryOffline, flushPending, addSpoken, spokenHistory, system }
 }
 
 export type ReaderChat = ReturnType<typeof useReaderChat>

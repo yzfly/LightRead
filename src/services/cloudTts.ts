@@ -6,7 +6,7 @@
 
 import type { ChunkProfile } from './listenPlan.ts'
 
-export type CloudProvider = 'minimax' | 'doubao' | 'bailian' | 'mimo' | 'custom'
+export type CloudProvider = 'minimax' | 'doubao' | 'bailian' | 'mimo' | 'openai' | 'custom'
 
 export interface CloudVoice {
   id: string
@@ -81,6 +81,26 @@ export const BAILIAN_VOICES: CloudVoice[] = [
   { id: 'Arthur', label: '徐大爷 · 慢悠悠讲故事', gender: 'male' },
 ]
 
+/**
+ * OpenAI's Realtime voices (developers.openai.com/api/docs/guides/realtime-conversations, checked 2026-12-26). They
+ * speak every language, so the names stay as OpenAI writes them. marin and cedar are the ones OpenAI recommends.
+ */
+export const OPENAI_VOICES: CloudVoice[] = [
+  { id: 'marin', label: 'Marin', gender: 'female' },
+  { id: 'coral', label: 'Coral', gender: 'female' },
+  { id: 'sage', label: 'Sage', gender: 'female' },
+  { id: 'shimmer', label: 'Shimmer', gender: 'female' },
+  { id: 'alloy', label: 'Alloy', gender: 'female' },
+  { id: 'cedar', label: 'Cedar', gender: 'male' },
+  { id: 'ash', label: 'Ash', gender: 'male' },
+  { id: 'ballad', label: 'Ballad', gender: 'male' },
+  { id: 'echo', label: 'Echo', gender: 'male' },
+  { id: 'verse', label: 'Verse', gender: 'male' },
+]
+export const DEFAULT_OPENAI_VOICE = 'marin'
+export const OPENAI_MODELS = ['gpt-realtime-2.1-mini', 'gpt-realtime-2.1'] as const
+export const DEFAULT_OPENAI_MODEL = 'gpt-realtime-2.1-mini'
+
 export const MINIMAX_MODELS = ['speech-2.8-turbo', 'speech-2.8-hd', 'speech-2.6-turbo', 'speech-2.6-hd'] as const
 export const DEFAULT_MINIMAX_VOICE = 'female-chengshu'
 export const DEFAULT_DOUBAO_VOICE = 'zh_female_wenroushunv_uranus_bigtts'
@@ -94,6 +114,7 @@ const CATALOG: Record<CloudProvider, { voices: CloudVoice[]; fallback: string }>
   doubao: { voices: DOUBAO_VOICES, fallback: DEFAULT_DOUBAO_VOICE },
   bailian: { voices: BAILIAN_VOICES, fallback: DEFAULT_BAILIAN_VOICE },
   mimo: { voices: MIMO_VOICES, fallback: DEFAULT_MIMO_VOICE },
+  openai: { voices: OPENAI_VOICES, fallback: DEFAULT_OPENAI_VOICE },
   custom: { voices: [{ id: 'alloy', label: 'alloy', gender: 'female' }], fallback: 'alloy' },
 }
 
@@ -118,6 +139,7 @@ export const CLOUD_SERVICES = [
   { value: 'mimo-cn', label: 'tts.cloudMimoCn', provider: 'mimo', region: 'cn' },
   { value: 'mimo-sgp', label: 'tts.cloudMimoSgp', provider: 'mimo', region: 'sgp' },
   { value: 'mimo-ams', label: 'tts.cloudMimoAms', provider: 'mimo', region: 'ams' },
+  { value: 'openai', label: 'tts.cloudOpenai', provider: 'openai' },
   { value: 'custom', label: 'tts.cloudCustom', provider: 'custom' },
 ] as const
 export type CloudService = typeof CLOUD_SERVICES[number]['value']
@@ -133,6 +155,7 @@ type ServiceSettings = Pick<CloudTtsSettings, 'cloudTtsProvider' | 'minimaxRegio
 export function cloudServiceOf(s: ServiceSettings): CloudService {
   if (s.cloudTtsProvider === 'mimo') return !s.mimoRegion || s.mimoRegion === 'api' ? 'mimo' : `mimo-${s.mimoRegion}`
   if (s.cloudTtsProvider === 'custom') return 'custom'
+  if (s.cloudTtsProvider === 'openai') return 'openai'
   if (s.cloudTtsProvider === 'doubao') return 'doubao'
   if (s.cloudTtsProvider === 'bailian') return s.bailianRegion === 'intl' ? 'bailian-intl' : 'bailian-cn'
   return s.minimaxRegion === 'global' ? 'minimax-global' : 'minimax-cn'
@@ -183,6 +206,9 @@ export interface CloudTtsSettings {
   mimoRegion: MimoRegion
   mimoVoice: string
   mimoApiKey: string
+  openaiModel: string
+  openaiVoice: string
+  openaiApiKey: string
   customApiKey: string
   customVoice: string
   customModel: string
@@ -288,6 +314,11 @@ export function buildCloudRequest(s: CloudTtsSettings, text: string, rate: numbe
     if (!apiKey) throw new CloudTtsError('missing_key')
     return { provider: 'mimo', apiKey, voice: s.mimoVoice.trim() || DEFAULT_MIMO_VOICE, text, rate: clamped, model: MIMO_MODEL, region: s.mimoRegion || 'api', proxy }
   }
+  if (s.cloudTtsProvider === 'openai') {
+    const apiKey = s.openaiApiKey.trim()
+    if (!apiKey) throw new CloudTtsError('missing_key')
+    return { provider: 'openai', apiKey, voice: s.openaiVoice.trim() || DEFAULT_OPENAI_VOICE, text, rate: clamped, model: s.openaiModel || DEFAULT_OPENAI_MODEL, proxy }
+  }
   if (s.cloudTtsProvider === 'doubao') {
     const apiKey = s.doubaoApiKey.trim()
     if (!apiKey) throw new CloudTtsError('missing_key')
@@ -318,10 +349,24 @@ export function buildCloudRequest(s: CloudTtsSettings, text: string, rate: numbe
   }
 }
 
+/**
+ * OpenAI switches tts-1, tts-1-hd and gpt-4o-mini-tts off on 2027-01-06, and their successors do not answer at the
+ * address of a self-entered service. Readers who had entered OpenAI there move to the built-in one, key and voice kept.
+ */
+export function moveOpenAiSpeech(s: CloudTtsSettings): void {
+  let host = ''
+  try { host = new URL(s.customUrl.trim()).hostname } catch { return }
+  if (host !== 'api.openai.com') return
+  if (!s.openaiApiKey.trim()) s.openaiApiKey = s.customApiKey.trim()
+  if (OPENAI_VOICES.some(v => v.id === s.customVoice.trim())) s.openaiVoice = s.customVoice.trim()
+  if (s.cloudTtsProvider === 'custom') s.cloudTtsProvider = 'openai'
+}
+
 /** 影响合成结果的配置 (不含 Key): 用作缓存键, 变化时重读当前句 */
 export function cloudSignature(s: CloudTtsSettings): string {
   if (s.cloudTtsProvider === 'custom') return `custom|${speechEndpoint(s.customUrl) ?? ''}|${s.customModel}|${s.customVoice}`
   if (s.cloudTtsProvider === 'mimo') return `mimo|${s.mimoRegion || 'api'}|${s.mimoVoice}`
+  if (s.cloudTtsProvider === 'openai') return `openai|${s.openaiModel}|${s.openaiVoice}`
   if (s.cloudTtsProvider === 'doubao') return `doubao|${s.doubaoVoice}`
   if (s.cloudTtsProvider === 'bailian') return `bailian|${s.bailianRegion}|${s.bailianVoice}`
   return `minimax|${s.minimaxRegion}|${s.minimaxModel}|${s.minimaxVoice}`

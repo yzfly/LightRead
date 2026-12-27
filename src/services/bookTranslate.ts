@@ -11,6 +11,7 @@
  * 译文存在 LibraryStorage (桌面 / 安卓原生 translations.db, 网页单独的 IndexedDB), 按「书籍文件指纹 + 目标语言」分包。
  * Hy-MT3 能用时译文保留段内格式; 只有 Hy-MT2 时只出纯文字 (界面上说明一次), 换上 Hy-MT3 后丢了格式的段落重翻。
  */
+import { textLang } from '../i18n/locale.ts'
 import { reactive } from 'vue'
 import { getStorage } from '../storage'
 import { t } from '../i18n'
@@ -252,7 +253,7 @@ export function bookEngineChoice(): { key: string; build: () => TranslateEngine 
   if (settings.bookTranslateEngine === 'api') {
     const own = ownAiService()
     if (!own || apiTranslateOffer().kind !== 'ready') return null
-    const instruction = settings.bookTranslatePrompt.trim() || defaultTranslateInstruction(settings.language === 'en' ? 'en' : 'zh')
+    const instruction = settings.bookTranslatePrompt.trim() || defaultTranslateInstruction(textLang(settings.language))
     const service = { ...own.service, disableThinking: settings.dianjing.disableThinking }
     return { key: JSON.stringify([service, instruction]), build: () => apiEngine(service, instruction) }
   }
@@ -278,7 +279,7 @@ const FAIL_STREAK_MAX = 3
 
 export function bookTranslateController(host: BookTranslateHost) {
   const settings = useSettings()
-  const uiLang = (): 'zh' | 'en' => (settings.language === 'en' ? 'en' : 'zh')
+  const uiLang = (): string => settings.language
   const readRecord = (): BookRecord => {
     const id = host.bookId()
     return (id && readRecords()[id]) || EMPTY_RECORD

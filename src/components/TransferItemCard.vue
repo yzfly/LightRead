@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { localeTag } from '../i18n/locale.ts'
 import { askConfirm, deleteConfirmOptions } from '../services/confirm'
 /** 互传页的一条记录: 文字 / 链接 / 文件, 带复制、打开、导入、下载、删除 */
 import { computed, ref } from 'vue'
@@ -32,7 +33,7 @@ const expanded = ref(false)
 
 const outgoing = computed(() => isOutgoing(props.item, props.deviceId))
 const now = Date.now()
-const locale = computed(() => (settings.language === 'en' ? 'en-US' : 'zh-CN'))
+const locale = computed(() => (localeTag(settings.language)))
 const expired = computed(() => props.item.expiresAt <= Date.now())
 
 const headline = computed(() => {

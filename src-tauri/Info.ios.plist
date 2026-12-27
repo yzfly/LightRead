@@ -38,6 +38,9 @@
 	<!-- 金句卡片存相册: 只申请「添加」权限, 不读相册 -->
 	<key>NSPhotoLibraryAddUsageDescription</key>
 	<string>把金句卡片保存到相册。</string>
+	<!-- Voice conversation in the AI chat; asked only when the reader starts one -->
+	<key>NSMicrophoneUsageDescription</key>
+	<string>用于和 AI 语音对话。Used for voice conversations with the AI.</string>
 	<!-- 只用系统 HTTPS, 无自带加密算法 -->
 	<key>ITSAppUsesNonExemptEncryption</key>
 	<false/>

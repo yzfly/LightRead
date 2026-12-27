@@ -3,6 +3,7 @@
  * 书籍信息 (书卡右键 / 「⋯」→ 书籍信息, 桌面与 App 共用).
  * 书目里现成的字段立即显示; 文件大小、字数、目录、出版信息异步补上 (原生优先, 结果缓存在本机).
  */
+import { textLang } from '../i18n/locale.ts'
 import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
 import AppModal from './AppModal.vue'
 import TextCoverEditor from './TextCoverEditor.vue'
@@ -26,7 +27,7 @@ const emit = defineEmits<{ close: [] }>()
 const library = useLibrary()
 const settings = useSettings()
 const book = computed(() => library.books.find(b => b.id === props.bookId))
-const lang = computed(() => (settings.language === 'en' ? 'en' : 'zh'))
+const lang = computed(() => (textLang(settings.language)))
 const locale = computed(() => (lang.value === 'en' ? 'en-US' : 'zh-CN'))
 
 const size = ref<number>()

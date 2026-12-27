@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { localeTag, LOCALES } from '../../i18n/locale.ts'
 import { isIosApp } from '../../services/iosShell'
 import { askConfirm } from '../../services/confirm.ts'
 import AppSelect from '../../components/AppSelect.vue'
@@ -59,6 +60,8 @@ import {
 const wishOpen = ref(false)
 const feedbackOpen = ref(false)
 const settings = useSettings()
+const LANGUAGE_OPTIONS = LOCALES.map(l => ({ value: l.id, label: l.name }))
+const languageLabel = computed(() => LOCALES.find(l => l.id === settings.language)?.name ?? LOCALES[0].name)
 const isAndroid = /Android/i.test(navigator.userAgent)
 const isIos = isIosApp()
 const library = useLibrary()
@@ -324,7 +327,7 @@ const syncTicker = window.setInterval(() => (syncNowTick.value = Date.now()), 30
 onBeforeUnmount(() => window.clearInterval(syncTicker))
 
 function formatSyncTime(at: number, now: number): string {
-  const locale = settings.language === 'en' ? 'en' : 'zh-CN'
+  const locale = localeTag(settings.language)
   const diff = now - at
   if (diff < 60_000) return t('sync.justNow')
   if (diff < 3_600_000) {
@@ -879,7 +882,7 @@ const APPEARANCE_OPTIONS = [
         <button type="button" class="pl-row" @click="phoneSheet = 'language'">
           <span class="pl-ico" aria-hidden="true"><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 5h9M8.5 3v2M6 5c1 4 4 7 7 8M11 5c-1 4-4 7-7 8M13 21l4-9 4 9M14.5 18h5"/></svg></span>
           <span class="pl-text"><span class="pl-title">{{ t('settings.language') }}</span></span>
-          <span class="pl-value">{{ settings.language === 'en' ? 'English' : '中文' }}</span><svg class="pl-chev" viewBox="0 0 24 24" width="16" height="16" aria-hidden="true"><path fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" d="m9 6 6 6-6 6"/></svg>
+          <span class="pl-value">{{ languageLabel }}</span><svg class="pl-chev" viewBox="0 0 24 24" width="16" height="16" aria-hidden="true"><path fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" d="m9 6 6 6-6 6"/></svg>
         </button>
       </div>
 
@@ -1196,10 +1199,7 @@ const APPEARANCE_OPTIONS = [
         <div class="row-text">
           <div class="row-title">{{ t('settings.language') }}</div>
         </div>
-        <div class="segmented" role="group" :aria-label="t('settings.language')">
-          <button :aria-pressed="settings.language === 'zh'" :class="{ active: settings.language === 'zh' }" @click="settings.language = 'zh'">中文</button>
-          <button :aria-pressed="settings.language === 'en'" :class="{ active: settings.language === 'en' }" @click="settings.language = 'en'">English</button>
-        </div>
+        <AppSelect v-model="settings.language" :options="LANGUAGE_OPTIONS" :aria-label="t('settings.language')" />
       </div>
       <div class="row">
         <div class="row-text">
@@ -1710,7 +1710,7 @@ const APPEARANCE_OPTIONS = [
     <AppModal v-if="phoneSheet === 'language'" :title="t('settings.language')" @close="phoneSheet = ''">
       <div class="ps-list" role="radiogroup" :aria-label="t('settings.language')">
         <button
-          v-for="opt in [{ value: 'zh', label: '中文' }, { value: 'en', label: 'English' }] as const"
+          v-for="opt in LANGUAGE_OPTIONS"
           :key="opt.value"
           type="button"
           role="radio"

@@ -1121,6 +1121,12 @@ function onAutoSpeedExact(e: Event) {
   font-weight: 600;
   color: inherit;
 }
+.rm-card-name:lang(en) {
+  font-size: var(--fs-xs);
+  letter-spacing: -0.02em;
+  line-height: 1.2;
+  white-space: normal;
+}
 .rm-card-state {
   font-size: 11px;
   color: var(--text-3);

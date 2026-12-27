@@ -3,6 +3,7 @@
  * 书籍信息里的「译文」一行 (桌面与 App 共用): 正文翻译在本机为这本书存了多少译文, 可删除
  * (各种语言的译文与整本翻译的进度; 这本书的显示方式与「译成」照旧)。没存译文时不显示。
  */
+import { textLang } from '../i18n/locale.ts'
 import { computed, onMounted, ref } from 'vue'
 import { t } from '../i18n'
 import { useSettings } from '../stores/settings'
@@ -14,7 +15,7 @@ import { bookTranslationStats, clearBookTranslations } from '../services/bookTra
 
 const props = defineProps<{ bookId: string; title: string }>()
 const settings = useSettings()
-const lang = computed(() => (settings.language === 'en' ? 'en' : 'zh'))
+const lang = computed(() => (textLang(settings.language)))
 const stats = ref<{ count: number; bytes: number } | null>(null)
 const busy = ref(false)
 

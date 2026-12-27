@@ -3,6 +3,7 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import {
+  moveOpenAiSpeech,
   BAILIAN_MODEL, BAILIAN_VOICES, CLOUD_SERVICES, CloudTtsError, DEFAULT_BAILIAN_VOICE, DEFAULT_DOUBAO_VOICE, DEFAULT_MINIMAX_VOICE,
   DOUBAO_VOICES, MINIMAX_MODELS, MINIMAX_VOICES,
   applyCloudService, cloudSynthesize, customServiceUnproven, buildCloudRequest, cloudChunkProfile, cloudErrorCode, cloudErrorTextKey, cloudKeyField, cloudServiceOf, cloudSignature, cloudVoiceField,
@@ -129,6 +130,36 @@ test('配置签名: 换音色或模型会变, 换 Key 不进缓存键', () => {
   assert.ok(!cloudSignature(bailian).includes('bl-key'))
 })
 
+
+test('OpenAI: realtime model and voice from the settings, defaults when empty, own cache key', () => {
+  const openai = { ...base, cloudTtsProvider: 'openai', openaiApiKey: ' oa-key ', openaiVoice: 'cedar', openaiModel: 'gpt-realtime-2.1' }
+  assert.deepEqual(buildCloudRequest(openai, 'Bonjour', 1.5), { provider: 'openai', apiKey: 'oa-key', voice: 'cedar', text: 'Bonjour', rate: 1.5, model: 'gpt-realtime-2.1', proxy: undefined })
+  const plain = buildCloudRequest({ ...openai, openaiVoice: ' ', openaiModel: '' }, 'x', 1)
+  assert.equal(plain.voice, 'marin')
+  assert.equal(plain.model, 'gpt-realtime-2.1-mini')
+  assert.throws(() => buildCloudRequest({ ...openai, openaiApiKey: '' }, 'x', 1), e => e.code === 'missing_key')
+  assert.notEqual(cloudSignature(openai), cloudSignature({ ...openai, openaiVoice: 'marin' }))
+  assert.notEqual(cloudSignature(openai), cloudSignature({ ...openai, openaiModel: 'gpt-realtime-2.1-mini' }))
+  assert.ok(!cloudSignature(openai).includes('oa-key'))
+})
+
+test('OpenAI entered as a custom service moves to the built-in one; every other address stays', () => {
+  const custom = { ...base, cloudTtsProvider: 'custom', customUrl: 'https://api.openai.com/v1', customApiKey: 'oa-key', customVoice: 'coral', customModel: 'tts-1', openaiApiKey: '', openaiVoice: 'marin' }
+  const moved = { ...custom }
+  moveOpenAiSpeech(moved)
+  assert.deepEqual([moved.cloudTtsProvider, moved.openaiApiKey, moved.openaiVoice], ['openai', 'oa-key', 'coral'])
+  const nova = { ...custom, customVoice: 'nova' }
+  moveOpenAiSpeech(nova)
+  assert.equal(nova.openaiVoice, 'marin', 'a voice the new models do not have')
+  const inactive = { ...custom, cloudTtsProvider: 'mimo' }
+  moveOpenAiSpeech(inactive)
+  assert.equal(inactive.cloudTtsProvider, 'mimo')
+  for (const customUrl of ['https://api.openai.com.example.org/v1', 'https://tts.example.org/v1', '', 'not an address']) {
+    const other = { ...custom, customUrl }
+    moveOpenAiSpeech(other)
+    assert.deepEqual(other, { ...custom, customUrl })
+  }
+})
 
 test('MiMo 请求: 使用官方音色、模型和本机 Key', () => {
   const mimo = { ...base, cloudTtsProvider: 'mimo', mimoApiKey: ' mi-key ', mimoVoice: 'Chloe' }

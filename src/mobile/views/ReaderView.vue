@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { textLang } from '../../i18n/locale.ts'
 import { errorCode, logFeature } from '../../services/featureLog.ts'
 import { readerWidth } from '../../services/readerPaper'
 import type { EpubSource } from '../../services/foliateBook'
@@ -261,7 +262,7 @@ const notes = reactive(useNotesTools({
   annotations,
   getView: () => view,
   getSmartToc: () => (tocAuto.value ? smartTocFlat : []),
-  lang: () => (settings.language === 'en' ? 'en' : 'zh'),
+  lang: () => (textLang(settings.language)),
 }))
 const cardCover = ref<string>()
 watch(() => notes.card, async c => {
@@ -378,6 +379,7 @@ const searchOpts = reactive({ caseSensitive: false, wholeWord: false, regex: fal
 let searchSession = 0
 
 // ---- AI 阅读助手 (对话状态见 src/composables/useReaderChat.ts, 按书留着; 界面见 components/AiChatPanel.vue) ----
+const visiblePage = () => String(view?.lastLocation?.range ?? '')
 const aiChat = useReaderChat(bookId, () => readerSystemPrompt(
   { title: meta.value?.title, author: meta.value?.author },
   chapterLabel.value,
@@ -3849,7 +3851,7 @@ watch(() => sheetOpen.value || jumpOpen.value, open => { if (open) hideOneHandTi
       v-if="notes.exportOpen && meta"
       :book="notes.book"
       :items="notes.noteItems"
-      :lang="settings.language === 'en' ? 'en' : 'zh'"
+      :lang="textLang(settings.language)"
       :busy="notes.resolving"
       @close="notes.exportOpen = false"
     />
@@ -4071,7 +4073,7 @@ watch(() => sheetOpen.value || jumpOpen.value, open => { if (open) hideOneHandTi
         </div>
       </template>
 
-      <AiChatPanel v-else-if="panel === 'ai'" :chat="aiChat" />
+      <AiChatPanel v-else-if="panel === 'ai'" :chat="aiChat" :page="visiblePage" @voice="pauseTTS()" />
 
       <template v-else>
         <h3>{{ t('reader.searchInBook') }}</h3>

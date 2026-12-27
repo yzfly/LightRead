@@ -15,6 +15,7 @@
   "composables/useReadingModes.ts",
   "composables/useReadingTimer.ts",
   "i18n/en.ts",
+  "i18n/ui.ts",
   "i18n/zh.ts",
   "main.ts",
   "services/adaptiveLayout.ts",

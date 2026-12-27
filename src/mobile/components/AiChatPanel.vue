@@ -18,9 +18,14 @@ import { chatPlainText } from '../../services/chatMarkdown.ts'
 import { askConfirm } from '../../services/confirm.ts'
 import { t } from '../../i18n/index.ts'
 import { useSettings } from '../../stores/settings.ts'
+import VoiceChatDialog from '../../components/VoiceChatDialog.vue'
+import { voiceChatOffered } from '../../services/voiceChat.ts'
 import type { ReaderChat } from '../../composables/useReaderChat.ts'
 
-const props = defineProps<{ chat: ReaderChat; help?: boolean; agent?: boolean; choosing?: boolean }>()
+const props = defineProps<{ chat: ReaderChat; help?: boolean; agent?: boolean; choosing?: boolean; page?: () => string }>()
+const emit = defineEmits<{ voice: [] }>()
+const voiceOpen = ref(false)
+const voiceOffered = computed(() => !props.agent && voiceChatOffered())
 
 const router = useRouter()
 const settings = useSettings()
@@ -288,13 +293,17 @@ const offlineText = computed(() => {
           @input="autosize"
           @keydown="onKeydown"
         />
-        <button v-if="streaming" type="button" class="aichat-send stop" :title="t('ai.stop')" :aria-label="t('ai.stop')" @click="chat.stop()">
+        <button v-if="voiceOffered && !streaming && !draft.trim()" type="button" class="aichat-send" :title="t('voiceChat.title')" :aria-label="t('voiceChat.title')" @click="voiceOpen = true">
+          <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M4 10v4M8 7v10M12 4v16M16 7v10M20 10v4"/></svg>
+        </button>
+        <button v-else-if="streaming" type="button" class="aichat-send stop" :title="t('ai.stop')" :aria-label="t('ai.stop')" @click="chat.stop()">
           <svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true"><rect x="6" y="6" width="12" height="12" rx="2" fill="currentColor"/></svg>
         </button>
         <button v-else type="submit" class="aichat-send" :disabled="!draft.trim()" :title="t('ai.send')" :aria-label="t('ai.send')">
           <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 19V5M6 11l6-6 6 6"/></svg>
         </button>
       </form>
+      <VoiceChatDialog v-if="voiceOpen" :chat="chat" :page="page" @started="emit('voice')" @close="voiceOpen = false" />
     </template>
   </section>
 </template>

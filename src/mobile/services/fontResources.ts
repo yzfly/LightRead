@@ -1,3 +1,4 @@
+import { textLang } from '../../i18n/locale.ts'
 import { reactive } from 'vue'
 import { unzip } from 'fflate'
 import { t } from '../../i18n'
@@ -89,7 +90,7 @@ export function missingReaderFont(settings: ReturnType<typeof useSettings>, valu
   const choice = readerFontChoice(value, settings.customFonts)
   if (choice.kind !== 'missing') return null
   const preset = READER_FONT_PRESETS.find(item => item.value === value)
-  return { resource: choice.resource, label: preset ? t(preset.labelKey) : '', name: settings.language === 'en' ? choice.resource.nameEn : choice.resource.name }
+  return { resource: choice.resource, label: preset ? t(preset.labelKey) : '', name: textLang(settings.language) === 'en' ? choice.resource.nameEn : choice.resource.name }
 }
 
 /**

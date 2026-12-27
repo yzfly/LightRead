@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { listComma, textLang } from '../i18n/locale.ts'
 import { askConfirm, deleteConfirmOptions } from '../services/confirm'
 import { vAutofocus } from '../directives/autofocus'
 import { computed, nextTick, onMounted, reactive, ref, watch } from 'vue'
@@ -327,7 +328,7 @@ const wendianBusy = ref('')
 /** 原站不允许跨域: 网页版没配书源代理时只能查看原站 */
 const wendianInBrowser = computed(() => publicDownloadInBrowser.value)
 function charsLabel(chars: number): string {
-  const n = settings.language === 'en'
+  const n = textLang(settings.language) === 'en'
     ? (chars >= 1000 ? `${Math.round(chars / 1000)}k` : String(chars))
     : (chars >= 10000 ? `${(chars / 10000).toFixed(1)} 万` : String(chars))
   return t('catalog.charsApprox', { n })
@@ -404,11 +405,11 @@ async function refreshCurated(force = false) {
   else toast(t('booklist.listsRefreshFailed', { date: result.updated }), 'error', 5000)
 }
 
-const curatedTitle = (list: CuratedList) => (settings.language === 'en' && list.en?.title) || list.title
-const curatedDesc = (list: CuratedList) => (settings.language === 'en' && list.en?.description) || list.description
+const curatedTitle = (list: CuratedList) => (textLang(settings.language) === 'en' && list.en?.title) || list.title
+const curatedDesc = (list: CuratedList) => (textLang(settings.language) === 'en' && list.en?.description) || list.description
 const ownedBook = (book: CuratedBook) => findMatchingBook(book, library.books)
 const ownedCount = (list: CuratedList) => list.books.filter(book => ownedBook(book)).length
-const bookYear = (book: CuratedBook) => yearLabel(book.year, settings.language === 'en' ? 'en' : 'zh')
+const bookYear = (book: CuratedBook) => yearLabel(book.year, textLang(settings.language))
 
 function setFindSlot(index: number, el: unknown) {
   if (el instanceof HTMLElement) findSlots.set(index, el)
@@ -475,7 +476,8 @@ const sources = ref<CatalogSourceRec[]>([])
 /** 卡片上只显示主机名, 完整地址放在悬停提示里 */
 /** 内置书源存的是「古登堡计划 (Project Gutenberg)」, 卡片宽度放不下: 显示本地化短名, 全名留在悬停提示 */
 function sourceTitle(s: CatalogSourceRec): string {
-  return s.builtin && s.url.includes('gutenberg.org') ? t('catalog.gutenberg') : s.title
+  if (!s.builtin) return s.title
+  return s.url.includes('gutenberg.org') ? t('catalog.gutenberg') : s.kind === 'arxiv' ? t('catalog.arxivPapers') : s.title
 }
 function hostOf(url: string) {
   try { return new URL(url).host || url } catch { return url }
@@ -614,7 +616,7 @@ function applyConnection(info: ConnectionInfo) {
   ].filter(Boolean)
   connStatus.value = {
     ok: true,
-    text: t('catalog.connectionParsed', { fields: fields.join(settings.language === 'en' ? ', ' : '、') }),
+    text: t('catalog.connectionParsed', { fields: fields.join(listComma(settings.language)) }),
   }
 }
 
@@ -833,10 +835,10 @@ function openSource(s: CatalogSourceRec) {
   if (s.kind === 'arxiv') {
     // arXiv 根页面是本地分类导航, 无需网络请求
     page.value = arxivRootPage()
-    breadcrumbs.value.push({ title: s.title, url: 'arxiv-root' })
+    breadcrumbs.value.push({ title: sourceTitle(s), url: 'arxiv-root' })
     return
   }
-  openUrl(s.url, s.title)
+  openUrl(s.url, sourceTitle(s))
 }
 
 function gotoCrumb(i: number) {
@@ -1258,7 +1260,7 @@ async function removeSource(s: CatalogSourceRec) {
               </div>
             </div>
           </template>
-          <p v-if="uniEmptySources.length && uniVisibleGroups.length" class="uni-empty-sources" role="status">{{ t('catalog.notFoundIn', { sources: uniEmptySources.join(settings.language === 'en' ? ', ' : '、') }) }}</p>
+          <p v-if="uniEmptySources.length && uniVisibleGroups.length" class="uni-empty-sources" role="status">{{ t('catalog.notFoundIn', { sources: uniEmptySources.join(listComma(settings.language)) }) }}</p>
         </div>
         </Teleport>
       </section>
@@ -1267,7 +1269,7 @@ async function removeSource(s: CatalogSourceRec) {
       <section v-if="settings.features.recommendedBooklists" v-show="!curatedOpen" ref="curatedSectionEl" class="cat-section curated-section">
         <div class="section-head">
           <div>
-            <h2 class="display-heading">{{ t('booklist.curatedTitle') }}</h2>
+            <h2>{{ t('booklist.curatedTitle') }}</h2>
             <p class="section-desc">{{ t('booklist.curatedDesc') }}</p>
           </div>
           <div class="section-actions">
@@ -1308,7 +1310,7 @@ async function removeSource(s: CatalogSourceRec) {
       <section v-show="!curatedOpen" class="cat-section">
         <div class="section-head">
           <div>
-            <h2 class="display-heading">{{ t('catalog.sourcesTitle') }}</h2>
+            <h2>{{ t('catalog.sourcesTitle') }}</h2>
             <p class="section-desc">{{ t('catalog.sourcesDesc') }}</p>
           </div>
         </div>
@@ -1332,7 +1334,7 @@ async function removeSource(s: CatalogSourceRec) {
               </div>
               <div class="source-body">
                 <div class="source-title-row">
-                  <span class="source-title" :title="s.title">{{ sourceTitle(s) }}</span>
+                  <span class="source-title" :title="sourceTitle(s)">{{ sourceTitle(s) }}</span>
                   <span v-if="s.builtin" class="tag tag-muted">{{ t('catalog.builtin') }}</span>
                 </div>
                 <div class="source-url" :title="s.url">
@@ -1371,10 +1373,10 @@ async function removeSource(s: CatalogSourceRec) {
       </section>
 
       <!-- Calibre 书库直读 (桌面版) -->
-      <section v-if="calibreAvailable()" v-show="!curatedOpen" class="cat-section calibre-section">
+      <section v-if="calibreAvailable()" v-show="!curatedOpen" class="cat-section calibre-section" :class="{ unlinked: !settings.calibrePath }">
         <div class="section-head">
           <div>
-            <h2 class="display-heading">{{ t('catalog.calibreTitle') }}</h2>
+            <h2>{{ t('catalog.calibreTitle') }}</h2>
             <p v-if="!settings.calibrePath" class="section-desc">{{ t('catalog.calibreIntro') }}</p>
             <p v-else class="section-desc calibre-path" :title="settings.calibrePath">{{ settings.calibrePath }}</p>
           </div>
@@ -1424,17 +1426,17 @@ async function removeSource(s: CatalogSourceRec) {
       <section v-show="!curatedOpen" class="cat-section web-sources">
         <div class="section-head">
           <div>
-            <h2 class="display-heading">{{ t('catalog.webSourcesTitle') }}</h2>
+            <h2>{{ t('catalog.webSourcesTitle') }}</h2>
             <p class="section-desc">{{ t('catalog.webSourcesHint') }}</p>
           </div>
         </div>
         <div class="web-grid">
           <article v-for="source in WEB_BOOK_SOURCES" :key="source.id" class="card web-source-card">
-            <div class="web-head">
-              <span class="web-avatar" aria-hidden="true">{{ source.title.charAt(0) }}</span>
+            <span class="web-avatar" aria-hidden="true">{{ source.title.charAt(0) }}</span>
+            <div class="source-body">
               <div class="source-title">{{ source.title }}</div>
+              <p class="web-desc">{{ t(source.descriptionKey) }}</p>
             </div>
-            <p class="web-desc">{{ t(source.descriptionKey) }}</p>
             <button class="btn btn-sm web-open" @click="openBookWebsite(webBookSourceUrl(source, uniQuery))">{{ uniQuery.trim() && source.searchUrl ? t('catalog.searchWebsite') : t('catalog.openWebsite') }}</button>
           </article>
         </div>
@@ -1444,7 +1446,7 @@ async function removeSource(s: CatalogSourceRec) {
       <section v-show="!curatedOpen" class="cat-section gh-section">
         <div class="section-head">
           <div>
-            <h2 class="display-heading">{{ t('catalog.ghListTitle') }}</h2>
+            <h2>{{ t('catalog.ghListTitle') }}</h2>
             <p class="section-desc">{{ t('catalog.ghListIntro') }}</p>
           </div>
         </div>
@@ -1738,8 +1740,8 @@ async function removeSource(s: CatalogSourceRec) {
 
 /* ---- 统一搜书 ---- */
 .uni-section {
-  padding: 18px 20px;
-  margin-bottom: 36px;
+  padding: var(--space-5);
+  margin-bottom: var(--space-8);
 }
 .uni-search {
   display: flex;
@@ -1764,10 +1766,10 @@ async function removeSource(s: CatalogSourceRec) {
 }
 .uni-input {
   width: 100%;
-  height: 46px;
+  height: 44px;
   padding: 0 16px 0 42px;
   border: 1px solid transparent;
-  border-radius: var(--radius-pill);
+  border-radius: var(--radius);
   background: var(--surface-2);
   color: var(--text);
   font: inherit;
@@ -1794,10 +1796,10 @@ async function removeSource(s: CatalogSourceRec) {
   appearance: none;
 }
 .uni-submit {
-  height: 46px;
+  height: 44px;
   min-width: 88px;
   padding: 0 22px;
-  border-radius: var(--radius-pill);
+  border-radius: var(--radius);
   font-size: 15px;
 }
 
@@ -1852,8 +1854,11 @@ async function removeSource(s: CatalogSourceRec) {
   color: var(--text);
 }
 .check-chip.on {
-  background: var(--brand-soft);
-  border-color: color-mix(in srgb, var(--brand) 45%, transparent);
+  background: var(--surface-2);
+  border-color: var(--border-strong);
+  color: var(--text);
+}
+.check-chip.on .chip-mark {
   color: var(--brand);
 }
 .check-chip:focus-within {
@@ -2094,7 +2099,7 @@ async function removeSource(s: CatalogSourceRec) {
 
 /* ---- 分区 ---- */
 .cat-section {
-  margin-top: 36px;
+  margin-top: var(--space-8);
 }
 .section-head {
   display: flex;
@@ -2102,11 +2107,11 @@ async function removeSource(s: CatalogSourceRec) {
   justify-content: space-between;
   gap: 12px 16px;
   flex-wrap: wrap;
-  margin-bottom: 14px;
+  margin-bottom: var(--space-3);
 }
 .section-head h2 {
-  font-size: 19px;
-  font-weight: 650;
+  font-size: var(--fs-subtitle);
+  font-weight: var(--fw-semibold);
   line-height: 1.4;
 }
 .section-desc {
@@ -2163,10 +2168,6 @@ async function removeSource(s: CatalogSourceRec) {
   place-items: center;
   background: var(--surface-2);
   color: var(--text-2);
-}
-.source-card.custom .source-icon {
-  background: var(--brand-soft);
-  color: var(--brand);
 }
 .source-body {
   flex: 1;
@@ -2253,9 +2254,8 @@ async function removeSource(s: CatalogSourceRec) {
     color var(--dur) var(--ease);
 }
 .add-source-card:hover {
-  border-color: var(--brand);
-  background: var(--brand-soft);
-  color: var(--brand);
+  background: var(--surface-2);
+  color: var(--text);
 }
 .add-source-card:focus-visible {
   outline: none;
@@ -2296,41 +2296,34 @@ async function removeSource(s: CatalogSourceRec) {
 /* 更多下载网站 */
 .web-grid {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(280px, 1fr));
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 380px), 1fr));
   gap: 12px;
 }
 .web-source-card {
-  padding: 14px 16px;
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-}
-.web-head {
+  padding: var(--space-3) var(--space-4);
   display: flex;
   align-items: center;
-  gap: 10px;
-  min-width: 0;
+  gap: 12px;
 }
 .web-avatar {
-  width: 28px;
-  height: 28px;
+  width: 40px;
+  height: 40px;
   flex-shrink: 0;
-  border-radius: var(--radius);
+  border-radius: var(--radius-lg);
   display: grid;
   place-items: center;
   background: var(--surface-2);
   color: var(--text-2);
-  font-size: 13px;
-  font-weight: 650;
+  font-size: var(--fs-subtitle);
+  font-weight: var(--fw-semibold);
 }
 .web-desc {
-  flex: 1;
   font-size: 12px;
   line-height: 1.7;
   color: var(--text-3);
 }
 .web-open {
-  align-self: flex-start;
+  flex-shrink: 0;
 }
 
 /* GitHub 书库 */
@@ -2397,6 +2390,15 @@ async function removeSource(s: CatalogSourceRec) {
 }
 
 /* Calibre 书库 */
+/* Nothing below it yet: the heading and its button form one card */
+.calibre-section.unlinked .section-head {
+  align-items: center;
+  margin-bottom: 0;
+  padding: var(--space-4) var(--space-5);
+  border: 1px solid color-mix(in srgb, var(--border) 60%, transparent);
+  border-radius: var(--radius-lg);
+  background: var(--card);
+}
 .calibre-path {
   max-width: 520px;
   overflow: hidden;

@@ -12,6 +12,9 @@ import BookDownloadHost from './components/BookDownloadHost.vue'
 import BabeldocTaskStatus from './components/BabeldocTaskStatus.vue'
 import LibraryUploadStatus from './components/LibraryUploadStatus.vue'
 import WindowTitleBar from './components/WindowTitleBar.vue'
+import ColumnResizer from './components/ColumnResizer.vue'
+import { sidebarRange, sidebarWidthOf } from './services/columnWidths'
+import { textLang } from './i18n/locale'
 import { windowZoomFactor } from './services/windowZoom'
 import { initWindowChrome, windowChrome } from './services/windowChrome'
 import { useSettings } from './stores/settings'
@@ -44,6 +47,8 @@ watch(() => windowChrome.custom ? settings.windowZoom : undefined, async percent
     toast(t('settings.windowZoomError'), 'error')
   }
 })
+const chineseUi = computed(() => textLang(settings.language) === 'zh')
+const sidebarWidth = computed({ get: () => sidebarWidthOf(settings.sidebarWidth, chineseUi.value), set: v => { settings.sidebarWidth = v } })
 const route = useRoute()
 const router = useRouter()
 
@@ -155,7 +160,8 @@ const settingsNav = { path: '/settings', labelKey: 'nav.settings', icon: 'M9 3h6
   <div class="frame">
     <WindowTitleBar v-if="windowChrome.custom" :overlay="!immersive" />
     <div class="shell" :class="{ immersive }">
-      <aside v-if="!immersive" class="sidebar">
+      <aside v-if="!immersive" class="sidebar" :style="{ '--sidebar-w': `${sidebarWidth}px` }">
+        <ColumnResizer v-model="sidebarWidth" class="sidebar-resizer" v-bind="sidebarRange(chineseUi)" :label="t('nav.resize')" />
         <div class="logo" aria-hidden="true">
           <svg viewBox="0 0 48 48" width="30" height="30">
             <defs>
@@ -271,7 +277,7 @@ const settingsNav = { path: '/settings', labelKey: 'nav.settings', icon: 'M9 3h6
   padding-right: var(--lr-safe-right);
 }
 .sidebar {
-  width: 208px;
+  width: var(--sidebar-w);
   flex-shrink: 0;
   position: relative;
   z-index: 2;
@@ -280,7 +286,6 @@ const settingsNav = { path: '/settings', labelKey: 'nav.settings', icon: 'M9 3h6
   display: flex;
   flex-direction: column;
   padding: 18px 12px calc(16px + var(--lr-safe-bottom));
-  transition: width var(--dur) var(--ease);
 }
 .logo {
   display: flex;
@@ -294,6 +299,7 @@ const settingsNav = { path: '/settings', labelKey: 'nav.settings', icon: 'M9 3h6
   flex-shrink: 0;
 }
 .logo-text {
+  overflow: hidden;
   font-size: 20px;
   font-weight: 400;
   white-space: nowrap;
@@ -377,8 +383,10 @@ const settingsNav = { path: '/settings', labelKey: 'nav.settings', icon: 'M9 3h6
   box-sizing: border-box;
   width: 100%;
   height: 40px;
-  padding-right: 48px;
   overflow: hidden;
+}
+.sidebar-settings:not(:last-child) {
+  padding-right: 40px;
 }
 .sidebar-settings-icon {
   position: relative;
@@ -434,7 +442,7 @@ const settingsNav = { path: '/settings', labelKey: 'nav.settings', icon: 'M9 3h6
 .sidebar-update:hover,
 .sidebar-update:focus-visible,
 .sidebar-update.downloading {
-  max-width: 148px;
+  max-width: min(148px, calc(100% - 8px));
   border-color: color-mix(in srgb, var(--brand) 36%, transparent);
   box-shadow: 0 4px 14px color-mix(in srgb, var(--brand) 22%, transparent);
 }
@@ -574,6 +582,11 @@ const settingsNav = { path: '/settings', labelKey: 'nav.settings', icon: 'M9 3h6
 }
 
 /* 平板 / 窄窗口: 收成图标栏, 悬停显示 title */
+@media (max-width: 1023px) {
+  .sidebar-resizer {
+    display: none;
+  }
+}
 @media (min-width: 721px) and (max-width: 1023px) {
   .sidebar {
     width: 68px;

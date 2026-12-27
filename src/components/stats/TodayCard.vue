@@ -274,7 +274,8 @@ const continueProgress = computed(() => props.continueBook?.progress == null ? n
 .ring-value .u:last-child {
   margin-right: 0;
 }
-.ring-value .n:nth-of-type(2) {
+/* Hours and minutes side by side: smaller, so that they stay inside the ring */
+.ring-value:has(.n:nth-of-type(3)) .n {
   font-size: 26px;
 }
 .ring-goal {

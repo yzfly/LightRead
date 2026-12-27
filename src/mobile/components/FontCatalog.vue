@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { textLang } from '../../i18n/locale.ts'
 import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
 import AppModal from './AppModal.vue'
 import { t } from '../../i18n'
@@ -17,7 +18,7 @@ const settings = useSettings()
 const busy = ref(''), fraction = ref(0), error = ref(''), available = ref(new Set<string>())
 let controller: AbortController | undefined
 let disposed = false
-const name = (font: FontResource) => settings.language === 'en' ? font.nameEn : font.name
+const name = (font: FontResource) => textLang(settings.language) === 'en' ? font.nameEn : font.name
 const selected = (font: FontResource) => available.value.has(font.id) && settings.readerPrefs.fontFamily === `custom:${font.name}`
 const preparing = (font: FontResource) => available.value.has(font.id) || fraction.value >= 0.9
 /** 在别处 (排版面板的下载提示、金句卡片) 开始、还没完成的下载: 点「下载」会接着等它, 不会再下一份 */

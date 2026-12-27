@@ -1,5 +1,6 @@
 <script setup lang="ts">
 /** 分享书单: 轻阅书单文件 (JSON, 可被「导入书单」还原) 或适合发到聊天里的纯文本清单. 只含书目, 不含文件 */
+import { textLang } from '../i18n/locale.ts'
 import { computed, ref } from 'vue'
 import { useLibrary } from '../stores/library'
 import { useSettings } from '../stores/settings'
@@ -29,7 +30,7 @@ const entries = computed<BooklistEntry[]>(() => {
 })
 
 const share = computed(() => buildShare(booklist.value?.name ?? '', entries.value))
-const lang = computed(() => (settings.language === 'en' ? 'en' : 'zh'))
+const lang = computed(() => (textLang(settings.language)))
 const content = computed(() => (mode.value === 'file' ? shareToJson(share.value) : shareToMarkdown(share.value, lang.value)))
 
 async function copy() {

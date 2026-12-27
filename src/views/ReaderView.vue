@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { textLang } from '../i18n/locale.ts'
 import { errorCode, logFeature } from '../services/featureLog.ts'
 import { readerWidth } from '../services/readerPaper'
 import { scheduleListenTimer } from '../services/audioQueue'
@@ -70,6 +71,8 @@ import { aiServiceLine } from '../services/aiChatCore'
 import type { AiPrompt } from '../services/aiPrompts'
 import AiFontPicker from '../components/AiFontPicker.vue'
 import AiPromptChips from '../components/AiPromptChips.vue'
+import VoiceChatDialog from '../components/VoiceChatDialog.vue'
+import { voiceChatOffered } from '../services/voiceChat'
 import { useReaderChat } from '../composables/useReaderChat'
 import ChatMarkdown from '../components/ChatMarkdown.vue'
 import TocList, { type TocItem } from '../components/TocList.vue'
@@ -317,7 +320,7 @@ const notes = reactive(useNotesTools({
   annotations,
   getView: () => view,
   getSmartToc: () => (tocAuto.value ? smartTocFlat : []),
-  lang: () => (settings.language === 'en' ? 'en' : 'zh'),
+  lang: () => (textLang(settings.language)),
 }))
 const cardCover = ref<string>()
 watch(() => notes.card, async c => {
@@ -391,6 +394,8 @@ const aiChat = useReaderChat(bookId, () => readerSystemPrompt(
 ))
 const aiInput = ref('')
 const aiListEl = ref<HTMLElement>()
+const voiceChatOpen = ref(false)
+const visiblePage = () => String(view?.lastLocation?.range ?? '')
 const aiTurns = computed(() => aiChat.turns.value)
 const aiStreaming = computed(() => aiChat.streaming.value)
 const aiLastId = computed(() => aiTurns.value[aiTurns.value.length - 1]?.id)
@@ -3754,7 +3759,7 @@ onBeforeUnmount(() => {
       v-if="notes.exportOpen && meta"
       :book="notes.book"
       :items="notes.noteItems"
-      :lang="settings.language === 'en' ? 'en' : 'zh'"
+      :lang="textLang(settings.language)"
       :busy="notes.resolving"
       @close="notes.exportOpen = false"
     />
@@ -4046,9 +4051,11 @@ onBeforeUnmount(() => {
               :disabled="aiStreaming"
               @keyup.enter="sendAi()"
             />
+            <button v-if="voiceChatOffered()" type="button" class="btn btn-sm" :title="t('voiceChat.title')" :aria-label="t('voiceChat.title')" @click="voiceChatOpen = true"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><path d="M4 10v4M8 7v10M12 4v16M16 7v10M20 10v4"/></svg></button>
             <button v-if="aiStreaming" class="btn btn-sm" @click="aiChat.stop()">{{ t('common.stop') }}</button>
             <button v-else class="btn btn-sm btn-primary" :disabled="!aiInput.trim()" @click="sendAi()">{{ t('ai.send') }}</button>
           </div>
+          <VoiceChatDialog v-if="voiceChatOpen" :chat="aiChat" :page="visiblePage" @started="pauseTTS()" @close="voiceChatOpen = false" />
           <button v-if="aiTurns.length" class="btn btn-sm ai-clear" @click="aiChat.clear()">{{ t('ai.clear') }}</button>
         </template>
       </template>

@@ -5,7 +5,7 @@ import DraftInput from './DraftInput.vue'
 import { useSettings } from '../stores/settings'
 import { t } from '../i18n'
 import { toast } from '../services/toast'
-import { updateSpeechUrl, applyCloudService, CLOUD_SERVICES, cloudErrorCode, cloudErrorTextKey, cloudKeyField, cloudServiceOf, cloudSynthesize, cloudVoiceField, MINIMAX_MODELS, voicesOf, type CloudService } from '../services/cloudTts'
+import { updateSpeechUrl, applyCloudService, CLOUD_SERVICES, cloudErrorCode, cloudErrorTextKey, cloudKeyField, cloudServiceOf, cloudSynthesize, cloudVoiceField, MINIMAX_MODELS, OPENAI_MODELS, voicesOf, type CloudService } from '../services/cloudTts'
 import { edgeStop, playAudio } from '../services/edgeTts'
 import { resetEdgeFailure } from '../services/tts'
 
@@ -26,6 +26,7 @@ const serviceOptions = computed(() => CLOUD_SERVICES.map(s => ({ value: s.value,
 const isDoubao = computed(() => settings.cloudTtsProvider === 'doubao')
 const isMinimax = computed(() => settings.cloudTtsProvider === 'minimax')
 const isMimo = computed(() => settings.cloudTtsProvider === 'mimo')
+const isOpenai = computed(() => settings.cloudTtsProvider === 'openai')
 const isCustom = computed(() => settings.cloudTtsProvider === 'custom')
 const speechUrl = computed({
   get: () => settings.customUrl,
@@ -58,6 +59,7 @@ const voiceOptions = computed(() => [
   { value: CUSTOM, label: t('tts.cloudVoiceCustom'), group: t('tts.cloudGroupOther') },
 ])
 const modelOptions = MINIMAX_MODELS.map(m => ({ value: m, label: m }))
+const openaiModelOptions = OPENAI_MODELS.map(m => ({ value: m, label: m }))
 
 watch(() => settings.cloudTtsProvider, () => { customMode.value = !inCatalog() })
 
@@ -70,7 +72,7 @@ function stopAudition() {
 }
 watch(() => props.busy, busy => { if (busy) stopAudition() })
 // 改了配置就重新尝试, 不沿用上一次的失败状态, 也不再放旧配置的试听
-watch([service, apiKey, voice, () => settings.customUrl, () => settings.customModel, () => settings.minimaxModel, () => settings.doubaoAppId], () => {
+watch([service, apiKey, voice, () => settings.customUrl, () => settings.customModel, () => settings.minimaxModel, () => settings.openaiModel, () => settings.doubaoAppId], () => {
   resetEdgeFailure()
   stopAudition()
 })
@@ -122,6 +124,10 @@ async function audition() {
       <span>{{ t('tts.cloudModel') }}</span>
       <AppSelect v-model="settings.minimaxModel" :options="modelOptions" :aria-label="t('tts.cloudModel')" />
     </label>
+    <label v-else-if="isOpenai" class="cloud-field">
+      <span>{{ t('tts.cloudModel') }}</span>
+      <AppSelect v-model="settings.openaiModel" :options="openaiModelOptions" :aria-label="t('tts.cloudModel')" />
+    </label>
     <div class="cloud-field">
       <span>{{ t(isCustom ? 'tts.cloudVoiceId' : 'tts.voice') }}</span>
       <div class="cloud-voice">
@@ -135,7 +141,7 @@ async function audition() {
       <DraftInput v-model="voice" :placeholder="t('tts.cloudVoiceIdPh')" />
     </label>
     <p v-if="busy && isCustom" class="cloud-hint">{{ t('tts.customBusy') }}</p>
-    <p class="cloud-hint">{{ t(isCustom ? 'tts.customServiceHint' : isMimo ? 'tts.mimoHint' : settings.cloudTtsProvider === 'bailian' ? 'tts.cloudHintBailian' : 'tts.cloudHint') }}</p>
+    <p class="cloud-hint">{{ t(isCustom ? 'tts.customServiceHint' : isMimo ? 'tts.mimoHint' : isOpenai ? 'tts.openaiHint' : settings.cloudTtsProvider === 'bailian' ? 'tts.cloudHintBailian' : 'tts.cloudHint') }}</p>
   </div>
 </template>
 

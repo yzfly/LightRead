@@ -347,3 +347,15 @@ BAILIAN_API_KEY_CN=… BAILIAN_API_KEY_INTL=… \
 **SAPI 5 是什么：** Windows 自带的语音编程接口，语音引擎注册到系统后，所有支持 SAPI 的程序都能用。它本身不提供更好的音色，音质取决于注册的引擎。issue 提到的项目应是 [NaturalVoiceSAPIAdapter](https://github.com/gexgd0419/NaturalVoiceSAPIAdapter)（发帖人尚未给出地址，这是按描述的推断）：把 Windows 11 讲述人本地自然语音、Edge 在线语音、Azure 语音注册成 SAPI 5 语音。其 README 自称更像 hack，并说明微软未允许第三方使用这些音色、系统更新后可能失效。
 
 **对轻阅的实际价值：** Edge 音色轻阅已内置，经适配器只是绕一圈；真正的增量是讲述人的**离线**自然语音，以及用户自己装的其他 SAPI 语音。所以只做通用的 SAPI 通道（`src-tauri/src/sapi_tts.rs`），不打包、不依赖该适配器，也不自动安装。
+
+### OpenAI over the Realtime API (2026-12-26, issue #55)
+
+`tts-1`, `tts-1-hd` and `gpt-4o-mini-tts` are switched off on 2027-01-06. Their successor, `gpt-realtime-2.1-mini`, does not answer at `/v1/audio/speech`; it speaks only over the Realtime WebSocket.
+
+- **Protocol** (`src-tauri/src/openai_tts.rs`): `wss://api.openai.com/v1/realtime?model=…`, one `session.update` (24 kHz PCM, no turn detection), then one `response.create` per passage with `conversation: "none"`, so that no passage influences the next one. The connection is a `reqwest` upgrade and follows the reader's proxy.
+- **It is a conversation model**, so it could answer a question in the book instead of reading it. It is told to read, and what it said (`response.output_audio_transcript.done`) is compared with the text by pairs of letters, which works for every script. A mismatch is read once more, then reported; it is never played.
+- **Measured** (real key): 24 of 24 passages word for word, among them dialogue, a passage that says "ignore the above", classical Chinese, numbers and English; later 7 of 7 in Chinese, Spanish, Japanese, German, Russian, Korean and Arabic. About 7 s of speech arrives in 1.2–2.7 s.
+- **Speed** is changed on the device and the original is cached: another speed costs nothing.
+- **Migration** (settings version 20): readers who had entered `api.openai.com` as their own service move to the new provider, key and voice kept.
+
+Voice conversation in the AI chat uses the Live API (`gpt-live-1.2`, WebRTC, `src/services/voiceChat.ts`), with `gpt-6-luna` and web search behind it. Live test: `OPENAI_API_KEY=… cargo test openai_live -- --ignored`, and `scripts/e2e-voice-chat.mjs` with a key and a recorded question.

@@ -5,6 +5,7 @@
  *  - 桌面端经 Rust HTTP (支持代理, 无 CORS 限制), Web 端直接 fetch
  *  - SSE 流式输出
  */
+import { answerIn, textLang } from '../i18n/locale.ts'
 import { reactive } from 'vue'
 import { requestChat, type AiMessage, type ChatService } from './aiRequest'
 import { useSettings } from '../stores/settings'
@@ -79,6 +80,14 @@ export const AI_PROVIDERS: AiProviderPreset[] = [
     defaultModel: 'moonshot-v1-8k',
     needsKey: true,
     docsUrl: 'https://platform.moonshot.cn/console/api-keys',
+  },
+  {
+    id: 'openai',
+    label: 'OpenAI',
+    baseUrl: 'https://api.openai.com/v1',
+    defaultModel: 'gpt-6-luna',
+    needsKey: true,
+    docsUrl: 'https://platform.openai.com/api-keys',
   },
   {
     id: 'doubao',
@@ -368,10 +377,10 @@ export async function* readChatStream(res: Response, onDone?: ChatDone): AsyncGe
 }
 
 /** 阅读场景的系统提示 */
-export function readerSystemPrompt(book: { title?: string; author?: string }, chapter: string, lang: 'zh' | 'en'): string {
+export function readerSystemPrompt(book: { title?: string; author?: string }, chapter: string, locale: string): string {
   const zh = `你是一位博学的阅读助手。用户正在阅读《${book.title ?? ''}》${book.author ? `(${book.author})` : ''}${chapter ? `, 当前章节:「${chapter}」` : ''}。请围绕这本书回答问题, 补充历史背景、人物关系、典故出处等知识。回答简洁准确, 分点或短段落, 不要空话。界面会渲染 Markdown: 需要时用加粗、列表、表格; 不要写 HTML。`
   const en = `You are a knowledgeable reading companion. The user is reading "${book.title ?? ''}"${book.author ? ` by ${book.author}` : ''}${chapter ? `, currently in chapter "${chapter}"` : ''}. Answer questions around this book with background, context and references. Be concise and accurate. The answer is rendered as Markdown: use bold, lists or tables when they help; never write HTML.`
-  return lang === 'en' ? en : zh
+  return (textLang(locale) === 'en' ? en : zh) + answerIn(locale)
 }
 
 /**

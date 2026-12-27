@@ -1,5 +1,6 @@
 <script setup lang="ts">
 /** 藏书页书单里的「待找」条目: 还不在藏书里的书, 导入/下载后由 library.refresh 自动归进书单 */
+import { textLang } from '../i18n/locale.ts'
 import { computed, nextTick, ref } from 'vue'
 import { useRouter } from 'vue-router'
 import { useLibrary } from '../stores/library'
@@ -61,7 +62,7 @@ async function remove(entry: BooklistWantedRec) {
   await library.removeWanted([entry.id])
 }
 
-const year = (entry: BooklistWantedRec) => yearLabel(entry.year, settings.language === 'en' ? 'en' : 'zh')
+const year = (entry: BooklistWantedRec) => yearLabel(entry.year, textLang(settings.language))
 </script>
 
 <template>

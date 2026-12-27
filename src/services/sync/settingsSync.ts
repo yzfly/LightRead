@@ -35,6 +35,8 @@ export const SETTINGS_SYNC_SPEC: SettingsSpec = {
   language: SYNC,
   appearance: SYNC,
   windowZoom: LOCAL,
+  sidebarWidth: LOCAL,
+  settingsNavWidth: LOCAL,
   reader: {
     fontSize: SYNC,
     lineHeight: SYNC,
@@ -119,6 +121,9 @@ export const SETTINGS_SYNC_SPEC: SettingsSpec = {
   mimoRegion: SECRET,
   mimoApiKey: SECRET,
   mimoVoice: SYNC,
+  openaiModel: SYNC,
+  openaiVoice: SYNC,
+  openaiApiKey: SECRET,
   /** 网络环境相关: 代理只对这台设备 / 这个浏览器有意义 */
   corsProxy: LOCAL,
   httpProxy: LOCAL,

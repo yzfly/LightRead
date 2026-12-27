@@ -15,7 +15,7 @@ import { t } from '../../i18n'
 import { useSettings } from '../../stores/settings'
 import { toast } from '../../services/toast'
 import { DEFAULT_EDGE_VOICE, EDGE_VOICES, edgeAvailable, edgeStop, edgeSynthesize, playAudio } from '../../services/edgeTts'
-import { updateSpeechUrl, applyCloudService, CLOUD_SERVICES as SERVICES, cloudErrorCode, cloudErrorTextKey, cloudKeyField, cloudServiceOf, cloudSynthesize, cloudVoiceField, defaultCloudVoice, MINIMAX_MODELS, voicesOf, type CloudService } from '../../services/cloudTts'
+import { updateSpeechUrl, applyCloudService, CLOUD_SERVICES as SERVICES, cloudErrorCode, cloudErrorTextKey, cloudKeyField, cloudServiceOf, cloudSynthesize, cloudVoiceField, defaultCloudVoice, MINIMAX_MODELS, OPENAI_MODELS, voicesOf, type CloudService } from '../../services/cloudTts'
 import { cancelLocalSpeech, localLlm, localModel, localSpeak, localVoiceExperimental, localVoiceModelId, localVoiceOffered, localVoiceReady, refreshLocalLlm, speechCacheBytes } from '../../services/localLlm'
 import { formatBytes } from '../../services/bookInfoCore'
 import { QWEN_VOICE_CATALOG, VOICE_SAMPLES, speechLang } from '../../services/localVoiceCore'
@@ -130,7 +130,13 @@ const serviceLabel = computed(() => t(SERVICES.find(s => s.value === service.val
 const isDoubao = computed(() => settings.cloudTtsProvider === 'doubao')
 const isMinimax = computed(() => settings.cloudTtsProvider === 'minimax')
 const isMimo = computed(() => settings.cloudTtsProvider === 'mimo')
+const isOpenai = computed(() => settings.cloudTtsProvider === 'openai')
 const isCustom = computed(() => settings.cloudTtsProvider === 'custom')
+const serviceModels = computed<readonly string[]>(() => isOpenai.value ? OPENAI_MODELS : MINIMAX_MODELS)
+const serviceModel = computed({
+  get: () => isOpenai.value ? settings.openaiModel : settings.minimaxModel,
+  set: value => { if (isOpenai.value) settings.openaiModel = value; else settings.minimaxModel = value },
+})
 const speechUrl = computed({
   get: () => settings.customUrl,
   set: (value: string) => updateSpeechUrl(settings, value),
@@ -159,7 +165,7 @@ function pickCloud(id: string) {
   if (!hasKey.value) push('api')
 }
 // 改了 API 配置就重新尝试, 不沿用上一次配置失败后的回退状态
-watch([service, apiKey, cloudVoice, () => settings.customUrl, () => settings.customModel, () => settings.minimaxModel, () => settings.doubaoAppId], () => resetEdgeFailure())
+watch([service, apiKey, cloudVoice, () => settings.customUrl, () => settings.customModel, () => settings.minimaxModel, () => settings.openaiModel, () => settings.doubaoAppId], () => resetEdgeFailure())
 
 // ---- 试听: 一次只放一个, 再点同一个就停 ----
 const preview = ref<{ key: string; phase: 'loading' | 'playing' } | null>(null)
@@ -418,19 +424,19 @@ onBeforeUnmount(stopPreview)
           <span>{{ t('tts.cloudAppId') }}</span>
           <DraftInput v-model="settings.doubaoAppId" :placeholder="t('tts.cloudAppIdPh')" />
         </label>
-        <button v-else-if="isMinimax" class="vp-link" @click="push('model')">
-          <span class="vp-text"><span class="vp-name">{{ t('tts.cloudModel') }}</span><span class="vp-traits">{{ settings.minimaxModel }}</span></span>
+        <button v-else-if="isMinimax || isOpenai" class="vp-link" @click="push('model')">
+          <span class="vp-text"><span class="vp-name">{{ t('tts.cloudModel') }}</span><span class="vp-traits">{{ serviceModel }}</span></span>
           <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m9 5 7 7-7 7" /></svg>
         </button>
-        <p class="vp-desc">{{ t(isCustom ? 'tts.customServiceHint' : isMimo ? 'tts.mimoHint' : settings.cloudTtsProvider === 'bailian' ? 'tts.cloudHintBailian' : 'tts.cloudHint') }}</p>
+        <p class="vp-desc">{{ t(isCustom ? 'tts.customServiceHint' : isMimo ? 'tts.mimoHint' : isOpenai ? 'tts.openaiHint' : settings.cloudTtsProvider === 'bailian' ? 'tts.cloudHintBailian' : 'tts.cloudHint') }}</p>
       </section>
 
-      <!-- 第四级: MiniMax 模型 -->
+      <!-- Level 4: model (MiniMax, OpenAI) -->
       <section v-else-if="page === 'model'" class="vp-page vp-form">
         <div class="vp-list vp-options" role="radiogroup" :aria-label="t('tts.cloudModel')">
-          <button v-for="m in MINIMAX_MODELS" :key="m" class="vp-option" role="radio" :aria-checked="settings.minimaxModel === m" @click="settings.minimaxModel = m; back()">
+          <button v-for="m in serviceModels" :key="m" class="vp-option" role="radio" :aria-checked="serviceModel === m" @click="serviceModel = m; back()">
             <span>{{ m }}</span>
-            <svg v-if="settings.minimaxModel === m" class="vp-check" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m5 12.5 4.5 4.5L19 7.5" /></svg>
+            <svg v-if="serviceModel === m" class="vp-check" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m5 12.5 4.5 4.5L19 7.5" /></svg>
           </button>
         </div>
       </section>

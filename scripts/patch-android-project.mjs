@@ -36,6 +36,8 @@ const LISTEN_PERMISSIONS = [
   'android.permission.WAKE_LOCK',
   'android.permission.POST_NOTIFICATIONS',
 ]
+/** Voice conversation in the AI chat: Android asks the reader when the first one starts (RustWebChromeClient) */
+const VOICE_PERMISSIONS = ['android.permission.RECORD_AUDIO', 'android.permission.MODIFY_AUDIO_SETTINGS']
 
 const LISTEN_SERVICE = '<service\n            android:name=".ListenService"\n            android:exported="false"\n            android:foregroundServiceType="mediaPlayback" />'
 
@@ -97,7 +99,7 @@ function addPermission(xml, name) {
 }
 
 function patchListenService(xml) {
-  const next = LISTEN_PERMISSIONS.reduce(addPermission, xml)
+  const next = [...LISTEN_PERMISSIONS, ...VOICE_PERMISSIONS].reduce(addPermission, xml)
   if (next.includes('android:name=".ListenService"')) return next
   const at = next.lastIndexOf('</application>')
   if (at < 0) throw new Error('AndroidManifest.xml 缺少 </application>')

@@ -201,39 +201,41 @@ function onClick(e: MouseEvent) {
 }
 .icon-btn:hover {
   background: var(--surface-2);
-  color: var(--brand);
+  color: var(--text);
 }
 .manual-body {
   flex: 1;
   min-height: 0;
   display: flex;
-  gap: 20px;
+  gap: var(--space-8);
   padding: 0 var(--page-x) calc(20px + var(--lr-safe-bottom));
 }
 .manual-toc {
   flex-shrink: 0;
-  width: 200px;
+  width: 184px;
   display: flex;
   flex-direction: column;
   gap: 2px;
   overflow-y: auto;
 }
 .toc-item {
-  padding: 8px 12px;
+  flex-shrink: 0;
+  min-height: var(--control-h);
+  padding: var(--space-1) var(--space-3);
   border: none;
   border-radius: var(--radius);
   background: none;
   color: var(--text-2);
-  font-size: 14px;
+  font-size: var(--fs-body);
   text-align: left;
 }
 .toc-item:hover {
-  background: var(--surface-2);
+  background: color-mix(in srgb, var(--text) 5%, transparent);
 }
 .toc-item.active {
-  background: var(--brand-light);
-  color: var(--brand);
-  font-weight: 500;
+  background: color-mix(in srgb, var(--text) 8%, transparent);
+  color: var(--text);
+  font-weight: var(--fw-semibold);
 }
 .manual-select {
   display: none;
@@ -242,7 +244,8 @@ function onClick(e: MouseEvent) {
   flex: 1;
   min-width: 0;
   overflow-y: auto;
-  padding: 8px 28px 40px;
+  padding: var(--space-2) var(--space-8) 40px;
+  border: 1px solid color-mix(in srgb, var(--border) 60%, transparent);
   border-radius: var(--radius-lg);
   background: var(--card);
   line-height: 1.8;

@@ -2,6 +2,7 @@
  * 阅读记录页的展示工具: 日期本地化、时长拆分、热度分级、占位封面色相.
  * 日期键一律是 YYYY-MM-DD (本地日期), 与 readingStats / readingLog 一致.
  */
+import { localeTag } from '../../i18n/locale.ts'
 import { useSettings } from '../../stores/settings'
 import { t } from '../../i18n'
 import { formatReadingTime, readingMinutes } from '../../composables/useReadingTimer'
@@ -12,7 +13,7 @@ export function parseDay(day: string): Date {
 }
 
 export function locale(): string {
-  return useSettings().language === 'en' ? 'en-US' : 'zh-CN'
+  return localeTag(useSettings().language)
 }
 
 export function fmtDay(day: string, opts: Intl.DateTimeFormatOptions): string {

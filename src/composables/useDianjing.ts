@@ -55,6 +55,7 @@
  *    - 注意: readingModes/revealLayer.clearReadingModeMarks() 会删除所有 `lr-` 开头的 Highlight (含 lr-dj-*);
  *      点睛在每次 relocate / 绘制时会自动重新登记, 但建议把该函数的前缀收窄为 `lr-tw-`。
  */
+import { textLang } from '../i18n/locale.ts'
 import { computed, onScopeDispose, ref, shallowRef, watch } from 'vue'
 import { useSettings } from '../stores/settings'
 import { t } from '../i18n'
@@ -195,7 +196,7 @@ export function useDianjing(opts: UseDianjingOptions) {
   const engine = new DianjingEngine({
     bookId: opts.bookId,
     book: () => opts.getMeta() ?? {},
-    uiLang: () => (settings.language === 'en' ? 'en' : 'zh'),
+    uiLang: () => (textLang(settings.language)),
     chapterTitle: sectionTitle,
     sectionCount: () => view()?.book?.sections?.length ?? 0,
     sectionLinear: i => view()?.book?.sections?.[i]?.linear !== 'no',
@@ -414,7 +415,7 @@ export function useDianjing(opts: UseDianjingOptions) {
     let text = ''
     try {
       const meta = opts.getMeta() ?? {}
-      const lang = settings.language === 'en' ? 'en' : 'zh'
+      const lang = textLang(settings.language)
       // 中文书在中文界面下「翻译」= 译成英文; 其他情况译成界面语言
       const bookLang = s?.model.lang || meta.language || ''
       const target: 'zh' | 'en' = lang === 'zh' && /^zh/i.test(bookLang) ? 'en' : lang
@@ -456,7 +457,7 @@ export function useDianjing(opts: UseDianjingOptions) {
     const s = engine.sections.get(c.target.section)
     const para = s?.model.sentenceTexts(c.target.item.block).join('') ?? ''
     const item = c.target.item as TermItem
-    const en = settings.language === 'en'
+    const en = textLang(settings.language) === 'en'
     const prompt = en
       ? `In this book, what does "${c.target.text}" mean? Explain with the context below, without revealing later plot.\n\nContext: "${para.slice(0, 600)}"${item.def ? `\nBrief note so far: ${item.def}` : ''}`
       : `本书中的「${c.target.text}」是什么意思？请结合下面的上下文展开解释（不要透露后文情节）。\n\n上下文：「${para.slice(0, 600)}」${item.def ? `\n已有简释：${item.def}` : ''}`

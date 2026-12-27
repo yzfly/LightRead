@@ -25,6 +25,7 @@ export function listenVoiceSources(settings: SettingsState, localVoiceReady: () 
     () => settings.doubaoAppId,
     () => settings.bailianApiKey,
     () => settings.mimoApiKey,
+    () => settings.openaiApiKey,
     () => settings.customApiKey,
   ]
 }

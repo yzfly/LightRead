@@ -1800,8 +1800,8 @@ async function batchClearTags() {
   height: 26px;
   padding: 0 10px;
   border-radius: var(--radius-pill);
-  background: var(--brand-soft);
-  color: var(--brand);
+  background: var(--surface-2);
+  color: var(--text-2);
   font-size: 12px;
   font-weight: 600;
   font-variant-numeric: tabular-nums;
@@ -1826,11 +1826,14 @@ async function batchClearTags() {
   opacity: 0.25;
 }
 .today-ring-fill {
-  stroke: currentColor;
+  stroke: var(--brand);
   stroke-linecap: round;
 }
+.today-link.done .today-ring-fill {
+  stroke: currentColor;
+}
 .today-link:hover {
-  background: var(--brand-light);
+  background: var(--surface-3);
   text-decoration: none;
 }
 .today-link.done:hover {

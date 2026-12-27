@@ -1,5 +1,6 @@
 <script setup lang="ts">
 // AI settings (desktop and App): what the reader asks of their own service when it translates a book.
+import { textLang } from '../i18n/locale.ts'
 import { computed, ref, watch } from 'vue'
 import { useSettings } from '../stores/settings'
 import { t } from '../i18n'
@@ -8,7 +9,7 @@ import { defaultTranslateInstruction } from '../services/bookTranslateApi'
 import { explainPromptBox, leaveExplainPrompt, syncExplainPrompt, typeExplainPrompt } from '../services/explainPrompt'
 
 const settings = useSettings()
-const fallback = computed(() => defaultTranslateInstruction(settings.language === 'en' ? 'en' : 'zh'))
+const fallback = computed(() => defaultTranslateInstruction(textLang(settings.language)))
 const box = ref(explainPromptBox(settings.bookTranslatePrompt, fallback.value))
 watch([() => settings.bookTranslatePrompt, fallback], ([saved]) => { box.value = syncExplainPrompt(box.value, saved, fallback.value) })
 

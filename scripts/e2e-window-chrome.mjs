@@ -177,6 +177,39 @@ try {
     await p.evaluate(() => document.documentElement.classList.remove('lr-stealth'))
   })
 
+  await step('sidebar and settings categories: drag, keyboard and double-click change the width, saved in the settings', async () => {
+    await go('/settings')
+    const width = sel => p.locator(sel).evaluate(el => Math.round(el.getBoundingClientRect().width))
+    // The page handles pointer moves once per frame: wait for the width instead of reading it at once
+    const becomes = async (sel, expected, message) => {
+      await p.waitForFunction(([sel, w]) => Math.round(document.querySelector(sel).getBoundingClientRect().width) === w, [sel, expected], { timeout: 3000 }).catch(() => {})
+      assert.equal(await width(sel), expected, message)
+    }
+    for (const [column, handle, key] of [['.sidebar', '.sidebar-resizer', 'sidebarWidth'], ['.settings-nav', '.nav-resizer', 'settingsNavWidth']]) {
+      const initial = await width(column)
+      const box = await p.locator(handle).boundingBox()
+      const x = box.x + box.width / 2
+      const y = box.y + box.height / 2
+      await p.mouse.move(x, y)
+      await p.mouse.down()
+      await p.mouse.move(x + 60, y, { steps: 4 })
+      await becomes(column, initial + 60, column)
+      await p.mouse.move(x + 900, y, { steps: 4 })
+      const max = Number(await p.locator(handle).getAttribute('aria-valuemax'))
+      await becomes(column, max, `${column} stops at its maximum`)
+      await p.mouse.up()
+      await p.mouse.move(x + 500, y)
+      await becomes(column, max, `${column} no longer follows the pointer`)
+      await p.waitForFunction(([key, max]) => JSON.parse(localStorage.getItem('lightread-settings'))[key] === max, [key, max])
+      await p.locator(handle).dblclick()
+      await becomes(column, initial, `${column} back to the default`)
+      await p.locator(handle).focus()
+      await p.keyboard.press('ArrowRight')
+      await becomes(column, initial + 8, `${column} keyboard`)
+      await p.locator(handle).dblclick()
+    }
+  })
+
   await step('window zoom applies to WebView2 in both settings layouts without changing reading preferences', async () => {
     await go('/settings')
     const setting = () => p.getByRole('button', { name: '界面缩放', exact: true })

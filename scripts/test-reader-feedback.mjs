@@ -1031,6 +1031,24 @@ test('MiMo chunks fit a slow link, and a busy service is retried with backoff', 
   await assert.rejects(run('quota', 1), /cloud_tts:quota/)
 })
 
+// 2026-12-26 issue #55 (feedback cd21473f): OpenAI's speech models end on 2027-01-06 and their successors do not answer at
+// /v1/audio/speech. Readers who had entered OpenAI as their own service would have been left without a voice.
+test('OpenAI listening moves to the realtime models with the same key and voice, other own services stay', async () => {
+  const { buildCloudRequest, moveOpenAiSpeech } = await import('../src/services/cloudTts.ts')
+  const saved = { cloudTtsProvider: 'custom', customUrl: 'https://api.openai.com/v1/audio/speech', customApiKey: 'reader-key', customModel: 'gpt-4o-mini-tts', customVoice: 'ash', openaiApiKey: '', openaiVoice: 'marin', openaiModel: 'gpt-realtime-2.1-mini' }
+  moveOpenAiSpeech(saved)
+  const request = buildCloudRequest(saved, 'text', 1)
+  assert.equal(request.provider, 'openai')
+  assert.equal(request.apiKey, 'reader-key')
+  assert.equal(request.voice, 'ash')
+  assert.match(request.model, /^gpt-realtime-/)
+  assert.equal(request.endpoint, undefined)
+  const own = { ...saved, cloudTtsProvider: 'custom', customUrl: 'https://tts.example.org/v1' }
+  moveOpenAiSpeech(own)
+  assert.equal(own.cloudTtsProvider, 'custom')
+  assert.match(read('src/stores/settings.ts'), /< 20\) moveOpenAiSpeech\(merged\)/, 'runs once when an older version is updated')
+})
+
 // 2026-12-27 feedback 96e89363: with the system voice, listening on Android was choppy, with a pause after every sentence.
 test('Android gets the next sentences ahead of time, in order, and pause still repeats the current one', async () => {
   const { createAndroidSpeech } = await import('../src/services/androidSpeech.ts')

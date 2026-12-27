@@ -8,9 +8,10 @@ const WIN = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML
 const ANDROID = 'Mozilla/5.0 (Linux; Android 12; M2004J11G) AppleWebKit/537.36 (KHTML, like Gecko) Version/4.0 Chrome/135.0 Mobile Safari/537.36'
 const MAC = 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko)'
 
-test('Chinese systems (simplified and traditional) get Chinese, everything else English', () => {
-  for (const lang of ['zh-CN', 'zh-TW', 'zh-Hans-CN', 'zh', 'ZH-hk']) assert.equal(systemLanguage(lang, WIN), 'zh', lang)
-  for (const lang of ['en-US', 'en-GB', 'ja-JP', 'de-DE', 'zhx']) assert.equal(systemLanguage(lang, WIN), 'en', lang)
+test('the system language when the app has it, English otherwise', () => {
+  for (const lang of ['zh-CN', 'zh-Hans-CN', 'zh', 'zh-SG']) assert.equal(systemLanguage(lang, WIN), 'zh', lang)
+  for (const lang of ['zh-TW', 'ZH-hk', 'zh-Hant-TW', 'zh_MO']) assert.equal(systemLanguage(lang, WIN), 'zh-Hant', lang)
+  for (const lang of ['en-US', 'en-GB', 'sw-KE', 'zhx']) assert.equal(systemLanguage(lang, WIN), 'en', lang)
   assert.equal(systemLanguage('en-US', ANDROID), 'en')
   assert.equal(systemLanguage('zh-CN', ANDROID), 'zh')
 })

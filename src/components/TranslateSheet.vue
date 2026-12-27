@@ -71,7 +71,7 @@ async function run() {
   try {
     const req = {
       text: source.value,
-      target: resolveTarget(source.value, settings.translateTarget, settings.language === 'en' ? 'en' : 'zh'),
+      target: resolveTarget(source.value, settings.translateTarget, settings.language),
       ...(props.book ? { book: props.book } : {}),
     }
     const stream = translateText(req, {

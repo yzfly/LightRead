@@ -3,6 +3,7 @@
  * 只在桌面与 Android App 里有; 网页版和 iOS 的 `localLlm.available` 恒为 false。
  * 模型由用户自己下载 (GB 级, 不随安装包), 下载在原生层后台进行, 离开页面不中断。
  */
+import { textLang } from '../i18n/locale.ts'
 import { reactive } from 'vue'
 import { isTauri } from '../storage/types'
 import { useSettings } from '../stores/settings'
@@ -71,7 +72,7 @@ export function refreshLocalLlm(): Promise<void> {
   refreshing ??= (async () => {
     try {
       const status = await invoke<{ available: boolean; models: LocalModel[]; chatCtx?: number }>('local_llm_status', {
-        lang: useSettings().language === 'en' ? 'en' : 'zh',
+        lang: textLang(useSettings().language),
       })
       localLlm.available = status.available
       localLlm.models = status.models
@@ -136,7 +137,7 @@ export function downloadLocalModel(id: string): Promise<void> {
     localLlm.phase = 'connecting'
     try {
       const s = useSettings()
-      await invoke('local_llm_download', { model: id, proxy: s.httpProxy.trim() || null, preferCn: s.language !== 'en' })
+      await invoke('local_llm_download', { model: id, proxy: s.httpProxy.trim() || null, preferCn: textLang(s.language) !== 'en' })
     } catch (e) {
       logEvent('warn', 'local-llm', `download failed model=${id}`, e)
       throw e

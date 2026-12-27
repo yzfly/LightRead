@@ -487,7 +487,7 @@ export function translateOffer<T extends ModelState>(mt3: T | undefined, standar
 }
 
 /** 整本书译成什么: 按设置; 自动时看书的正文 (取样) —— 中文书译成英文, 其他译成界面语言 */
-export function bookTarget(setting: TranslateTarget, uiLang: 'zh' | 'en', sample: string): TranslateLang {
+export function bookTarget(setting: TranslateTarget, uiLang: string, sample: string): TranslateLang {
   return resolveTarget(sample, setting, uiLang)
 }
 
@@ -543,7 +543,7 @@ export function sameLanguage(book: TranslateLang | null, target: TranslateLang):
 }
 
 /** 这一段要不要翻成 lang (本来就是这种语言、没有文字、太短的不翻) */
-export function segNeedsTranslation(seg: Pick<Seg, 'source'>, lang: TranslateLang, uiLang: 'zh' | 'en'): boolean {
+export function segNeedsTranslation(seg: Pick<Seg, 'source'>, lang: TranslateLang, uiLang: string): boolean {
   return paragraphTarget(plainText(seg.source), lang, uiLang) === lang
 }
 

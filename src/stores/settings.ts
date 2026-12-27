@@ -1,3 +1,5 @@
+import { asLocale, matchLocale, type Locale } from '../i18n/locale.ts'
+import { SETTINGS_NAV_WIDTH, SIDEBAR_WIDTH } from '../services/columnWidths.ts'
 import { holderOf, releasePreset } from '../services/readingModes/presets.ts'
 import { bookLayout, setBookLayout, changeBookLayout, layoutUnderModes, readerWithoutModes, type GridAction, type MarginField } from '../services/bookTypography.ts'
 import { normalizeFocusLines, normalizeLyricAnchor } from '../services/readingModes/lyric.ts'
@@ -15,6 +17,7 @@ import { BASIC_MARK_DEFAULT, migrateLevel, normalizeLevel, savedBasicMark, type 
 import { LOCAL_AI_PROVIDER } from '../services/localChatCore.ts'
 import type { FirstLineIndent } from '../services/firstLineIndent.ts'
 import { normalizeAiPrompts, type AiPrompt } from '../services/aiPrompts.ts'
+import { moveOpenAiSpeech } from '../services/cloudTts.ts'
 import { edgeTtsOffered } from '../services/distribution.ts'
 
 export interface AiProfile {
@@ -168,7 +171,7 @@ export interface FeaturePrefs {
 }
 
 /** 结构版本: 修正历史默认值时递增 */
-const SETTINGS_VERSION = 19
+const SETTINGS_VERSION = 20
 
 /** v3 时代曾并入用户设置的内置书库 (v4 起社区清单独立远程拉取, 此表仅供迁移清理) */
 const BUILTIN_BOOK_REPOS = [
@@ -269,10 +272,13 @@ export interface StealthPrefs {
 export interface SettingsState {
   version?: number
   /** 界面语言 */
-  language: 'zh' | 'en'
+  language: Locale
   /** 界面外观: 跟随系统 / 浅色 / 深色 (阅读正文主题另由 reader.theme 控制) */
   appearance: 'system' | 'light' | 'dark'
   windowZoom: number
+  /** Desktop column widths in px, dragged by the reader (services/columnWidths.ts) */
+  sidebarWidth: number
+  settingsNavWidth: number
   reader: ReaderPrefs
   pdf: PdfPrefs
   /** 显式选择过的排版项; 旋转/缩放不会修改它们, 与对应偏好一起同步 */
@@ -308,7 +314,7 @@ export interface SettingsState {
   /** SAPI 5 语音的令牌 id, 空为系统默认 */
   sapiVoice: string
   /** API 语音服务商 */
-  cloudTtsProvider: 'minimax' | 'doubao' | 'bailian' | 'mimo' | 'custom'
+  cloudTtsProvider: 'minimax' | 'doubao' | 'bailian' | 'mimo' | 'openai' | 'custom'
   /** MiniMax 国内站 / 国际站: 两边的 Key 不通用 */
   minimaxRegion: 'cn' | 'global'
   minimaxModel: string
@@ -326,6 +332,10 @@ export interface SettingsState {
   mimoRegion: 'api' | 'cn' | 'sgp' | 'ams'
   mimoVoice: string
   mimoApiKey: string
+  openaiModel: string
+  openaiVoice: string
+  /** The reader's OpenAI key: reading aloud and the voice conversation in the AI chat */
+  openaiApiKey: string
   customApiKey: string
   customVoice: string
   customModel: string
@@ -426,6 +436,8 @@ const defaults: SettingsState = {
   language: 'zh',
   appearance: 'system',
   windowZoom: 100,
+  sidebarWidth: SIDEBAR_WIDTH.initial,
+  settingsNavWidth: SETTINGS_NAV_WIDTH.initial,
   customFonts: [],
   layoutOverrides: emptyLayoutOverrides(),
   githubBookRepos: [],
@@ -492,6 +504,9 @@ const defaults: SettingsState = {
   mimoRegion: 'api',
   mimoVoice: '冰糖',
   mimoApiKey: '',
+  openaiModel: 'gpt-realtime-2.1-mini',
+  openaiVoice: 'marin',
+  openaiApiKey: '',
   customApiKey: '',
   customVoice: 'alloy',
   customModel: 'tts-1',
@@ -633,9 +648,9 @@ function mergeReadingMode(saved: unknown): ReadingModePrefs {
  * macOS/iOS 的 WKWebView 在应用未声明本地化时 navigator.language 常报英文, 不可靠, 仍默认中文;
  * 网页版保持中文默认。
  */
-export function systemLanguage(language = globalThis.navigator?.language ?? '', userAgent = globalThis.navigator?.userAgent ?? ''): 'zh' | 'en' | undefined {
+export function systemLanguage(language = globalThis.navigator?.language ?? '', userAgent = globalThis.navigator?.userAgent ?? ''): Locale | undefined {
   if (!language || /Mac OS X|Macintosh|iPhone|iPad/.test(userAgent)) return undefined
-  return /^zh\b/i.test(language) ? 'zh' : 'en'
+  return matchLocale(language) ?? 'en'
 }
 
 function firstRunDefaults(): SettingsState {
@@ -752,6 +767,8 @@ function load(): SettingsState {
     }
     // v19: 离线语音默认提前缓存从 30 分钟改为 5 分钟 (2026-12-25 用户要求); 自己选过别的时长的不动
     if ((saved.version ?? 1) < 19 && merged.offlineCacheMinutes === 30) merged.offlineCacheMinutes = 5
+    // v20: OpenAI's old speech models stop on 2027-01-06
+    if ((saved.version ?? 1) < 20) moveOpenAiSpeech(merged)
     if (merged.webdavFileDownload !== 'all') merged.webdavFileDownload = 'onOpen'
     // 正文翻译的显示方式改为按书记 (2026-12-12; 之前是全局的 bookTranslate, 更早是双语对照开关 bilingual):
     // 旧的全局值只交给当时在整本翻译的书 (见 parseBookRecords), 其余的书从「关」开始; 之后不再存这一项
@@ -776,6 +793,7 @@ function load(): SettingsState {
       if (merged.aiOffline && typeof saved.aiModel === 'string') merged.aiLocalModel = saved.aiModel
     }
     merged.layoutOverrides = restoreLayoutOverrides(saved.layoutOverrides, readSyncedSettings(merged), readSyncedSettings(defaults), stamps)
+    merged.language = asLocale(merged.language)
     merged.version = SETTINGS_VERSION
     return merged
   } catch {

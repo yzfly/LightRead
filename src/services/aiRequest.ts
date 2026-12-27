@@ -53,6 +53,8 @@ function thinkingOptions({ baseUrl, model, disableThinking }: ChatService): Reco
   const flag = { enable_thinking: false }
   const typed = { thinking: { type: 'disabled' } }
   if (/(^|\/)gpt-5\.[1-9]/i.test(model)) return [{ reasoning_effort: 'none' }, {}]
+  // GPT-6: the small models can skip thinking, the larger ones (6.2-sol, 6.3-astra) start at low (2026-12-26)
+  if (/(^|\/)gpt-(?:[6-9]|\d{2,})(?:[.-]|$)/i.test(model)) return [{ reasoning_effort: 'none' }, { reasoning_effort: 'low' }, {}]
   if (/(^|\/)(gpt-5|o[1-9])/i.test(model)) return [{ reasoning_effort: 'minimal' }, {}]
   if (isSiliconFlow(baseUrl) || /dashscope\./i.test(baseUrl) || /qwen/i.test(model)) return [flag, typed, {}]
   return [typed, flag, {}]

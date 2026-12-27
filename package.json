@@ -1,7 +1,7 @@
 {
   "name": "lightread",
   "private": true,
-  "version": "2.26.3",
+  "version": "2.27.0",
   "type": "module",
   "scripts": {
     "dev": "vite",
@@ -78,6 +78,9 @@
     "test:feedback": "node --experimental-strip-types --test scripts/test-feedback.mjs",
     "e2e:feedback": "node scripts/e2e-feedback.mjs",
     "e2e:pdf-crash": "node scripts/e2e-pdf-crash.mjs",
+    "test:voice-chat": "node --experimental-strip-types --test scripts/test-voice-chat.mjs scripts/test-system-language.mjs",
+    "check:locales": "node --experimental-strip-types scripts/i18n-locales.mjs",
+    "e2e:voice-chat": "node scripts/e2e-voice-chat.mjs",
     "test:cloud-tts": "node --experimental-strip-types --test scripts/test-cloud-tts.mjs",
     "test:tts": "node --experimental-strip-types --test scripts/test-tts.mjs",
     "test:reading-modes": "node --experimental-strip-types --test scripts/test-reading-modes.mjs",
@@ -99,7 +102,7 @@
     "test:about-links": "node --experimental-strip-types --test scripts/test-about-links.mjs",
     "test:site-links": "node --test scripts/test-site-links.mjs",
     "check:style-tokens": "node scripts/check-style-tokens.mjs",
-    "check:i18n-keys": "node scripts/check-i18n-keys.mjs",
+    "check:i18n-keys": "node scripts/check-i18n-keys.mjs && node --no-warnings --experimental-strip-types scripts/i18n-locales.mjs",
     "e2e:cover-repair": "node scripts/e2e-cover-repair.mjs",
     "test:key-words": "node --experimental-strip-types --test scripts/test-key-words.mjs",
     "test:zh-segment": "node --experimental-strip-types --test scripts/test-zh-segment.mjs",

@@ -41,7 +41,7 @@ function latinShare(text: string): number {
  * 这一段翻成什么; 不用翻时返回 null: 没有文字 (页码、分隔符、纯数字)、太短,
  * 或者本来就是目标语言 (中文书开着对照又选了译成中文, 英文段落目标是英文)。
  */
-export function paragraphTarget(text: string, setting: TranslateTarget, uiLang: 'zh' | 'en'): TranslateLang | null {
+export function paragraphTarget(text: string, setting: TranslateTarget, uiLang: string): TranslateLang | null {
   const t = normalizeParagraph(text)
   const letters = (t.match(/\p{L}/gu) ?? []).length
   if (letters < 2) return null

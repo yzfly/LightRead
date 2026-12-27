@@ -165,17 +165,19 @@ const showHow = ref(false)
         @set-goal="setGoal"
         @open="openBook"
       />
-      <div class="side">
-        <WeekStrip class="a-week" :days="week" :goal-minutes="goalMinutes" :today="today" @select="openDay" />
-        <Milestones
-          class="a-ms"
-          :daily="daily"
-          :today="today"
-          :books-by-id="booksById"
-          :legacy-seconds="legacySeconds"
-          @select-day="openDay"
-          @open="openBook"
-        />
+      <div class="side-column">
+        <div class="side">
+          <WeekStrip class="a-week" :days="week" :goal-minutes="goalMinutes" :today="today" @select="openDay" />
+          <Milestones
+            class="a-ms"
+            :daily="daily"
+            :today="today"
+            :books-by-id="booksById"
+            :legacy-seconds="legacySeconds"
+            @select-day="openDay"
+            @open="openBook"
+          />
+        </div>
       </div>
       <TrendCard
         class="a-trend"
@@ -263,6 +265,7 @@ h1 {
   grid-template-areas: 'today' 'week' 'trend' 'cal' 'ms';
   gap: 16px;
 }
+.side-column,
 .side {
   display: contents;
 }
@@ -281,13 +284,19 @@ h1 {
       'cal cal';
     align-items: start;
   }
+  /* As tall as the cards beside it: the sticky cards inside stop before the calendar */
+  .side-column {
+    grid-area: side;
+    align-self: stretch;
+    display: block;
+  }
   .side {
     grid-area: side;
     display: flex;
     flex-direction: column;
     gap: 16px;
     position: sticky;
-    top: 16px;
+    top: var(--heading-h, var(--space-4));
   }
 }
 

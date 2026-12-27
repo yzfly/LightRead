@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { listComma, textLang } from '../../i18n/locale.ts'
 import { askConfirm, deleteConfirmOptions } from '../../services/confirm.ts'
 import { computed, onMounted, reactive, ref, watch } from 'vue'
 import { getStorage, type CatalogSourceRec, isTauri } from '../../storage/index.ts'
@@ -341,7 +342,7 @@ const wendianBusy = ref('')
 /** 原站不允许跨域: 网页版没配书源代理时只能查看原站 */
 const wendianInBrowser = computed(() => publicDownloadInBrowser.value)
 function charsLabel(chars: number): string {
-  const n = settings.language === 'en'
+  const n = textLang(settings.language) === 'en'
     ? (chars >= 1000 ? `${Math.round(chars / 1000)}k` : String(chars))
     : (chars >= 10000 ? `${(chars / 10000).toFixed(1)} 万` : String(chars))
   return t('catalog.charsApprox', { n })
@@ -406,7 +407,7 @@ const sourceGroups = computed(() => [
 const searchScopeSummary = computed(() => [
   ...publicScopeChips.value.filter(chip => uniScopes[chip.key]).map(chip => chip.name),
   ...myLibraries.value.filter(s => myScopeOn(s.id)).map(s => s.title),
-].join(settings.language === 'en' ? ', ' : '、'))
+].join(listComma(settings.language)))
 // GitHub 只在添加了自己的仓库后出现 (不内置任何第三方仓库)
 const mainPublicSources = computed<UniSource[]>(() => ['gutenberg', 'archive', 'arxiv', ...(hasGhRepos.value ? ['github' as const] : [])])
 const extraPublicSources = computed(() => publicScopeChips.value.filter(chip => chip.key !== 'github' && !mainPublicSources.value.includes(chip.key)))
@@ -581,7 +582,7 @@ function applyConnection(info: ConnectionInfo) {
   ].filter(Boolean)
   connStatus.value = {
     ok: true,
-    text: t('catalog.connectionParsed', { fields: fields.join(settings.language === 'en' ? ', ' : '、') }),
+    text: t('catalog.connectionParsed', { fields: fields.join(listComma(settings.language)) }),
   }
 }
 
@@ -1203,7 +1204,7 @@ async function removeSource(s: CatalogSourceRec) {
               </div>
             </div>
           </template>
-          <p v-if="uniEmptySources.length && uniVisibleGroups.length" class="uni-empty-sources" role="status">{{ t('catalog.notFoundIn', { sources: uniEmptySources.join(settings.language === 'en' ? ', ' : '、') }) }}</p>
+          <p v-if="uniEmptySources.length && uniVisibleGroups.length" class="uni-empty-sources" role="status">{{ t('catalog.notFoundIn', { sources: uniEmptySources.join(listComma(settings.language)) }) }}</p>
         </div>
       </section>
 

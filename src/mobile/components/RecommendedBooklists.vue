@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { textLang } from '../../i18n/locale.ts'
 import { computed, nextTick, onMounted, ref } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { useLibrary } from '../../stores/library'
@@ -14,8 +15,8 @@ const props = defineProps<{ keyword: string }>()
 const library = useLibrary(), settings = useSettings(), route = useRoute(), router = useRouter()
 const collection = ref(BUNDLED_CURATED), refreshing = ref(false), adding = ref(false)
 const section = ref<HTMLElement>()
-const title = (list: CuratedList) => settings.language === 'en' && list.en?.title || list.title
-const description = (list: CuratedList) => settings.language === 'en' && list.en?.description || list.description
+const title = (list: CuratedList) => textLang(settings.language) === 'en' && list.en?.title || list.title
+const description = (list: CuratedList) => textLang(settings.language) === 'en' && list.en?.description || list.description
 const lists = computed(() => collection.value.lists.filter(list => !props.keyword.trim() || `${title(list)} ${description(list)} ${list.tags.join(' ')}`.toLocaleLowerCase().includes(props.keyword.trim().toLocaleLowerCase())))
 const selected = computed(() => collection.value.lists.find(list => list.id === route.query.recommended))
 const owned = (book: CuratedBook) => findMatchingBook(book, library.books)
@@ -88,7 +89,7 @@ onMounted(async () => {
       <ol class="curated-books">
         <li v-for="(book, i) in selected.books" :key="i" class="curated-book card" :class="{ owned: !!owned(book) }">
           <div class="curated-title"><span class="curated-num">{{ i + 1 }}</span><h3>{{ book.title }}<small v-if="book.originalTitle">{{ book.originalTitle }}</small></h3></div>
-          <p class="curated-meta">{{ book.author }} {{ yearLabel(book.year, settings.language === 'en' ? 'en' : 'zh') }}</p>
+          <p class="curated-meta">{{ book.author }} {{ yearLabel(book.year, textLang(settings.language)) }}</p>
           <p v-if="book.note" class="curated-desc">{{ book.note }}</p>
           <div class="recommendation-actions">
             <template v-if="owned(book)"><span class="curated-owned">{{ t('booklist.inLibrary') }}</span><button class="btn btn-primary" @click="read(book)">{{ t('booklist.open') }}</button></template>
