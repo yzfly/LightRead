@@ -118,14 +118,28 @@ fn is_mp3(bytes: &[u8]) -> bool {
 
 /// Decode speech (mono; stereo is mixed down) so that its speed can be changed on the device
 fn mp3_to_wav(bytes: &[u8]) -> Option<Vec<u8>> {
-    let audio = nanomp3::decode_all::<i16>(bytes);
-    let channels = audio.channels?.num() as usize;
-    let samples: Vec<i16> = audio
-        .samples
-        .chunks_exact(channels)
-        .map(|c| (c.iter().map(|&s| s as i32).sum::<i32>() / channels as i32) as i16)
-        .collect();
-    (!samples.is_empty() && audio.sample_rate > 0).then(|| stretch::write_wav(&samples, audio.sample_rate))
+    let mut decoder = nanomp3::Decoder::new();
+    let mut pcm = [0f32; nanomp3::MAX_SAMPLES_PER_FRAME];
+    let mut samples: Vec<i16> = Vec::new();
+    let mut sample_rate = 0;
+    let mut rest = bytes;
+    while !rest.is_empty() {
+        let (used, frame) = decoder.decode(rest, &mut pcm);
+        if let Some(frame) = frame {
+            let channels = frame.channels.num() as usize;
+            sample_rate = frame.sample_rate;
+            samples.extend(
+                pcm[..frame.samples_produced * channels]
+                    .chunks_exact(channels)
+                    .map(|c| (c.iter().sum::<f32>() / channels as f32 * 32767.0).clamp(-32768.0, 32767.0) as i16),
+            );
+        }
+        if used == 0 {
+            break;
+        }
+        rest = &rest[used.min(rest.len())..];
+    }
+    (!samples.is_empty() && sample_rate > 0).then(|| stretch::write_wav(&samples, sample_rate))
 }
 
 fn custom_endpoint(req: &CloudTtsRequest) -> Result<reqwest::Url, String> {

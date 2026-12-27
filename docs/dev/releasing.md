@@ -34,7 +34,7 @@ Patching a released version while `main` has unreleased work: branch `release/de
 
 ## Desktop
 
-1. `node scripts/check-release.mjs --self-test` and `--platform desktop --tag vX.Y.Z`; unit tests, `npm run build`, `npm run e2e`, affected e2e and `cargo test`.
+1. `node scripts/check-release.mjs --self-test` and `--platform desktop --tag vX.Y.Z`; unit tests, `npm run build`, `npm run e2e`, affected e2e and `cargo test`. After adding or raising a crate also `cargo +1.87.0 check --locked` (the version in `Cargo.toml`): the workflow checks it only once the tag is public (v2.26.2 was never published for this reason).
 2. `git tag -a vX.Y.Z -m "vX.Y.Z"`, push `main` and the tag.
 3. Build and upload the two signed macOS DMGs (below), then `gh workflow run release.yml --ref main -f tag=vX.Y.Z`. It checks versions and regressions, builds Windows and Linux, verifies the DMGs, checks Rust 1.87, confirms completeness and `SHA256SUMS`, and publishes.
 4. Check links, notes, sums and the in-app update.
