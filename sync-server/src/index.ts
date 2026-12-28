@@ -622,7 +622,8 @@ export async function isAuthor(request: Request, env: Env): Promise<boolean> {
 }
 
 // The service token reads statistics and the feedback list, wish text included. It stays with the author;
-// reader accounts never pass this check, and the wish inbox itself still requires an author session.
+// reader accounts never pass this check. In the wish inbox it only opens single wishes and their attachments
+// (wishes.ts); the list and replies still require an author session.
 async function isAdmin(request: Request, env: Env) {
   return (await isAuthor(request, env)) || matchesServiceToken(request, env.ADMIN_TOKEN)
 }

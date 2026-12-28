@@ -47,9 +47,9 @@ node scripts/wishes/agent.mjs mcp
 
 ## 作者操作
 
-打开 [作者后台](https://sync.jiangshu.ai/admin)，输入指定作者邮箱并收取验证码。验证码 10 分钟有效，使用一次后失效，最多尝试 5 次。登录后只在当前标签页保存 8 小时的会话。退出会撤销该会话。普通读者登录、管理员令牌和收件任务凭据都不能打开许愿箱后台。
+打开 [作者后台](https://sync.jiangshu.ai/admin)，输入指定作者邮箱并收取验证码。验证码 10 分钟有效，使用一次后失效，最多尝试 5 次。登录后只在当前标签页保存 8 小时的会话。退出会撤销该会话。普通读者登录、管理员令牌和收件任务凭据都不能打开许愿箱后台。管理员令牌只有一项例外：凭愿望 id 读取单条愿望和它的附件（`GET /v1/admin/wishes/<id>`、`…/file/<fileId>`），不能列出收件箱、回复或修改（2026-12-27）。
 
-愿望会同时进入统一的反馈列表，作者持有的管理员令牌（`ADMIN_TOKEN`）可以经 `GET /v1/admin/feedback` 读到愿望正文，用于每三天一次的反馈处理。读者只能看到自己的愿望。愿望原文、联系方式和附件只留在作者的后台、邮箱和本机报告里，不写进提交、代码、测试、文档、issue、PR 或 Release 说明。
+愿望会同时进入统一的反馈列表，作者持有的管理员令牌（`ADMIN_TOKEN`）可以经 `GET /v1/admin/feedback` 读到愿望正文，用于每三天一次的反馈处理。`node scripts/feedback-digest.mjs --logs <目录>` 同时把图片和 ZIP 存到 `<目录>/attachments/`，文件名按内容类型重新生成，不解压、不执行。读者只能看到自己的愿望。愿望原文、联系方式和附件只留在作者的后台、邮箱和本机报告里，不写进提交、代码、测试、文档、issue、PR 或 Release 说明。
 
 网页和管理 CLI 使用同一套独立接口。先向 `/v1/admin/auth/code` POST 邮箱 email，再向 `/v1/admin/auth/verify` POST email 和 code。通过后用返回的 token 作 Bearer，向 `/v1/admin/auth/logout` POST 可撤销。CLI 登录凭据保存在本机 `~/.config/lightread/author-session.json`，退出时删除。列表与详情包含私人信息。发送前核实目标和最新版本号。外部来源的回复只保存到轻阅后台。
 

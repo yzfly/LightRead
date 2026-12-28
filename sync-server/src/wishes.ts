@@ -127,8 +127,13 @@ export async function routeWishes(req: Request, env: Env, path: string): Promise
   let owner = ''
   let row: Row | null = null
   if (admin) {
+    // The feedback service token may read one wish and its attachments, so that "see picture" can be followed up.
+    // Listing the mailbox, replying and everything else needs an author session.
+    const readsOne = method === 'GET' && !!match && (!match[2] || !!match[3])
     const authorized =
-      importing && method === 'POST' ? await matchesServiceToken(req, env.WISH_IMPORT_TOKEN) : await isAuthor(req, env)
+      importing && method === 'POST'
+        ? await matchesServiceToken(req, env.WISH_IMPORT_TOKEN)
+        : (await isAuthor(req, env)) || (readsOne && (await matchesServiceToken(req, env.ADMIN_TOKEN)))
     if (!authorized) return fail(401, 'unauthorized')
   } else if (agent) {
     if (!/^Bearer wish_[\w-]{43}$/.test(auth)) return fail(401, 'unauthorized')

@@ -3,6 +3,7 @@
 //   node scripts/feedback-digest.mjs                 # 列出状态为「新的」的反馈 (Markdown)
 //   node scripts/feedback-digest.mjs --all --since 2026-11-01
 //   node scripts/feedback-digest.mjs --logs <目录>   # 同时下载附带的诊断日志 (zip), 每条一个文件; 并按机型 / 语音引擎归类
+//                                                    # 邮件和许愿里的图片 / ZIP 存到 <目录>/attachments/ (不解压, 不执行)
 //   node scripts/feedback-digest.mjs --json          # 原始 JSON
 //   node scripts/feedback-digest.mjs --mark-seen     # 列完把这些反馈标为「已看」(不会自动动手改代码)
 // 管理员令牌: 环境变量 LIGHTREAD_ADMIN_TOKEN, 否则读 ~/.config/lightread/stats-admin-token (值不输出)。
@@ -11,6 +12,7 @@ import { readFile, mkdir, writeFile } from 'node:fs/promises'
 import { homedir } from 'node:os'
 import { join } from 'node:path'
 import { digestDevice, digestTable } from './feedback-devices.mjs'
+import { attachmentName } from './feedback-attachments.mjs'
 
 const args = process.argv.slice(2)
 const flag = name => args.includes(name)
@@ -57,6 +59,24 @@ if (logDir) {
   }
 }
 
+// Wishes and emails keep their pictures and ZIPs with the thread. Always count them, so that "see picture" is not missed.
+for (const it of items.filter(i => i.wishId && (logDir || status === 'new'))) {
+  try {
+    const { messages } = await (await call(`/v1/admin/wishes/${it.wishId}`)).json()
+    it.attachments = messages.flatMap(m => m.files).map(({ id, name, size }) => ({ id, name, size }))
+    if (!logDir) continue
+    for (const [n, file] of it.attachments.entries()) {
+      const buf = Buffer.from(await (await call(`/v1/admin/wishes/${it.wishId}/file/${file.id}`)).arrayBuffer())
+      const dir = join(logDir, 'attachments')
+      await mkdir(dir, { recursive: true, mode: 0o700 })
+      file.path = join(dir, attachmentName(it.id, n, buf))
+      await writeFile(file.path, buf, { mode: 0o600 })
+    }
+  } catch (e) {
+    it.attachmentError = e.message
+  }
+}
+
 if (flag('--json')) {
   console.log(JSON.stringify({ counts, items }, null, 2))
 } else {
@@ -77,6 +97,8 @@ if (flag('--json')) {
       console.log(`- **#${it.id.slice(0, 8)}** ${meta.join(' · ')}`)
       if (it.device) console.log(`  设备: ${it.device.summary}`)
       console.log(`  ${it.text.replace(/\n/g, '\n  ')}`)
+      for (const f of it.attachments ?? []) console.log(`  附件: ${JSON.stringify(f.name)} ${Math.ceil(f.size / 1024)} KB${f.path ? ` → ${f.path}` : ' (用 --logs <目录> 下载)'}`)
+      if (it.attachmentError) console.log(`  附件读取失败: ${it.attachmentError}`)
       if (it.note) console.log(`  > 备注: ${it.note}`)
       console.log()
     }

@@ -1343,14 +1343,15 @@ async function authorLogin() {
   return jsonOf(res)
 }
 
-test('作者收件只接受专用邮箱验证码会话，拒绝读者会话、旧令牌和导入令牌', async () => {
+test('作者收件只接受专用邮箱验证码会话，拒绝读者会话和导入令牌；管理员令牌只能读单条愿望', async () => {
   const path = '/v1/admin/wishes'
   const email = 'other@example.com'
   const reader = await login(AUTHOR_EMAIL)
   const normal = await login(email)
-  for (const token of [ADMIN_TOKEN, WISH_IMPORT_TOKEN, reader.token, normal.token, undefined]) {
+  for (const token of [ADMIN_TOKEN, ADMIN_TOKEN + 'x', WISH_IMPORT_TOKEN, reader.token, normal.token, undefined]) {
     for (const suffix of ['', '/' + randomUUID(), '/' + randomUUID() + '/file/' + randomUUID()]) {
-      assert.equal((await call('GET', path + suffix, { token })).status, 401)
+      // The admin token may look up one wish (none here: 404), never list the mailbox
+      assert.equal((await call('GET', path + suffix, { token })).status, token === ADMIN_TOKEN && suffix ? 404 : 401)
     }
     assert.equal((await call('POST', path + '/' + randomUUID() + '/reply', { token })).status, 401)
   }
@@ -1401,6 +1402,7 @@ test('许愿箱：单次授权、不可见草稿、确认、私有附件、作�
   const file = id + '/file/' + thread.messages[0].files[0].id
   assert.equal((await call('GET', path + file, { token: stranger })).status, 404)
   assert.equal((await call('GET', admin + file, { token: author.token })).status, 404)
+  assert.equal((await call('GET', admin + file, { token: ADMIN_TOKEN })).status, 404, 'an unconfirmed draft stays private')
   assert.ok(!(await jsonOf(await call('GET', admin, { token: author.token }))).items.some(it => it.id === invite.id))
   const confirm = () => call('POST', path + id + '/confirm', { token, body: { revision: 2, text: '已改好' } })
   assert.equal((await confirm()).status, 201)
@@ -1412,6 +1414,17 @@ test('许愿箱：单次授权、不可见草稿、确认、私有附件、作�
   )
   assert.equal((await call('DELETE', path + id, { token })).status, 409)
   assert.equal((await call('GET', admin + file, { token: author.token })).status, 200)
+  // The admin token reads this wish and its attachment, byte for byte, and changes nothing
+  const seen = await jsonOf(await call('GET', admin + id, { token: ADMIN_TOKEN }))
+  assert.equal(seen.messages[0].files[0].name, 'sample.zip')
+  const got = await call('GET', admin + file, { token: ADMIN_TOKEN })
+  assert.equal(got.status, 200)
+  assert.deepEqual([...new Uint8Array(await got.arrayBuffer())], [80, 75, 5, 6, ...new Array(18).fill(0)])
+  for (const [method, suffix] of [['POST', '/reply'], ['POST', '/confirm'], ['GET', '/reply'], ['GET', '/confirm'], ['DELETE', ''], ['POST', '']]) {
+    const res = await call(method, admin + id + suffix, { token: ADMIN_TOKEN, ...(method === 'POST' && { body: { text: 'x', revision: 3, status: 'done' } }) })
+    assert.equal(res.status, 401, method + suffix)
+  }
+  assert.equal((await jsonOf(await call('GET', admin + id, { token: ADMIN_TOKEN }))).revision, seen.revision)
   assert.equal((await call('GET', path + id, { token: stranger })).status, 404)
   assert.equal(
     (

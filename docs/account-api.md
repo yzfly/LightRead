@@ -185,6 +185,7 @@ drops     (id TEXT PK, code TEXT UNIQUE, account_id TEXT NULL, owner_hash TEXT, 
 | `POST /v1/feedback/status` | `{ ids }`（1–50 个自己提交时拿到的编号，匿名可用） | `200 { items: [{ id, status, reply, fixedIn }] }`，不含正文、联系方式和备注 | `400 invalid_ids` |
 | `GET /v1/admin/feedback?status=new&since=<ms>&limit=100` | `ADMIN_TOKEN`；`status` 为 `new / seen / planned / done / wontfix / all`（默认 all），`limit` ≤200，新的在前 | `200 { items, counts }` | `401`；`400 invalid_status / invalid_since` |
 | `GET /v1/admin/feedback/<id>/log` | `ADMIN_TOKEN` | `200` zip | `401`；`404 not_found` |
+| `GET /v1/admin/wishes/<id>`、`GET /v1/admin/wishes/<id>/file/<fileId>` | 作者会话或 `ADMIN_TOKEN`（只读；许愿箱其余接口只认作者会话） | `200` 愿望 JSON / 附件原文件 | `401`；`404 not_found` |
 | `POST /v1/admin/feedback/<id>` | `ADMIN_TOKEN`；`{ status?, note?, reply?, fixedIn? }`（备注 ≤2000 字，只给维护者看；`reply` ≤1000 字与修复版本 `fixedIn` 会显示给提交的读者） | `200` 更新后的条目 | `401`；`400 invalid_status / invalid_note / invalid_body`；`404` |
 | `POST /v1/admin/feedback/notify-new` | 作者会话或 `ADMIN_TOKEN`；把当前 `new` 反馈汇总发到作者邮箱 | `200 { sent, count }` | `401`；`502 email_failed` |
 
