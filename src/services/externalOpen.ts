@@ -3,7 +3,11 @@ import type { Router } from 'vue-router'
 import { invoke } from '@tauri-apps/api/core'
 import { listen, type UnlistenFn } from '@tauri-apps/api/event'
 import { importFile } from './importer'
-import { detectFormat } from './format'
+import { getStorage } from '../storage'
+import { findLocalCopy } from './findLocalCopy'
+import { UI } from '../i18n/ui'
+import { addTab, readerTabs } from './readerTabs'
+import { readerPath } from './readerRoute'
 import { useLibrary } from '../stores/library'
 import { t } from '../i18n'
 import { toast } from './toast'
@@ -38,8 +42,7 @@ async function drainOpenFiles(router: Router) {
     do {
       rerun = false
       const paths = await takeOpenFiles()
-      let lastBookId: string | undefined
-      let lastFormat: ReturnType<typeof detectFormat> = null
+      const opened: string[] = []
       const attachments: File[] = []
       for (const raw of paths) {
         if (raw === 'wish:error') {
@@ -56,30 +59,29 @@ async function drainOpenFiles(router: Router) {
             attachments.push(new File([bytes], name))
             continue
           }
-          const result = await importFile(
-            new File([bytes], name),
-            '系统打开',
-          )
-          if (!result.ok) throw new Error(result.error)
-          lastBookId = result.bookId
-          lastFormat = detectFormat(result.fileName)
+          const file = new File([bytes], name)
+          const existing = await findLocalCopy(await getStorage(), file)
+          if (existing) {
+            opened.push(existing.id)
+            continue
+          }
+          const result = await importFile(file, '系统打开')
+          if (!result.ok || !result.bookId) throw new Error(result.error)
+          opened.push(result.bookId)
         } catch (error: any) {
           toast(`${name}: ${error?.message ?? error}`, 'error', 6000)
         }
       }
       if (attachments.length) sharedWish.value = attachments
+      const lastBookId = opened.at(-1)
       if (lastBookId) {
-        await useLibrary().refresh()
-        // 同一路由组件的 :id 变化不会自动重建 setup；先离开阅读页再打开新文件。
-        if (router.currentRoute.value.path.startsWith('/read')) {
-          await router.replace('/library')
+        const library = useLibrary()
+        await library.refresh()
+        if (UI === 'desktop') for (const id of opened) addTab(readerTabs.value, id)
+        const book = library.books.find(b => b.id === lastBookId)
+        if (book && router.currentRoute.value.params.id !== book.id) {
+          await router.push(readerPath(book))
         }
-        const target = lastFormat === 'pdf'
-          ? `/read-paper/${lastBookId}`
-          : lastFormat === 'djvu'
-            ? `/read-djvu/${lastBookId}`
-            : `/read/${lastBookId}`
-        await router.push(target)
       }
     } while (rerun)
   } finally {

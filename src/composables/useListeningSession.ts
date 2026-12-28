@@ -1,5 +1,5 @@
 import { onBeforeUnmount, shallowRef, watch, type Ref } from 'vue'
-import { useRouter } from 'vue-router'
+import { useRoute } from 'vue-router'
 import type { ListenTtsState } from '../services/listenMediaKeys'
 
 interface ListeningSession {
@@ -19,13 +19,14 @@ export function useListeningSession(state: Ref<ListenTtsState>, controls: {
   toggle(): void
   stop(): void
 }) {
-  const router = useRouter()
-  const path = router.currentRoute.value.path
+  const path = useRoute().path
   const clear = () => {
     if (listeningSession.value?.stop === controls.stop) listeningSession.value = undefined
   }
   watch([state, controls.title, controls.detail], ([status, title, detail]) => {
     if (status === 'stopped') return clear()
+    const previous = listeningSession.value
+    if (previous && previous.stop !== controls.stop) previous.stop()
     listeningSession.value = {
       path, title, detail, paused: status === 'paused', toggle: controls.toggle, stop: controls.stop,
     }

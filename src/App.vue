@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import inkMark from './assets/ink-mark.svg'
+import DesktopReaders from './components/DesktopReaders.vue'
 import ListeningOutlet from './components/ListeningOutlet.vue'
 import { pingUsage } from './services/usageStats'
 import { localVoiceOffered, refreshLocalLlm } from './services/localLlm'
@@ -237,7 +238,7 @@ const settingsNav = { path: '/settings', labelKey: 'nav.settings', icon: 'M9 3h6
         </div>
       </aside>
       <main ref="mainEl" class="main">
-        <ListeningOutlet />
+        <ListeningOutlet><DesktopReaders /></ListeningOutlet>
       </main>
       <BabeldocTaskStatus />
       <LibraryUploadStatus />

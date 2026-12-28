@@ -1,4 +1,7 @@
 <script setup lang="ts">
+import SleepControls from '../../components/SleepControls.vue'
+import { useListenCountdown } from '../../composables/useListenCountdown'
+import { useSleepTimer } from '../../composables/useSleepTimer'
 import { textLang } from '../../i18n/locale.ts'
 import { errorCode, logFeature } from '../../services/featureLog.ts'
 import { readerWidth } from '../../services/readerPaper'
@@ -6,7 +9,7 @@ import type { EpubSource } from '../../services/foliateBook'
 import { scheduleListenTimer } from '../../services/audioQueue'
 import { explainQuestion } from '../../services/explainPrompt'
 import { useListeningSession } from '../../composables/useListeningSession'
-import { useListenCountdown } from '../../composables/useListenCountdown'
+import type { SleepMode } from '../../services/sleepTimer'
 import { useComicLayout } from '../../composables/useComicLayout'
 import { enterBookLayout, gridAction, drawMargins, localCSS } from '../../services/bookTypography'
 import { useWallpaper } from '../../services/readerWallpaper'
@@ -2268,17 +2271,8 @@ watch(listenVoiceSources(settings, localVoiceReady), (next, prev) => {
 
 // ---- 定时关闭: 15 / 30 分钟、1 小时, 或听完本章 ----
 // 到点前 3 秒开始淡出, 到点停在暂停 (不是停止, 进度和断点都在), Toast 可一键「再听 15 分钟」。
-type SleepMode = 0 | 15 | 30 | 60 | 'chapter'
-const SLEEP_CHOICES: Array<{ mode: SleepMode; key: string }> = [
-  { mode: 0, key: 'tts.sleepOff' },
-  { mode: 15, key: 'tts.sleep15' },
-  { mode: 30, key: 'tts.sleep30' },
-  { mode: 60, key: 'tts.sleep60' },
-  { mode: 'chapter', key: 'tts.sleepChapter' },
-]
 const SLEEP_FADE_SECONDS = 3
-const sleepMode = ref<SleepMode>(0)
-const sleepAt = ref(0)
+const { sleepMode, sleepAt, setSleep, sleepPause } = useSleepTimer(ttsState, pauseForSleep, updateSleepEffects)
 const countdown = useListenCountdown(sleepAt, sleepPause)
 /** 正在淡出 (最后 3 秒) */
 const sleepFading = ref(false)
@@ -2287,16 +2281,13 @@ let sleepChapter: string | undefined
 /** 「听完本章」开始时朗读所在分节; 读进不是新章开头的续篇分节 (被拆开的长章) 时跟着更新 */
 let sleepSection: number | undefined
 
-function setSleep(mode: SleepMode) {
+function updateSleepEffects(mode: SleepMode) {
   sleepTimer?.()
   listenPlayer.cancelFade()
   sleepFading.value = false
-  sleepMode.value = mode
-  sleepAt.value = 0
   sleepChapter = undefined
   sleepSection = undefined
   if (typeof mode === 'number' && mode > 0) {
-    sleepAt.value = Date.now() + mode * 60000
     sleepTimer = scheduleListenTimer(() => {
       if (ttsState.value !== 'playing') return
       const seconds = Math.max(0, (sleepAt.value - Date.now()) / 1000)
@@ -2364,8 +2355,7 @@ function sleepStopsBefore(key: string): boolean {
 }
 
 /** 定时停下: 暂停 (不是停止), 下次继续从这一句开头读; 提示可以再听 15 分钟 */
-function sleepPause() {
-  setSleep(0)
+function pauseForSleep() {
   if (ambient.state.playing) ambient.fadeOutAndStop(30)
   if (ttsState.value !== 'playing') return
   pauseTTS()
@@ -3996,9 +3986,7 @@ watch(() => sheetOpen.value || jumpOpen.value, open => { if (open) hideOneHandTi
       <div v-show="ttsOptions === 'sleep'" class="tts-row tts-row-stacked">
         <!-- 弹窗标题已是「定时关闭」, 行标签只留给读屏 -->
         <label class="sr-only">{{ t('tts.sleep') }}</label>
-        <div class="seg">
-          <button v-for="c in SLEEP_CHOICES" :key="c.mode" :class="{ active: sleepMode === c.mode }" @click="setSleep(c.mode)">{{ t(c.key) }}</button>
-        </div>
+        <SleepControls :mode="sleepMode" chapter @select="setSleep" />
       </div>
         </div>
       </AppModal>

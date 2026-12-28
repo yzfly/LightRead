@@ -1,4 +1,4 @@
-import { onScopeDispose, shallowRef } from 'vue'
+import { onScopeDispose, shallowReactive, shallowRef } from 'vue'
 import type { ReaderPrefs } from '../stores/settings'
 import { emptyLayoutOverrides, type ReaderLayoutKey } from './adaptiveLayout.ts'
 
@@ -22,8 +22,8 @@ type Layout = { reader: ReaderPrefs; manual: ReturnType<typeof emptyLayoutOverri
 const active = shallowRef<{ key: string; layout?: Layout }>()
 export function bookLayout() { return active.value?.layout }
 
-// One reader per window. Keep overrides outside the synced global preferences.
-export function enterBookLayout(id: string, defaults: ReaderPrefs) {
+// Each mounted reader owns its overrides. Only the focused reader handles edits.
+export function enterBookLayout(id: string, defaults: ReaderPrefs, focused = true) {
   const key = 'lightread.layout.' + id
   let layout: Layout | undefined
   try {
@@ -33,8 +33,11 @@ export function enterBookLayout(id: string, defaults: ReaderPrefs) {
       manual: { ...emptyLayoutOverrides().reader, ...saved.manual },
     }
   } catch { /* use global settings */ }
-  active.value = { key, layout }
-  onScopeDispose(() => { if (active.value?.key === key) active.value = undefined })
+  const entry = shallowReactive({ key, layout })
+  const focus = () => { active.value = entry }
+  if (focused) focus()
+  onScopeDispose(() => { if (active.value === entry) active.value = undefined })
+  return { entry, focus }
 }
 
 type Presets = Record<string, { before: Record<string, unknown>; applied: Record<string, unknown>; order: number }>
@@ -64,8 +67,8 @@ export function readerWithoutModes(reader: ReaderPrefs, presets: Presets): Reade
 }
 
 export function setBookLayout(layout?: Layout) {
-  const key = active.value?.key
-  if (!key) return
+  if (!active.value) return
+  const { key } = active.value
   try {
     if (layout) localStorage.setItem(key, JSON.stringify(layout))
     else localStorage.removeItem(key)
@@ -73,7 +76,7 @@ export function setBookLayout(layout?: Layout) {
     // 存储已满时仍让本次阅读生效
     console.warn('Book layout not saved', error)
   }
-  active.value = { key, layout }
+  active.value.layout = layout
 }
 
 export function changeBookLayout<K extends keyof ReaderPrefs>(key: K, value: ReaderPrefs[K]) {

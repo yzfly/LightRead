@@ -304,6 +304,8 @@ export interface SettingsState {
   /** local: 已去掉的离线语音 Kokoro, 只会出现在旧设置里, 启动后由 App.vue 按 services/retiredKokoro.ts 改掉 */
   ttsEngine: 'edge' | 'local' | 'system' | 'cloud' | 'sapi' | 'qwen'
   /** 听书语速 (0.5 - 2) */
+  ttsAutoSleep: boolean
+  ttsSleepMinutes: number
   ttsRate: number
   ttsWaitForNetwork: boolean
   /** 系统语音音色名称, 空为自动匹配 (中文优先) */
@@ -488,6 +490,8 @@ const defaults: SettingsState = {
   pdfReflowDefault: 'auto',
   // 商店版没有 Edge 在线朗读, 默认用系统语音 (本机语音要先下载模型)
   ttsEngine: edgeTtsOffered() ? 'edge' : 'system',
+  ttsAutoSleep: false,
+  ttsSleepMinutes: 30,
   ttsRate: 1,
   ttsWaitForNetwork: true,
   ttsVoice: '',

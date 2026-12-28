@@ -1167,3 +1167,50 @@ test('leaving stealth mode on a Mac gives the window its old size', () => {
   assert.match(s, /fn bounds_of[\s\S]{0,160}page_size\(window\)/)
   assert.match(s, /#\[cfg\(target_os = "macos"\)\]\s*\n\s*fn page_size[\s\S]*?contentLayoutRect\(\)/)
 })
+
+// 2026-12-28, feedback f9b5312a. Opening the same document from the OS created another book.
+test('External open reuses the last read local copy, including renamed documents', async () => {
+  const { findLocalCopy } = await import('../src/services/findLocalCopy.ts')
+  const books = [
+    { id: 'cloud', cloudHash: 'pending', lastReadAt: 20 },
+    { id: 'old', lastReadAt: 1 }, { id: 'recent', lastReadAt: 5 },
+    { id: 'missing', lastReadAt: 10 },
+  ].map(b => ({ ...b, format: 'pdf', fileName: 'old.pdf' }))
+  const store = {
+    listBooks: async () => books,
+    getBookFile: async id => {
+      if (id === 'missing') throw new Error('gone')
+      return new Blob(['abc'])
+    },
+  }
+  const match = name => findLocalCopy(store, new File(['abc'], name))
+  assert.equal((await match('renamed.pdf')).id, 'recent')
+  assert.equal(await findLocalCopy(store, new File(['def'], 'old.pdf')), undefined)
+  assert.equal(await match('old.txt'), undefined)
+  assert.match(read('src/services/externalOpen.ts'), /findLocalCopy\([\s\S]*?importFile\(/)
+})
+
+// 2026-12-28, feedback 4f2c1cac. The sleep timer had to be set on every listening session.
+test('Automatic sleep follows playback, including headset resume after expiry', async () => {
+  const { nextSleepMode, sleepMinutes } = await import('../src/services/sleepTimer.ts')
+  assert.equal(nextSleepMode('stopped', 0, false, 22), 0)
+  assert.equal(nextSleepMode('stopped', 0, true, 22), 22)
+  assert.equal(nextSleepMode('stopped', 'chapter', true, 22), 'chapter')
+  assert.equal(nextSleepMode('paused', 0, true, 22), 0)
+  assert.equal(nextSleepMode('paused', 0, true, 22, true), 22)
+  assert.equal(nextSleepMode('paused', 15, true, 22, true), 15)
+  assert.deepEqual([0, '', -1, 1, 33, 240, 241, NaN, 3.5].map(sleepMinutes), [30,30,30,1,33,240,30,30,30])
+})
+
+// 2026-12-28, feedback 4bdfe895. A second document replaced the first one.
+test('Reader tabs keep one entry per book, restore a neighbour on close and wrap in both directions', async () => {
+  const { addTab, neighbour } = await import('../src/services/readerTabs.ts')
+  const tabs = []
+  for (const id of ['a', 'b', 'c', 'b']) addTab(tabs, id)
+  assert.deepEqual(tabs, ['a', 'b', 'c'])
+  assert.equal(neighbour(tabs, 'a', -1), 'c')
+  assert.equal(neighbour(tabs, 'c', 1), 'a')
+  assert.equal(neighbour(tabs, 'b'), 'c')
+  assert.equal(neighbour(tabs, 'c'), 'b')
+  assert.equal(neighbour(['a'], 'a'), undefined)
+})

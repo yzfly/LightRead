@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, shallowRef, watch } from 'vue'
+import { computed, shallowRef, useSlots, watch } from 'vue'
 import { useRouter, type RouteLocationNormalizedLoaded } from 'vue-router'
 import { listeningSession as session } from '../composables/useListeningSession'
 import { t } from '../i18n'
@@ -9,7 +9,7 @@ const reader = shallowRef<RouteLocationNormalizedLoaded>()
 const reading = computed(() => /^\/read(?:-paper)?\//.test(router.currentRoute.value.path))
 // Moving an iframe into a KeepAlive container reloads its document. Leave the
 // active reader mounted in place until playback ends or another book opens.
-watch([router.currentRoute, session], ([route, player]) => {
+if (!useSlots().default) watch([router.currentRoute, session], ([route, player]) => {
   if (reading.value) {
     if (reader.value?.path !== route.path || !player) reader.value = route
   } else if (!player || route.path.startsWith('/read-')) {
@@ -19,12 +19,14 @@ watch([router.currentRoute, session], ([route, player]) => {
 </script>
 
 <template>
+  <slot>
   <div v-if="reader" :class="reading ? 'reader-host' : 'listening-background'" :inert="!reading">
     <router-view :route="reader" :key="reader.fullPath" />
   </div>
   <router-view v-if="!reading" :key="router.currentRoute.value.fullPath" />
-  <div v-if="reader && session && !reading" class="dock-space" aria-hidden="true" />
-  <aside v-if="reader && session && !reading" class="listening-dock" :aria-label="t('tts.title')">
+  </slot>
+  <div v-if="session && !reading" class="dock-space" aria-hidden="true" />
+  <aside v-if="session && !reading" class="listening-dock" :aria-label="t('tts.title')">
     <button class="listening-return" :title="t('tts.returnToBook')" @click="router.push(session.path)">
       <strong>{{ session.title }}</strong>
       <span>{{ session.detail || t('tts.returnToBook') }}</span>

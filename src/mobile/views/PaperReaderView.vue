@@ -1,4 +1,7 @@
 <script setup lang="ts">
+import SleepControls from '../../components/SleepControls.vue'
+import { useListenCountdown } from '../../composables/useListenCountdown'
+import { useSleepTimer } from '../../composables/useSleepTimer'
 import { textLang } from '../../i18n/locale.ts'
 import { useListeningSession } from '../../composables/useListeningSession'
 import AppSelect from '../../components/AppSelect.vue'
@@ -3352,6 +3355,11 @@ watch(() => settings.autoReadSeconds, () => {
 /* ---- 听书 (Edge 在线 / 本地离线 / 系统语音) ---- */
 const ttsPanel = ref(false)
 const ttsState = ref<'stopped' | 'playing' | 'paused'>('stopped')
+const { sleepMode, sleepAt, sleepPause, setSleep } = useSleepTimer(ttsState, () => {
+  pauseTTS()
+  toast(t('tts.sleepDone'))
+})
+const countdown = useListenCountdown(sleepAt, sleepPause)
 useListenKeepAlive(ttsState, () => meta.value?.title ?? '')
 /** 音色选择面板 (VoicePickerSheet) 与入口行上的「音色名 · 来源」 */
 const voiceSheet = ref(false)
@@ -3459,6 +3467,8 @@ async function startTTS(page = currentPage.value) {
             if (session !== ttsSession || ttsStopped()) return
             upcoming.push(...nextPageChunks.slice(0, 2 - upcoming.length))
           }
+          await waitWhilePaused()
+          if (session !== ttsSession || ttsStopped()) return
           spokenPage.value = pageNum
           const speaking = speakText(chunks[ci], waiting => {
             if (session === ttsSession) reconnecting.value = waiting
@@ -5182,6 +5192,8 @@ onBeforeUnmount(() => clearTimeout(phoneBarsTimer))
         <button class="btn btn-sm" :disabled="ttsState === 'stopped'" @click="stopTTS"><svg viewBox="0 0 24 24" width="14" height="14" aria-hidden="true"><rect x="6.5" y="6.5" width="11" height="11" rx="2" fill="currentColor"/></svg>{{ t('common.stop') }}</button>
         <button class="icon-btn tts-close" :title="t('common.close')" @click="ttsPanel = false; stopTTS()" :aria-label="t('common.close')"><svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true"><path fill="currentColor" d="M6.3 6.3a1 1 0 0 1 1.4 0L12 10.58l4.3-4.3a1 1 0 1 1 1.4 1.42L13.42 12l4.3 4.3a1 1 0 0 1-1.42 1.4L12 13.42l-4.3 4.3a1 1 0 0 1-1.4-1.42L10.58 12l-4.3-4.3a1 1 0 0 1 0-1.4z"/></svg></button>
       </div>
+      <div>{{ t('tts.sleep') }} {{ countdown }}</div>
+      <SleepControls :mode="sleepMode" @select="setSleep" />
       <div class="tts-row tts-rate-row">
         <label>{{ t('tts.rate') }}</label>
         <LevelSlider
@@ -6917,6 +6929,8 @@ onBeforeUnmount(() => clearTimeout(phoneBarsTimer))
 
 /* ---- 听书 / 自动翻页控制条 (悬浮于底部工具条上方) ---- */
 .tts-panel {
+  max-height: 75%;
+  overflow-y: auto;
   position: fixed;
   bottom: 72px;
   left: 50%;

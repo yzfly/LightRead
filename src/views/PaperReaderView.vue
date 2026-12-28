@@ -1,4 +1,9 @@
 <script setup lang="ts">
+import { usePanePreset } from '../composables/usePanePreset'
+import { resolvePdfPrefs } from '../services/adaptiveLayout'
+import SleepControls from '../components/SleepControls.vue'
+import { useListenCountdown } from '../composables/useListenCountdown'
+import { useSleepTimer } from '../composables/useSleepTimer'
 import { textLang } from '../i18n/locale.ts'
 import ListenNetworkOption from '../components/ListenNetworkOption.vue'
 import { cloudErrorCode, cloudErrorTextKey } from '../services/cloudTts'
@@ -224,10 +229,12 @@ const presentationMode = ref(false)
 /**
  * PDF 共用横竖屏默认预设, 手动选择逐项优先。放映临时固定单页翻页。
  */
+const preset = usePanePreset()
+const panePdfPrefs = computed(() => resolvePdfPrefs(settings.pdf, settings.layoutOverrides.pdf, preset.value, settings.reader.portraitScroll))
 const portraitView = usePortraitView()
 const pdfEffective = computed(() => effectivePdfLayout({
-  mode: presentationMode.value ? 'paged' : settings.pdfPrefs.mode,
-  spreadMode: presentationMode.value ? 'single' : settings.pdfPrefs.spreadMode,
+  mode: presentationMode.value ? 'paged' : panePdfPrefs.value.mode,
+  spreadMode: presentationMode.value ? 'single' : panePdfPrefs.value.spreadMode,
   portraitScroll: false,
   portrait: portraitView.value,
   presentation: presentationMode.value,
@@ -271,7 +278,7 @@ const LEGACY_ZOOM_KEY = 'lightread-paper-zoom'
 const ZOOM_KEY = `lightread-pdf-zoom:${bookId}`
 const restoredZoom = restoreZoom()
 const zoomManual = ref(restoredZoom !== null)
-const zoom = ref<PdfZoom>(restoredZoom ?? (settings.pdfPrefs.fit === 'fitW' ? 'fit-width' : 'fit-page'))
+const zoom = ref<PdfZoom>(restoredZoom ?? (panePdfPrefs.value.fit === 'fitW' ? 'fit-width' : 'fit-page'))
 const scrollStartPadding = computed(() => typeof zoom.value === 'number' ? NORMAL_SCROLL_PADDING : 0)
 
 function restoreZoom(): PdfZoom | null {
@@ -580,7 +587,7 @@ async function switchMode(next: 'paged' | 'scroll') {
   stopAutoRead()
   settings.setPdfPreference('mode', next)
   if (next === 'paged' && !zoomManual.value && zoom.value === 'fit-width') {
-    zoom.value = settings.pdfPrefs.fit === 'fitH' ? 'fit-page' : 'fit-width'
+    zoom.value = panePdfPrefs.value.fit === 'fitH' ? 'fit-page' : 'fit-width'
   }
   if (mode.value !== next) noteLockedChoice()
   await syncPdfLayout()
@@ -593,9 +600,9 @@ async function setSpreadMode(next: 'single' | 'facing' | 'book') {
 }
 
 // 屏幕旋转 / 窗口缩放 / 自动适配切换: 保留手动缩放, 按生效值重排并停在当前页
-watch(() => `${mode.value}:${spreadMode.value}:${settings.pdfPrefs.fit}`, () => {
+watch(() => `${mode.value}:${spreadMode.value}:${panePdfPrefs.value.fit}`, () => {
   if (presentationMode.value) return
-  if (!zoomManual.value) zoom.value = settings.pdfPrefs.fit === 'fitW' ? 'fit-width' : 'fit-page'
+  if (!zoomManual.value) zoom.value = panePdfPrefs.value.fit === 'fitW' ? 'fit-width' : 'fit-page'
   stopAutoRead()
   void syncPdfLayout()
 })
@@ -3589,9 +3596,14 @@ watch(() => settings.autoReadSeconds, () => {
 /* ---- 听书 (Edge 在线 / 本地离线 / 系统语音) ---- */
 const ttsPanel = ref(false)
 const ttsState = ref<'stopped' | 'playing' | 'paused'>('stopped')
+const { sleepMode, sleepAt, sleepPause, setSleep } = useSleepTimer(ttsState, () => {
+  pauseTTS()
+  toast(t('tts.sleepDone'))
+})
+const countdown = useListenCountdown(sleepAt, sleepPause)
 const ttsVoices = ref<{ name: string; lang: string }[]>([])
 let ttsSession = 0
-const readerVisible = computed(() => route.path === '/read-paper/' + bookId)
+const readerVisible = computed(() => router.currentRoute.value.path === '/read-paper/' + bookId)
 const reconnecting = ref(false)
 const spokenPage = ref(1)
 useListeningSession(ttsState, {
@@ -3676,6 +3688,8 @@ async function startTTS(page = currentPage.value) {
             if (session !== ttsSession || ttsStopped()) return
             upcoming.push(...nextPageChunks.slice(0, 2 - upcoming.length))
           }
+          await waitWhilePaused()
+          if (session !== ttsSession || ttsStopped()) return
           spokenPage.value = pageNum
           const speaking = speakText(chunks[ci], waiting => {
             if (session === ttsSession) reconnecting.value = waiting
@@ -4043,7 +4057,7 @@ onBeforeUnmount(() => {
   fullscreenWindowUnlisten = undefined
   translateSession++
   closeSelTr()
-  stopTTS()
+  if (ttsState.value !== 'stopped') stopTTS()
   stopAutoRead()
   clearTimeout(mirSettleTimer)
   resizeObserver?.disconnect()
@@ -5214,6 +5228,8 @@ onBeforeUnmount(() => {
         <button class="btn btn-sm" :disabled="ttsState === 'stopped'" @click="stopTTS"><svg viewBox="0 0 24 24" width="14" height="14" aria-hidden="true"><rect x="6.5" y="6.5" width="11" height="11" rx="2" fill="currentColor"/></svg>{{ t('common.stop') }}</button>
         <button class="icon-btn" :title="t('common.close')" @click="ttsPanel = false; stopTTS()" :aria-label="t('common.close')"><svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true"><path fill="currentColor" d="M6.3 6.3a1 1 0 0 1 1.4 0L12 10.58l4.3-4.3a1 1 0 1 1 1.4 1.42L13.42 12l4.3 4.3a1 1 0 0 1-1.42 1.4L12 13.42l-4.3 4.3a1 1 0 0 1-1.4-1.42L10.58 12l-4.3-4.3a1 1 0 0 1 0-1.4z"/></svg></button>
       </div>
+      <div>{{ t('tts.sleep') }} {{ countdown }}</div>
+      <SleepControls :mode="sleepMode" @select="setSleep" />
       <div class="tts-row tts-rate-row">
         <label>{{ t('tts.rate') }}</label>
         <LevelSlider
@@ -7064,6 +7080,8 @@ onBeforeUnmount(() => {
 
 /* ---- 听书 / 自动翻页控制条 (悬浮于底部工具条上方) ---- */
 .tts-panel {
+  max-height: 75%;
+  overflow-y: auto;
   position: fixed;
   bottom: 72px;
   left: 50%;
@@ -7559,7 +7577,7 @@ onBeforeUnmount(() => {
   flex-wrap: wrap;
 }
 
-@media (max-width: 860px) {
+@container (max-width: 860px) {
   .bd-context-review {
     grid-template-columns: 1fr;
   }
@@ -7601,7 +7619,7 @@ onBeforeUnmount(() => {
   }
 }
 
-@media (max-width: 720px) {
+@container (max-width: 720px) {
   /* 窄窗口: 全屏按钮只留图标, 属性表收窄 */
   .fullscreen-exit,
   .fullscreen-toc-toggle {

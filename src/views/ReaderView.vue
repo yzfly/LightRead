@@ -1,13 +1,18 @@
 <script setup lang="ts">
+import { usePanePreset } from '../composables/usePanePreset'
+import { resolveReaderPrefs } from '../services/adaptiveLayout'
+import SleepControls from '../components/SleepControls.vue'
+import { useListenCountdown } from '../composables/useListenCountdown'
+import { useSleepTimer } from '../composables/useSleepTimer'
 import { textLang } from '../i18n/locale.ts'
 import { errorCode, logFeature } from '../services/featureLog.ts'
 import { readerWidth } from '../services/readerPaper'
 import { scheduleListenTimer } from '../services/audioQueue'
 import { explainQuestion } from '../services/explainPrompt'
 import { useListeningSession } from '../composables/useListeningSession'
-import { useListenCountdown } from '../composables/useListenCountdown'
+import type { SleepMode } from '../services/sleepTimer'
 import { useComicLayout } from '../composables/useComicLayout'
-import { enterBookLayout, gridAction, drawMargins, localCSS } from '../services/bookTypography'
+import { enterBookLayout, layoutUnderModes, gridAction, drawMargins, localCSS } from '../services/bookTypography'
 import { useWallpaper } from '../services/readerWallpaper'
 import { imagesArePages, useReaderMedia } from '../services/readerMedia'
 import ReaderMedia from '../components/ReaderMedia.vue'
@@ -122,9 +127,16 @@ const router = useRouter()
 const settings = useSettings()
 const library = useLibrary()
 const bookId = String(route.params.id)
-const readerVisible = computed(() => route.path === '/read/' + bookId)
-enterBookLayout(bookId, settings.reader)
-const wallpaper = useWallpaper(() => settings.readerPrefs.wallpaper, () => settings.reader.wallpaper)
+const readerVisible = computed(() => router.currentRoute.value.path === '/read/' + bookId)
+const preset = usePanePreset()
+const { entry, focus } = enterBookLayout(bookId, settings.reader, readerVisible.value)
+watch(readerVisible, visible => { if (visible) focus() }, { flush: 'sync' })
+const panePrefs = computed(() => {
+  const shared = { reader: settings.reader, manual: settings.layoutOverrides.reader }
+  const layout = entry.layout ? layoutUnderModes(entry.layout, shared, settings.readingMode.presets) : shared
+  return resolveReaderPrefs(layout.reader, layout.manual, preset.value, settings.readingMode.presets)
+})
+const wallpaper = useWallpaper(() => panePrefs.value.wallpaper, () => settings.reader.wallpaper)
 const { media, close: closeMedia, zoom, link: openNote } = useReaderMedia()
 
 const container = ref<HTMLElement>()
@@ -464,7 +476,7 @@ const autoPaused = ref(false)
 let autoTimer: ReturnType<typeof setInterval> | undefined
 
 let view: any = null
-const prepareComic = useComicLayout(() => view, () => settings.readerPrefs)
+const prepareComic = useComicLayout(() => view, () => panePrefs.value)
 let Overlayer: any = null
 let saveTimer: ReturnType<typeof setTimeout> | undefined
 /** 节流中待保存的最新进度 */
@@ -491,8 +503,8 @@ const lateModes = shallowRef<ReturnType<typeof useReadingModes>>()
 const lateDj = shallowRef<ReturnType<typeof useDianjing>>()
 // 生效版式的唯一出口: 用户保存的翻页 / 分栏 + 临时约束 (竖屏锁定、歌词要滚动、大字 / 歌词要单栏), 约束不回写设置
 const readerLayout = computed(() => effectiveReaderLayout({
-  flow: settings.readerPrefs.flow,
-  maxColumnCount: settings.readerPrefs.maxColumnCount,
+  flow: panePrefs.value.flow,
+  maxColumnCount: panePrefs.value.maxColumnCount,
   portraitScroll: false, // 自动预设已逐项应用, 不再强制覆盖手动版式
   portrait: portraitView.value,
   forceSingleColumn: lateModes.value?.forceSingleColumn.value,
@@ -500,33 +512,36 @@ const readerLayout = computed(() => effectiveReaderLayout({
 }))
 const effectiveFlow = computed(() => readerLayout.value.flow)
 // 墨水屏等阅读模式会改写正文配色 (纯黑白)
-const themeColors = computed(() => resolveReaderColors(settings.readerPrefs.theme, appDark.value, lateModes.value?.readerStyle.value, settings.readerPrefs.pageColor))
+const themeColors = computed(() => resolveReaderColors(panePrefs.value.theme, appDark.value, lateModes.value?.readerStyle.value, panePrefs.value.pageColor))
 // Windows 自绘标题栏在阅读页与正文同色 (components/WindowTitleBar.vue), 不然灰色一条压在白纸上
-watch(themeColors, c => {
+watch([themeColors, readerVisible], ([c, visible]) => {
+  if (!visible) return
   const root = document.documentElement.style
   root.setProperty('--reader-chrome-bg', c.bg)
   root.setProperty('--reader-chrome-fg', c.fg)
 }, { immediate: true })
 onBeforeUnmount(() => {
+  if (router.currentRoute.value.path.startsWith('/read/') && !readerVisible.value) return
   document.documentElement.style.removeProperty('--reader-chrome-bg')
   document.documentElement.style.removeProperty('--reader-chrome-fg')
 })
 // 正文主题铺满全屏 (含状态栏下方), 安卓系统栏图标按正文深浅切换
-const readerDark = computed(() => resolveReaderTheme(settings.readerPrefs.theme, appDark.value) === 'dark')
+const readerDark = computed(() => resolveReaderTheme(panePrefs.value.theme, appDark.value) === 'dark')
 watch(
   () => readerVisible.value ? readerDark.value : null,
   dark => {
+    if (dark === null && router.currentRoute.value.path.startsWith('/read/')) return
     setPageBarsDark(dark)
     // 工具栏、面板、弹窗、标题栏跟正文同深浅: 夜读时不留浅色栏目, 深色外观读白底时也不割裂 (services/appearance)
     setPageTheme(dark == null ? null : dark ? 'dark' : 'light')
   },
   { immediate: true },
 )
-onBeforeUnmount(() => setPageTheme(null))
+onBeforeUnmount(() => { if (!router.currentRoute.value.path.startsWith('/read/')) setPageTheme(null) })
 
 /** 正文实际用的字体: 摸鱼时设置里选了字体就用它, 否则用阅读设置 */
 function effectiveFontFamily() {
-  return (stealth.value && settings.stealth.fontFamily) || settings.readerPrefs.fontFamily
+  return (stealth.value && settings.stealth.fontFamily) || panePrefs.value.fontFamily
 }
 
 /** 当前选中的自定义字体 (字体值为 custom:Name 时) */
@@ -539,17 +554,17 @@ function selectedCustomFont() {
  * 排版几何。自动边距按窗口换算, 手动边距使用原值; 不回写保存设置。
  */
 function layoutGeometry() {
-  const prefs = settings.readerPrefs
+  const prefs = panePrefs.value
   const portrait = portraitView.value
   const phone = matchesMQ(MQ.phone)
   // 上下边带: 翻页模式放页眉页脚 (章节名 / 进度), 手机屏幕矮收窄些; 滚动模式下正文铺满全高,
   // 它只决定「哪段算在屏上」(进度 / 朗读起点), 竖屏滚动收窄让判定贴近实际可见区
   const margin = portrait && readerLayout.value.flow === 'scrolled'
     ? (phone ? '12px' : '20px')
-    : `${settings.screenPreset.pageMargin}px`
+    : `${preset.value.pageMargin}px`
   return {
     gap: `${prefs.gap}%`,
-    maxInline: `${readerWidth(prefs.readingWidth, settings.screenPreset.maxInlineSize)}px`,
+    maxInline: `${readerWidth(prefs.readingWidth, preset.value.maxInlineSize)}px`,
     margin,
   }
 }
@@ -567,7 +582,7 @@ function setRendererAttr(r: any, name: string, value: string) {
 
 function applyPrefs() {
   if (!view) return
-  const prefs = settings.readerPrefs
+  const prefs = panePrefs.value
   try {
     // 墨水屏: 去掉翻页动画 (残影)
     if (modes.einkActive.value || prefs.pageTurn === 'off') view.renderer.removeAttribute('animated')
@@ -611,11 +626,11 @@ function applyPrefs() {
 function harmonizeColors(doc: Document) {
   if (view?.isFixedLayout) return
   const { bg, fg } = themeColors.value
-  harmonizeBookColors(doc, { bg, fg, dark: resolveReaderTheme(settings.readerPrefs.theme, appDark.value) === 'dark' })
+  harmonizeBookColors(doc, { bg, fg, dark: resolveReaderTheme(panePrefs.value.theme, appDark.value) === 'dark' })
 }
 
 let prefsTimer: ReturnType<typeof setTimeout> | undefined
-watch([() => settings.readerPrefs, appDark, readerLayout, portraitView], () => {
+watch([() => panePrefs.value, appDark, readerLayout, portraitView], () => {
   clearTimeout(prefsTimer)
   prefsTimer = setTimeout(applyPrefs, 120)
 }, { deep: true })
@@ -682,7 +697,7 @@ function updateMarginals() {
   // 沉浸等模式可要求页眉 / 页脚留白
   // 摸鱼模式: 页眉 (书名 / 章节) 与页脚都留白
   const policy = stealth.value ? { ...modes.marginalsPolicy.value, head: false, footLeft: false, footRight: false } : modes.marginalsPolicy.value
-  const { margins, marginSize, marginOpacity } = settings.readerPrefs
+  const { margins, marginSize, marginOpacity } = panePrefs.value
   const labels = {
     none: '', chapter: chapterLabel.value || meta.value?.title || '', title: meta.value?.title || '',
     author: meta.value?.author || '', progress: progressText.value, percent: percentText.value, remaining: chapterLeftText.value,
@@ -717,8 +732,8 @@ let tocFractions: Array<{ fraction: number; label: string }> = []
 const tocFractionsReady = ref(0)
 let tocFractionTimer: ReturnType<typeof setTimeout> | undefined
 
-const showPage = computed(() => !!pageInfo.value && settings.readerPrefs.progressDisplay !== 'percent')
-const showPercent = computed(() => !pageInfo.value || settings.readerPrefs.progressDisplay !== 'page')
+const showPage = computed(() => !!pageInfo.value && panePrefs.value.progressDisplay !== 'percent')
+const showPercent = computed(() => !pageInfo.value || panePrefs.value.progressDisplay !== 'page')
 const percentText = computed(() => `${(fraction.value * 100).toFixed(1)}%`)
 const pageRangeText = computed(() => {
   const p = pageInfo.value
@@ -736,7 +751,7 @@ const chapterLeftText = computed(() => {
   if (!showPage.value || chapterLeft.value == null) return ''
   return chapterLeft.value > 0 ? t('reader.chapterPagesLeft', { n: chapterLeft.value }) : t('reader.chapterLastPage')
 })
-watch(() => settings.readerPrefs.progressDisplay, () => updateMarginals())
+watch(() => panePrefs.value.progressDisplay, () => updateMarginals())
 
 function loadPageMeasure() {
   try {
@@ -754,7 +769,7 @@ function savePageMeasure() {
 
 /** 排版指纹: 影响分页的设置与版面尺寸; 取整到 8px, 避免亚像素抖动让测量反复作废 */
 function layoutSignature(per: number, scrolled: boolean) {
-  const p = settings.readerPrefs
+  const p = panePrefs.value
   const rect = container.value?.getBoundingClientRect()
   const q = (n = 0) => Math.round(n / 8)
   return [p.fontSize, p.lineHeight, p.paragraphSpacing, p.firstLineIndent, p.gap, p.readingWidth, p.fontFamily, p.writingMode, p.letterSpacing, p.customCSS, p.justify ? 1 : 0, scrolled ? 's' : 'p', per, q(rect?.width), q(rect?.height)].join('|')
@@ -882,8 +897,8 @@ function updatePages(detail: any) {
   const fallback = fallbackBytesPerPage({
     width: (rect?.width ?? 360) / per * 0.85,
     height: (rect?.height ?? 640) - 96,
-    fontSize: settings.readerPrefs.fontSize,
-    lineHeight: settings.readerPrefs.lineHeight,
+    fontSize: panePrefs.value.fontSize,
+    lineHeight: panePrefs.value.lineHeight,
     cjk: !!view.language?.isCJK,
   })
   secCounts = sectionPageCounts(secSizes, pageMeasure.pages, fallback)
@@ -910,7 +925,7 @@ function computeChapterLeft(index: number, pos: PagePosition, range: Range | und
     const start = range.cloneRange()
     start.collapse(true)
     const colSize = scrolled ? size : size / per
-    const lineBox = settings.readerPrefs.fontSize * settings.readerPrefs.lineHeight * 1.5
+    const lineBox = panePrefs.value.fontSize * panePrefs.value.lineHeight * 1.5
     for (const a of tocAnchors) {
       if (a.index !== index || !a.anchor) continue
       let target: Element | Range | null = null
@@ -1065,7 +1080,7 @@ function turnPage(dir: TurnInput) {
   interruptTTSForReposition()
   hideBars()
   if (!view) return
-  const bookRtl = (!view.isFixedLayout && settings.readerPrefs.writingMode === 'vertical') || view.book?.dir === 'rtl'
+  const bookRtl = (!view.isFixedLayout && panePrefs.value.writingMode === 'vertical') || view.book?.dir === 'rtl'
   // 固定版式 (漫画等) 的渲染器不报版面方向: 左右跟着书的翻页方向
   const layout = { ...(view.renderer?.layoutDirection ?? { vertical: false, rtl: bookRtl }), bookRtl }
   void (turnDirection(dir, layout) === 'next' ? view.next() : view.prev())
@@ -1633,7 +1648,7 @@ function listenRange(key = currentListenKey.value): Range | null {
  */
 const TTS_MARK = 'lr-tts-sentence'
 /** 朗读句标记随正文主题取色 (墨水屏为下划线), 句内文字对比度 ≥ 4.5:1, 见 readerTheme.LISTEN_MARKS */
-const listenMark = computed(() => listenMarkStyle(settings.readerPrefs.theme, appDark.value, lateModes.value?.readerStyle.value))
+const listenMark = computed(() => listenMarkStyle(panePrefs.value.theme, appDark.value, lateModes.value?.readerStyle.value))
 const SVG_NS = 'http://www.w3.org/2000/svg'
 /** overlayer 绘制函数: 色块 (按主题透明度) 或下划线; rects 是 foliate 给出的行框 */
 function drawListenMark(rects: Array<{ left: number; top: number; width: number; height: number }>, opts: { mark: ListenMarkStyle; padding?: number }) {
@@ -2200,17 +2215,8 @@ const rateStops = computed(() => TTS_RATE_STOPS.map(v => ({ value: v, label: v =
 
 // ---- 定时关闭: 15 / 30 分钟、1 小时, 或听完本章 ----
 // 到点前 3 秒开始淡出, 到点停在暂停 (不是停止, 进度和断点都在), Toast 可一键「再听 15 分钟」。
-type SleepMode = 0 | 15 | 30 | 60 | 'chapter'
-const SLEEP_CHOICES: Array<{ mode: SleepMode; key: string }> = [
-  { mode: 0, key: 'tts.sleepOff' },
-  { mode: 15, key: 'tts.sleep15' },
-  { mode: 30, key: 'tts.sleep30' },
-  { mode: 60, key: 'tts.sleep60' },
-  { mode: 'chapter', key: 'tts.sleepChapter' },
-]
 const SLEEP_FADE_SECONDS = 3
-const sleepMode = ref<SleepMode>(0)
-const sleepAt = ref(0)
+const { sleepMode, sleepAt, setSleep, sleepPause } = useSleepTimer(ttsState, pauseForSleep, updateSleepEffects)
 const countdown = useListenCountdown(sleepAt, sleepPause)
 /** 正在淡出 (最后 3 秒) */
 const sleepFading = ref(false)
@@ -2219,16 +2225,13 @@ let sleepChapter: string | undefined
 /** 「听完本章」开始时朗读所在分节; 读进不是新章开头的续篇分节 (被拆开的长章) 时跟着更新 */
 let sleepSection: number | undefined
 
-function setSleep(mode: SleepMode) {
+function updateSleepEffects(mode: SleepMode) {
   sleepTimer?.()
   listenPlayer.cancelFade()
   sleepFading.value = false
-  sleepMode.value = mode
-  sleepAt.value = 0
   sleepChapter = undefined
   sleepSection = undefined
   if (typeof mode === 'number' && mode > 0) {
-    sleepAt.value = Date.now() + mode * 60000
     sleepTimer = scheduleListenTimer(() => {
       if (ttsState.value !== 'playing') return
       const seconds = Math.max(0, (sleepAt.value - Date.now()) / 1000)
@@ -2293,8 +2296,7 @@ function sleepStopsBefore(key: string): boolean {
 }
 
 /** 定时停下: 暂停 (不是停止), 下次继续从这一句开头读; 提示可以再听 15 分钟 */
-function sleepPause() {
-  setSleep(0)
+function pauseForSleep() {
   if (ambient.state.playing) ambient.fadeOutAndStop(30)
   if (ttsState.value !== 'playing') return
   pauseTTS()
@@ -2407,9 +2409,17 @@ function onSectionLoad(e: CustomEvent) {
   for (const resolve of sectionLoadResolvers.splice(0)) resolve()
   const custom = selectedCustomFont()
   if (custom) injectFontIntoDoc(doc, custom)
-  applyFirstLineIndent(doc, settings.readerPrefs.firstLineIndent)
+  applyFirstLineIndent(doc, panePrefs.value.firstLineIndent)
   harmonizeColors(doc)
-  doc.addEventListener('keydown', handleKeydown)
+  doc.addEventListener('pointerdown', () => {
+    if (!readerVisible.value && !leaving && router.currentRoute.value.params.id) void router.replace(route.fullPath)
+  }, true)
+  doc.addEventListener('keydown', (event: KeyboardEvent) => {
+    if ((event.ctrlKey || event.metaKey) && (event.key === 'Tab' || event.key.toLowerCase() === 'w')) {
+      const key = new KeyboardEvent('keydown', { key: event.key, ctrlKey: event.ctrlKey, metaKey: event.metaKey, shiftKey: event.shiftKey, cancelable: true })
+      if (!window.dispatchEvent(key)) event.preventDefault()
+    } else handleKeydown(event)
+  })
   const updateSelection = () => {
     const sel = doc.getSelection()
     if (!sel || sel.isCollapsed) {
@@ -2705,7 +2715,7 @@ function handleTapZone(x: number, y: number, rect: DOMRect) {
     }
     return
   }
-  const action = gridAction(settings.readerPrefs.tapGrid, x, y, rect.width, rect.height)
+  const action = gridAction(panePrefs.value.tapGrid, x, y, rect.width, rect.height)
   if (action) {
     if (action === 'menu') barsVisible.value ? hideBars() : showBars()
     else if (action !== 'ignore') turnPage(action)
@@ -2988,8 +2998,8 @@ function onSlideInput(e: Event) {
     }
   }
   const parts: string[] = []
-  if (page && total && settings.readerPrefs.progressDisplay !== 'percent') parts.push(`${page} / ${total}`)
-  if (!parts.length || settings.readerPrefs.progressDisplay !== 'page') parts.push(`${(value * 100).toFixed(1)}%`)
+  if (page && total && panePrefs.value.progressDisplay !== 'percent') parts.push(`${page} / ${total}`)
+  if (!parts.length || panePrefs.value.progressDisplay !== 'page') parts.push(`${(value * 100).toFixed(1)}%`)
   slidePreview.value = { fraction: value, label, text: parts.join(' · ') }
 }
 
@@ -3036,7 +3046,7 @@ watch(jumpOpen, open => {
 async function jumpTo(target: { fraction: number } | number) {
   if (!view) return
   const from = currentCfi.value
-  const label = pageInfo.value && settings.readerPrefs.progressDisplay !== 'percent'
+  const label = pageInfo.value && panePrefs.value.progressDisplay !== 'percent'
     ? t('reader.jumpBack', { page: pageInfo.value.current })
     : `${t('common.back')} ${percentText.value}`
   interruptTTSForReposition()
@@ -3128,7 +3138,7 @@ const dj = useDianjing({
     // EPUB 只有一个 dc:subject 时 foliate 给的是单个值而不是数组
     subjects: ([] as any[]).concat(view?.book?.metadata?.subject ?? []).map((x: any) => (typeof x === 'string' ? x : x?.name ?? '')),
   },
-  getThemeName: () => djThemeName(resolveReaderTheme(settings.readerPrefs.theme, appDark.value), !!lateModes.value?.einkActive.value),
+  getThemeName: () => djThemeName(resolveReaderTheme(panePrefs.value.theme, appDark.value), !!lateModes.value?.einkActive.value),
   isEink: () => !!lateModes.value?.einkActive.value,
   // 「我也觉得」: 收为自己的划线 (与划词划线同一份存储, 会随同步)
   adoptHighlight: async ({ index, range, text, withNote }) => {
@@ -3365,7 +3375,7 @@ onMounted(async () => {
     logFeature('reader', 'open', { format: meta.value?.format, sections: view.book?.sections?.length, layout: view.book?.rendition?.layout, ms: Math.round(performance.now() - openedAt), outcome: 'ok' })
     if (flattenToc(toc.value).length <= 1) void applySmartToc()
     // 设置了「打开图书时自动进入摸鱼模式」
-    autoEnterStealth()
+    if (readerVisible.value) autoEnterStealth()
   } catch (e: any) {
     logFeature('reader', 'open', { format: meta.value?.format, ms: Math.round(performance.now() - openedAt), outcome: 'failed', error: errorCode(e) }, 'warn')
     console.error(e)
@@ -3398,7 +3408,7 @@ onBeforeUnmount(() => {
     try { localStorage.setItem(PAGE_MEASURE_KEY, JSON.stringify(pageMeasure)) } catch { /* 忽略 */ }
   }
   stopAutoRead()
-  stopTTS()
+  if (ttsState.value !== 'stopped') stopTTS()
   modes.dispose()
   dj.dispose()
   // 背景音属于阅读场景, 离开阅读器即淡出停止
@@ -3519,7 +3529,7 @@ onBeforeUnmount(() => {
     <!-- 正文 iframe 的配色方案与外层不一致时, 浏览器给 iframe 画不透明底 (夜读摸鱼时正文后一整块黑, 2026-11-08 Win10 第 2 轮);
          外层跟随正文主题, 两边一致才保持透明 -->
     <ReaderMedia v-if="media" v-bind="media" @close="closeMedia" />
-    <div v-if="wallpaper && !modes.einkActive.value && !stealth" class="reader-wallpaper" :style="{ backgroundImage: 'url(' + wallpaper + ')', opacity: settings.readerPrefs.wallpaperOpacity / 100 }" />
+    <div v-if="wallpaper && !modes.einkActive.value && !stealth" class="reader-wallpaper" :style="{ backgroundImage: 'url(' + wallpaper + ')', opacity: panePrefs.wallpaperOpacity / 100 }" />
     <div ref="container" class="content" :style="{ colorScheme: readerDark ? 'dark' : 'light' }" />
 
     <div v-if="twoPages && settings.uiStyle === 'ink' && !stealth && !modes.einkActive.value" class="ink-fold" :class="{ dark: readerDark }" aria-hidden="true" />
@@ -3882,9 +3892,7 @@ onBeforeUnmount(() => {
       </div>
       <div class="tts-row tts-row-stacked">
         <label>{{ t('tts.sleep') }}</label>
-        <div class="seg">
-          <button v-for="c in SLEEP_CHOICES" :key="c.mode" :class="{ active: sleepMode === c.mode }" @click="setSleep(c.mode)">{{ t(c.key) }}</button>
-        </div>
+        <SleepControls :mode="sleepMode" chapter @select="setSleep" />
       </div>
       <div v-if="edgeAvailable()" class="tts-row">
         <label>{{ t('tts.engine') }}</label>
@@ -5200,7 +5208,7 @@ onBeforeUnmount(() => {
   display: none;
 }
 
-@media (max-width: 720px) {
+@container (max-width: 720px) {
   .pdf-switch-long {
     display: none;
   }
