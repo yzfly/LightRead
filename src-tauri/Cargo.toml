@@ -103,6 +103,10 @@ llama-cpp-2 = { version = "=0.1.161", default-features = false, features = ["mtm
 # 语音生成 (local_llm/tts.rs) 直接用底层接口: 安全封装不暴露它需要的指针
 llama-cpp-sys-2 = { version = "=0.1.161", default-features = false, features = ["mtmd"], optional = true }
 
+# Title bar colour (window_chrome.rs). Same version as tao uses, so nothing new is compiled in.
+[target.'cfg(target_os = "macos")'.dependencies]
+objc2-app-kit = { version = "0.3", default-features = false, features = ["std", "NSColor", "NSResponder", "NSWindow"] }
+
 # Android: C++ 运行库静态链接, APK 里不用再带 libc++_shared.so。
 [target.'cfg(target_os = "android")'.dependencies]
 # llama.cpp 在 Android 上编成动态库, 处理器后端按指令集各编一份 (dynamic-backends = GGML_CPU_ALL_VARIANTS):

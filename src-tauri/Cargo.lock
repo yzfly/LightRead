@@ -2865,6 +2865,7 @@ dependencies = [
  "llama-cpp-sys-2",
  "log",
  "nanomp3",
+ "objc2-app-kit",
  "ocr-rs",
  "rayon",
  "regex",

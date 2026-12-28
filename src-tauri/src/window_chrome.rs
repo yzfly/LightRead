@@ -74,6 +74,21 @@ mod imp {
       let _ = window.set_decorations(true);
       let _ = window.set_shadow(true);
     }
+    #[cfg(target_os = "macos")]
+    paint_title_bar(window, true);
+  }
+
+  /// macOS: the window is created transparent for stealth mode, and a transparent window has a see-through title bar.
+  /// The system window colour is dynamic, so the bar follows light and dark by itself. The page paints its own background.
+  #[cfg(target_os = "macos")]
+  pub fn paint_title_bar<R: Runtime>(window: &WebviewWindow<R>, solid: bool) {
+    let w = window.clone();
+    let _ = window.run_on_main_thread(move || {
+      let Ok(ptr) = w.ns_window() else { return };
+      let color = if solid { objc2_app_kit::NSColor::windowBackgroundColor() } else { objc2_app_kit::NSColor::clearColor() };
+      // SAFETY: tao owns this NSWindow for as long as `w` exists, and AppKit is only used on the main thread here
+      unsafe { &*ptr.cast::<objc2_app_kit::NSWindow>() }.setBackgroundColor(Some(&color));
+    });
   }
 
   /// 启动时: 设好装饰, 窗口超出所在屏幕工作区就缩进来
@@ -91,6 +106,8 @@ mod imp {
 
 #[cfg(desktop)]
 pub use imp::{apply_normal, setup};
+#[cfg(target_os = "macos")]
+pub use imp::paint_title_bar;
 
 #[tauri::command]
 pub fn window_chrome() -> ChromeInfo {

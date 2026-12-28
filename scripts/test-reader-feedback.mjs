@@ -1150,3 +1150,12 @@ test('copying part of an AI answer waits until the finger lifts', () => {
     assert.doesNotMatch(read(f), /@(?:pointerdown|touchstart)[a-z.]*="[^"]*copy/i, f)
   }
 })
+
+// Feedback 24d0d0a5, 2026-12-24 (Mac 2.23.0): the title bar showed the wallpaper. The window is transparent for stealth
+// mode, so the bar needs its own background, except while stealth mode is on.
+test('the Mac title bar is solid outside stealth mode', () => {
+  const chrome = read('src-tauri/src/window_chrome.rs')
+  assert.match(chrome.slice(chrome.indexOf('pub fn apply_normal')), /^[\s\S]*?paint_title_bar\(window, true\);\s*\n {2}\}/)
+  assert.match(chrome, /if solid \{ objc2_app_kit::NSColor::windowBackgroundColor\(\) \} else/)
+  assert.match(read('src-tauri/src/stealth.rs'), /set_decorations\(false\)[\s\S]{0,200}paint_title_bar\(window, false\)/)
+})

@@ -254,6 +254,8 @@ mod imp {
     let s = saved.as_mut().expect("saved state");
     window.set_decorations(false).map_err(|e| e.to_string())?;
     let _ = window.set_shadow(false);
+    #[cfg(target_os = "macos")]
+    crate::window_chrome::paint_title_bar(window, false);
     if first {
       // 去掉边框之后再套用上次摸鱼的位置大小 (内容区大小, 无边框时即窗口大小)
       if let Some(b) = options.bounds.filter(|b| bounds_visible(b, &screens(window))) {
