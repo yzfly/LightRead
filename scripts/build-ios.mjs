@@ -94,8 +94,8 @@ const iconSet = join(project, 'Assets.xcassets/AppIcon.appiconset')
 const icons = readdirSync(iconSource).filter(file => file.endsWith('.png'))
 if (!icons.length || !existsSync(iconSet)) throw new Error(`缺少 ${iconSource} 或 ${iconSet}`)
 for (const file of icons) {
-  // App Store 拒收带透明通道的图标 (2.11.1 首次上传被拒); 重新生成用 scripts/build-ios-icons.mjs
-  if (pngHasAlpha(readFileSync(join(iconSource, file)))) throw new Error(`${iconSource}/${file} 带透明通道, iOS 图标必须不透明: node scripts/build-ios-icons.mjs`)
+  // App Store 拒收带透明通道的图标 (2.11.1 首次上传被拒); 重新生成用 scripts/build-icons.mjs
+  if (pngHasAlpha(readFileSync(join(iconSource, file)))) throw new Error(`${iconSource}/${file} 带透明通道, iOS 图标必须不透明: node scripts/build-icons.mjs`)
   cpSync(join(iconSource, file), join(iconSet, file))
 }
 for (const file of readdirSync(iconSet).filter(file => file.endsWith('.png'))) {

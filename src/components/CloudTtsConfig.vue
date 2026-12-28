@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, ref, watch } from 'vue'
+import { computed, nextTick, onBeforeUnmount, ref, watch } from 'vue'
 import AppSelect from './AppSelect.vue'
 import DraftInput from './DraftInput.vue'
 import { useSettings } from '../stores/settings'
@@ -15,9 +15,11 @@ const CUSTOM = '__custom__'
 
 const service = computed<CloudService>({
   get: () => cloudServiceOf(settings),
-  set: value => {
+  set: async value => {
     // 正在填的 Key 先存进当前服务商，再切换
     ;(document.activeElement as HTMLElement | null)?.blur?.()
+    // The field gets its saved value back on the next tick; switching earlier would leave this key in the next service
+    await nextTick()
     applyCloudService(settings, value)
   },
 })

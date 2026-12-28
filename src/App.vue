@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import inkMark from './assets/ink-mark.svg'
 import ListeningOutlet from './components/ListeningOutlet.vue'
 import { pingUsage } from './services/usageStats'
 import { localVoiceOffered, refreshLocalLlm } from './services/localLlm'
@@ -163,17 +164,8 @@ const settingsNav = { path: '/settings', labelKey: 'nav.settings', icon: 'M9 3h6
       <aside v-if="!immersive" class="sidebar" :style="{ '--sidebar-w': `${sidebarWidth}px` }">
         <ColumnResizer v-model="sidebarWidth" class="sidebar-resizer" v-bind="sidebarRange(chineseUi)" :label="t('nav.resize')" />
         <div class="logo" aria-hidden="true">
-          <svg viewBox="0 0 48 48" width="30" height="30">
-            <defs>
-              <linearGradient id="logo-bg" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#3B82FF" /><stop offset="1" stop-color="#0F4FE3" /></linearGradient>
-            </defs>
-            <rect width="48" height="48" rx="11" fill="url(#logo-bg)" />
-            <g transform="translate(24 25.6) scale(1.5) translate(-12 -12.4)">
-              <path d="M11.25 6.2C9.3 4.9 6.6 4.4 3 4.6v13.9c3.5-.2 6.2.3 8.25 1.6z" fill="#fff" />
-              <path d="M12.75 6.2c1.95-1.3 4.65-1.8 8.25-1.6v13.9c-3.5-.2-6.2.3-8.25 1.6z" fill="#fff" fill-opacity=".78" />
-            </g>
-            <path d="M37 7.2c0 2.6.9 3.5 3.5 3.5-2.6 0-3.5.9-3.5 3.5 0-2.6-.9-3.5-3.5-3.5 2.6 0 3.5-.9 3.5-3.5z" fill="#FFC53D" />
-          </svg>
+          <img v-if="settings.uiStyle === 'ink'" class="logo-ink" :src="inkMark" alt="" />
+          <img v-else src="/favicon.svg" width="30" height="30" alt="" />
           <span class="logo-text">{{ t('app.name') }}</span>
         </div>
         <nav class="nav" :aria-label="t('nav.mainAria')">
@@ -295,7 +287,7 @@ const settingsNav = { path: '/settings', labelKey: 'nav.settings', icon: 'M9 3h6
   padding: 0 8px;
   margin-bottom: 14px;
 }
-.logo svg {
+.logo img {
   flex-shrink: 0;
 }
 .logo-text {

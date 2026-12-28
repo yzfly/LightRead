@@ -1,0 +1,116 @@
+/* Ink in the App: a black top with one white sheet under it. Tokens: styles/ink-tokens.css, rules: docs/design/ink.md.
+ * Parts of the black top carry the class ink-frame, which only means something in Ink. */
+:root[data-ui='ink'] {
+  --font-display: var(--ink-serif);
+  --ink-corner: 22px;
+}
+:root[data-ui='ink'] .shell:not(.immersive) {
+  background: var(--ink-frame);
+}
+:root[data-ui='ink'] .shell:not(.immersive) > .main {
+  border-radius: var(--ink-corner) var(--ink-corner) 0 0;
+  background: var(--bg);
+}
+/* Pages that start with the black top: no second, slightly different edge behind it */
+:root[data-ui='ink'] .shell:not(.immersive) > .main:has(> .library > .toolbar:not([style*='none']), > .stats) {
+  border-radius: 0;
+}
+:root[data-ui='ink'] .logo-ink {
+  width: 30px;
+  flex-shrink: 0;
+}
+:root[data-ui='ink'] :is(.main h1, .logo-text, .resume-title, .card.today .ring-value .n) {
+  font-family: var(--ink-serif);
+  font-weight: var(--fw-semibold);
+}
+
+/* The sheet's rounded top corners, cut out of the black part above it */
+:root[data-ui='ink'] :is(.library .toolbar, .library .resume, .stats .card.today)::after {
+  content: '';
+  position: absolute;
+  z-index: 1;
+  left: 0;
+  right: 0;
+  top: 100%;
+  height: var(--ink-corner);
+  /* Two corner pieces and nothing between them: a clipped shadow leaves a hairline on phones with a fractional pixel ratio */
+  background:
+    radial-gradient(circle at 100% 100%, transparent calc(var(--ink-corner) - 0.5px), var(--ink-frame) var(--ink-corner)) left top / var(--ink-corner) 100% no-repeat,
+    radial-gradient(circle at 0 100%, transparent calc(var(--ink-corner) - 0.5px), var(--ink-frame) var(--ink-corner)) right top / var(--ink-corner) 100% no-repeat;
+  pointer-events: none;
+}
+
+/* Library */
+:root[data-ui='ink'] .library .toolbar {
+  background: var(--ink-frame);
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
+}
+@media (max-width: 720px) {
+  :root[data-ui='ink'] .library .resume {
+    position: relative;
+    max-width: none;
+    margin: -18px calc(-1 * var(--page-x)) calc(var(--ink-corner) + var(--space-2));
+    padding: var(--space-3) var(--page-x) var(--space-5);
+    border-radius: 0;
+    background: var(--ink-frame) url('../../assets/ink-mark.svg') no-repeat right var(--page-x) top var(--space-2) / 92px auto;
+    box-shadow: none;
+  }
+  :root[data-ui='ink'] .library .resume.cover-only {
+    width: auto;
+  }
+  :root[data-ui='ink'] .library .resume :is(.resume-eyebrow, .resume-title, .resume-author) {
+    padding-right: 104px;
+  }
+}
+@media (min-width: 721px) {
+  :root[data-ui='ink'] .library .resume {
+    background: var(--ink-frame) url('../../assets/ink-mark.svg') no-repeat right var(--space-5) top var(--space-4) / 92px auto;
+    box-shadow: none;
+  }
+  :root[data-ui='ink'] .library .resume::after {
+    display: none;
+  }
+  :root[data-ui='ink'] .library .toolbar {
+    margin-bottom: var(--space-8);
+  }
+  :root[data-ui='ink'] .sidebar .nav-item.router-link-active::before {
+    display: none;
+  }
+}
+:root[data-ui='ink'] .library .resume .resume-title {
+  font-size: var(--fs-title);
+}
+:root[data-ui='ink'] .library .resume .resume-track {
+  height: 2px;
+}
+
+/* Reading record */
+:root[data-ui='ink'] .stats .page-head {
+  margin: calc(-1 * var(--page-top)) calc(-1 * var(--page-x)) 0;
+  padding: var(--page-top) var(--page-x) var(--space-2);
+  background: var(--ink-frame);
+}
+:root[data-ui='ink'] .stats .card.today {
+  position: relative;
+  margin: 0 calc(-1 * var(--page-x)) var(--space-2);
+  padding: var(--space-3) var(--page-x) var(--space-5);
+  border: none;
+  border-radius: 0;
+  box-shadow: none;
+}
+
+/* Reading: solid bars, book text must not show through black */
+:root[data-ui='ink'] .reader > .bar {
+  background: var(--ink-frame);
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
+}
+
+/* Selected means solid */
+:root[data-ui='ink'] :is(.segmented, .shelf-filters) button.active,
+:root[data-ui='ink'] :is(.tag-chip, .paper-chip).active {
+  border-color: var(--brand);
+  background: var(--brand);
+  color: var(--on-brand);
+}

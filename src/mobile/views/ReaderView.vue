@@ -60,6 +60,7 @@ import { autoReadMotion, autoSpeedKey, stepAutoSpeed } from '../../services/auto
 import { AutoScrollClock } from '../../services/autoScroll.ts'
 import { rateText } from '../../services/ttsRate.ts'
 import { toast } from '../../services/toast.ts'
+import { hideOneHandTip, showOneHandTip } from '../services/oneHandTip'
 import { t } from '../../i18n/index.ts'
 import { siteUrlForRepoPath } from '../../services/siteLinks.ts'
 import { matchesMQ, MQ } from '../../composables/useMediaQuery.ts'
@@ -2768,19 +2769,6 @@ function handleTapZone(x: number, y: number, rect: DOMRect) {
 const tapGate = createDoubleTap()
 onBeforeUnmount(() => tapGate.cancel())
 
-/** 第一次用单手翻页时说明一次手势 (每台设备一次) */
-const ONE_HAND_TIP_KEY = 'lightread.oneHandTip'
-let hideOneHandTip: (() => void) | undefined
-function showOneHandTip() {
-  try {
-    if (localStorage.getItem(ONE_HAND_TIP_KEY)) return
-    localStorage.setItem(ONE_HAND_TIP_KEY, '1')
-  } catch {
-    return
-  }
-  hideOneHandTip = toast(t('reader.oneHandTip'))
-}
-
 /**
  * 页眉页脚 (章节名 / 进度那条带) 在正文 iframe 之外, 点这里的事件落在 foliate-view 上,
  * 原本什么也不发生; 手机上拇指常点到页面最下沿, 按与正文相同的分区处理
@@ -3502,7 +3490,7 @@ onBeforeUnmount(() => {
   view?.remove()
 })
 /** 打开任何面板就收起单手翻页提示, 免得盖住面板标题 (sheetOpen 依赖 modes / dj, 所以放在最后) */
-watch(() => sheetOpen.value || jumpOpen.value, open => { if (open) hideOneHandTip?.() })
+watch(() => sheetOpen.value || jumpOpen.value, open => { if (open) hideOneHandTip() })
 </script>
 
 <template>
@@ -3886,7 +3874,7 @@ watch(() => sheetOpen.value || jumpOpen.value, open => { if (open) hideOneHandTi
     />
 
     <!-- 听书面板 -->
-    <div v-if="ttsPanel" class="tts-panel card" role="dialog" :aria-label="t('tts.title')">
+    <div v-if="ttsPanel" class="tts-panel card ink-frame" role="dialog" :aria-label="t('tts.title')">
       <div class="tts-head">
         <strong>{{ t('tts.title') }}</strong>
         <span v-if="ttsBuffering" class="tts-buffering">{{ bufferingText() }}</span>

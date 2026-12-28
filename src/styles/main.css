@@ -397,7 +397,7 @@ html.lr-chrome .shell:not(.immersive) .main .transfer {
     height: var(--control-h);
     margin-bottom: var(--space-3);
   }
-  html.lr-chrome .sidebar > .logo svg {
+  html.lr-chrome .sidebar > .logo img {
     width: var(--icon-btn);
     height: var(--icon-btn);
   }

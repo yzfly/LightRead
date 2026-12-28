@@ -120,9 +120,11 @@ const systemRows = computed<VoiceRow[]>(() => [
 // ---- API ----
 const service = computed<CloudService>({
   get: () => cloudServiceOf(settings),
-  set: value => {
+  set: async value => {
     // 正在填的 Key 先存进当前服务商，再切换
     ;(document.activeElement as HTMLElement | null)?.blur?.()
+    // The field gets its saved value back on the next tick; switching earlier would leave this key in the next service
+    await nextTick()
     applyCloudService(settings, value)
   },
 })

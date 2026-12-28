@@ -826,7 +826,7 @@ async function batchClearTags() {
     @drop.prevent="onDrop"
     @click="importMenu = false"
   >
-    <header v-show="!(phone && manageMode)" class="toolbar">
+    <header v-show="!(phone && manageMode)" class="toolbar ink-frame">
       <div class="heading">
         <h1 class="library-tabs" :aria-label="t('library.title')">
           <router-link to="/library" replace>{{ t('library.books') }}</router-link>

@@ -1083,3 +1083,57 @@ test('a PDF is read aloud without a pause at every line end', async () => {
     assert.match(read(`${dir}/PaperReaderView.vue`), /pdm \? pdfSpeechText\(pdm\.pageText\(n - 1\)\)/)
   }
 })
+
+// Feedback 488bc509, 2026-12-27 (App 2.27.0): a key entered for one Xiaomi MiMo service showed up in all four, although
+// they do not accept each other's keys. Bailian (Beijing / Singapore) and MiniMax (China / Global) had the same flaw.
+test('each speech service with its own address keeps its own key', async () => {
+  const { applyCloudService, buildCloudRequest, CLOUD_SERVICES, cloudKeyField, normalizeCloudKeys } = await import('../src/services/cloudTts.ts')
+  const { SETTINGS_SYNC_SPEC } = await import('../src/services/sync/settingsSync.ts')
+  const fresh = () => ({
+    cloudTtsProvider: 'minimax', minimaxRegion: 'cn', bailianRegion: 'cn', mimoRegion: 'api', cloudTtsKeys: {}, doubaoAppId: '', customUrl: 'https://tts.example.org/v1', customModel: 'm', customVoice: 'v',
+    minimaxModel: '', openaiModel: '', ...Object.fromEntries(['minimax', 'doubao', 'bailian', 'mimo', 'openai'].flatMap(p => [[`${p}ApiKey`, ''], [`${p}Voice`, '']])), customApiKey: '',
+  })
+  const s = fresh(), key = () => s[cloudKeyField(s.cloudTtsProvider)]
+  // Enter a key everywhere: a service nobody filled in stays empty
+  for (const { value } of CLOUD_SERVICES) { applyCloudService(s, value); assert.equal(key(), '', `${value} starts empty`); s[cloudKeyField(s.cloudTtsProvider)] = `key-${value}` }
+  // Any order, also from one provider straight to another region of the next
+  for (const { value } of [...CLOUD_SERVICES].reverse().concat(CLOUD_SERVICES)) { applyCloudService(s, value); assert.equal(buildCloudRequest(s, '正文', 1).apiKey, `key-${value}`) }
+  applyCloudService(s, 'mimo-cn'); s.mimoApiKey = ''; applyCloudService(s, 'mimo'); applyCloudService(s, 'mimo-cn')
+  assert.equal(key(), '', 'a deleted key does not come back')
+  // An update keeps the key with the service it was entered for
+  const old = { ...fresh(), cloudTtsProvider: 'mimo', mimoRegion: 'cn', mimoApiKey: 'tp-old' }
+  delete old.cloudTtsKeys
+  applyCloudService(old, 'mimo-cn'); assert.equal(old.mimoApiKey, 'tp-old', 'choosing the same service changes nothing')
+  applyCloudService(old, 'mimo'); assert.equal(old.mimoApiKey, '')
+  applyCloudService(old, 'mimo-cn'); assert.equal(old.mimoApiKey, 'tp-old')
+  // Keys are only synced when the reader syncs passwords, and damaged data is dropped
+  assert.equal(SETTINGS_SYNC_SPEC.cloudTtsKeys, 'secret')
+  assert.deepEqual(normalizeCloudKeys({ 'mimo-cn': 'a', x: 'b', mimo: 3 }), { 'mimo-cn': 'a' })
+  assert.deepEqual(normalizeCloudKeys(null), {})
+})
+
+// Feedback 09f56b9d, 2026-12-27 (App 2.27.0): the three-minute guide said to tap the middle for the toolbar, but in the App
+// every tap turns the page and a double tap opens the toolbar.
+test('the quick start describes taps the way each platform works', () => {
+  const step = read('docs/manual/README.md').split('\n').find(l => l.startsWith('2. 点封面'))
+  assert.match(step, /手机.*双击/)
+  assert.match(step, /右滑/)
+  assert.match(step, /电脑.*中间/)
+})
+
+// Same report: the hint that explains the gestures appeared only in the e-book reader, never in a PDF, where a tap turns the page too.
+test('the App explains one-handed page turns in every reader that uses them', () => {
+  for (const view of ['ReaderView', 'PaperReaderView']) {
+    const s = read(`src/mobile/views/${view}.vue`)
+    assert.match(s, /showOneHandTip\(\)\s*\n\s*tapGate\.tap\(/, view)
+  }
+})
+
+// Same report: a key still being typed when another service is chosen belongs to the service being left. The field saves
+// it on blur, but Vue passes the saved value back only on the next tick; switching before that left the typed key in the
+// field of the next service, which then saved it as its own.
+test('a key being typed does not move on to the next speech service', () => {
+  for (const file of ['src/components/CloudTtsConfig.vue', 'src/mobile/components/VoicePickerSheet.vue']) {
+    assert.match(read(file), /blur\?\.\(\)\s*\n(?:\s*\/\/[^\n]*\n)*\s*await nextTick\(\)\s*\n\s*applyCloudService\(settings, value\)/, file)
+  }
+})

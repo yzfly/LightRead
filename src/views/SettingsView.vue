@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { UI_STYLE_OPTIONS } from '../services/uiStyle'
 import { localeTag, LOCALES } from '../i18n/locale.ts'
 import { askConfirm } from '../services/confirm'
 import AppSelect from '../components/AppSelect.vue'
@@ -557,7 +558,7 @@ function closePhonePage() {
 }
 watch(phonePage, () => nextTick(() => scroller?.scrollTo({ top: 0 })))
 
-const phoneSheet = ref<'' | 'appearance' | 'language' | 'goal' | 'pdf' | 'backup'>('')
+const phoneSheet = ref<'' | 'appearance' | 'uiStyle' | 'language' | 'goal' | 'pdf' | 'backup'>('')
 const appearanceLabel = computed(() => t(APPEARANCE_OPTIONS.find(o => o.value === settings.appearance)?.labelKey ?? 'settings.appearanceSystem'))
 const GOAL_PRESETS = [0, 10, 15, 20, 30, 45, 60, 90, 120]
 const goalOptions = computed(() => [...new Set([...GOAL_PRESETS, settings.dailyGoalMinutes])].sort((a, b) => a - b))
@@ -966,6 +967,11 @@ const APPEARANCE_OPTIONS = [
           <span class="pl-text"><span class="pl-title">{{ t('settings.appearance') }}</span></span>
           <span class="pl-value">{{ appearanceLabel }}</span><svg class="pl-chev" viewBox="0 0 24 24" width="16" height="16" aria-hidden="true"><path fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" d="m9 6 6 6-6 6"/></svg>
         </button>
+        <button type="button" class="pl-row" @click="phoneSheet = 'uiStyle'">
+          <span class="pl-ico tone-ink" aria-hidden="true"><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 19c-2-1.600-5-2.200-8.500-2v-3C7 13.800 10 14.400 12 16c2-1.600 5-2.200 8.500-2v3c-3.500-.2-6.500.4-8.500 2zM12 16c-.2-5 .8-9 4-12"/></svg></span>
+          <span class="pl-text"><span class="pl-title">{{ t('settings.uiStyle') }}</span></span>
+          <span class="pl-value">{{ t(settings.uiStyle === 'ink' ? 'settings.uiStyleInk' : 'settings.uiStyleClassic') }}</span><svg class="pl-chev" viewBox="0 0 24 24" width="16" height="16" aria-hidden="true"><path fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" d="m9 6 6 6-6 6"/></svg>
+        </button>
         <div v-if="windowChrome.custom" class="pl-row pl-sub">
           <span class="pl-text"><span class="pl-title">{{ t('settings.windowZoom') }}</span></span>
           <AppSelect v-model="settings.windowZoom" class="window-zoom" :options="WINDOW_ZOOM_OPTIONS" :aria-label="t('settings.windowZoom')" />
@@ -1354,6 +1360,21 @@ const APPEARANCE_OPTIONS = [
             <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path :d="opt.icon" /></svg>
             {{ t(opt.labelKey) }}
           </button>
+        </div>
+      </div>
+      <div class="row">
+        <div class="row-text">
+          <div class="row-title">{{ t('settings.uiStyle') }}</div>
+          <div class="row-desc">{{ t('settings.uiStyleDesc') }}</div>
+        </div>
+        <div class="segmented" role="group" :aria-label="t('settings.uiStyle')">
+          <button
+            v-for="opt in UI_STYLE_OPTIONS"
+            :key="opt.value"
+            :aria-pressed="settings.uiStyle === opt.value"
+            :class="{ active: settings.uiStyle === opt.value }"
+            @click="settings.uiStyle = opt.value"
+          >{{ t(opt.labelKey) }}</button>
         </div>
       </div>
       <div v-if="windowChrome.custom" class="row">
@@ -1966,6 +1987,22 @@ const APPEARANCE_OPTIONS = [
           @click="pickSheet(() => (settings.appearance = opt.value))"
         >
           <span class="ps-ico" aria-hidden="true"><svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path :d="opt.icon" /></svg></span>
+          <span class="ps-label">{{ t(opt.labelKey) }}</span><svg class="ps-tick" viewBox="0 0 24 24" width="20" height="20" aria-hidden="true"><path fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" d="m5 12.5 4.5 4.5L19 7.5"/></svg>
+        </button>
+      </div>
+    </AppModal>
+    <AppModal v-if="phoneSheet === 'uiStyle'" :title="t('settings.uiStyle')" :description="t('settings.uiStyleDesc')" @close="phoneSheet = ''">
+      <div class="ps-list" role="radiogroup" :aria-label="t('settings.uiStyle')">
+        <button
+          v-for="opt in UI_STYLE_OPTIONS"
+          :key="opt.value"
+          type="button"
+          role="radio"
+          class="ps-row"
+          :class="{ on: settings.uiStyle === opt.value }"
+          :aria-checked="settings.uiStyle === opt.value"
+          @click="pickSheet(() => (settings.uiStyle = opt.value))"
+        >
           <span class="ps-label">{{ t(opt.labelKey) }}</span><svg class="ps-tick" viewBox="0 0 24 24" width="20" height="20" aria-hidden="true"><path fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" d="m5 12.5 4.5 4.5L19 7.5"/></svg>
         </button>
       </div>

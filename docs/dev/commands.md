@@ -19,6 +19,7 @@ Restart `vite preview` after every `vite build`: the Cloudflare plugin caches th
 |---|---|
 | Release gates | `test:reader-feedback`, `corpus:fetch` + `test:format-corpus`, `check:i18n-keys`, `check:locales`, `check:style-tokens` |
 | Smoke | `npm run build && npx vite preview --port 4173 --strictPort &` then `e2e` (~35 steps), `e2e:mobile` (15 phones; `STRICT=1` fails on errors) |
+| Interface styles | `test:ui-style`, `e2e:ui-style` (also with `E2E_MOBILE=1`), see [ink.md](../design/ink.md) |
 | Book colours | `e2e:highlight-style`, see [reader-color-compat.md](../reader-color-compat.md) |
 | AI | `scripts/test-custom-ai-feedback.mjs`, `test:ai-prompts`, `test:local-chat`, `test:key-words`, `test:paper-agent`, `test:paper-context`, `e2e:ai-prompts` |
 | Translation | `test:translate`, `test:bilingual`, `test:book-translate`, `e2e:translate`, `e2e:book-translate`, `e2e:book-translate-api` |
@@ -45,6 +46,7 @@ Rust: `cargo test --manifest-path src-tauri/Cargo.toml <filter>` with `agent`, `
 | Chinese lexicon | `node scripts/build-zh-lexicon.mjs` |
 | Terminology | `node scripts/build-terminology.mjs`; `npm run audit:keywords` shows the effect, it is not an accuracy test |
 | Desktop headings | `scripts/build-ui-font.sh` (font subset holds only characters used in the UI) |
+| Page titles, for Ink | `scripts/build-ink-font.sh` (subset of Noto Serif SC) |
 | Source indexes | `scripts/build-philosophy-index.mjs` (~5 min), `scripts/build-wendian-index.mjs` (~17 min, ≤1 request/s, never the site's search), `scripts/build-booklists.mjs` |
 | Fewer raw style values | `node scripts/check-style-tokens.mjs --update` |
 | Readers' group QR code (valid 7 days) | `node scripts/publish-community.mjs <qr.png> --expires YYYY-MM-DD [--wechat ID]`; crop to the code first |

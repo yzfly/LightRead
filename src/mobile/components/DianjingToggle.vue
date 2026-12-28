@@ -17,7 +17,7 @@ import { useSettings } from '../../stores/settings'
 import type { Dianjing } from '../../composables/useDianjing'
 import AppModal from '../../components/AppModal.vue'
 import { GUIDE_COLORS, GUIDE_COLOR_DEFAULT, guideAccent } from '../../services/readingModes/wordGuideIntensity'
-import { READER_THEMES, resolveReaderTheme, resolveReaderColors } from '../../services/readerTheme'
+import { readerThemeColors, resolveReaderTheme, resolveReaderColors } from '../../services/readerTheme'
 import { resolvedTheme } from '../../services/appearance'
 import type { DjLevel } from '../../services/dianjing/level'
 
@@ -222,7 +222,7 @@ const previewParts = computed(() => [
               :aria-checked="guideColor === c.id"
               :title="t(c.key)"
               :aria-label="t(c.key)"
-              :style="{ '--sw': guideAccent(c.id, swatchTheme), '--swbg': READER_THEMES[swatchTheme].bg }"
+              :style="{ '--sw': guideAccent(c.id, swatchTheme), '--swbg': readerThemeColors(swatchTheme).bg }"
               @click="settings.readingMode.wordGuide.color = c.id"
             >
               <span class="dj-swatch-dot" aria-hidden="true">文</span>

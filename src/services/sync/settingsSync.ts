@@ -34,6 +34,8 @@ export const SETTINGS_SYNC_SPEC: SettingsSpec = {
   version: LOCAL,
   language: SYNC,
   appearance: SYNC,
+  /** Chosen by hand on each device: picking Ink on the phone must not restyle the computer */
+  uiStyle: LOCAL,
   windowZoom: LOCAL,
   sidebarWidth: LOCAL,
   settingsNavWidth: LOCAL,
@@ -120,6 +122,7 @@ export const SETTINGS_SYNC_SPEC: SettingsSpec = {
   customUrl: SECRET,
   mimoRegion: SECRET,
   mimoApiKey: SECRET,
+  cloudTtsKeys: SECRET,
   mimoVoice: SYNC,
   openaiModel: SYNC,
   openaiVoice: SYNC,

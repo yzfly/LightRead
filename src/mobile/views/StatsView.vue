@@ -92,7 +92,7 @@ const showHow = ref(false)
 
 <template>
   <div class="stats">
-    <header class="page-head">
+    <header class="page-head ink-frame">
       <h1>{{ t('stats.title') }}</h1>
       <button
         type="button"

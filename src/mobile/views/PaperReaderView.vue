@@ -96,6 +96,7 @@ import { useReadingTimer } from '../../composables/useReadingTimer'
 import { usePortraitView } from '../../composables/usePortraitView'
 import { effectivePdfLayout } from '../../services/portraitLayout'
 import { toast } from '../../services/toast'
+import { hideOneHandTip, showOneHandTip } from '../services/oneHandTip'
 import { printPdf, revealStoredBook, savePdfAs } from '../../services/pdfFileActions'
 import {
   listenErrorKey,
@@ -3920,6 +3921,8 @@ const phoneOverlayOpen = () =>
   phoneSheetOpen.value || phoneMore.value || phoneJump.value || pdfSearchOpen.value || autoPanel.value
   || !!rightTab.value || !!activeAnnotation.value || propertiesOpen.value
 
+watch(phoneOverlayOpen, open => { if (open) hideOneHandTip() })
+
 function showPhoneBars(autoHide = false) {
   phoneBars.value = true
   clearTimeout(phoneBarsTimer)
@@ -3975,6 +3978,7 @@ function phoneTap(e: MouseEvent) {
     ?.getBoundingClientRect()
   // 单手翻页 (翻页模式): 单击下一页 (工具栏开着时只收起), 双击呼出 / 收起工具栏
   if (box && oneHandPaged() && !autoReading.value) {
+    showOneHandTip()
     tapGate.tap(e.clientX, e.clientY, Date.now(), () => {
       if (phoneBars.value) hidePhoneBars()
       else {

@@ -1,4 +1,5 @@
 import { asLocale, matchLocale, type Locale } from '../i18n/locale.ts'
+import { normalizeUiStyle, type UiStyle } from '../services/uiStyle.ts'
 import { SETTINGS_NAV_WIDTH, SIDEBAR_WIDTH } from '../services/columnWidths.ts'
 import { holderOf, releasePreset } from '../services/readingModes/presets.ts'
 import { bookLayout, setBookLayout, changeBookLayout, layoutUnderModes, readerWithoutModes, type GridAction, type MarginField } from '../services/bookTypography.ts'
@@ -17,7 +18,7 @@ import { BASIC_MARK_DEFAULT, migrateLevel, normalizeLevel, savedBasicMark, type 
 import { LOCAL_AI_PROVIDER } from '../services/localChatCore.ts'
 import type { FirstLineIndent } from '../services/firstLineIndent.ts'
 import { normalizeAiPrompts, type AiPrompt } from '../services/aiPrompts.ts'
-import { moveOpenAiSpeech } from '../services/cloudTts.ts'
+import { moveOpenAiSpeech, normalizeCloudKeys } from '../services/cloudTts.ts'
 import { edgeTtsOffered } from '../services/distribution.ts'
 
 export interface AiProfile {
@@ -275,6 +276,8 @@ export interface SettingsState {
   language: Locale
   /** 界面外观: 跟随系统 / 浅色 / 深色 (阅读正文主题另由 reader.theme 控制) */
   appearance: 'system' | 'light' | 'dark'
+  /** Interface style; a new design is only ever used after someone picks it here (services/uiStyle.ts) */
+  uiStyle: UiStyle
   windowZoom: number
   /** Desktop column widths in px, dragged by the reader (services/columnWidths.ts) */
   sidebarWidth: number
@@ -332,6 +335,7 @@ export interface SettingsState {
   mimoRegion: 'api' | 'cn' | 'sgp' | 'ams'
   mimoVoice: string
   mimoApiKey: string
+  cloudTtsKeys: Record<string, string>
   openaiModel: string
   openaiVoice: string
   /** The reader's OpenAI key: reading aloud and the voice conversation in the AI chat */
@@ -435,6 +439,7 @@ const defaults: SettingsState = {
   version: SETTINGS_VERSION,
   language: 'zh',
   appearance: 'system',
+  uiStyle: 'classic',
   windowZoom: 100,
   sidebarWidth: SIDEBAR_WIDTH.initial,
   settingsNavWidth: SETTINGS_NAV_WIDTH.initial,
@@ -504,6 +509,7 @@ const defaults: SettingsState = {
   mimoRegion: 'api',
   mimoVoice: '冰糖',
   mimoApiKey: '',
+  cloudTtsKeys: {},
   openaiModel: 'gpt-realtime-2.1-mini',
   openaiVoice: 'marin',
   openaiApiKey: '',
@@ -692,8 +698,10 @@ function load(): SettingsState {
     }
     if (!['codex', 'claude', 'pi'].includes(merged.paperAgentEngine)) merged.paperAgentEngine = 'pi'
     if (!['system', 'light', 'dark'].includes(merged.appearance)) merged.appearance = 'system'
+    merged.uiStyle = normalizeUiStyle(merged.uiStyle)
     merged.aiPrompts = normalizeAiPrompts(merged.aiPrompts)
     merged.aiProfiles = normalizeAiProfiles(merged.aiProfiles)
+    merged.cloudTtsKeys = normalizeCloudKeys(merged.cloudTtsKeys)
     if (typeof merged.aiInitialPrompt !== 'string') merged.aiInitialPrompt = ''
     for (const engine of ['codex', 'claude', 'pi'] as const) {
       if (typeof merged.paperAgentExecutables[engine] !== 'string') merged.paperAgentExecutables[engine] = ''

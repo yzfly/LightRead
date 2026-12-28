@@ -698,6 +698,8 @@ function updateMarginals() {
 const pageInfo = ref<PagePosition | null>(null)
 /** 固定版式 (漫画 / 版式 EPUB): 页数固定, 不需要「随排版变化」的提示 */
 const fixedLayout = ref(false)
+/** Two pages side by side: the Ink interface draws the fold between them */
+const twoPages = ref(false)
 /** EPUB 自带纸书页码 (page-list) 时的当前页标签 */
 const printPage = ref('')
 /** 本章 (按目录) 剩余页; null 为未知 */
@@ -849,6 +851,7 @@ function updatePages(detail: any) {
   // 固定版式 (漫画 / 版式 EPUB): 一个分节就是一页
   fixedLayout.value = !!view.isFixedLayout
   if (view.isFixedLayout) {
+    twoPages.value = false
     const total = view.book?.sections?.length || 1
     pageInfo.value = { current: index + 1, last: index + 1, total, sectionLeft: total - index - 1 }
     chapterLeft.value = null
@@ -857,6 +860,7 @@ function updatePages(detail: any) {
   if (!secSizes.length) return
   const scrolled = !!r.scrolled
   const per = scrolled ? 1 : Math.max(1, Number(r.columnCount) || 1)
+  twoPages.value = per === 2
   const size = Number(r.size) || 0
   let screens = 0
   let screen = 1
@@ -3518,6 +3522,7 @@ onBeforeUnmount(() => {
     <div v-if="wallpaper && !modes.einkActive.value && !stealth" class="reader-wallpaper" :style="{ backgroundImage: 'url(' + wallpaper + ')', opacity: settings.readerPrefs.wallpaperOpacity / 100 }" />
     <div ref="container" class="content" :style="{ colorScheme: readerDark ? 'dark' : 'light' }" />
 
+    <div v-if="twoPages && settings.uiStyle === 'ink' && !stealth && !modes.einkActive.value" class="ink-fold" :class="{ dark: readerDark }" aria-hidden="true" />
     <div v-if="loading" class="state">
       <PdfConvertProgress v-if="conversion" :progress="conversion" @original="ebook.viewOriginalNow" />
       <template v-else>{{ t('reader.opening') }}</template>

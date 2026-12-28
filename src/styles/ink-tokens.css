@@ -1,0 +1,71 @@
+/* Ink (墨): the black, white and grey interface style. Rules: docs/design/ink.md.
+ * Everything here hangs off <html data-ui="ink"> (services/uiStyle.ts), set only when someone picks Ink in Settings,
+ * so the classic interface is not touched. Shared by desktop and App; layout is in ink-desktop.css and mobile/styles/ink.css.
+ * Covers, highlights, danger and warning keep their colour. */
+:root[data-ui='ink'] {
+  --ink-frame: #0a0a0b;
+  --ink-serif: 'Songti SC', 'Noto Serif CJK SC', 'Noto Serif SC', 'Source Han Serif SC', 'Source Han Serif CN', 'STZhongsong', serif;
+
+  --brand: #111113; --brand-hover: #2e2e31; --brand-active: #000000; --brand-light: #ececee; --on-brand: #ffffff;
+  --brand-soft: rgba(17, 17, 19, 0.07);
+  --bg: #ffffff; --card: #ffffff; --surface-2: #f3f3f4; --surface-3: #e2e2e4;
+  --text: #111113; --text-2: #4c4c50; --text-3: #6c6c71;
+  --border: #e4e4e6; --border-strong: #c9c9cc;
+  --overlay: rgba(0, 0, 0, 0.52);
+  --skeleton: #ececee;
+  --success: #111113; --success-soft: rgba(17, 17, 19, 0.07);
+  --cover-paper-0: #1b1b1d; --cover-ink-0: #f4f4f5; --cover-paper-1: #dededf; --cover-ink-1: #1b1b1d;
+  --cover-paper-2: #77777c; --cover-ink-2: #ffffff; --cover-paper-3: #f1f1f2; --cover-ink-3: #2b2b2e;
+  --cover-paper-4: #434347; --cover-ink-4: #f1f1f2; --cover-paper-5: #c6c6c9; --cover-ink-5: #1b1b1d;
+  --shadow-sm: 0 1px 2px rgba(0, 0, 0, 0.08);
+  --shadow: none;
+  --cover-shadow: 0 0 0 0.5px rgba(0, 0, 0, 0.14), 0 10px 20px -10px rgba(0, 0, 0, 0.38);
+}
+:root[data-ui='ink'][data-theme='dark'] {
+  --brand: #ffffff; --brand-hover: #dededf; --brand-active: #c9c9cc; --brand-light: #2c2c2f; --on-brand: #0a0a0b;
+  --brand-soft: rgba(255, 255, 255, 0.12);
+  --bg: #151517; --card: #1b1b1e; --surface-2: #242427; --surface-3: #343438;
+  --text: #f1f1f3; --text-2: #b7b7bc; --text-3: #929297;
+  --border: #2b2b2f; --border-strong: #434348;
+  --overlay: rgba(0, 0, 0, 0.68);
+  --skeleton: #252528;
+  --success: #f1f1f3; --success-soft: rgba(255, 255, 255, 0.12);
+  --shadow-sm: none;
+}
+
+/* The black frame: anything on it reads these, in both appearances */
+:root[data-ui='ink'] .ink-frame,
+:root[data-ui='ink'] .resume,
+:root[data-ui='ink'] .reader > .bar,
+:root[data-ui='ink'] .paper-header,
+:root[data-ui='ink'] .highlight-bar {
+  color-scheme: dark;
+  --brand: #ffffff; --brand-hover: #dededf; --brand-active: #c9c9cc; --brand-light: #232326; --on-brand: #0a0a0b;
+  --brand-soft: rgba(255, 255, 255, 0.13);
+  --bg: var(--ink-frame); --card: var(--ink-frame); --surface-2: #1c1c1f; --surface-3: #323236;
+  --text: #ffffff; --text-2: #a4a4a9; --text-3: #929297;
+  --border: #232326; --border-strong: #434348;
+  --success: #ffffff; --success-soft: rgba(255, 255, 255, 0.13);
+  --seg-active: #323236;
+  color: var(--text);
+}
+
+/* The sidebar too, except on phones, where it is the tab bar under the page. A media query cannot join the list above */
+@media (min-width: 721px) {
+  :root[data-ui='ink'] .shell > .sidebar {
+    color-scheme: dark;
+    --brand: #ffffff; --brand-hover: #dededf; --brand-active: #c9c9cc; --brand-light: #232326; --on-brand: #0a0a0b;
+    --brand-soft: rgba(255, 255, 255, 0.13);
+    --bg: var(--ink-frame); --card: var(--ink-frame); --surface-2: #1c1c1f; --surface-3: #323236;
+    --text: #ffffff; --text-2: #a4a4a9; --text-3: #929297;
+    --border: #232326; --border-strong: #434348;
+    --success: #ffffff; --success-soft: rgba(255, 255, 255, 0.13);
+    --seg-active: #323236;
+    color: var(--text);
+  }
+}
+
+/* A long streak is an achievement, not a warning */
+:root[data-ui='ink'] .streak-chip {
+  color: var(--text-2);
+}

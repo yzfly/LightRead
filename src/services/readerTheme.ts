@@ -1,6 +1,7 @@
 import { lineArtCSS } from './bookContrast.ts'
 import { firstLineIndentCSS } from './firstLineIndent.ts'
 import { paperPalette, readerTextColorCSS } from './readerPaper.ts'
+import { inkUi } from './uiStyle.ts'
 import type { ReaderPrefs } from '../stores/settings'
 import { WORD_GUIDE_DEFAULT, guideAccent, guideTailAlpha } from './readingModes/wordGuideIntensity.ts'
 import { dianjingCSS, djThemeName } from './dianjing/theme.ts'
@@ -39,6 +40,22 @@ export interface ReaderModeStyle {
   textColor?: string
 }
 
+/** Ink interface (services/uiStyle.ts): white and charcoal pages without the blue. Sepia, green and custom paper are the reader's choice and stay. */
+export const INK_READER_THEMES: Record<'light' | 'dark', ReaderThemeColors> = {
+  light: { bg: '#ffffff', fg: '#111113', link: '#111113' },
+  dark: { bg: '#151517', fg: '#c4c4c9', link: '#f2f2f4' },
+}
+
+/** Page colours of a named theme in the interface style in use */
+export function readerThemeColors(name: ReaderThemeName, ink = inkUi()): ReaderThemeColors {
+  return ink && (name === 'light' || name === 'dark') ? INK_READER_THEMES[name] : READER_THEMES[name]
+}
+
+/** Links that have the colour of the text need another mark (docs/reader-color-compat.md) */
+function inkLinkCSS(colors: ReaderThemeColors): string {
+  return Object.values(INK_READER_THEMES).includes(colors) ? 'a:any-link { text-decoration: underline; text-underline-offset: 0.18em; }' : ''
+}
+
 /** auto 跟随界面外观: 浅色外观读白底, 深色外观读夜间 */
 export function resolveReaderTheme(theme: ReaderPrefs['theme'], appDark: boolean): ReaderThemeName {
   return theme === 'auto' ? (appDark ? 'dark' : 'light') : theme
@@ -48,7 +65,7 @@ export function resolveReaderColors(theme: ReaderPrefs['theme'], appDark: boolea
   const name = resolveReaderTheme(theme, appDark)
   const palette = paperPalette(pageColor)
   const colors = style?.eink ? EINK_THEMES[name === 'dark' ? 'dark' : 'light']
-    : palette?.theme === theme ? palette.colors : READER_THEMES[name]
+    : palette?.theme === theme ? palette.colors : readerThemeColors(name)
   return style?.textColor ? { ...colors, fg: style.textColor, link: style.textColor } : colors
 }
 
@@ -115,6 +132,7 @@ export function getReaderCSS(prefs: ReaderPrefs, appDark: boolean, style?: Reade
       hyphens: auto;
     }
     ${readerTextColorCSS(theme === 'dark' || !!style?.eink, colors.link)}
+    ${inkLinkCSS(colors)}
     ${lineArtCSS(theme === 'dark')}
     /* 长章节标题均衡分行, 不在最后一行留单字 (旧 WebView 不认就照常换行) */
     h1, h2, h3, h4 { text-wrap: balance; }
@@ -207,9 +225,16 @@ export const LISTEN_MARKS: Record<ReaderThemeName | 'eink' | 'eink-dark', Listen
   'eink-dark': { color: '#ffffff', opacity: 1, underline: true },
 }
 
+/** Ink: the sentence being read is marked in grey */
+const INK_LISTEN_MARKS: Record<'light' | 'dark', ListenMarkStyle> = {
+  light: { color: '#8d8d92', opacity: 0.3 },
+  dark: { color: '#a4a4a9', opacity: 0.28 },
+}
+
 export function listenMarkStyle(theme: ReaderPrefs['theme'], appDark: boolean, style?: ReaderModeStyle): ListenMarkStyle {
   const name = resolveReaderTheme(theme, appDark)
   if (style?.eink) return LISTEN_MARKS[name === 'dark' ? 'eink-dark' : 'eink']
+  if (inkUi() && (name === 'light' || name === 'dark')) return INK_LISTEN_MARKS[name]
   return LISTEN_MARKS[name]
 }
 

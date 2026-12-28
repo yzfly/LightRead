@@ -151,6 +151,7 @@ export type CloudService = typeof CLOUD_SERVICES[number]['value']
 export type MimoRegion = 'api' | 'cn' | 'sgp' | 'ams'
 
 type ServiceSettings = Pick<CloudTtsSettings, 'cloudTtsProvider' | 'minimaxRegion' | 'bailianRegion' | 'mimoRegion'>
+type KeySettings = Pick<CloudTtsSettings, 'minimaxApiKey' | 'bailianApiKey' | 'mimoApiKey' | 'cloudTtsKeys'>
 
 export function cloudServiceOf(s: ServiceSettings): CloudService {
   if (s.cloudTtsProvider === 'mimo') return !s.mimoRegion || s.mimoRegion === 'api' ? 'mimo' : `mimo-${s.mimoRegion}`
@@ -161,12 +162,32 @@ export function cloudServiceOf(s: ServiceSettings): CloudService {
   return s.minimaxRegion === 'global' ? 'minimax-global' : 'minimax-cn'
 }
 
-export function applyCloudService(s: ServiceSettings, value: CloudService): void {
+/**
+ * Choose a service. Services of one provider at different addresses do not accept each other's keys, so the key of the
+ * one being left is put aside in cloudTtsKeys and comes back with it. `<provider>ApiKey` always holds the key in use.
+ */
+export function applyCloudService(s: ServiceSettings & KeySettings, value: CloudService): void {
   const service = CLOUD_SERVICES.find(item => item.value === value)!
   s.cloudTtsProvider = service.provider
+  if (service.provider === 'minimax' || service.provider === 'bailian' || service.provider === 'mimo') {
+    const leaving = cloudServiceOf(s), field = `${service.provider}ApiKey` as const
+    if (leaving !== value) {
+      const keys = { ...s.cloudTtsKeys }
+      if (s[field]) keys[leaving] = s[field]
+      s[field] = keys[value] ?? ''
+      delete keys[value]
+      s.cloudTtsKeys = keys
+    }
+  }
   if (service.provider === 'minimax') s.minimaxRegion = service.region
   if (service.provider === 'bailian') s.bailianRegion = service.region
   if (service.provider === 'mimo') s.mimoRegion = service.region
+}
+
+/** Saved keys of services not in use; anything damaged or unknown is dropped */
+export function normalizeCloudKeys(value: unknown): Record<string, string> {
+  if (!value || typeof value !== 'object') return {}
+  return Object.fromEntries(Object.entries(value).filter(([id, key]) => typeof key === 'string' && CLOUD_SERVICES.some(s => s.value === id)))
 }
 
 /**
@@ -206,6 +227,8 @@ export interface CloudTtsSettings {
   mimoRegion: MimoRegion
   mimoVoice: string
   mimoApiKey: string
+  /** Keys of the other addresses of MiniMax, Bailian and MiMo, by service (see applyCloudService) */
+  cloudTtsKeys?: Record<string, string>
   openaiModel: string
   openaiVoice: string
   openaiApiKey: string

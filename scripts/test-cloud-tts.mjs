@@ -76,9 +76,9 @@ test('服务商一项: 每个站点一项, 选中后写回服务商与地域, �
     assert.equal(s.cloudTtsProvider, service.provider)
     assert.equal(cloudServiceOf(s), service.value)
   }
-  const s = { cloudTtsProvider: 'minimax', minimaxRegion: 'global', bailianRegion: 'cn' }
+  const s = { cloudTtsProvider: 'minimax', minimaxRegion: 'global', bailianRegion: 'cn', bailianApiKey: '', cloudTtsKeys: {} }
   applyCloudService(s, 'bailian-intl')
-  assert.deepEqual(s, { cloudTtsProvider: 'bailian', minimaxRegion: 'global', bailianRegion: 'intl' }, '换服务商不动别家的站点')
+  assert.deepEqual(s, { cloudTtsProvider: 'bailian', minimaxRegion: 'global', bailianRegion: 'intl', bailianApiKey: '', cloudTtsKeys: {} }, '换服务商不动别家的站点')
 })
 
 test('每家的 Key 与音色各有字段, 默认音色在自己的目录里', () => {

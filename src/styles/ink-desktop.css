@@ -1,0 +1,149 @@
+/* Ink on the desktop and the web: a black frame that holds one white page. Tokens: ink-tokens.css, rules: docs/design/ink.md */
+@font-face {
+  font-family: 'LightRead Song';
+  src: url('../assets/fonts/noto-serif-ink.woff2') format('woff2');
+  font-weight: 600;
+  font-style: normal;
+  font-display: swap;
+}
+:root[data-ui='ink'] {
+  --font-display: 'LightRead Song', var(--ink-serif);
+  --ink-gap: var(--space-2);
+  --ink-underline: inset 0 -2px var(--brand);
+}
+:root[data-ui='ink'] :is(.logo-text, .main h1, .main .display-heading) {
+  font-weight: var(--fw-semibold);
+}
+
+/* Sidebar and page. Below 721px the sidebar is the tab bar and keeps the page colours */
+@media (min-width: 721px) {
+  :root[data-ui='ink'] :is(.frame, .shell):not(.immersive) {
+    background: var(--ink-frame);
+  }
+  :root[data-ui='ink'] .shell > .sidebar {
+    background: var(--ink-frame);
+    border-right-color: transparent;
+  }
+  :root[data-ui='ink'] .shell:not(.immersive) > .main {
+    margin: var(--ink-gap) var(--ink-gap) var(--ink-gap) 0;
+    border-radius: var(--radius-lg);
+    background: var(--bg);
+  }
+  :root[data-ui='ink'] .sidebar .nav-item.router-link-active::before {
+    display: none;
+  }
+  :root[data-ui='ink'] .logo-ink {
+    width: 30px;
+    flex-shrink: 0;
+  }
+
+  :root[data-ui='ink'] .sidebar .logo-text {
+    font-size: var(--fs-lg);
+    letter-spacing: 0;
+  }
+
+  /* Continue reading: the one black panel on the page, with the page from the icon */
+  :root[data-ui='ink'] .library .resume {
+    border: none;
+    background: #000 url('../assets/ink-mark.svg') no-repeat right 280px center / 208px auto;
+    box-shadow: none;
+  }
+  :root[data-ui='ink'] .library .resume:not(:has(.resume-stats)) {
+    background-position: right var(--space-10) center;
+  }
+  :root[data-ui='ink'] .library .resume.cover-only {
+    background-image: none;
+  }
+  :root[data-ui='ink'] .library .resume .resume-cover {
+    width: 104px;
+  }
+  :root[data-ui='ink'] .library .resume .resume-info {
+    max-width: 400px;
+  }
+  :root[data-ui='ink'] .library .resume .resume-title {
+    font-family: var(--ink-serif);
+    font-size: var(--fs-display);
+  }
+  :root[data-ui='ink'] .library .resume .resume-track {
+    height: 2px;
+  }
+  :root[data-ui='ink'] .library .resume .resume-go {
+    border-radius: var(--radius-pill);
+    padding: 0 var(--space-5);
+  }
+  :root[data-ui='ink'] .library .resume .resume-stats {
+    margin-left: auto;
+    border-left: none;
+  }
+  :root[data-ui='ink'] .library .resume .resume-stat b {
+    font-family: 'LightRead Song', var(--ink-serif);
+  }
+  :root[data-ui='ink'] .library .booklist-chip.active {
+    border-radius: 0;
+    box-shadow: var(--ink-underline);
+  }
+}
+:root[data-ui='ink'] .library > .toolbar {
+  background: var(--bg);
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
+}
+/* No room for the page beside the figures */
+@media (min-width: 721px) and (max-width: 1239px) {
+  :root[data-ui='ink'] .library .resume {
+    background-image: none;
+  }
+}
+
+/* Selected means solid */
+:root[data-ui='ink'] .segmented button.active {
+  background: var(--brand);
+  color: var(--on-brand);
+}
+:root[data-ui='ink'] .tag-chip.active,
+:root[data-ui='ink'] .paper-chip.active {
+  border-color: var(--brand);
+  background: var(--brand);
+  color: var(--on-brand);
+}
+:root[data-ui='ink'] .streak-chip {
+  background: var(--surface-2);
+}
+:root[data-ui='ink'] .stats .ring-value .n {
+  font-family: 'LightRead Song', var(--ink-serif);
+}
+
+/* Reading: the fold between two pages */
+.ink-fold {
+  position: absolute;
+  inset: 0 calc(50% - 90px);
+  z-index: 1;
+  pointer-events: none;
+  background: linear-gradient(90deg, transparent, rgba(0, 0, 0, 0.05) 38%, rgba(0, 0, 0, 0.14) 50%, rgba(0, 0, 0, 0.04) 58%, transparent);
+}
+.ink-fold.dark {
+  background: linear-gradient(90deg, transparent, rgba(0, 0, 0, 0.55) 50%, transparent);
+}
+
+/* Windows: the buttons sit on the white page, on one line with its heading and the brand (main.css, "自绘窗口") */
+:root.lr-chrome[data-ui='ink'] {
+  --chrome-band: 64px;
+}
+:root.lr-chrome[data-ui='ink'] .frame {
+  background: var(--ink-frame);
+}
+@media (min-width: 721px) {
+  :root.lr-chrome[data-ui='ink'] .shell:not(.immersive) > .main {
+    --page-top: calc((var(--chrome-band) - var(--control-h)) / 2 - var(--ink-gap));
+  }
+  :root.lr-chrome[data-ui='ink'] .shell > .sidebar {
+    background: var(--ink-frame);
+  }
+  :root.lr-chrome[data-ui='ink'] .titlebar.is-overlay {
+    right: var(--ink-gap);
+  }
+  :root.lr-chrome[data-ui='ink'] .titlebar.is-overlay .tb-controls {
+    background: linear-gradient(transparent var(--ink-gap), var(--bg) var(--ink-gap));
+    border-top-right-radius: var(--radius-xl);
+  }
+}
