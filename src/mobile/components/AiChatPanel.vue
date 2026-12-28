@@ -136,9 +136,22 @@ function onSelectionChange() {
   const node = sel && !sel.isCollapsed ? sel.anchorNode : null
   selectedText.value = node && listEl.value?.contains(node) ? (sel?.toString().trim() ?? '') : ''
 }
-/** 按下就复制: 轻点按钮时选区可能先被收起, 等不到 click */
+// A touch counts as a user action only when the finger lifts, and Android refuses to write the clipboard before that.
+// The tap itself may already collapse the selection, so keep the text from the moment the finger lands.
+const pressedText = ref('')
+let pressedTimer = 0
+function holdSelection() {
+  window.clearTimeout(pressedTimer)
+  pressedText.value = selectedText.value
+}
+/** The click follows right after the finger lifts; without one (finger slid off) the button goes with the selection */
+function releaseSelection() {
+  window.clearTimeout(pressedTimer)
+  pressedTimer = window.setTimeout(() => { pressedText.value = '' }, 400)
+}
 function copySelection() {
-  const text = selectedText.value
+  const text = pressedText.value || selectedText.value
+  pressedText.value = ''
   if (!text) return
   void copyChatText(text)
   document.getSelection()?.removeAllRanges()
@@ -149,7 +162,10 @@ onMounted(() => {
   // 打开对话时 AI 已经准备好 (比如去设置页下载完回来): 发出之前存着的问题
   props.chat.flushPending()
 })
-onBeforeUnmount(() => document.removeEventListener('selectionchange', onSelectionChange))
+onBeforeUnmount(() => {
+  document.removeEventListener('selectionchange', onSelectionChange)
+  window.clearTimeout(pressedTimer)
+})
 
 // ---- 还没接入 AI ----
 const useTrialAi = () => chooseAiService('trial')
@@ -273,8 +289,8 @@ const offlineText = computed(() => {
           </template>
         </div>
         <!-- 浮在对话底边 (输入框之上): 输入框长高了也不会盖住它 -->
-        <div v-if="selectedText || (!following && turns.length)" class="aichat-float">
-          <button v-if="selectedText" type="button" class="aichat-pill" @pointerdown.prevent="copySelection" @click="e => e.detail === 0 && copySelection()">{{ t('ai.copySelection') }}</button>
+        <div v-if="selectedText || pressedText || (!following && turns.length)" class="aichat-float">
+          <button v-if="selectedText || pressedText" type="button" class="aichat-pill" @pointerdown.prevent="holdSelection" @pointerup="releaseSelection" @pointercancel="releaseSelection" @click="copySelection">{{ t('ai.copySelection') }}</button>
           <button v-if="!following && turns.length" type="button" class="aichat-jump" :title="t('ai.jumpLatest')" :aria-label="t('ai.jumpLatest')" @click="toLatest">
             <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 5v14M6 13l6 6 6-6"/></svg>
           </button>

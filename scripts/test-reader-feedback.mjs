@@ -2,7 +2,7 @@
 // 新的读者反馈修好后在这里加一组, 写清楚反馈日期和现象。
 //   npm run test:reader-feedback
 import assert from 'node:assert/strict'
-import { existsSync, readFileSync } from 'node:fs'
+import { existsSync, readdirSync, readFileSync } from 'node:fs'
 import { registerHooks } from 'node:module'
 import { test } from 'node:test'
 import { fileURLToPath } from 'node:url'
@@ -1135,5 +1135,18 @@ test('the App explains one-handed page turns in every reader that uses them', ()
 test('a key being typed does not move on to the next speech service', () => {
   for (const file of ['src/components/CloudTtsConfig.vue', 'src/mobile/components/VoicePickerSheet.vue']) {
     assert.match(read(file), /blur\?\.\(\)\s*\n(?:\s*\/\/[^\n]*\n)*\s*await nextTick\(\)\s*\n\s*applyCloudService\(settings, value\)/, file)
+  }
+})
+
+// Feedback e2c456c3, 2026-12-28 (Android 2.26.3): "copy selection" in an AI answer failed. It wrote the clipboard when the
+// finger landed, which Android refuses ("Write permission denied"): a touch is a user action only once it is lifted.
+test('copying part of an AI answer waits until the finger lifts', () => {
+  const s = read('src/mobile/components/AiChatPanel.vue')
+  const pill = s.match(/<button[^>]*class="aichat-pill"[^>]*>/)[0]
+  assert.match(pill, /@click="copySelection"/)
+  assert.match(pill, /@pointerdown\.prevent="holdSelection"/)
+  assert.match(s, /const text = pressedText\.value \|\| selectedText\.value/)
+  for (const f of ['src/mobile', 'src/components', 'src/views'].flatMap(d => readdirSync(new URL('../' + d, import.meta.url), { recursive: true }).filter(n => n.endsWith('.vue')).map(n => `${d}/${n}`))) {
+    assert.doesNotMatch(read(f), /@(?:pointerdown|touchstart)[a-z.]*="[^"]*copy/i, f)
   }
 })
