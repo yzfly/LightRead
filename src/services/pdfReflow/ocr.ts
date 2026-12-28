@@ -18,6 +18,8 @@ export interface ScanCheckpoint {
 export interface ScanSession {
   ocr: ScanOcr
   checkpoint: ScanCheckpoint
+  /** Sorted, one-based pages to include, including previously recognized pages. */
+  pages?: number[]
   signal?: AbortSignal
 }
 

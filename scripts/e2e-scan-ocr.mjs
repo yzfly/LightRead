@@ -1,5 +1,6 @@
 // 扫描 PDF → 电子书 (网页版): 从 R2 下载真实识别包, 逐页识别、中断续转、来回切换、删除识别包。
 //   E2E_BASE=http://localhost:<端口> npm run e2e:scan-ocr      (E2E_MOBILE=1 测 App 界面; SHOTS=<目录> 存截图)
+//   SCAN_BATCH=1 uses a 23-page scan to check the 10 + 10 + 3 path.
 //   SCAN_PDF=<文件> SCAN_TEXT=<书里的一段字> 换成自己的扫描书
 import assert from 'node:assert/strict'
 import { mkdirSync, readFileSync } from 'node:fs'
@@ -8,6 +9,8 @@ import * as mupdf from 'mupdf'
 
 const base = process.env.E2E_BASE ?? 'http://localhost:4173'
 const mobile = process.env.E2E_MOBILE === '1'
+const batches = process.env.SCAN_BATCH === '1'
+const pages = batches ? 23 : 4
 const shots = process.env.SHOTS
 if (shots) mkdirSync(shots, { recursive: true })
 
@@ -24,7 +27,7 @@ function pdf(pages, draw) {
 /** 文字页栅格化后再放进 PDF, 得到只有图片的扫描版 */
 function scanned() {
   const font = new mupdf.Font('Times-Roman')
-  const source = mupdf.Document.openDocument(pdf(4, (dev, page) => {
+  const source = mupdf.Document.openDocument(pdf(pages, (dev, page) => {
     const text = new mupdf.Text()
     text.showString(font, [22, 0, 0, -22, 60, 90], `Chapter ${page + 1}`)
     for (let row = 0; row < 14; row++) {
@@ -32,7 +35,7 @@ function scanned() {
     }
     dev.fillText(text, mupdf.Matrix.identity, mupdf.ColorSpace.DeviceGray, [0], 1)
   }), 'application/pdf')
-  return pdf(4, (dev, i) => {
+  return pdf(pages, (dev, i) => {
     const pixmap = source.loadPage(i).toPixmap(mupdf.Matrix.scale(2, 2), mupdf.ColorSpace.DeviceGray, false)
     dev.fillImage(new mupdf.Image(pixmap), [595, 0, 0, 842, 0, 0], 1)
   })
@@ -84,6 +87,16 @@ try {
   await dialog.waitFor()
   await dialog.locator('.btn-primary').waitFor()
   await page.waitForFunction(() => !document.querySelector('[role=dialog] .btn-primary')?.disabled)
+  if (batches) {
+    const choices = dialog.locator('.ocr-info button')
+    assert.deepEqual(await choices.allTextContents(), ['按页数', '指定页码', '整本'])
+    assert.equal(await choices.last().getAttribute('aria-pressed'), 'true')
+    await choices.nth(1).click()
+    await dialog.locator('.ocr-range').fill('24')
+    assert.equal(await dialog.locator('.btn-primary').isDisabled(), true)
+    await dialog.locator('.ocr-range').fill('1, 2-10, 7')
+    assert.equal(await dialog.locator('.btn-primary').isEnabled(), true)
+  }
   await shot('2-dialog')
   await dialog.locator('.btn-primary').click()
   await page.waitForTimeout(400)
@@ -100,6 +113,7 @@ try {
   await page.locator('.pdf-view-switch').first().click()
   await dialog.waitFor()
   await page.waitForFunction(() => !document.querySelector('[role=dialog] .btn-primary')?.disabled)
+  if (batches) await dialog.locator('.ocr-info button').first().click()
   await shot('5-resume')
   await dialog.locator('.btn-primary').click()
   await page.waitForURL(/#\/read\//)
@@ -113,6 +127,31 @@ try {
     return parts.join('\n')
   })
   assert.ok(text.replace(/\s+/g, ' ').includes(expected), `没有认出「${expected}」: ${text.slice(0, 300)}`)
+
+  if (batches) {
+    const more = page.locator('.ocr-continue')
+    assert.match(await more.innerText(), /10 \/ 23/)
+    await openCard()
+    await ebookReady()
+    await reveal()
+    assert.match(await more.innerText(), /10 \/ 23/)
+    await page.evaluate(() => document.querySelector('foliate-view').goToFraction(1))
+    await page.waitForFunction(() => document.querySelector('foliate-view').renderer.atEnd)
+    for (const [first, end] of [[11, 20], [21, 23]]) {
+      await reveal()
+      await more.locator('button').click()
+      await dialog.locator('.btn-primary').waitFor()
+      assert.ok((await dialog.innerText()).includes(`${first}-${end}`))
+      await shot(`batch-${first}`)
+      await dialog.locator('.btn-primary').click()
+      await page.waitForURL(url => url.hash.includes(`ocrPages=${first}-${end}`))
+      await ebookReady()
+      if (end === 20) {
+        assert.match(page.url(), /pdfPage=11(?:&|$)/)
+        assert.match(await more.innerText(), /20 \/ 23/)
+      } else assert.equal(await more.count(), 0)
+    }
+  }
 
   // 断网、删掉识别包后, 转好的书照样打开
   await page.goto(`${base}/#/settings?${mobile ? 'page' : 'section'}=data`)

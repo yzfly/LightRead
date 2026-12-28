@@ -590,3 +590,51 @@ test('扫描 PDF 拼接条带按覆盖区域判定，混合书只识别扫描页
   assert.equal(chapterText(pkg).match(/扫描条带/g)?.length, 8)
   assert.deepEqual(Object.values(pkg.figures).map(f => f.page), [0, 2])
 })
+
+test('A partial scan can advance past empty opening pages and resume a cancelled extension', async () => {
+  const bytes = makePdf(Array(24).fill(imagePage))
+  let calls = 0
+  const abort = new AbortController()
+  const session = scanSession(async () => {
+    calls++
+    if (calls === 14) abort.abort()
+    return calls <= 10 ? [] : [{ text: 'Body on page ' + calls, score: 1, box: [80, 300, 350, 340] }]
+  })
+  const convert = (end, signal) => convertPdfToReflow(mupdf, bytes, scanMeta, undefined, undefined, { ...session, pages: Array.from({ length: Math.min(24, end) }, (_, i) => i + 1), signal })
+  const first = await convert(10)
+  assert.equal(first.scannedPages?.length, 10)
+  assert.equal(first.chars, 0)
+  assert.ok(Object.keys(first.figures).length)
+  await assert.rejects(convert(20, abort.signal), { name: 'AbortError' })
+  assert.equal(calls, 14)
+  const second = await convert(20)
+  assert.equal(calls, 20)
+  assert.equal(second.scannedPages?.length, 20)
+  assert.match(chapterText(second), /Body on page 11/)
+  const full = await convert(30)
+  assert.equal(calls, 24)
+  assert.equal(full.scannedPages, undefined)
+  assert.equal(full.anchors.length, 24)
+})
+
+test('Custom scan ranges accept individual pages, mixed punctuation and overlaps', async () => {
+  const { parseScanPages, nextScanPages, scanPageRanges } = await import('../src/services/pdfReflow/scanPages.ts')
+  assert.deepEqual(parseScanPages('15', 30), [15])
+  assert.deepEqual(parseScanPages('１０， 2 – 4、3-5, 12至13', 20), [2, 3, 4, 5, 10, 12, 13])
+  for (const bad of ['', '0', '-2', '1.5', '2,,3', '4-1', '3-', '2-21', '1,25', '1e1']) {
+    assert.equal(parseScanPages(bad, 20), null)
+  }
+  assert.equal(scanPageRanges(nextScanPages(30, [], 15)), '1-15')
+  assert.equal(scanPageRanges(nextScanPages(10, [1, 3, 8], 4)), '2, 4, 9-10')
+  const bytes = makePdf(Array(20).fill(imagePage))
+  const seen = []
+  const scan = scanSession(async () => [{ text: 'Page body ' + seen.at(-1), score: 1, box: [40, 200, 340, 240] }])
+  const read = scan.checkpoint.read
+  scan.checkpoint.read = i => { seen.push(i + 1); return read(i) }
+  const pages = parseScanPages('5, 12-14', 20)
+  const pkg = await convertPdfToReflow(mupdf, bytes, scanMeta, undefined, undefined, { ...scan, pages })
+  assert.deepEqual(seen, [5, 12, 13, 14])
+  assert.deepEqual(pkg.scannedPages, seen)
+  assert.match(chapterText(pkg), /data-p="4"/)
+  assert.match(chapterText(pkg), /data-p="11"/)
+})

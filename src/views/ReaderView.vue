@@ -88,6 +88,7 @@ import { isWholeParagraph, paragraphRange } from '../services/selectParagraph'
 import { zhConvertController } from '../services/zhConvert'
 import { useBookTranslate } from '../composables/useBookTranslate'
 import PdfConvertProgress from '../components/PdfConvertProgress.vue'
+import PdfOcrContinue from '../components/PdfOcrContinue.vue'
 import { usePdfEbook } from '../composables/usePdfEbook'
 import type { ReflowBook } from '../services/pdfReflow/client'
 import { pdfViewChoice } from '../services/pdfReflow/viewMode'
@@ -474,7 +475,12 @@ let saveTimer: ReturnType<typeof setTimeout> | undefined
 let pendingProgress: { cfi: string; frac: number } | null = null
 
 const ebook = usePdfEbook(bookId, meta)
-const { isPdf, conversion, recognizing } = ebook
+const { isPdf, conversion, recognizing, partial } = ebook
+
+function extendScan(pages: number[]) {
+  if (ttsState.value !== 'stopped') stopTTS()
+  ebook.extend(pages, !!view?.renderer?.atEnd || fraction.value >= 0.999)
+}
 const backTarget = computed(() => (meta.value?.kind === 'paper' ? '/papers' : '/library'))
 const backLabel = computed(() => (meta.value?.kind === 'paper' ? t('paper.backToPapers') : t('reader.backToLibrary')))
 
@@ -664,7 +670,7 @@ function onRelocate(e: CustomEvent) {
   updateMarginals()
   const loc = isPdf.value && cfi ? ebook.locate(cfi, e.detail.range) : cfi
   // 节流而非防抖: 连续 / 自动滚动时 relocate 每 250ms 一次, 防抖会一直等到停下才保存
-  if (loc) pendingProgress = { cfi: loc, frac: frac ?? 0 }
+  if (loc) pendingProgress = { cfi: loc, frac: ebook.bookFraction(frac ?? 0) }
   if (!saveTimer) {
     saveTimer = setTimeout(() => {
       saveTimer = undefined
@@ -1071,7 +1077,9 @@ function turnPage(dir: TurnInput) {
   const bookRtl = (!view.isFixedLayout && settings.readerPrefs.writingMode === 'vertical') || view.book?.dir === 'rtl'
   // 固定版式 (漫画等) 的渲染器不报版面方向: 左右跟着书的翻页方向
   const layout = { ...(view.renderer?.layoutDirection ?? { vertical: false, rtl: bookRtl }), bookRtl }
-  void (turnDirection(dir, layout) === 'next' ? view.next() : view.prev())
+  const next = turnDirection(dir, layout) === 'next'
+  if (next && partial.value && view.renderer?.atEnd) return showBars()
+  void (next ? view.next() : view.prev())
 }
 
 function handleKeydown(e: KeyboardEvent) {
@@ -3402,7 +3410,7 @@ onBeforeUnmount(() => {
 <template>
   <div
     class="reader"
-    :class="[{ 'bars-on': barsVisible, 'no-side-nav': portraitView || autoReading, stealth }, modes.shellClass.value]"
+    :class="[{ 'bars-on': barsVisible, 'partial-scan': partial, 'no-side-nav': portraitView || autoReading, stealth }, modes.shellClass.value]"
     :style="stealth
       ? { background: stealthBackground(stealthColors(settings.stealth, themeColors).bg, settings.stealth.bgOpacity), color: stealthColors(settings.stealth, themeColors).fg, '--stealth-text': settings.stealth.textOpacity }
       : { background: themeColors.bg, color: themeColors.fg }"
@@ -3532,6 +3540,7 @@ onBeforeUnmount(() => {
 
     <!-- 底栏: 章节跳转 + 进度; 手机端下方再加一排常用入口 (目录 / 笔记 / 听书 / 自动 / 排版) -->
     <footer v-if="!recognizing" class="bar bottom" :class="{ hidden: !barsVisible }" @mouseenter="cancelBarsTimer">
+      <PdfOcrContinue v-if="partial && !loading && !error" :book-id="bookId" v-bind="partial" @extend="extendScan" />
       <div class="progress-row">
         <button class="icon-btn chapter-btn" :title="t('reader.prevChapter')" :aria-label="t('reader.prevChapter')" @click="gotoChapter(-1)">
           <svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><path fill="currentColor" d="M18.7 5.3a1 1 0 0 1 0 1.4L13.42 12l5.3 5.3a1 1 0 0 1-1.42 1.4l-6-6a1 1 0 0 1 0-1.4l6-6a1 1 0 0 1 1.42 0zM7 5a1 1 0 0 1 1 1v12a1 1 0 1 1-2 0V6a1 1 0 0 1 1-1z"/></svg>
@@ -4104,6 +4113,7 @@ onBeforeUnmount(() => {
 .listen-ahead p { flex: 1; min-width: 0; margin: 0; color: var(--text-2); font-size: var(--fs-small); line-height: 1.5; }
 .listen-ahead .btn { flex-shrink: 0; }
 .listen-ahead-ready { margin: 0; color: var(--text-3); font-size: var(--fs-small); }
+.reader.partial-scan { --scan-row: var(--control-h); }
 .reader {
   /* 底栏高度: 浮层 (自动阅读 / 听书胶囊) 在工具栏显示时让到它上方 */
   --footer-h: 50px;
@@ -4400,7 +4410,7 @@ onBeforeUnmount(() => {
 .jump-pop {
   position: absolute;
   right: max(14px, var(--lr-safe-right));
-  bottom: calc(var(--footer-h) + 8px + var(--safe-bottom));
+  bottom: calc(var(--footer-h) + var(--scan-row, 0px) + 8px + var(--safe-bottom));
   z-index: 20;
   width: 300px;
   padding: 12px;
@@ -4438,7 +4448,7 @@ onBeforeUnmount(() => {
 .jump-back {
   position: absolute;
   left: max(14px, var(--lr-safe-left));
-  bottom: calc(var(--footer-h) + 12px + var(--safe-bottom));
+  bottom: calc(var(--footer-h) + var(--scan-row, 0px) + 12px + var(--safe-bottom));
   z-index: 19;
   display: inline-flex;
   align-items: center;

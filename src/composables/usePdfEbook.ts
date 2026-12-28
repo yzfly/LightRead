@@ -8,6 +8,7 @@ import { computed, nextTick, onBeforeUnmount, ref, shallowRef, type Ref } from '
 import { useRoute, useRouter } from 'vue-router'
 import { t } from '../i18n'
 import type { BookMeta } from '../storage'
+import { scanPageRanges } from '../services/pdfReflow/scanPages'
 import { anchorForPage } from '../services/pdfReflow/book'
 import { canReflow } from '../services/pdfReflow/classify'
 import type { ReflowBook } from '../services/pdfReflow/client'
@@ -46,6 +47,7 @@ export function usePdfEbook(bookId: string, meta: Ref<BookMeta | undefined>) {
   const recognizing = computed(() => conversion.value?.stage === 'ocr')
   const locKey = `lightread-pdf-reflow-loc:${bookId}`
   const task = new AbortController()
+  const partial = shallowRef<{ done: number[]; pages: number } | null>(null)
   let reflow: ReflowBook | null = null
   let pos: PdfPos | null = null
 
@@ -76,9 +78,12 @@ export function usePdfEbook(bookId: string, meta: Ref<BookMeta | undefined>) {
         file: blob,
         meta: { bookId, title, author, language },
         ocr,
+        scanPages: typeof route.query.ocrPages === 'string' ? route.query.ocrPages : undefined,
         onProgress: p => { conversion.value = p },
         signal: task.signal,
       })
+      const { scannedPages, pageCount } = reflow.pkg
+      if (scannedPages) partial.value = { done: scannedPages, pages: pageCount }
       if (task.signal.aborted) dispose()
       return reflow
     } catch (e: any) {
@@ -116,6 +121,21 @@ export function usePdfEbook(bookId: string, meta: Ref<BookMeta | undefined>) {
     return String(pos.page)
   }
 
+  // The last screen of a partial book is not the end of the PDF.
+  function bookFraction(fraction: number) {
+    const scan = partial.value
+    return scan ? fraction * scan.done.length / scan.pages : fraction
+  }
+
+  function extend(pages: number[], atEnd: boolean) {
+    const scan = partial.value
+    if (!scan || task.signal.aborted || !pages.length) return
+    // Page anchors survive relayout even if the last paragraph joins the next page.
+    const page = atEnd ? pages[0] : pos?.page ?? scan.done[0]
+    const y = atEnd ? 0 : pos?.y ?? 0
+    void router.replace({ path: route.path, query: { ocrPages: scanPageRanges(pages), pdfPage: String(page), pdfY: y.toFixed(3) } })
+  }
+
   /** 转换中: 先看原版 (记为原版, 下次也按原版打开) */
   function viewOriginalNow() {
     task.abort()
@@ -125,7 +145,7 @@ export function usePdfEbook(bookId: string, meta: Ref<BookMeta | undefined>) {
   /** 切换为原版 PDF: 落在当前段落所在的页与高度 */
   async function switchToOriginal(range: Range | undefined, fraction: number) {
     const at = pdfPosOfRange(range) ?? pos
-    if (at) await library.saveProgress(bookId, String(at.page), fraction)
+    if (at) await library.saveProgress(bookId, String(at.page), bookFraction(fraction))
     toOriginal(at ? { pdfY: at.y.toFixed(3) } : {})
   }
 
@@ -136,7 +156,7 @@ export function usePdfEbook(bookId: string, meta: Ref<BookMeta | undefined>) {
   }
   onBeforeUnmount(dispose)
 
-  return { isPdf, conversion, recognizing, open, start, locate, viewOriginalNow, switchToOriginal }
+  return { isPdf, conversion, recognizing, partial, extend, bookFraction, open, start, locate, viewOriginalNow, switchToOriginal }
 }
 
 export function usePdfEbookEntry(o: {
@@ -183,17 +203,20 @@ export function usePdfEbookEntry(o: {
     else await enter()
   }
 
-  async function enter() {
+  async function enter(selected?: number[]) {
     if (scanFile.value) {
       scanFile.value = null
       await nextTick()
     }
     if (!o.active()) return
     setPdfViewChoice(o.bookId, 'reflow')
-    const { page, y } = o.position()
+    const at = o.position()
+    const jump = selected && !selected.includes(at.page)
+    const page = jump ? selected[0] : at.page
+    const y = jump ? 0 : at.y
     const pages = o.pages()
     if (pages) await library.saveProgress(o.bookId, String(page), page / pages)
-    void router.replace({ path: `/read/${o.bookId}`, query: { pdfPage: String(page), pdfY: y.toFixed(3) } })
+    void router.replace({ path: `/read/${o.bookId}`, query: { pdfPage: String(page), pdfY: y.toFixed(3), ocrPages: selected ? scanPageRanges(selected) : undefined } })
   }
 
   return { kind, checking, scanFile, switchable, detect, switchToEbook, enter }

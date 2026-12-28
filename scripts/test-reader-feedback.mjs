@@ -1257,3 +1257,37 @@ test('The sleep timer also ends the background sound while listening is paused',
 test('The PDF properties dialog still narrows in a small window', () => {
   assert.match(read('src/views/PaperReaderView.vue'), /@media \(max-width: 720px\) \{(?:(?!\n\}|@container)[\s\S])*\n  \.document-props \{/)
 })
+
+// 2026-12-28, feedback 19fa9a57. The language row mixed two languages even on narrow phones.
+test('Settings names the interface language in the selected locale only', async () => {
+  for (const root of ['src', 'src/mobile']) {
+    for (const [id, label] of [['zh', '界面语言'], ['en', 'Language']]) {
+      assert.equal((await import(`../${root}/i18n/${id}.ts`)).default['settings.language'], label)
+    }
+  }
+  assert.equal(JSON.parse(read('src/i18n/locales/zh-Hant.json')).common['settings.language'], '介面語言')
+})
+
+// 2026-12-28, feedback f1d12109. Waiting for a whole scan blocked reading the first pages.
+test('Scan batches stop at the requested page and preserve the full document length', async () => {
+  const { convertDocToReflow } = await import('../src/services/pdfReflow/convert.ts')
+  const mupdf = await import('mupdf')
+  const doc = new mupdf.PDFDocument()
+  for (let i = 0; i < 23; i++) doc.insertPage(-1, doc.addPage([0, 0, 595, 842], 0, {}, ''))
+  const pages = new Map()
+  let calls = 0
+  const scan = {
+    checkpoint: { read: async i => pages.get(i), write: async (i, lines) => pages.set(i, lines) },
+    ocr: { recognize: async () => [{ text: 'Reading page ' + ++calls, box: [50, 300, 400, 340] }] },
+  }
+  const meta = { bookId: 'batches', title: 'Book', author: '' }
+  try {
+    for (const end of [10, 20, 23]) {
+      const pkg = await convertDocToReflow(mupdf, doc, meta, undefined, undefined, { ...scan, pages: Array.from({ length: end }, (_, i) => i + 1) })
+      assert.equal(calls, end)
+      assert.equal(pkg.pageCount, 23)
+      assert.equal(pkg.scannedPages?.length ?? pkg.pageCount, end)
+      assert.match(Object.values(pkg.files).join(''), /Reading page 1/)
+    }
+  } finally { doc.destroy() }
+})

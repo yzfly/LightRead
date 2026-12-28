@@ -62,12 +62,12 @@ function firstOnPage(blocks: Block[], page: number): number {
  * 顺带按书签层级校正标题级别 (会改写 blocks): 对上书签的块定为该层级的标题,
  * 同字号的其它标题跟着用这个级别.
  */
-function outlineTargets(blocks: Block[], outline: OutlineNode[]): Map<OutlineNode, number> {
+function outlineTargets(blocks: Block[], outline: OutlineNode[], selected?: Set<number>): Map<OutlineNode, number> {
   const out = new Map<OutlineNode, number>()
   const bySize = new Map<number, number[]>()
   const walk = (nodes: OutlineNode[], depth: number) => {
     for (const n of nodes) {
-      if (n.page !== undefined) {
+      if (n.page !== undefined && (!selected || selected.has(n.page + 1))) {
         const hit = matchHeading(blocks, n.title, n.page)
         out.set(n, hit >= 0 ? hit : firstOnPage(blocks, n.page))
         if (hit >= 0) {
@@ -111,8 +111,8 @@ export interface BookPlan {
   anchors: PageAnchors
 }
 
-export function planBook(blocks: Block[], outline: OutlineNode[], pageCount: number, fallbackTitle: string): BookPlan {
-  const targets = outlineTargets(blocks, outline)
+export function planBook(blocks: Block[], outline: OutlineNode[], pageCount: number, fallbackTitle: string, selected?: number[]): BookPlan {
+  const targets = outlineTargets(blocks, outline, selected ? new Set(selected) : undefined)
   // 切章点: 一级书签 (至少两个); 否则一级标题
   let cuts: Array<{ at: number; title: string }> = []
   const top = outline.filter(n => targets.has(n))

@@ -777,7 +777,14 @@ export function layoutBook(pages: RawPage[], opts: LayoutOptions = {}): { blocks
   }
 
   let prevPageCtx: PageCtx | null = null
+  let previousIndex = -1
   for (const p of prepared) {
+    // Do not join paragraphs across a gap in a custom scan.
+    if (p.index !== previousIndex + 1) {
+      flush()
+      prevPageCtx = null
+    }
+    previousIndex = p.index
     if (opts.skipPages?.has(p.index)) continue
     const lines = p.lines.filter(l => !removed.has(l))
     // 目录页: 一大半是带引导线的行, 电子书有自己的目录, 整页略过 (先于图表识别: 目录的「标题 … 页码」会像表格)

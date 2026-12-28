@@ -145,7 +145,11 @@ export async function putReflowPackage(key: string, bookId: string, pkg: ReflowP
     if (scan) {
       const active = await done(tx.objectStore(SCANS).get(bookId))
       if (active?.key !== key) return
-      dropScan(tx, bookId)
+      if (!pkg.scannedPages) dropScan(tx, bookId)
+      else {
+        const existing = await done(packages.get(key)) as PackageRow | undefined
+        if (existing && (existing.pkg.scannedPages?.length ?? existing.pkg.pageCount) >= pkg.scannedPages.length) return
+      }
     }
     // 同一本书的旧版本 (文件换了 / 规则升级) 先删
     const old = await done(packages.index('bookId').getAll(bookId)) as PackageRow[]

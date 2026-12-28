@@ -113,6 +113,7 @@ import { pdfOpenView } from '../../services/pdfReflow/viewMode'
 import type { ReflowBook } from '../../services/pdfReflow/client'
 import { usePdfEbook } from '../../composables/usePdfEbook'
 import PdfConvertProgress from '../../components/PdfConvertProgress.vue'
+import PdfOcrContinue from '../../components/PdfOcrContinue.vue'
 
 const route = useRoute()
 const router = useRouter()
@@ -416,7 +417,12 @@ let pendingProgress: { cfi: string; frac: number } | null = null
 
 // ---- PDF 的电子书形态 (重排, docs/plans/pdf-reflow.md) ----
 const ebook = usePdfEbook(bookId, meta)
-const { isPdf, conversion, recognizing } = ebook
+const { isPdf, conversion, recognizing, partial } = ebook
+
+function extendScan(pages: number[]) {
+  if (ttsState.value !== 'stopped') stopTTS()
+  ebook.extend(pages, !!view?.renderer?.atEnd || fraction.value >= 0.999)
+}
 
 async function switchToOriginal() {
   clearTimeout(saveTimer)
@@ -593,7 +599,7 @@ function onRelocate(e: CustomEvent) {
   updateMarginals()
   const loc = isPdf.value && cfi ? ebook.locate(cfi, e.detail.range) : cfi
   // 节流而非防抖: 连续 / 自动滚动时 relocate 每 250ms 一次, 防抖会一直等到停下才保存
-  if (loc) pendingProgress = { cfi: loc, frac: frac ?? 0 }
+  if (loc) pendingProgress = { cfi: loc, frac: ebook.bookFraction(frac ?? 0) }
   if (!saveTimer) {
     saveTimer = setTimeout(() => {
       saveTimer = undefined
@@ -901,7 +907,9 @@ function turnPage(dir: TurnInput) {
   const bookRtl = (!view.isFixedLayout && settings.readerPrefs.writingMode === 'vertical') || view.book?.dir === 'rtl'
   // 固定版式 (漫画等) 的渲染器不报版面方向: 左右跟着书的翻页方向
   const layout = { ...(view.renderer?.layoutDirection ?? { vertical: false, rtl: bookRtl }), bookRtl }
-  void (turnDirection(dir, layout) === 'next' ? view.next() : view.prev())
+  const next = turnDirection(dir, layout) === 'next'
+  if (next && partial.value && view.renderer?.atEnd) return showBars()
+  void (next ? view.next() : view.prev())
 }
 
 /** 音量键翻页: 上 = 上一页, 下 = 下一页 (按阅读顺序, 不随从右往左排版颠倒) */
@@ -3484,7 +3492,7 @@ watch(() => sheetOpen.value || jumpOpen.value, open => { if (open) hideOneHandTi
 </script>
 
 <template>
-  <div class="reader" :class="[{ 'bars-on': barsVisible, 'no-side-nav': portraitView || autoReading }, modes.shellClass.value]" :style="{ background: themeColors.bg, color: themeColors.fg }">
+  <div class="reader" :class="[{ 'bars-on': barsVisible, 'partial-scan': partial, 'no-side-nav': portraitView || autoReading }, modes.shellClass.value]" :style="{ background: themeColors.bg, color: themeColors.fg }">
     <!-- 工具栏隐藏时: 鼠标移到上下边缘呼出 -->
     <div v-if="!barsVisible" class="bar-peek top" @mouseenter="showBars()" />
     <div v-if="!barsVisible" class="bar-peek bottom" @mouseenter="showBars()" />
@@ -3603,6 +3611,7 @@ watch(() => sheetOpen.value || jumpOpen.value, open => { if (open) hideOneHandTi
 
     <!-- 底栏: 章节跳转 + 进度; 手机端下方再加一排常用入口 (目录 / 笔记 / 听书 / 自动 / 排版) -->
     <footer v-if="!recognizing" class="bar bottom" :class="{ hidden: !barsVisible }" @mouseenter="cancelBarsTimer">
+      <PdfOcrContinue v-if="partial && !loading && !error" :book-id="bookId" v-bind="partial" @extend="extendScan" />
       <div class="progress-meta"><span class="progress-chapter">{{ chapterLabel || meta?.title }}</span>        <button
           class="percent progress-label"
           :class="{ active: jumpOpen }"
@@ -4096,6 +4105,7 @@ watch(() => sheetOpen.value || jumpOpen.value, open => { if (open) hideOneHandTi
 
 <style scoped>
 .reader-wallpaper { position: absolute; inset: 0; background: center / cover no-repeat; pointer-events: none; }
+.reader.partial-scan { --scan-row: var(--control-h); }
 .reader {
   /* 底栏高度: 浮层 (自动阅读 / 听书胶囊) 在工具栏显示时让到它上方 */
   --footer-h: 50px;
@@ -4385,7 +4395,7 @@ watch(() => sheetOpen.value || jumpOpen.value, open => { if (open) hideOneHandTi
 .jump-pop {
   position: absolute;
   right: max(14px, var(--lr-safe-right));
-  bottom: calc(var(--footer-h) + 8px + var(--safe-bottom));
+  bottom: calc(var(--footer-h) + var(--scan-row, 0px) + 8px + var(--safe-bottom));
   z-index: 20;
   width: 300px;
   padding: 12px;
@@ -4423,7 +4433,7 @@ watch(() => sheetOpen.value || jumpOpen.value, open => { if (open) hideOneHandTi
 .jump-back {
   position: absolute;
   left: max(14px, var(--lr-safe-left));
-  bottom: calc(var(--footer-h) + 12px + var(--safe-bottom));
+  bottom: calc(var(--footer-h) + var(--scan-row, 0px) + 12px + var(--safe-bottom));
   z-index: 19;
   display: inline-flex;
   align-items: center;
@@ -5306,7 +5316,7 @@ watch(() => sheetOpen.value || jumpOpen.value, open => { if (open) hideOneHandTi
 .reader-panel-close { position: absolute; top: 16px; right: 12px; z-index: 1; border-radius: var(--radius-pill); }
 .panel > h3, .panel .anno-tabs { margin-right: 48px; min-height: 44px; }
 .panel > h3 { display: flex; align-items: center; font-size: var(--fs-title); font-weight: var(--fw-semibold); }
-.listen-entry { position: absolute; z-index: 10; bottom: calc(var(--footer-h) + var(--safe-bottom) + 20px); right: max(20px, var(--lr-safe-right)); border: 1px solid var(--border); background: var(--card); color: var(--text-2); border-radius: var(--radius-pill); padding: 12px; display: flex; gap: 8px; align-items: center; min-height: 48px; box-shadow: var(--shadow-sm); }
+.listen-entry { position: absolute; z-index: 10; bottom: calc(var(--footer-h) + var(--scan-row, 0px) + var(--safe-bottom) + 20px); right: max(20px, var(--lr-safe-right)); border: 1px solid var(--border); background: var(--card); color: var(--text-2); border-radius: var(--radius-pill); padding: 12px; display: flex; gap: 8px; align-items: center; min-height: 48px; box-shadow: var(--shadow-sm); }
 .tts-panel { width: min(460px, calc(100% - 24px)); background: var(--bg); color: var(--text); gap: 18px; border: 0; }
 .tts-head { min-height: 44px; flex-shrink: 0; }
 .tts-head strong { font-size: 17px; }

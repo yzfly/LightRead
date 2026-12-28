@@ -34,6 +34,8 @@ export interface ReflowPackage extends ReflowFiles {
   version: number
   anchors: PageAnchors
   pageCount: number
+  /** Source pages in a partial scan. Complete books omit this field. */
+  scannedPages?: number[]
   /** 正文字数 */
   chars: number
   language: string
@@ -117,10 +119,14 @@ export async function convertDocToReflow(
     if (shouldStop?.() || scan?.signal?.aborted) throw new DOMException('Aborted', 'AbortError')
   }
   const pageCount = doc.countPages()
+  const selected = scan?.pages
+  const end = selected?.length ?? pageCount
+  const partial = end < pageCount
   const pages: RawPage[] = []
   let last = Date.now()
-  for (let i = 0; i < pageCount; i++) {
+  for (let index = 0; index < end; index++) {
     check()
+    const i = selected ? selected[index] - 1 : index
     let page: RawPage
     let broken = false
     try {
@@ -132,7 +138,7 @@ export async function convertDocToReflow(
       page = { index: i, w: 595, h: 842, lines: [], vectors: [], images: [] }
     }
     if (scan) {
-      onProgress?.({ fraction: 0.85 * i / pageCount, stage: 'ocr', page: i + 1, total: pageCount })
+      onProgress?.({ fraction: 0.85 * index / end, stage: 'ocr', page: index + 1, total: end })
       const render = (scale: number) => {
         const source = doc.loadPage(i)
         try {
@@ -160,11 +166,17 @@ export async function convertDocToReflow(
   onProgress?.({ fraction: 0.86, stage: 'layout' })
   await yieldNow()
   check()
-  const cover = isCoverPage(pages[0]) && pageCount > 1 && (!scan || !pages[0].lines.length)
+  const cover = pages.length > 1 && pages[0].index === 0 && isCoverPage(pages[0]) && (!scan || !pages[0].lines.length)
   const { blocks, metrics } = layoutBook(pages, cover ? { skipPages: new Set([0]) } : {})
   const chars = blocks.reduce((n, b) => n + (b.kind === 'figure' ? 0 : lineText(b).replace(/\s/g, '').length), 0)
-  if (chars < (scan ? 1 : MIN_REFLOW_CHARS)) throw new ReflowEmptyError()
-  const plan = planBook(blocks, extractOutline(doc), pageCount, meta.title)
+  if (partial && !blocks.length) {
+    // Blank front matter must still let the reader request the next batch.
+    for (const p of pages.slice(cover ? 1 : 0)) {
+      blocks.push({ kind: 'figure', page: p.index, y: 0, spans: [], rect: { x0: 0, y0: 0, x1: p.w, y1: p.h }, raster: true })
+    }
+  }
+  if (!partial && chars < (scan ? 1 : MIN_REFLOW_CHARS)) throw new ReflowEmptyError()
+  const plan = planBook(blocks, extractOutline(doc), pageCount, meta.title, partial ? selected : undefined)
   const language = meta.language || guessLanguage(blocks)
   const files = buildReflowFiles(blocks, plan, {
     identifier: `urn:lightread:pdf-reflow:${meta.bookId}`,
@@ -175,7 +187,7 @@ export async function convertDocToReflow(
     ...(cover ? { cover: { page: 0, rect: { x0: 0, y0: 0, x1: pages[0].w, y1: pages[0].h }, raster: true } } : {}),
   })
   onProgress?.({ fraction: 1, stage: 'layout' })
-  return { ...files, version: REFLOW_VERSION, anchors: plan.anchors, pageCount, chars, language }
+  return { ...files, version: REFLOW_VERSION, anchors: plan.anchors, pageCount, ...(partial ? { scannedPages: selected } : {}), chars, language }
 }
 
 /** 裁切渲染一张图 (封面整页) */
