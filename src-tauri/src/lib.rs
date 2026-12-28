@@ -6,6 +6,7 @@ mod app_update;
 mod background_process;
 mod backup_zip;
 mod book_stats;
+mod book_windows;
 #[cfg(not(feature = "mas"))]
 mod babeldoc;
 mod calibre;
@@ -93,10 +94,8 @@ fn queue_open_files(app: &tauri::AppHandle, paths: Vec<String>) {
   }
   drop(data);
   let _ = app.emit("open-files", ());
-  if let Some(window) = app.get_webview_window("main") {
-    let _ = window.show();
-    let _ = window.set_focus();
-  }
+  #[cfg(desktop)]
+  book_windows::show_main(app);
 }
 
 #[tauri::command]
@@ -222,6 +221,8 @@ pub fn run() {
   }))
   // 摸鱼模式的老板键 (stealth.rs)
   .plugin(tauri_plugin_global_shortcut::Builder::new().build());
+  #[cfg(desktop)]
+  let builder = builder.on_window_event(book_windows::on_window_event);
   #[cfg(not(desktop))]
   let builder = tauri::Builder::default();
 
@@ -283,6 +284,9 @@ pub fn run() {
       media_controls::media_controls_update,
       stealth::stealth_enter,
       window_chrome::window_chrome,
+      book_windows::book_window_open,
+      book_windows::book_window_focus,
+      book_windows::book_window_leave,
       stealth::stealth_exit,
       fonts::list_system_fonts,
       folder_scan::folder_scan,
@@ -415,6 +419,11 @@ pub fn run() {
         log::logger().flush();
         std::process::exit(0);
       }
+    }
+    // Clicking the Dock icon brings back a main window that was closed while books stayed open
+    #[cfg(target_os = "macos")]
+    if matches!(&event, tauri::RunEvent::Reopen { .. }) && book_windows::main_closed() {
+      book_windows::show_main(app_handle);
     }
     // macOS/移动端通过系统 Opened 事件交付关联文件；冷启动事件同样先进入队列。
     #[cfg(any(target_os = "macos", target_os = "ios", target_os = "android"))]

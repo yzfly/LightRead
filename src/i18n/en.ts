@@ -49,13 +49,6 @@ export default {
   'common.done': 'Done',
   'common.back': 'Back',
   'common.refresh': 'Refresh',
-  'tabs.open': 'Open documents',
-  'tabs.close': 'Close {name}',
-  'tabs.add': 'Open another book from the library',
-  'tabs.compare': 'Compare',
-  'tabs.single': 'End comparison',
-  'tabs.hint': 'Read alongside the previous document',
-  'tabs.resize': 'Resize reading panes',
   'common.loading': 'Loading…',
   'common.connecting': 'Connecting…',
   'common.current': 'Current',
@@ -2003,6 +1996,8 @@ export default {
 
   // ---- 书籍信息 ----
   'bookInfo.menu': 'Book info',
+  'library.openWindow': 'Open in new window',
+  'window.openFailed': 'Could not open a new window: {msg}',
   'bookInfo.progress': 'Progress',
   'bookInfo.finished': 'Finished',
   'bookInfo.totalTime': 'Time read',

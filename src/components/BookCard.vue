@@ -32,6 +32,8 @@ const coverTitleParts = computed(() => props.book.title.replace(/([._\-/])/g, '$
 
 const emit = defineEmits<{
   open: []
+  /** In a window of its own */
+  openWindow: []
   remove: []
   toggleSelect: []
   togglePin: []
@@ -96,8 +98,9 @@ const metaProgress = computed(() => {
 })
 const metaAuthor = computed(() => shortAuthor(props.book.author) || (props.compact ? t('common.anonymous') : ''))
 
-function activate() {
+function activate(e?: MouseEvent) {
   if (props.selectable) emit('toggleSelect')
+  else if (!props.compact && (e?.ctrlKey || e?.metaKey)) emit('openWindow')
   else emit('open')
 }
 
@@ -126,7 +129,7 @@ function openMenu() {
   // 靠近窗口下沿的书: 菜单会伸出可视区, 把页面滚到整个菜单可见
   void nextTick(() => actionsEl.value?.scrollIntoView({ block: 'nearest', behavior: 'smooth' }))
 }
-type MenuEvent = 'info' | 'remove' | 'togglePin' | 'addToBooklist' | 'upload' | 'convert' | 'send' | 'moveKind' | 'togglePrivate'
+type MenuEvent = 'openWindow' | 'info' | 'remove' | 'togglePin' | 'addToBooklist' | 'upload' | 'convert' | 'send' | 'moveKind' | 'togglePrivate'
 function menuAction(event: MenuEvent) {
   closeMenu()
   ;(emit as unknown as (e: MenuEvent) => void)(event)
@@ -230,6 +233,7 @@ function onKeydown(e: KeyboardEvent) {
       @keydown.esc="closeMenu(); moreEl?.focus()"
     >
       <div class="card-menu-head" aria-hidden="true">{{ formatLabelOf(book) }}<template v-if="book.noSync"> · {{ t('library.privateBadge') }}</template></div>
+      <button type="button" role="menuitem" class="action open-window" @click="menuAction('openWindow')">{{ t('library.openWindow') }}</button>
       <button type="button" role="menuitem" class="action info" @click="menuAction('info')">{{ t('bookInfo.menu') }}</button>
       <button
         v-if="showBooklists"

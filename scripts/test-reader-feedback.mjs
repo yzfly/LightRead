@@ -1203,16 +1203,32 @@ test('Automatic sleep follows playback, including headset resume after expiry', 
 })
 
 // 2026-12-28, feedback 4bdfe895. A second document replaced the first one.
-test('Reader tabs keep one entry per book, restore a neighbour on close and wrap in both directions', async () => {
-  const { addTab, neighbour } = await import('../src/services/readerTabs.ts')
-  const tabs = []
-  for (const id of ['a', 'b', 'c', 'b']) addTab(tabs, id)
-  assert.deepEqual(tabs, ['a', 'b', 'c'])
-  assert.equal(neighbour(tabs, 'a', -1), 'c')
-  assert.equal(neighbour(tabs, 'c', 1), 'a')
-  assert.equal(neighbour(tabs, 'b'), 'c')
-  assert.equal(neighbour(tabs, 'c'), 'b')
-  assert.equal(neighbour(['a'], 'a'), undefined)
+// The first fix was a tab bar; the owner replaced it with one window per book on the same day.
+test('A second document opens in its own window and leaves the first one alone', async () => {
+  const src = read('src/services/bookWindows.ts')
+  const body = src.match(/export function placeOpened\([^\n]*\{\n([\s\S]*?)\n\}/)[1]
+  const placeOpened = new Function('ids', 'main', body)
+  assert.deepEqual(placeOpened(['b'], { reading: true, bookId: 'a' }), { here: undefined, windows: ['b'] })
+  assert.deepEqual(placeOpened(['a'], { reading: true, bookId: 'a' }), { here: undefined, windows: [] })
+  assert.deepEqual(placeOpened(['a', 'b', 'c', 'b'], { reading: false }), { here: 'a', windows: ['b', 'c'] })
+  assert.match(read('src/services/externalOpen.ts'), /placeOpened\(waiting, \{ reading/)
+})
+
+// 2026-12-28, found while adding book windows. Settings are saved as one piece, so two windows undid each other's choices.
+test('Two windows that save settings at the same moment keep both changes', async () => {
+  const { changesBetween, mergeChanges } = await import('../src/services/mergeChanges.ts')
+  const start = { language: 'zh', reader: { theme: 'light', fontSize: 18 }, list: [1], gone: 1 }
+  const a = structuredClone(start), b = structuredClone(start)
+  a.reader.fontSize = 22
+  Object.assign(b, { language: 'en', reader: { theme: 'dark', fontSize: 18 }, list: [1, 2], added: true })
+  delete b.gone
+  const fromA = changesBetween(start, a), fromB = changesBetween(start, b)
+  assert.deepEqual(Object.keys(fromA.after), ['reader'])
+  mergeChanges(a, fromB)
+  mergeChanges(b, fromA)
+  assert.deepEqual(a, { language: 'en', reader: { theme: 'dark', fontSize: 22 }, list: [1, 2], added: true })
+  assert.deepEqual(b, a)
+  assert.equal(changesBetween(a, b), undefined)
 })
 
 // 2026-12-28, reported by the owner. The AI service list showed "aiProvider.openai" and "aiProvider.openaiDesc" as text.
@@ -1237,7 +1253,7 @@ test('The sleep timer also ends the background sound while listening is paused',
   }
 })
 
-// 2026-12-28, found in review. Dialogs are moved to <body>, outside the reader pane, so a container query never reaches them.
+// 2026-12-28, found in review. Dialogs are moved to <body>, outside the reader, so a container query never reaches them.
 test('The PDF properties dialog still narrows in a small window', () => {
-  assert.match(read('src/views/PaperReaderView.vue'), /@media \(max-width: 720px\) \{\s*\.document-props \{/)
+  assert.match(read('src/views/PaperReaderView.vue'), /@media \(max-width: 720px\) \{(?:(?!\n\}|@container)[\s\S])*\n  \.document-props \{/)
 })

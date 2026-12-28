@@ -2,7 +2,7 @@
 //!
 //! 听书用 Web Audio 出声。WebView2 只在 AudioContext 出声时给页面挂一个系统媒体会话, 暂停时
 //! AudioContext 挂起, 会话随即从系统里消失, 之后的媒体键哪里也送不到, 只能暂停不能继续。
-//! 所以会话由原生层按主窗口持有: 前端上报听书状态 (播放 / 暂停 / 停止) 与书名章节, 暂停时会话保留为「已暂停」;
+//! 所以会话由原生层按主窗口持有 (在单独窗口里听书也一样, 按键只交给正在听书的那个窗口): 前端上报听书状态 (播放 / 暂停 / 停止) 与书名章节, 暂停时会话保留为「已暂停」;
 //! 系统按键以 `media-controls-button` 事件交给阅读页, 动作名与 navigator.mediaSession 相同。
 //! WebView2 自己的媒体键处理在 tauri.windows.conf.json 里关掉 (HardwareMediaKeyHandling), 免得系统里出现两个会话。
 //! 其他平台命令什么都不做。
@@ -60,7 +60,7 @@ pub fn media_controls_update<R: Runtime>(window: WebviewWindow<R>, info: MediaIn
 mod win {
   use super::{button_action, ListenState, MediaInfo, BUTTON_EVENT};
   use std::cell::RefCell;
-  use tauri::{Emitter, Runtime, WebviewWindow};
+  use tauri::{Emitter, Manager, Runtime, WebviewWindow};
   use windows::core::{factory, HSTRING};
   use windows::Foundation::TypedEventHandler;
   use windows::Media::{
@@ -70,10 +70,14 @@ mod win {
   use windows::Win32::System::WinRT::ISystemMediaTransportControlsInterop;
 
   thread_local! {
+    /// The window that is listening: buttons go to it, and only it can end the session
+    static OWNER: RefCell<String> = const { RefCell::new(String::new()) };
     static CONTROLS: RefCell<Option<SystemMediaTransportControls>> = const { RefCell::new(None) };
   }
 
   fn create<R: Runtime>(window: &WebviewWindow<R>) -> Result<SystemMediaTransportControls, Box<dyn std::error::Error>> {
+    // The main window lives as long as the app; a book window can be closed at any time
+    let window = window.get_webview_window("main").unwrap_or_else(|| window.clone());
     let hwnd = HWND(window.hwnd()?.0 as _);
     let interop = factory::<SystemMediaTransportControls, ISystemMediaTransportControlsInterop>()?;
     let controls: SystemMediaTransportControls = unsafe { interop.GetForWindow(hwnd)? };
@@ -86,7 +90,8 @@ mod win {
     controls.ButtonPressed(&TypedEventHandler::<SystemMediaTransportControls, SystemMediaTransportControlsButtonPressedEventArgs>::new(
       move |_, args| {
         if let Some(action) = button_action(args.ok()?.Button()?.0) {
-          let _ = target.emit(BUTTON_EVENT, action);
+          let owner = OWNER.with(|o| o.borrow().clone());
+          let _ = target.emit_to(owner.as_str(), BUTTON_EVENT, action);
         }
         Ok(())
       },
@@ -95,6 +100,12 @@ mod win {
   }
 
   pub fn update<R: Runtime>(window: &WebviewWindow<R>, info: &MediaInfo) -> Result<(), Box<dyn std::error::Error>> {
+    let owner = OWNER.with(|o| o.borrow().clone());
+    if info.state == ListenState::Playing || owner.is_empty() {
+      OWNER.with(|o| *o.borrow_mut() = window.label().to_string());
+    } else if owner != window.label() {
+      return Ok(());
+    }
     CONTROLS.with(|cell| {
       let mut slot = cell.borrow_mut();
       if slot.is_none() {

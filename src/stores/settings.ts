@@ -7,6 +7,8 @@ import { normalizeFocusLines, normalizeLyricAnchor } from '../services/readingMo
 import { defineStore } from 'pinia'
 import { onScopeDispose, watch } from 'vue'
 import { startSettingsTracking } from '../services/sync/settingsTracker.ts'
+import { isBookWindow, onWindowMessage, tellWindows } from '../services/windowBus.ts'
+import { changesBetween, mergeChanges } from '../services/mergeChanges.ts'
 import { readSyncedSettings } from '../services/sync/settingsSync.ts'
 import { emptyLayoutOverrides, restoreLayoutOverrides, resolveReaderPrefs, resolvePdfPrefs, screenLayout, type LayoutOverrides, type ReaderLayoutKey, type PdfLayoutKey } from '../services/adaptiveLayout.ts'
 import { readingViewport } from '../services/readingViewport.ts'
@@ -824,6 +826,10 @@ function normalizeAiProfiles(value: unknown): Record<string, AiProfile> {
   return out
 }
 
+let saveNow = async () => {}
+/** Save changes still waiting; resolves once the other windows have been told */
+export const saveSettingsNow = () => saveNow()
+
 export const useSettings = defineStore('settings', {
   state: (): SettingsState => load(),
   getters: {
@@ -865,13 +871,26 @@ export const useSettings = defineStore('settings', {
       if (storesWithPersistence.has(this)) return
       storesWithPersistence.add(this)
       // 设置同步: 记录每项可同步设置的修改时间 (services/sync/settingsSync.ts)
-      startSettingsTracking(() => this.$state, defaults)
+      // Only the main window: it takes over changes made in a book window and records them there
+      if (!isBookWindow) startSettingsTracking(() => this.$state, defaults)
+      // What the other windows know of this one's settings
+      const copy = () => JSON.parse(JSON.stringify(this.$state)) as Record<string, unknown>
+      let known = copy()
+      const stopMessages = onWindowMessage(message => {
+        if (message.type !== 'settings') return
+        mergeChanges(known, message.changes)
+        mergeChanges(this.$state as unknown as Record<string, unknown>, message.changes)
+      })
       let timer: ReturnType<typeof setTimeout> | undefined
       const flush = () => {
         if (timer === undefined) return
         clearTimeout(timer)
         timer = undefined
-        localStorage.setItem(STORAGE_KEY, JSON.stringify(this.$state))
+        const now = copy()
+        localStorage.setItem(STORAGE_KEY, JSON.stringify(now))
+        const changes = changesBetween(known, now)
+        known = now
+        if (changes) return tellWindows({ type: 'settings', changes })
       }
       watch(
         () => this.$state,
@@ -882,8 +901,10 @@ export const useSettings = defineStore('settings', {
         { deep: true },
       )
       window.addEventListener('pagehide', flush)
+      saveNow = async () => { await flush() }
       onScopeDispose(() => {
         window.removeEventListener('pagehide', flush)
+        stopMessages()
         storesWithPersistence.delete(this)
         flush()
       })

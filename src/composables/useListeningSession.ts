@@ -1,6 +1,7 @@
 import { onBeforeUnmount, shallowRef, watch, type Ref } from 'vue'
-import { useRoute } from 'vue-router'
+import { useRouter } from 'vue-router'
 import type { ListenTtsState } from '../services/listenMediaKeys'
+import { onWindowMessage, tellWindows } from '../services/windowBus'
 
 interface ListeningSession {
   path: string
@@ -19,14 +20,19 @@ export function useListeningSession(state: Ref<ListenTtsState>, controls: {
   toggle(): void
   stop(): void
 }) {
-  const path = useRoute().path
+  const router = useRouter()
+  const path = router.currentRoute.value.path
   const clear = () => {
     if (listeningSession.value?.stop === controls.stop) listeningSession.value = undefined
   }
+  // Only one window reads aloud at a time
+  watch(state, status => { if (status === 'playing') void tellWindows({ type: 'listening' }) })
+  const stopMessages = onWindowMessage(message => {
+    if (message.type === 'listening' && state.value === 'playing') controls.toggle()
+  })
+  onBeforeUnmount(stopMessages)
   watch([state, controls.title, controls.detail], ([status, title, detail]) => {
     if (status === 'stopped') return clear()
-    const previous = listeningSession.value
-    if (previous && previous.stop !== controls.stop) previous.stop()
     listeningSession.value = {
       path, title, detail, paused: status === 'paused', toggle: controls.toggle, stop: controls.stop,
     }

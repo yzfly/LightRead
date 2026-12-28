@@ -69,13 +69,6 @@ export default {
   'common.done': '完成',
   'common.back': '返回',
   'common.refresh': '刷新',
-  'tabs.open': '已打开的文档',
-  'tabs.close': '关闭《{name}》',
-  'tabs.add': '从书架打开另一本书',
-  'tabs.compare': '对照阅读',
-  'tabs.single': '结束对照',
-  'tabs.hint': '与上次查看的文档并排阅读',
-  'tabs.resize': '调整对照宽度',
   'common.loading': '加载中…',
   'common.connecting': '连接中…',
   'common.current': '当前',
@@ -1975,6 +1968,8 @@ export default {
 
   // ---- 书籍信息 ----
   'bookInfo.menu': '书籍信息',
+  'library.openWindow': '在新窗口打开',
+  'window.openFailed': '无法打开新窗口: {msg}',
   'bookInfo.progress': '阅读进度',
   'bookInfo.finished': '已读完',
   'bookInfo.totalTime': '累计阅读',

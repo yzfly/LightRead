@@ -3,7 +3,8 @@
   "identifier": "default",
   "description": "LightRead 主窗口权限: SQLite 索引, 应用数据目录读写 (书籍文件), OPDS 网络请求, 系统对话框与外链",
   "windows": [
-    "main"
+    "main",
+    "book-*"
   ],
   "permissions": [
     "core:default",

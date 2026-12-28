@@ -3,7 +3,8 @@
   "identifier": "mas",
   "description": "Mac App Store 版主窗口权限 (tauri.mas.conf.json 只启用这一份): 与 default 相同, 去掉沙盒外的主目录、外接卷与 Windows 字体范围; 用户在对话框里选的文件由对话框插件临时放进范围。不需要 opener 打开本机路径 (只给应用内更新与论文 Agent 用, 商店版没有)",
   "windows": [
-    "main"
+    "main",
+    "book-*"
   ],
   "permissions": [
     "core:default",

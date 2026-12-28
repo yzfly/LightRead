@@ -6,7 +6,7 @@ import { importFile } from './importer'
 import { getStorage } from '../storage'
 import { findLocalCopy } from './findLocalCopy'
 import { UI } from '../i18n/ui'
-import { addTab, readerTabs } from './readerTabs'
+import { focusBookWindow, openBookWindow, placeOpened } from './bookWindows'
 import { readerPath } from './readerRoute'
 import { useLibrary } from '../stores/library'
 import { t } from '../i18n'
@@ -29,6 +29,30 @@ async function takeOpenFiles(): Promise<string[]> {
   const paths = await invoke<string[]>('take_open_files')
   const android = window.LightReadOpen?.take()
   return android ? [...paths, ...(JSON.parse(android) as string[])] : paths
+}
+
+async function showOpened(router: Router, opened: string[]) {
+  const book = (id?: string) => useLibrary().books.find(b => b.id === id)
+  const current = router.currentRoute.value
+  const reading = current.path.startsWith('/read')
+  if (UI === 'mobile') {
+    const last = book(opened.at(-1))
+    if (!last || current.params.id === last.id) return
+    // 同一路由组件的 :id 变化不会自动重建 setup；先离开阅读页再打开新文件。
+    if (reading) await router.replace('/library')
+    await router.push(readerPath(last))
+    return
+  }
+  // A book that is being read stays where it is; the new ones get windows of their own
+  const waiting: string[] = []
+  for (const id of opened) if (!(await focusBookWindow(id))) waiting.push(id)
+  const { here, windows } = placeOpened(waiting, { reading, bookId: reading ? String(current.params.id) : undefined })
+  const first = book(here)
+  if (first) await router.push(readerPath(first))
+  for (const id of windows) {
+    const next = book(id)
+    if (next) await openBookWindow(next)
+  }
 }
 
 /** 导入并打开由操作系统交给 LightRead 的电子书文件。 */
@@ -73,15 +97,10 @@ async function drainOpenFiles(router: Router) {
         }
       }
       if (attachments.length) sharedWish.value = attachments
-      const lastBookId = opened.at(-1)
-      if (lastBookId) {
+      if (opened.length) {
         const library = useLibrary()
         await library.refresh()
-        if (UI === 'desktop') for (const id of opened) addTab(readerTabs.value, id)
-        const book = library.books.find(b => b.id === lastBookId)
-        if (book && router.currentRoute.value.params.id !== book.id) {
-          await router.push(readerPath(book))
-        }
+        await showOpened(router, opened)
       }
     } while (rerun)
   } finally {

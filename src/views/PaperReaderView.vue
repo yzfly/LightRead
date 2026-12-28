@@ -1,6 +1,6 @@
 <script setup lang="ts">
-import { usePanePreset } from '../composables/usePanePreset'
-import { resolvePdfPrefs } from '../services/adaptiveLayout'
+import { openBookWindow } from '../services/bookWindows'
+import { isBookWindow } from '../services/windowBus'
 import SleepControls from '../components/SleepControls.vue'
 import { useListenCountdown } from '../composables/useListenCountdown'
 import { useSleepTimer } from '../composables/useSleepTimer'
@@ -229,12 +229,10 @@ const presentationMode = ref(false)
 /**
  * PDF 共用横竖屏默认预设, 手动选择逐项优先。放映临时固定单页翻页。
  */
-const preset = usePanePreset()
-const panePdfPrefs = computed(() => resolvePdfPrefs(settings.pdf, settings.layoutOverrides.pdf, preset.value, settings.reader.portraitScroll))
 const portraitView = usePortraitView()
 const pdfEffective = computed(() => effectivePdfLayout({
-  mode: presentationMode.value ? 'paged' : panePdfPrefs.value.mode,
-  spreadMode: presentationMode.value ? 'single' : panePdfPrefs.value.spreadMode,
+  mode: presentationMode.value ? 'paged' : settings.pdfPrefs.mode,
+  spreadMode: presentationMode.value ? 'single' : settings.pdfPrefs.spreadMode,
   portraitScroll: false,
   portrait: portraitView.value,
   presentation: presentationMode.value,
@@ -278,7 +276,7 @@ const LEGACY_ZOOM_KEY = 'lightread-paper-zoom'
 const ZOOM_KEY = `lightread-pdf-zoom:${bookId}`
 const restoredZoom = restoreZoom()
 const zoomManual = ref(restoredZoom !== null)
-const zoom = ref<PdfZoom>(restoredZoom ?? (panePdfPrefs.value.fit === 'fitW' ? 'fit-width' : 'fit-page'))
+const zoom = ref<PdfZoom>(restoredZoom ?? (settings.pdfPrefs.fit === 'fitW' ? 'fit-width' : 'fit-page'))
 const scrollStartPadding = computed(() => typeof zoom.value === 'number' ? NORMAL_SCROLL_PADDING : 0)
 
 function restoreZoom(): PdfZoom | null {
@@ -587,7 +585,7 @@ async function switchMode(next: 'paged' | 'scroll') {
   stopAutoRead()
   settings.setPdfPreference('mode', next)
   if (next === 'paged' && !zoomManual.value && zoom.value === 'fit-width') {
-    zoom.value = panePdfPrefs.value.fit === 'fitH' ? 'fit-page' : 'fit-width'
+    zoom.value = settings.pdfPrefs.fit === 'fitH' ? 'fit-page' : 'fit-width'
   }
   if (mode.value !== next) noteLockedChoice()
   await syncPdfLayout()
@@ -600,9 +598,9 @@ async function setSpreadMode(next: 'single' | 'facing' | 'book') {
 }
 
 // 屏幕旋转 / 窗口缩放 / 自动适配切换: 保留手动缩放, 按生效值重排并停在当前页
-watch(() => `${mode.value}:${spreadMode.value}:${panePdfPrefs.value.fit}`, () => {
+watch(() => `${mode.value}:${spreadMode.value}:${settings.pdfPrefs.fit}`, () => {
   if (presentationMode.value) return
-  if (!zoomManual.value) zoom.value = panePdfPrefs.value.fit === 'fitW' ? 'fit-width' : 'fit-page'
+  if (!zoomManual.value) zoom.value = settings.pdfPrefs.fit === 'fitW' ? 'fit-width' : 'fit-page'
   stopAutoRead()
   void syncPdfLayout()
 })
@@ -1104,6 +1102,11 @@ async function onPdfOpenPicked(event: Event) {
     if (!result.ok || !result.bookId) throw new Error(result.error || t('reader.openPdfFailed'))
     await library.refresh()
     if (!isCurrentReaderRequest(initiatingRoute)) return
+    if (isBookWindow) {
+      const opened = library.books.find(b => b.id === result.bookId)
+      if (opened) await openBookWindow(opened)
+      return
+    }
     await router.replace(collectionRoute)
     if (router.currentRoute.value.fullPath !== collectionFullPath) return
     await router.push(`/read-paper/${result.bookId}`)
@@ -3604,7 +3607,7 @@ const { sleepMode, sleepAt, sleepPause, setSleep } = useSleepTimer(ttsState, () 
 const countdown = useListenCountdown(sleepAt, sleepPause)
 const ttsVoices = ref<{ name: string; lang: string }[]>([])
 let ttsSession = 0
-const readerVisible = computed(() => router.currentRoute.value.path === '/read-paper/' + bookId)
+const readerVisible = computed(() => route.path === '/read-paper/' + bookId)
 const reconnecting = ref(false)
 const spokenPage = ref(1)
 useListeningSession(ttsState, {
@@ -7578,7 +7581,7 @@ onBeforeUnmount(() => {
   flex-wrap: wrap;
 }
 
-@container (max-width: 860px) {
+@media (max-width: 860px) {
   .bd-context-review {
     grid-template-columns: 1fr;
   }
@@ -7620,7 +7623,7 @@ onBeforeUnmount(() => {
   }
 }
 
-@container (max-width: 720px) {
+@media (max-width: 720px) {
   /* 窄窗口: 全屏按钮只留图标, 属性表收窄 */
   .fullscreen-exit,
   .fullscreen-toc-toggle {
@@ -7632,10 +7635,7 @@ onBeforeUnmount(() => {
   .fullscreen-toc-toggle span {
     display: none;
   }
-}
 
-/* This dialog is teleported to <body>, outside the pane's container */
-@media (max-width: 720px) {
   .document-props {
     grid-template-columns: 96px 1fr;
     padding-inline: var(--space-4);

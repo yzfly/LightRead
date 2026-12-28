@@ -22,7 +22,7 @@ const pageCount = ref(0)
 const currentPage = ref(1)
 const fit = ref<'fitH' | 'fitW'>('fitH')
 
-const { ping: pingReading } = useReadingTimer(bookId, { foreground: () => router.currentRoute.value.path === route.path })
+const { ping: pingReading } = useReadingTimer(bookId)
 
 let doc: DjvuDoc | null = null
 let saveTimer: ReturnType<typeof setTimeout> | undefined
@@ -126,7 +126,6 @@ const onTouchEnd = (e: TouchEvent) => {
 }
 
 function handleKeydown(e: KeyboardEvent) {
-  if (router.currentRoute.value.path !== route.path) return
   if (e.key === 'ArrowLeft' || e.key === 'PageUp') prev()
   else if (e.key === 'ArrowRight' || e.key === 'PageDown' || e.key === ' ') {
     e.preventDefault()

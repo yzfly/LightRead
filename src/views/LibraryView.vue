@@ -25,6 +25,7 @@ import { ACCEPT_READABLE } from '../services/plainText'
 import { toast } from '../services/toast'
 import { formatReadingTime } from '../composables/useReadingTimer'
 import { readerPath } from '../services/readerRoute'
+import { focusBookWindow, openBookWindow } from '../services/bookWindows'
 import { paperState, type PaperState } from '../services/paperState'
 import { loadDaily, localDay, onReadingLogChange } from '../services/readingLog'
 import { weekStartOf } from '../services/readingStats'
@@ -442,7 +443,10 @@ function onDrop(e: DragEvent) {
   if (e.dataTransfer?.files) handleFiles(e.dataTransfer.files)
 }
 
-function openBook(book: BookMeta) {
+async function openBook(book: BookMeta, event?: MouseEvent) {
+  // Ctrl (⌘ on a Mac) with a click opens another window, as in a browser
+  if (event && (event.ctrlKey || event.metaKey)) return openBookWindow(book)
+  if (await focusBookWindow(book.id)) return
   // PDF 统一走论文阅读器 (可选 MuPDF/PDFium 渲染 + PDFium 交互几何), 藏书与论文共用
   router.push(readerPath(book))
 }
@@ -809,13 +813,13 @@ function rowPressEnd() {
   clearTimeout(pressTimer)
   pressPoint = null
 }
-function onPaperRowClick(book: BookMeta) {
+function onPaperRowClick(book: BookMeta, event?: MouseEvent) {
   if (pressFired) {
     pressFired = false
     return
   }
   if (manageMode.value) toggleSelect(book.id)
-  else openBook(book)
+  else openBook(book, event)
 }
 
 const listScope = computed(() => {
@@ -1247,7 +1251,7 @@ async function batchClearTags() {
         tabindex="0"
         :aria-pressed="manageMode ? selectedIds.has(book.id) : undefined"
         :aria-label="book.title"
-        @click="onPaperRowClick(book)"
+        @click="onPaperRowClick(book, $event)"
         @keydown.enter.prevent="onPaperRowClick(book)"
         @pointerdown="rowPressStart(book, $event)"
         @pointermove="rowPressMove"
@@ -1308,6 +1312,7 @@ async function batchClearTags() {
         :sendable="settings.features.transfer"
         :compact="phone"
         @open="openBook(book)"
+        @open-window="openBookWindow(book)"
         @menu="menuBookId = book.id"
         @info="infoBookId = book.id"
         @long-press="onLongPress(book)"
@@ -1434,6 +1439,10 @@ async function batchClearTags() {
     <!-- 手机: 单本书操作面板 (书卡「⋯」) -->
     <AppModal v-if="menuBook" :title="shortTitle(menuBook.title)" :description="[menuBook.format.toUpperCase(), paperMode ? paperProgressText(menuBook) : menuBook.progress ? t('library.readPercent', { pct: Math.round(menuBook.progress * 100) }) : t('library.unread'), shortAuthor(menuBook.author) || t('common.anonymous')].join(' · ')" @close="menuBookId = ''">
       <div class="sheet-list">
+        <button v-if="!phone" class="sheet-row" @click="bookMenuAction(openBookWindow)">
+          <span class="sheet-ico"><svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8 8V5a1 1 0 0 1 1-1h10a1 1 0 0 1 1 1v10a1 1 0 0 1-1 1h-3M5 8h10a1 1 0 0 1 1 1v10a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V9a1 1 0 0 1 1-1z"/></svg></span>
+          <span class="sheet-text"><span class="sheet-label">{{ t('library.openWindow') }}</span></span>
+        </button>
         <button class="sheet-row" @click="bookMenuAction(book => { infoBookId = book.id })">
           <span class="sheet-ico"><svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 11v6M12 7.5v.5"/></svg></span>
           <span class="sheet-text"><span class="sheet-label">{{ t('bookInfo.menu') }}</span></span>

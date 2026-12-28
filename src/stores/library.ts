@@ -10,6 +10,7 @@ import { createDexieSyncStore } from '../services/sync/baseline.ts'
 import { activeAgentTurn, cleanupAgentPaper, paperAgentRuntimeAvailable, stopAgentTurn } from '../services/paperAgent.ts'
 import { forgetPdfView } from '../services/pdfReflow/viewMode'
 import { useSettings } from './settings'
+import { onWindowMessage, tellWindows } from '../services/windowBus'
 
 const resolveCover = createCoverResolver({
   storage: {
@@ -22,6 +23,16 @@ const resolveCover = createCoverResolver({
 
 /** 本次运行里各书最后一次保存的进度 (见 saveProgress / refresh) */
 const lastSavedProgress = new Map<string, { location: string; progress: number; lastReadAt: number }>()
+
+/** What a reader page saves on leaving; a book window waits for it before it closes */
+const writing = new Set<Promise<unknown>>()
+function track<T>(work: Promise<T>): Promise<T> {
+  writing.add(work)
+  const done = () => { writing.delete(work) }
+  work.then(done, done)
+  return work
+}
+export const libraryWritten = () => Promise.allSettled([...writing])
 
 export const useLibrary = defineStore('library', {
   state: () => ({
@@ -99,6 +110,7 @@ export const useLibrary = defineStore('library', {
       }
       const removed = this.books.find(b => b.id === id)
       await storage.deleteBook(id)
+      void tellWindows({ type: 'removed', id })
       if (removed?.format === 'pdf') {
         // PDF 的电子书形态: 重排缓存与本机记住的打开方式一并清掉
         forgetPdfView(id)
@@ -225,7 +237,19 @@ export const useLibrary = defineStore('library', {
       const book = this.books.find(b => b.id === id)
       if (book) Object.assign(book, patch)
       lastSavedProgress.set(id, patch)
-      await (await getStorage()).updateBook(id, patch)
+      await track(getStorage().then(storage => storage.updateBook(id, patch)))
+      void tellWindows({ type: 'progress', id, ...patch })
+    },
+    /** Progress made in other windows, and their books when they close */
+    followWindows(onClosed: () => void): () => void {
+      return onWindowMessage(message => {
+        if (message.type === 'closed') return onClosed()
+        if (message.type !== 'progress') return
+        const { id, location, progress, lastReadAt } = message
+        const book = this.books.find(b => b.id === id)
+        if (book) Object.assign(book, { location, progress, lastReadAt })
+        lastSavedProgress.set(id, { location, progress, lastReadAt })
+      })
     },
     /**
      * 删除一本书的全部阅读记录 (阅读记录页 / 书籍信息): 每日记录、书上的累计时长清零, 下次同步传到其他设备.
@@ -251,7 +275,10 @@ export const useLibrary = defineStore('library', {
       return Math.max(seconds, before)
     },
     /** 累加阅读时长 (秒), 同时记入每日阅读记录 (at: 归到哪一天, 缺省为现在) */
-    async addReadingTime(id: string, seconds: number, at?: number) {
+    addReadingTime(id: string, seconds: number, at?: number) {
+      return track(this.storeReadingTime(id, seconds, at))
+    },
+    async storeReadingTime(id: string, seconds: number, at?: number) {
       if (seconds <= 0) return
       const storage = await getStorage()
       const meta = await storage.getBook(id)

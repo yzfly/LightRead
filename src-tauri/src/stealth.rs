@@ -15,7 +15,7 @@
 //! 摸鱼模式下把阅读区背景换成带透明度的颜色。移动端没有这些窗口概念, 命令直接报不支持。
 
 use serde::{Deserialize, Serialize};
-use std::sync::Mutex;
+use std::{collections::HashMap, sync::Mutex};
 
 #[derive(Debug, Default, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -81,9 +81,16 @@ struct Saved {
   hide_from_capture: bool,
 }
 
-/// 进入摸鱼模式前的窗口状态; None 表示未处于摸鱼模式
+/// Windows in stealth mode, by label, with their state from before
 #[derive(Default)]
-pub struct StealthState(Mutex<Option<Saved>>);
+struct Windows {
+  saved: HashMap<String, Saved>,
+  /// Windows the boss key has hidden: all that were visible, not only those in stealth mode
+  boss_hidden: Vec<String>,
+}
+
+#[derive(Default)]
+pub struct StealthState(Mutex<Windows>);
 
 /// 规范化老板键: 去掉空白, 空串视为不注册
 fn normalize_key(key: Option<&str>) -> Option<String> {
@@ -108,18 +115,58 @@ mod imp {
     hidden: bool,
   }
 
-  /// 老板键: 可见则隐藏, 隐藏则恢复并聚焦
-  fn toggle_window<R: Runtime>(app: &AppHandle<R>) {
-    let Some(win) = app.get_webview_window("main") else { return };
-    let visible = win.is_visible().unwrap_or(true) && !win.is_minimized().unwrap_or(false);
-    if visible {
-      let _ = app.emit("stealth-boss", BossEvent { hidden: true });
-      let _ = win.hide();
-    } else {
+  fn restore<R: Runtime>(app: &AppHandle<R>, labels: &[String]) {
+    for win in labels.iter().filter_map(|label| app.get_webview_window(label)) {
       let _ = win.show();
       let _ = win.unminimize();
       let _ = win.set_focus();
-      let _ = app.emit("stealth-boss", BossEvent { hidden: false });
+    }
+    let _ = app.emit("stealth-boss", BossEvent { hidden: false });
+  }
+
+  /// 老板键: 可见的窗口全部隐藏 (几本书各开一个窗口时一起藏); 已隐藏则恢复并聚焦
+  fn toggle_window<R: Runtime>(app: &AppHandle<R>) {
+    let state = app.state::<StealthState>();
+    let Ok(mut windows) = state.0.lock() else { return };
+    let mut back = std::mem::take(&mut windows.boss_hidden);
+    if back.is_empty() {
+      let visible: Vec<_> = app
+        .webview_windows()
+        .into_values()
+        .filter(|w| w.is_visible().unwrap_or(true) && !w.is_minimized().unwrap_or(false))
+        .collect();
+      if !visible.is_empty() {
+        windows.boss_hidden = visible.iter().map(|w| w.label().to_string()).collect();
+        drop(windows);
+        let _ = app.emit("stealth-boss", BossEvent { hidden: true });
+        for win in visible {
+          let _ = win.hide();
+        }
+        return;
+      }
+      back = windows.saved.keys().cloned().collect();
+    }
+    drop(windows);
+    restore(app, &back);
+  }
+
+  /// A window left stealth mode. The boss key stays as long as another window uses it; without any, nothing may stay hidden.
+  fn release<R: Runtime>(app: &AppHandle<R>, windows: &mut Windows, key: Option<String>) {
+    if let Some(key) = key.filter(|key| !windows.saved.values().any(|s| s.boss_key.as_ref() == Some(key))) {
+      unregister(app, &key);
+    }
+    if windows.saved.is_empty() && !windows.boss_hidden.is_empty() {
+      restore(app, &std::mem::take(&mut windows.boss_hidden));
+    }
+  }
+
+  /// A window was closed
+  pub fn forget<R: Runtime>(app: &AppHandle<R>, label: &str) {
+    let state = app.state::<StealthState>();
+    let Ok(mut windows) = state.0.lock() else { return };
+    windows.boss_hidden.retain(|l| l != label);
+    if let Some(saved) = windows.saved.remove(label) {
+      release(app, &mut windows, saved.boss_key);
     }
   }
 
@@ -256,8 +303,8 @@ mod imp {
   }
 
   pub fn enter<R: Runtime>(app: &AppHandle<R>, window: &WebviewWindow<R>, state: &StealthState, options: StealthOptions) -> Result<StealthResult, String> {
-    let mut saved = state.0.lock().map_err(|e| e.to_string())?;
-    let first = saved.is_none();
+    let mut windows = state.0.lock().map_err(|e| e.to_string())?;
+    let first = !windows.saved.contains_key(window.label());
     if first {
       // 最大化的窗口去掉边框后会盖住任务栏, 先还原; 还原后的位置大小才是普通窗口的「向下还原」尺寸,
       // 记下它 (而不是最大化的边界), 退出时先设回它再最大化 —— 否则向下还原会落到摸鱼时拖到的位置
@@ -265,7 +312,7 @@ mod imp {
       if maximized {
         let _ = window.unmaximize();
       }
-      *saved = Some(Saved {
+      windows.saved.insert(window.label().to_string(), Saved {
         title: window.title().unwrap_or_default(),
         boss_key: None,
         normal: bounds_of(window),
@@ -274,8 +321,12 @@ mod imp {
         hide_from_capture: false,
       });
     }
-    let s = saved.as_mut().expect("saved state");
-    window.set_decorations(false).map_err(|e| e.to_string())?;
+    let mut s = windows.saved.remove(window.label()).expect("saved state");
+    let shared = |windows: &Windows, key: &str| windows.saved.values().any(|other| other.boss_key.as_deref() == Some(key));
+    if let Err(e) = window.set_decorations(false) {
+      windows.saved.insert(window.label().to_string(), s);
+      return Err(e.to_string());
+    }
     let _ = window.set_shadow(false);
     #[cfg(target_os = "macos")]
     crate::window_chrome::paint_title_bar(window, false);
@@ -302,27 +353,30 @@ mod imp {
     let next = normalize_key(options.boss_key.as_deref());
     let mut result = StealthResult::default();
     if s.boss_key != next {
-      if let Some(old) = s.boss_key.take() {
+      if let Some(old) = s.boss_key.take().filter(|old| !shared(&windows, old)) {
         unregister(app, &old);
       }
       if let Some(key) = next {
-        match register(app, &key) {
+        match if shared(&windows, &key) { Ok(()) } else { register(app, &key) } {
           Ok(()) => s.boss_key = Some(key),
           Err(e) => result.boss_key_error = Some(e),
         }
       }
     }
     result.boss_key = s.boss_key.is_some();
+    windows.saved.insert(window.label().to_string(), s);
     Ok(result)
   }
 
   /// 退出摸鱼; 返回摸鱼时的窗口位置大小, 由前端保存给下次用
   pub fn exit<R: Runtime>(app: &AppHandle<R>, window: &WebviewWindow<R>, state: &StealthState) -> Result<Option<Bounds>, String> {
-    let saved = state.0.lock().map_err(|e| e.to_string())?.take();
-    let Some(saved) = saved else { return Ok(None) };
-    if let Some(key) = saved.boss_key {
-      unregister(app, &key);
-    }
+    let saved = {
+      let mut windows = state.0.lock().map_err(|e| e.to_string())?;
+      let Some(mut saved) = windows.saved.remove(window.label()) else { return Ok(None) };
+      windows.boss_hidden.retain(|l| l != window.label());
+      release(app, &mut windows, saved.boss_key.take());
+      saved
+    };
     // 老板键藏着时退出 (如关闭书): 先放回来, 再读位置
     let _ = window.show();
     let stealth_bounds = bounds_of(window);
@@ -349,18 +403,13 @@ mod imp {
 
   /// 再次启动轻阅时 (单实例回调): 窗口被老板键藏着就放出来, 并通知前端
   pub fn reveal<R: Runtime>(app: &AppHandle<R>) {
-    let Some(win) = app.get_webview_window("main") else {
-      log::warn!(target: "stealth", "reveal: no main window");
-      return;
-    };
-    let hidden = !win.is_visible().unwrap_or(true);
-    log::info!(target: "stealth", "reveal on second launch, hidden={hidden}");
-    let _ = win.show();
-    let _ = win.unminimize();
-    let _ = win.set_focus();
-    if hidden {
-      let _ = app.emit("stealth-boss", BossEvent { hidden: false });
+    let state = app.state::<StealthState>();
+    let hidden = state.0.lock().map(|mut windows| std::mem::take(&mut windows.boss_hidden)).unwrap_or_default();
+    log::info!(target: "stealth", "reveal on second launch, hidden={}", hidden.len());
+    if !hidden.is_empty() {
+      restore(app, &hidden);
     }
+    crate::book_windows::show_main(app);
   }
 }
 
@@ -400,7 +449,7 @@ pub fn stealth_exit<R: tauri::Runtime>(
 }
 
 #[cfg(desktop)]
-pub use imp::reveal;
+pub use imp::{forget, reveal};
 
 #[cfg(test)]
 mod tests {

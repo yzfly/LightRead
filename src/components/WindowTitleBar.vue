@@ -14,7 +14,7 @@ defineProps<{ overlay?: boolean }>()
 
 <template>
   <header class="titlebar" :class="{ 'is-overlay': overlay }" :data-tauri-drag-region="overlay ? undefined : ''">
-    <span v-if="!overlay" class="tb-title" data-tauri-drag-region>{{ t('app.windowTitle') }}</span>
+    <span v-if="!overlay" class="tb-title" data-tauri-drag-region>{{ windowChrome.title || t('app.windowTitle') }}</span>
     <div class="tb-controls">
       <button type="button" class="tb-btn" :title="t('window.minimize')" :aria-label="t('window.minimize')" @click="windowAction('minimize')">
         <svg viewBox="0 0 12 12" width="10" height="10" aria-hidden="true"><path fill="currentColor" d="M1 5.5h10v1H1z" /></svg>

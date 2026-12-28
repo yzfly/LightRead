@@ -184,7 +184,8 @@ export function useStealth(hooks: StealthHooks = {}) {
     if (!available) return
     window.addEventListener('keydown', onKeydown, true)
     window.addEventListener('resize', onResize)
-    void onBossKey(hidden => { if (hidden && active.value) hooks.bossHidden?.() })
+    // The key hides every window, so books that are not in stealth mode go quiet too
+    void onBossKey(hidden => { if (hidden) hooks.bossHidden?.() })
       .then(stop => { stopBossListen = stop })
       .catch(() => {})
   })

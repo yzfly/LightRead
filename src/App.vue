@@ -1,6 +1,5 @@
 <script setup lang="ts">
 import inkMark from './assets/ink-mark.svg'
-import DesktopReaders from './components/DesktopReaders.vue'
 import ListeningOutlet from './components/ListeningOutlet.vue'
 import { pingUsage } from './services/usageStats'
 import { localVoiceOffered, refreshLocalLlm } from './services/localLlm'
@@ -27,6 +26,10 @@ import { isTauri } from './storage'
 import { startNativeDrop } from './services/nativeDrop'
 import { startExternalOpen } from './services/externalOpen'
 import { toast } from './services/toast'
+import { startBookWindow } from './services/bookWindows'
+import { isBookWindow, onWindowMessage } from './services/windowBus'
+import { listeningSession } from './composables/useListeningSession'
+import { libraryWritten, useLibrary } from './stores/library'
 import { requestAutoSync, startAutoSync } from './services/sync'
 import { startTransferPolling, transferState } from './services/transfer'
 import { startUpdateChecks, useAppUpdate } from './composables/useAppUpdate'
@@ -69,6 +72,9 @@ router.afterEach((to, from) => {
   void nextTick(restore)
   if (top) setTimeout(restore, 300)
 })
+const stopWindows: Array<() => void> = []
+// Before the first page is shown, so that the window never shows anything but its book
+if (isBookWindow) stopWindows.push(startBookWindow(router, libraryWritten))
 let stopNativeDrop: (() => void) | undefined
 let stopExternalOpen: (() => void) | undefined
 let stopSync: (() => void) | undefined
@@ -95,6 +101,21 @@ const sidebarUpdateTitle = computed(() => t(sidebarDownload.value ? 'update.side
 
 onMounted(async () => {
   void initWindowChrome()
+  // Updates, sync, transfers and files from the system stay with the main window
+  if (isBookWindow) return
+  const library = useLibrary()
+  stopWindows.push(library.followWindows(() => {
+    void library.refresh()
+    requestAutoSync('reader-exit')
+  }))
+  if (isTauri()) {
+    stopWindows.push(onWindowMessage(message => { if (message.type === 'show') void router.push(message.path) }))
+    // Closed while other books are open: the window is only hidden, but the book in it ends here
+    void import('@tauri-apps/api/event').then(({ listen }) => listen('main-window-closed', () => {
+      listeningSession.value?.stop()
+      if (immersive.value) void router.push('/library')
+    })).then(stop => stopWindows.push(stop))
+  }
   stopUpdateChecks = startUpdateChecks()
   if (isTauri()) {
     stopNativeDrop = startNativeDrop(router, error => toast(t('library.dropFailed', { msg: String(error) }), 'error', 6000))
@@ -129,6 +150,7 @@ watch(() => settings.ttsEngine, async engine => {
 // Mac App Store 版在沙盒里: 用户在对话框里选的 Calibre 书库只在这次运行期间能读, 重启后要重新选
 if (isMasBuild()) settings.calibrePath = ''
 onBeforeUnmount(() => {
+  for (const stop of stopWindows) stop()
   stopNativeDrop?.()
   stopExternalOpen?.()
   stopSync?.()
@@ -137,7 +159,7 @@ onBeforeUnmount(() => {
   stopUpdateChecks?.()
 })
 // 阅读页全屏沉浸, 隐藏侧栏
-const immersive = computed(() => String(route.path).startsWith('/read'))
+const immersive = computed(() => isBookWindow || String(route.path).startsWith('/read'))
 // 退出阅读器 (/read /read-paper /read-djvu) 时同步进度与笔记
 watch(immersive, (now, before) => {
   if (before && !now) requestAutoSync('reader-exit')
@@ -238,7 +260,7 @@ const settingsNav = { path: '/settings', labelKey: 'nav.settings', icon: 'M9 3h6
         </div>
       </aside>
       <main ref="mainEl" class="main">
-        <ListeningOutlet><DesktopReaders /></ListeningOutlet>
+        <ListeningOutlet />
       </main>
       <BabeldocTaskStatus />
       <LibraryUploadStatus />

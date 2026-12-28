@@ -31,6 +31,7 @@ export async function syncMediaControls(info: MediaControlsInfo): Promise<void> 
 }
 
 export async function onMediaControlsButton(cb: (action: MediaControlsAction) => void): Promise<() => void> {
-  const { listen } = await import('@tauri-apps/api/event')
-  return listen<MediaControlsAction>('media-controls-button', e => cb(e.payload))
+  // Only this window's own buttons: another book may be open in another window
+  const { getCurrentWindow } = await import('@tauri-apps/api/window')
+  return getCurrentWindow().listen<MediaControlsAction>('media-controls-button', e => cb(e.payload))
 }

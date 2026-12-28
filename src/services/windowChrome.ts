@@ -11,8 +11,9 @@
  */
 import { reactive } from 'vue'
 import { invoke } from '@tauri-apps/api/core'
+import { isBookWindow } from './windowBus'
 
-export const windowChrome = reactive({ custom: false, maximized: false, fullscreen: false })
+export const windowChrome = reactive({ title: '', custom: false, maximized: false, fullscreen: false })
 let syncState: (() => Promise<void>) | null = null
 
 function desktopTauri(): boolean {
@@ -36,6 +37,7 @@ export async function initWindowChrome(): Promise<void> {
   windowChrome.custom = true
   const { getCurrentWindow } = await import('@tauri-apps/api/window')
   const win = getCurrentWindow()
+  if (isBookWindow) windowChrome.title = await win.title().catch(() => '')
   const sync = async () => {
     const [max, full] = await Promise.all([win.isMaximized().catch(() => false), win.isFullscreen().catch(() => false)])
     windowChrome.maximized = max
