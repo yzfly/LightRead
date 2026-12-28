@@ -1,6 +1,6 @@
 [package]
 name = "lightread"
-version = "3.0.0"
+version = "3.0.1"
 description = "LightRead 轻阅 — 开源本地阅读器"
 authors = ["云中江树"]
 license = "AGPL-3.0-or-later"
@@ -105,7 +105,7 @@ llama-cpp-sys-2 = { version = "=0.1.161", default-features = false, features = [
 
 # Title bar colour (window_chrome.rs). Same version as tao uses, so nothing new is compiled in.
 [target.'cfg(target_os = "macos")'.dependencies]
-objc2-app-kit = { version = "0.3", default-features = false, features = ["std", "NSColor", "NSResponder", "NSWindow"] }
+objc2-app-kit = { version = "0.3", default-features = false, features = ["std", "NSColor", "NSResponder", "NSWindow", "objc2-core-foundation"] }
 
 # Android: C++ 运行库静态链接, APK 里不用再带 libc++_shared.so。
 [target.'cfg(target_os = "android")'.dependencies]

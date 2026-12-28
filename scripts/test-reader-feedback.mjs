@@ -1159,3 +1159,11 @@ test('the Mac title bar is solid outside stealth mode', () => {
   assert.match(chrome, /if solid \{ objc2_app_kit::NSColor::windowBackgroundColor\(\) \} else/)
   assert.match(read('src-tauri/src/stealth.rs'), /set_decorations\(false\)[\s\S]{0,200}paint_title_bar\(window, false\)/)
 })
+
+// Found while checking the title bar, 2026-12-27: the first time stealth mode was left on a Mac, the window came back
+// taller by its title bar, because the saved size already included the bar.
+test('leaving stealth mode on a Mac gives the window its old size', () => {
+  const s = read('src-tauri/src/stealth.rs')
+  assert.match(s, /fn bounds_of[\s\S]{0,160}page_size\(window\)/)
+  assert.match(s, /#\[cfg\(target_os = "macos"\)\]\s*\n\s*fn page_size[\s\S]*?contentLayoutRect\(\)/)
+})

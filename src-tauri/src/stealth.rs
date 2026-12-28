@@ -142,8 +142,31 @@ mod imp {
   /// (2026-11-08 Win10 实测每进出一次大 22×56)
   fn bounds_of<R: Runtime>(window: &WebviewWindow<R>) -> Option<Bounds> {
     let p = window.outer_position().ok()?;
-    let s = window.inner_size().ok()?;
+    let s = page_size(window)?;
     Some(Bounds { x: p.x, y: p.y, w: s.width, h: s.height })
+  }
+
+  #[cfg(not(target_os = "macos"))]
+  fn page_size<R: Runtime>(window: &WebviewWindow<R>) -> Option<tauri::PhysicalSize<u32>> {
+    window.inner_size().ok()
+  }
+
+  /// macOS starts with the page reaching under the title bar, so the inner size includes the bar. Putting decorations
+  /// back gives a plain title bar on top of that size, and the window came back taller. Measure the page without the bar.
+  #[cfg(target_os = "macos")]
+  fn page_size<R: Runtime>(window: &WebviewWindow<R>) -> Option<tauri::PhysicalSize<u32>> {
+    let scale = window.scale_factor().ok()?;
+    let (tx, rx) = std::sync::mpsc::channel();
+    let w = window.clone();
+    window
+      .run_on_main_thread(move || {
+        // SAFETY: tao owns this NSWindow for as long as `w` exists, and AppKit is only used on the main thread here
+        let size = w.ns_window().ok().map(|p| unsafe { &*p.cast::<objc2_app_kit::NSWindow>() }.contentLayoutRect().size);
+        let _ = tx.send(size);
+      })
+      .ok()?;
+    let size = rx.recv().ok()??;
+    Some(tauri::LogicalSize::new(size.width, size.height).to_physical(scale))
   }
 
   fn apply_bounds<R: Runtime>(window: &WebviewWindow<R>, b: Bounds) {
