@@ -2452,6 +2452,8 @@ export default {
   'aiProvider.qwenDesc': "Needs an Alibaba Cloud Model Studio API key",
   'aiProvider.kimi': "Kimi (Moonshot)",
   'aiProvider.kimiDesc': "Needs a Kimi (Moonshot) API key",
+  'aiProvider.openai': "OpenAI",
+  'aiProvider.openaiDesc': "Needs an OpenAI API key",
   'aiProvider.doubao': "Doubao",
   'aiProvider.doubaoDesc': "Needs a Volcengine Ark API key and endpoint ID",
   'aiProvider.local': "Offline AI",

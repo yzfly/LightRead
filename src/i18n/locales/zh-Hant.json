@@ -161,6 +161,8 @@
   "aiProvider.localDesc": "不聯網 · 不限次數 · 需要先下載",
   "aiProvider.ollama": "Ollama",
   "aiProvider.ollamaDesc": "連線你自己裝好的 Ollama · 不用 API Key",
+  "aiProvider.openai": "OpenAI",
+  "aiProvider.openaiDesc": "需要 OpenAI 的 API Key",
   "aiProvider.qwen": "阿里雲千問",
   "aiProvider.qwenDesc": "需要阿里雲百鍊的 API Key",
   "aiProvider.siliconflow": "矽基流動 SiliconFlow",

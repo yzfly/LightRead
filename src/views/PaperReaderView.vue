@@ -3597,6 +3597,7 @@ watch(() => settings.autoReadSeconds, () => {
 const ttsPanel = ref(false)
 const ttsState = ref<'stopped' | 'playing' | 'paused'>('stopped')
 const { sleepMode, sleepAt, sleepPause, setSleep } = useSleepTimer(ttsState, () => {
+  if (ttsState.value !== 'playing') return
   pauseTTS()
   toast(t('tts.sleepDone'))
 })
@@ -7631,6 +7632,10 @@ onBeforeUnmount(() => {
   .fullscreen-toc-toggle span {
     display: none;
   }
+}
+
+/* This dialog is teleported to <body>, outside the pane's container */
+@media (max-width: 720px) {
   .document-props {
     grid-template-columns: 96px 1fr;
     padding-inline: var(--space-4);

@@ -3356,6 +3356,7 @@ watch(() => settings.autoReadSeconds, () => {
 const ttsPanel = ref(false)
 const ttsState = ref<'stopped' | 'playing' | 'paused'>('stopped')
 const { sleepMode, sleepAt, sleepPause, setSleep } = useSleepTimer(ttsState, () => {
+  if (ttsState.value !== 'playing') return
   pauseTTS()
   toast(t('tts.sleepDone'))
 })

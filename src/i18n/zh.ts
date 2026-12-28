@@ -2447,6 +2447,8 @@ export default {
   'aiProvider.qwenDesc': "需要阿里云百炼的 API Key",
   'aiProvider.kimi': "Kimi 月之暗面",
   'aiProvider.kimiDesc': "需要 Kimi 的 API Key",
+  'aiProvider.openai': "OpenAI",
+  'aiProvider.openaiDesc': "需要 OpenAI 的 API Key",
   'aiProvider.doubao': "豆包",
   'aiProvider.doubaoDesc': "需要火山方舟的 API Key 和接入点",
   'aiProvider.local': "离线 AI",

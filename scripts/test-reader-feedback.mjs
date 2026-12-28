@@ -1214,3 +1214,30 @@ test('Reader tabs keep one entry per book, restore a neighbour on close and wrap
   assert.equal(neighbour(tabs, 'c'), 'b')
   assert.equal(neighbour(['a'], 'a'), undefined)
 })
+
+// 2026-12-28, reported by the owner. The AI service list showed "aiProvider.openai" and "aiProvider.openaiDesc" as text.
+// The keys are built from the service id, so check:i18n-keys cannot see them.
+test('Every AI service has a name and a description in all dictionaries', async () => {
+  const list = read('src/services/ai.ts').split('AI_PROVIDERS: AiProviderPreset[] = [')[1].split('\n]')[0]
+  const ids = [...list.matchAll(/^    id: '(\w+)'/gm)].map(m => m[1]).concat('local')
+  assert.ok(ids.includes('openai') && ids.length > 9)
+  for (const file of ['i18n/zh', 'i18n/en', 'mobile/i18n/zh', 'mobile/i18n/en']) {
+    const { default: texts } = await import(`../src/${file}.ts`)
+    for (const id of ids) for (const key of [`aiProvider.${id}`, `aiProvider.${id}Desc`]) assert.ok(texts[key], `${file}: ${key}`)
+    assert.equal(texts['aiProvider.openai'], 'OpenAI')
+  }
+})
+
+// 2026-12-28, found in review. When the sleep timer ran out while listening was paused, the background sound played on.
+test('The sleep timer also ends the background sound while listening is paused', () => {
+  assert.match(read('src/composables/useSleepTimer.ts'), /function sleepPause\(\) \{\s*setSleep\(0\)\s*expired = true\s*pause\(\)\s*\}/)
+  for (const ui of ['', 'mobile/']) {
+    assert.match(read(`src/${ui}views/ReaderView.vue`), /function pauseForSleep\(\) \{\s*if \(ambient\.state\.playing\) ambient\.fadeOutAndStop\(30\)\s*if \(ttsState\.value !== 'playing'\) return/)
+    assert.match(read(`src/${ui}views/PaperReaderView.vue`), /useSleepTimer\(ttsState, \(\) => \{\s*if \(ttsState\.value !== 'playing'\) return/)
+  }
+})
+
+// 2026-12-28, found in review. Dialogs are moved to <body>, outside the reader pane, so a container query never reaches them.
+test('The PDF properties dialog still narrows in a small window', () => {
+  assert.match(read('src/views/PaperReaderView.vue'), /@media \(max-width: 720px\) \{\s*\.document-props \{/)
+})

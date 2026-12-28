@@ -3,6 +3,7 @@ import { useSettings } from '../stores/settings'
 import type { ListenTtsState } from '../services/listenMediaKeys'
 import { nextSleepMode, type SleepMode } from '../services/sleepTimer'
 
+// `pause` also runs when listening is already paused: the readers end the background sound there.
 export function useSleepTimer(state: Ref<ListenTtsState>, pause: () => void, changed?: (mode: SleepMode) => void) {
   const settings = useSettings()
   const sleepMode = ref<SleepMode>(0)
@@ -19,7 +20,7 @@ export function useSleepTimer(state: Ref<ListenTtsState>, pause: () => void, cha
   function sleepPause() {
     setSleep(0)
     expired = true
-    if (state.value === 'playing') pause()
+    pause()
   }
 
   watch(state, (current, previous) => {
