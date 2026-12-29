@@ -652,6 +652,43 @@ test('14d757e4 cross-chapter notes keep their source link, illustrations stay un
   } finally { scope.stop() }
 })
 
+// 2026-12-29 feedback 8f339ae7. Full-page illustrations had no explicit zoom gesture.
+test('8f339ae7 inspect an image page without intercepting links, selections or text', async () => {
+  const { effectScope } = await import('vue')
+  const { useReaderMedia } = await import('../src/services/readerMedia.ts')
+  const scope = effectScope()
+  const reader = scope.run(useReaderMedia)
+  const image = {
+    currentSrc: 'blob:synthetic', getAttribute: () => null,
+    getBoundingClientRect: () => ({ left: 20, top: 10, width: 400, height: 600 }),
+  }
+  const target = {
+    ownerDocument: { getSelection: () => ({ isCollapsed: true }) },
+    closest: selector => selector.includes('img') ? image : null,
+  }
+  try {
+    assert.ok(reader.inspectImage(target, { clientX: 120, clientY: 460 }))
+    assert.deepEqual(reader.media.value.focus, { x: .25, y: .75 })
+    assert.equal(reader.media.value.image, image.currentSrc)
+    reader.close()
+    assert.equal(reader.inspectImage({ ...target, closest: () => image }), false)
+    assert.equal(reader.inspectImage({ ...target, closest: () => null }), false)
+    image.currentSrc = 'https://example.invalid/page.jpg'
+    assert.equal(reader.inspectImage(target), false)
+    image.currentSrc = 'blob:synthetic'
+    target.ownerDocument.getSelection = () => ({ isCollapsed: false })
+    assert.equal(reader.inspectImage(target), false)
+    assert.equal(reader.media.value, undefined)
+    for (const root of ['src', 'src/mobile']) {
+      const view = read(`${root}/views/ReaderView.vue`)
+      assert.match(view, /inspectImage\(e.target/)
+      // A synthesized tap above the sheet used to hit its backdrop and immediately dismiss it.
+      assert.match(view, /onContentClick\(t0\.clientX[^\n]+\n\s+if \(media\.value\?\.image && e\.cancelable\) e\.preventDefault\(\)/)
+      assert.match(view, /passive: false, capture: true/)
+    }
+  } finally { scope.stop() }
+})
+
 // 2026-12-24 功能复核：漫画整页都是图，加了「点图放大」后轻点只会弹放大窗，不能翻页也呼不出工具栏。
 test('漫画和整页图片的书轻点仍是翻页，文字书里的插图可以放大', async () => {
   const { imagesArePages } = await import('../src/services/readerMedia.ts')

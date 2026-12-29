@@ -30,17 +30,25 @@ export function imagesArePages(view: any) {
 }
 
 export function useReaderMedia() {
-  const media = shallowRef<{ image?: string; text: string; anchor?: Element }>()
+  const media = shallowRef<{ image?: string; text: string; anchor?: Element; focus?: { x: number; y: number } }>()
   let request = 0
   function close() { request++; media.value = undefined }
   onScopeDispose(close)
-  function zoom(target?: Element | null) {
+  function zoom(target?: Element | null, point?: Pick<MouseEvent, 'clientX' | 'clientY'>) {
     const el = target?.closest('img,svg image') as HTMLImageElement | null
     const image = el?.currentSrc || el?.getAttribute('src') || el?.getAttribute('href') || el?.getAttributeNS('http://www.w3.org/1999/xlink', 'href')
     if (!image || !/^(blob:|data:image\/)/i.test(image)) return false
     request++
-    media.value = { image, text: el?.getAttribute('alt') || '' }
+    const rect = point && el?.getBoundingClientRect()
+    const focus = point && rect?.width && rect.height
+      ? { x: (point.clientX - rect.left) / rect.width, y: (point.clientY - rect.top) / rect.height }
+      : undefined
+    media.value = { image, text: el?.getAttribute('alt') || '', focus }
     return true
+  }
+  function inspectImage(target: Element | null, point?: Pick<MouseEvent, 'clientX' | 'clientY'>) {
+    if (!target || target.closest('a') || target.ownerDocument.getSelection()?.isCollapsed === false) return false
+    return zoom(target, point)
   }
   async function link(e: CustomEvent) {
     const { a, href } = e.detail
@@ -61,5 +69,5 @@ export function useReaderMedia() {
     } catch { /* fall back to the reader's ordinary link handling */ }
     if (id === request) await view.goTo(href).catch(() => {})
   }
-  return { media, close, zoom, link }
+  return { media, close, zoom, inspectImage, link }
 }

@@ -131,7 +131,7 @@ const bookId = String(route.params.id)
 const readerVisible = computed(() => route.path === '/read/' + bookId)
 enterBookLayout(bookId, settings.reader)
 const wallpaper = useWallpaper(() => settings.readerPrefs.wallpaper, () => settings.reader.wallpaper)
-const { media, close: closeMedia, zoom, link: openNote } = useReaderMedia()
+const { media, close: closeMedia, zoom, inspectImage, link: openNote } = useReaderMedia()
 
 const container = ref<HTMLElement>()
 const meta = ref<BookMeta>()
@@ -2484,11 +2484,23 @@ function onSectionLoad(e: CustomEvent) {
     settingsOpen.value = false
     activeAnnotation.value = null
   })
+  // A single tap on an image page still turns the page or toggles the bars.
+  const inspect = (e: MouseEvent | TouchEvent) => {
+    if (loading.value || autoReading.value || selection.value || media.value) return false
+    if (!inspectImage(e.target as Element, 'changedTouches' in e ? e.changedTouches[0] : e)) return false
+    clearTimeout(contentClickTimer)
+    suppressClickUntil = Date.now() + 700
+    return true
+  }
+  doc.addEventListener('contextmenu', (e: MouseEvent) => {
+    if (inspect(e)) e.preventDefault()
+  })
   doc.addEventListener('click', (e: MouseEvent) => {
     // 触屏轻点已在 touchend 处理过, 吞掉其后的合成 click
     if (Date.now() < suppressClickUntil) return
     // 鼠标双击是选词: 第一下先等一等, 等到第二下就不翻页 / 不切工具栏
     clearTimeout(contentClickTimer)
+    if (e.detail === 2 && !overlayDismissed) inspect(e)
     if (e.detail > 1) return
     const { clientX, clientY } = e
     const target = e.target as Element
@@ -2503,7 +2515,7 @@ function onSectionLoad(e: CustomEvent) {
   doc.addEventListener('touchstart', (e: TouchEvent) => {
     // 自动滚动中手指按住正文: 先停住, 让人能自己拖着看 (松手后接着滚)
     if (autoReading.value) holdAutoScroll(60_000)
-    touchStart = beginTouch(e)
+    touchStart = e.touches.length === 1 ? beginTouch(e) : null
     pointerTs = Date.now()
   }, { passive: true })
   doc.addEventListener('touchmove', (e: TouchEvent) => {
@@ -2525,6 +2537,11 @@ function onSectionLoad(e: CustomEvent) {
     touchStart = null
     if (!st || !t0) return
     const { dx, dy } = trackTouch(st, t0)
+    if (media.value?.image || (st.moved <= 10 && Date.now() - st.t >= 450 && inspect(e))) {
+      if (e.cancelable) e.preventDefault()
+      e.stopImmediatePropagation()
+      return
+    }
     // 翻页模式下明显的上下滑动也翻页 (上滑下一页 / 下滑上一页), 单手竖向阅读更顺手;
     // 正在选字 (长按后拖动) 不算。foliate 对竖向滑动本无动作, 但其 touchend 会做
     // 吸附动画, 与翻页动画抢滚动位置, 先拦掉
@@ -2554,11 +2571,13 @@ function onSectionLoad(e: CustomEvent) {
       settingsOpen.value = false
       activeAnnotation.value = null
     } else {
+      // Otherwise the synthetic click can land on the newly mounted backdrop.
       onContentClick(t0.clientX, doc, e.target as Element, t0.clientY)
+      if (media.value?.image && e.cancelable) e.preventDefault()
     }
     // 吞掉这次轻点随后的合成 click (必须在处理之后设置)
     suppressClickUntil = Date.now() + 700
-  }, { passive: true, capture: true })
+  }, { passive: false, capture: true })
 
   // OS gestures / interrupted touches may deliver cancel without end. Do not
   // leave the 60-second finger-down hold active after the reader has let go.
