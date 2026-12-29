@@ -8,6 +8,7 @@
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useRouter } from 'vue-router'
 import ChatMarkdown from '../../components/ChatMarkdown.vue'
+import AnswerSpeech from '../../components/AnswerSpeech.vue'
 import AiFontPicker from '../../components/AiFontPicker.vue'
 import AiPromptChips from '../../components/AiPromptChips.vue'
 import type { AiPrompt } from '../../services/aiPrompts.ts'
@@ -275,6 +276,7 @@ const offlineText = computed(() => {
                 </div>
               </div>
               <div v-else-if="turn.status !== 'streaming'" class="aichat-actions">
+                <AnswerSpeech :text="turn.content" />
                 <button type="button" class="aichat-icon" :title="t('ai.copy')" :aria-label="t('ai.copy')" @click="copy(turn.content)">
                   <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round" aria-hidden="true"><path d="M9 9h10v11H9zM5 15V4h10"/></svg>
                 </button>
@@ -509,6 +511,7 @@ const offlineText = computed(() => {
 }
 .aichat-actions {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   margin: var(--space-1) 0 0 -10px;
 }

@@ -27,7 +27,14 @@ await ctx.addInitScript(() => {
       version: 18, language: 'zh', ttsEngine: 'system', aiProvider: 'custom', aiBaseUrl: 'https://qa-ai.test/v1', aiModel: 'qa-model',
     }))
   }
-  const qa = window.__qa = { requests: [] }
+  const qa = window.__qa = { requests: [], spoken: [] }
+  window.SpeechSynthesisUtterance = class { constructor(text) { this.text = text } }
+  Object.defineProperty(window, 'speechSynthesis', { value: {
+    getVoices: () => [{ name: 'test', lang: 'zh-CN' }],
+    speak(u) { qa.spoken.push(u.text); qa.active = u },
+    cancel() { qa.active?.onerror({ error: 'canceled' }); qa.active = null },
+    pause() {}, resume() {},
+  } })
   const realFetch = window.fetch.bind(window)
   window.fetch = async (input, init = {}) => {
     const url = String(input?.url ?? input)
@@ -157,6 +164,20 @@ try {
     assert.equal(await lastUserContent(), '用三条要点总结这一章，每条不超过 30 字。')
     assert.match(await p.evaluate(() => window.__qa.requests.at(-1).messages[0].content), /LR_QA_INITIAL$/)
     await shot('chat-sent')
+  })
+
+  await step('read only the answer, stop and restart, then release the button at the end', async () => {
+    const play = p.getByRole('button', { name: '朗读回答', exact: true })
+    await play.click()
+    await p.waitForFunction(() => !!window.__qa.active)
+    assert.deepEqual(await p.evaluate(() => window.__qa.spoken), ['好的，这一章有三个要点。'])
+    await shot('answer-speech')
+    await p.getByRole('button', { name: '停止朗读', exact: true }).click()
+    await p.waitForFunction(() => !window.__qa.active)
+    await play.click()
+    await p.waitForFunction(() => window.__qa.spoken.length === 2)
+    await p.evaluate(() => window.__qa.active.onend())
+    await play.waitFor()
   })
 
   await step('chat「＋」starts a new prompt from what is typed in the input', async () => {

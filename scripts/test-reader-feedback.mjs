@@ -1316,3 +1316,36 @@ test('Body paragraphs start flush by default, even when the book specifies an in
     assert.match(getReaderCSS(prefs, false), /p\[data-lr-flush\].*text-indent: 0 !important/)
   }
 })
+
+// 2026-12-28, feedback 3d60d766. Imported HTML lost its page selectors and applied print rules to the screen.
+test('HTML retains page layout attributes and media conditions without copying event handlers', async () => {
+  const { pageAttributes, pageStyles } = await import('../src/services/textToEpub.ts')
+  const attrs = Object.entries({ class: 'notes', 'data-theme': 'sun', dir: 'rtl', id: 'my&book', style: '--tone: teal', onload: 'run()', background: 'outside.png' })
+    .map(([name, value]) => ({ name, value }))
+  assert.equal(pageAttributes(attrs), ' class="notes" data-theme="sun" dir="rtl" id="my&amp;book" style="--tone: teal"')
+  assert.equal(pageStyles([{ media: '', textContent: '.card{display:grid}' }, { media: 'print', textContent: 'main{display:none}' }]),
+    '.card{display:grid}\n@media print {main{display:none}}')
+})
+
+// 2026-12-29, feedback d3af12ce. A tall OCR box inside continuous prose became a heading.
+test('OCR keeps a sentence in one paragraph despite one taller line', async () => {
+  const { readScanPage } = await import('../src/services/pdfReflow/ocr.ts')
+  const { layoutBook, lineText } = await import('../src/services/pdfReflow/layout.ts')
+  const page = { index: 0, w: 800, h: 1280, images: [], lines: [], vectors: [] }
+  const lines = ['第一章 岸边', '上午的阳光落在河面上，', '有一条小船穿过木桥，桥边的柳树', '在微风里轻轻摇动。', '有人从堤岸走下来，', '他把装满书的背包放在长椅上。']
+  const scan = await readScanPage(page, () => new Uint8Array(), {
+    checkpoint: { read: async () => undefined, write: async () => {} },
+    ocr: { recognize: async () => lines.map((text, i) => ({
+      text, box: [100, 100 + i * 50, i ? 680 : 340, 100 + i * 50 + ([0, 2].includes(i) ? 39 : 28)],
+    })) },
+  })
+  const blocks = layoutBook([scan]).blocks
+  assert.deepEqual(blocks.filter(b => b.kind === 'h').map(lineText), [lines[0]])
+  assert.ok(blocks.some(b => lineText(b).includes(lines.slice(1, 4).join(''))))
+})
+
+test('AI answers offer read-aloud on desktop, mobile and paper chat', () => {
+  for (const path of ['src/mobile/components/AiChatPanel.vue', 'src/views/ReaderView.vue', 'src/components/PaperAgentSidebar.vue']) {
+    assert.match(read(path).match(/<AnswerSpeech\b/)?.[0] ?? '', /AnswerSpeech/, path)
+  }
+})

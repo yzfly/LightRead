@@ -11,6 +11,7 @@ export interface Rgba { r: number; g: number; b: number; a: number }
 export const MIN_BOOK_CONTRAST = 2
 
 const LINE_ART = 'data-lr-lineart'
+const KEEP_INK = 'data-lr-keep-ink'
 const SAMPLE = 48
 
 export const lineArtCSS = (dark: boolean): string =>
@@ -102,7 +103,14 @@ function textElements(doc: Document): Set<HTMLElement> {
 
 function unreadable(doc: Document, view: Window, page: Rgba, fg: Rgba): HTMLElement[] {
   // 每个元素背后的底色; null 表示有背景图, 判断不了, 不动
-  const backdrops = new Map<Element, Rgba | null>([[doc.body, page], [doc.documentElement, page]])
+  const backdrops = new Map<Element, Rgba | null>()
+  // Styled HTML keeps its own page background. Include both roots in the contrast calculation.
+  const htmlPage = doc.documentElement.hasAttribute('data-lr-html-page')
+  const keepInk: HTMLElement[] = []
+  if (!htmlPage) {
+    backdrops.set(doc.body, page)
+    backdrops.set(doc.documentElement, page)
+  }
   const backdrop = (el: Element): Rgba | null => {
     const known = backdrops.get(el)
     if (known !== undefined) return known
@@ -116,7 +124,7 @@ function unreadable(doc: Document, view: Window, page: Rgba, fg: Rgba): HTMLElem
     backdrops.set(el, result)
     return result
   }
-  return [...textElements(doc)].filter(el => {
+  const fixes = [...textElements(doc)].filter(el => {
     // 内嵌 SVG 的文字看 fill, 归线稿处理
     if (el.namespaceURI?.endsWith('/svg')) return false
     const bg = backdrop(el)
@@ -125,8 +133,15 @@ function unreadable(doc: Document, view: Window, page: Rgba, fg: Rgba): HTMLElem
     if (!bg || !color || !color.a) return false
     const now = contrast(blend(color, bg), bg)
     // 换成主题字色也不会更清楚的 (书里自带深色底块) 保持原样
+    if (htmlPage && now >= MIN_BOOK_CONTRAST && contrast(fg, bg) < 3) keepInk.push(el)
     return now < MIN_BOOK_CONTRAST && contrast(fg, bg) > now
   })
+  if (htmlPage) {
+    // Use the author's readable ink for keyword highlights on contrasting panels.
+    for (const el of doc.querySelectorAll(`[${KEEP_INK}]`)) el.removeAttribute(KEEP_INK)
+    for (const el of keepInk) el.setAttribute(KEEP_INK, '')
+  }
+  return fixes
 }
 
 function markSvg(svg: SVGSVGElement, view: Window) {

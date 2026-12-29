@@ -44,6 +44,7 @@ import {
 } from '../services/paperAgentTenQuestions.ts'
 import { t } from '../i18n'
 import ChatMarkdown from './ChatMarkdown.vue'
+import AnswerSpeech from './AnswerSpeech.vue'
 
 const props = defineProps<{
   paperId: string
@@ -703,6 +704,7 @@ onBeforeUnmount(() => {
         <div v-for="message in messages" :key="message.id" class="message" :class="message.role">
           <ChatMarkdown v-if="message.role === 'assistant' && message.text" :text="message.text" :streaming="message.streaming" />
           <template v-else>{{ message.text || '…' }}</template>
+          <AnswerSpeech v-if="message.role === 'assistant' && !message.streaming && !message.text.startsWith('⚠')" :text="message.text" />
         </div>
         <div v-for="tool in tools" :key="tool.id" class="tool-row" :class="tool.status">
           <strong>{{ tool.name }}</strong><span>{{ tool.summary }}</span>
@@ -781,7 +783,10 @@ onBeforeUnmount(() => {
                 :title="`${question.aiInitial.contextRevision} · ${question.aiInitial.nativeSessionId} · ${question.aiInitial.nativeTurnId}`"
               >{{ t('paper.agentTitle') }}</small>
             </header>
-            <ChatMarkdown v-if="question.aiInitial" class="answer-text" :text="question.aiInitial.text" />
+            <template v-if="question.aiInitial">
+              <ChatMarkdown class="answer-text" :text="question.aiInitial.text" />
+              <AnswerSpeech :text="question.aiInitial.text" />
+            </template>
             <p v-if="question.aiInitial?.stale" class="stale-note">{{ t('paper.agentInitialStale') }}</p>
             <p v-else-if="question.pending?.phase === 'initial'" class="answer-pending">
               {{ t('paper.agentRunning') }}
@@ -833,7 +838,10 @@ onBeforeUnmount(() => {
                 {{ t('paper.agentTitle') }} · {{ t('paper.agentBasedOnRevision', { revision: question.aiReanswer.humanRevision }) }}
               </small>
             </header>
-            <ChatMarkdown v-if="question.aiReanswer" class="answer-text" :text="question.aiReanswer.text" />
+            <template v-if="question.aiReanswer">
+              <ChatMarkdown class="answer-text" :text="question.aiReanswer.text" />
+              <AnswerSpeech :text="question.aiReanswer.text" />
+            </template>
             <p v-else-if="question.pending?.phase === 'reanswer'" class="answer-pending">
               {{ t('paper.agentRunning') }}
             </p>

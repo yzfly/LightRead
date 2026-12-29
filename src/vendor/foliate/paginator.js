@@ -404,8 +404,10 @@ class View {
                 // it needs to be visible for Firefox to get computed style
                 this.#iframe.style.display = 'block'
                 const { vertical, rtl } = getDirection(doc)
-                this.docBackground = getBackground(doc)
-                doc.body.style.background = 'none'
+                // A standalone HTML page paints its own background inside the content pane.
+                const htmlPage = doc.documentElement.hasAttribute('data-lr-html-page')
+                this.docBackground = htmlPage ? 'none' : getBackground(doc)
+                if (!htmlPage) doc.body.style.background = 'none'
                 const background = this.docBackground
                 this.#iframe.style.display = 'none'
 

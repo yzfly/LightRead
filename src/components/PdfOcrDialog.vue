@@ -27,10 +27,11 @@ const problem = computed(() => {
   if (mode.value === 'range') return range.value.trim() ? t('pdfOcr.invalid', { pages: props.pages }) : ''
   return amount.value ? t('pdfOcr.badCount', { count: remaining.value }) : ''
 })
-const emit = defineEmits<{ close: []; ready: [pages?: number[]] }>()
+const emit = defineEmits<{ close: []; ready: [pages?: number[], refresh?: boolean] }>()
 const settings = useSettings()
 type Phase =
   | { kind: 'checking' }
+  | { kind: 'legacy' }
   | { kind: 'failed'; step: 'check' | 'download' }
   | { kind: 'offer'; pack: PdfOcrPack }
   | { kind: 'downloading'; received: number; total: number }
@@ -47,11 +48,12 @@ const slowTimer = setTimeout(() => { slow.value = true }, 350)
 async function check() {
   phase.value = { kind: 'checking' }
   try {
-    const { hasOcrReflow } = await import('../services/pdfReflow/client')
+    const { cachedScan } = await import('../services/pdfReflow/client')
     const pack = await (await pdfOcr()).status()
-    const cached = props.file && await hasOcrReflow(props.bookId, props.file, pack.version)
+    const cached = props.file && await cachedScan(props.bookId, props.file, pack.version)
     if (closed) return
-    if (cached) emit('ready')
+    if (cached === 'legacy' && pack.installed) phase.value = { kind: 'legacy' }
+    else if (cached) emit('ready')
     else phase.value = { kind: 'offer', pack }
   } catch {
     if (!closed) phase.value = { kind: 'failed', step: 'check' }
@@ -61,8 +63,9 @@ onMounted(check)
 
 async function start() {
   const s = phase.value
+  if (s.kind !== 'offer') return
   const pages = selection.value
-  if (s.kind !== 'offer' || !pages?.length) return
+  if (!pages?.length) return
   if (!s.pack.installed) {
     phase.value = { kind: 'downloading', received: s.pack.downloaded, total: s.pack.bytes }
     try {
@@ -98,6 +101,7 @@ onBeforeUnmount(cancel)
     <div class="ocr-info">
       <p v-if="phase.kind === 'failed'" role="alert">{{ t(phase.step === 'check' ? 'pdfOcr.checkFailed' : 'pdfOcr.failed') }}</p>
       <p v-else-if="phase.kind === 'checking'" role="status">{{ t('pdfOcr.checking') }}</p>
+      <p v-else-if="phase.kind === 'legacy'">{{ t('pdfOcr.legacy') }}</p>
       <template v-else-if="phase.kind === 'offer'">
         <p v-if="!done.length">{{ t('pdfOcr.explain', { pages }) }}</p>
         <p v-else>{{ t('pdfOcr.current', { range: scanPageRanges(done) }) }}</p>
@@ -125,7 +129,11 @@ onBeforeUnmount(cancel)
       </template>
     </div>
     <template #footer>
-      <div class="ocr-actions">
+      <div v-if="phase.kind === 'legacy'" class="ocr-actions">
+        <button class="btn" @click="emit('ready')">{{ t('pdfOcr.cached') }}</button>
+        <button class="btn btn-primary" @click="emit('ready', undefined, true)">{{ t('pdfOcr.refresh') }}</button>
+      </div>
+      <div v-else class="ocr-actions">
         <button class="btn" @click="close">{{ phase.kind === 'downloading' ? t('localChat.stopDownload') : t('common.cancel') }}</button>
         <button v-if="phase.kind === 'failed'" class="btn btn-primary" @click="check">{{ t('localModel.retry') }}</button>
         <button v-else-if="phase.kind === 'offer'" class="btn btn-primary" :disabled="!selection?.length" @click="start">

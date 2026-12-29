@@ -1,5 +1,16 @@
 export type ReadingWidth = 'auto' | 'wide' | 'full'
 
+// Keep authored cards and tables together at the normal desktop reading width.
+export const HTML_PAGE_WIDTH = 1080
+
+export function paragraphSpacingCSS(spacing: number, styledPage: boolean): string {
+  if (!(spacing > 0)) return ''
+  const margin = Math.min(2, spacing)
+  return styledPage
+    ? `:where(p + p) { margin-block-start: ${margin}em; }`
+    : `p + p { margin-block-start: ${margin}em !important; }`
+}
+
 export function readerWidth(choice: ReadingWidth, defaultWidth: number) {
   if (choice === 'full') return 8192
   if (choice === 'wide') return Math.max(1200, defaultWidth)

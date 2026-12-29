@@ -78,6 +78,7 @@ export function usePdfEbook(bookId: string, meta: Ref<BookMeta | undefined>) {
         file: blob,
         meta: { bookId, title, author, language },
         ocr,
+        refreshScan: route.query.ocrRefresh === '1',
         scanPages: typeof route.query.ocrPages === 'string' ? route.query.ocrPages : undefined,
         onProgress: p => { conversion.value = p },
         signal: task.signal,
@@ -203,7 +204,7 @@ export function usePdfEbookEntry(o: {
     else await enter()
   }
 
-  async function enter(selected?: number[]) {
+  async function enter(selected?: number[], refresh = false) {
     if (scanFile.value) {
       scanFile.value = null
       await nextTick()
@@ -216,7 +217,7 @@ export function usePdfEbookEntry(o: {
     const y = jump ? 0 : at.y
     const pages = o.pages()
     if (pages) await library.saveProgress(o.bookId, String(page), page / pages)
-    void router.replace({ path: `/read/${o.bookId}`, query: { pdfPage: String(page), pdfY: y.toFixed(3), ocrPages: selected ? scanPageRanges(selected) : undefined } })
+    void router.replace({ path: `/read/${o.bookId}`, query: { pdfPage: String(page), pdfY: y.toFixed(3), ocrPages: selected ? scanPageRanges(selected) : undefined, ocrRefresh: refresh ? '1' : undefined } })
   }
 
   return { kind, checking, scanFile, switchable, detect, switchToEbook, enter }

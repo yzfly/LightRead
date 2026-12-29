@@ -12,7 +12,7 @@ import {
 } from './cache.ts'
 import { classifyPdf } from './classify.ts'
 import {
-  convertDocToReflow, openPdf, renderFigure, ReflowEmptyError, REFLOW_VERSION,
+  convertDocToReflow, openPdf, renderFigure, ReflowEmptyError, REFLOW_VERSION, SCAN_LAYOUT,
   type ReflowMeta, type ReflowPackage, type ReflowProgress,
 } from './convert.ts'
 import { figureMediaType, type FigureRef } from './epub.ts'
@@ -152,6 +152,7 @@ export interface OpenReflowOptions {
   ocr?: ScanOcr
   /** Explicit target for this request. Reopening without one reads the cached pages. */
   scanPages?: string
+  refreshScan?: boolean
 }
 
 const ocrPrefix = (bookId: string, size: number, version: string) =>
@@ -160,11 +161,13 @@ const ocrPrefix = (bookId: string, size: number, version: string) =>
 const ocrKey = async (bookId: string, file: Blob, version: string) =>
   ocrPrefix(bookId, file.size, version) + await sha256Blob(file)
 
-export async function hasOcrReflow(bookId: string, file: Blob, version: string): Promise<boolean> {
-  if (typeof IDBKeyRange === 'undefined') return false
+export async function cachedScan(bookId: string, file: Blob, version: string) {
+  if (typeof IDBKeyRange === 'undefined') return
   const prefix = ocrPrefix(bookId, file.size, version)
-  if (!await hasPackageKey(IDBKeyRange.bound(prefix, prefix + '\uffff'))) return false
-  return hasPackageKey(await ocrKey(bookId, file, version))
+  if (!await hasPackageKey(IDBKeyRange.bound(prefix, prefix + '\uffff'))) return
+  const pkg = await getReflowPackage(await ocrKey(bookId, file, version))
+  if (!pkg) return
+  return !pkg.scannedPages && (pkg.scanLayout ?? 1) < SCAN_LAYOUT ? 'legacy' : 'ready'
 }
 
 async function convertScan(o: OpenReflowOptions, key: string, ocr: ScanOcr, previous: number[] = []) {
@@ -200,7 +203,8 @@ export async function openReflowBook(o: OpenReflowOptions): Promise<ReflowBook> 
   let pkg = await getReflowPackage(key)
   const existing = new Set(pkg?.scannedPages)
   const extend = pkg?.scannedPages && o.scanPages && parseScanPages(o.scanPages, pkg.pageCount)?.some(page => !existing.has(page))
-  if (!pkg || extend) {
+  const refresh = o.refreshScan && o.ocr && (pkg?.scanLayout ?? 1) < SCAN_LAYOUT && !pkg?.scannedPages
+  if (!pkg || extend || refresh) {
     try {
       pkg = o.ocr
         ? await convertScan(o, key, o.ocr, pkg?.scannedPages)
@@ -222,12 +226,13 @@ export async function openReflowBook(o: OpenReflowOptions): Promise<ReflowBook> 
         const mediaType = figureMediaType(ref)
         try {
           // Block indices can shift when an earlier range is added.
-          const cached = pkg.scannedPages ? undefined : await getReflowFigure(key, name)
+          const figureName = pkg.scanLayout ? `scan${pkg.scanLayout}/${name}` : name
+          const cached = pkg.scannedPages ? undefined : await getReflowFigure(key, figureName)
           if (cached) return cached
           if (disposed) return new Blob([EMPTY_PNG], { type: 'image/png' })
           const bytes = await (await getEngine()).render(ref)
           const blob = new Blob([bytes as BlobPart], { type: mediaType })
-          if (!pkg.scannedPages) void putReflowFigure(key, o.bookId, name, blob)
+          if (!pkg.scannedPages) void putReflowFigure(key, o.bookId, figureName, blob)
           return blob
         } catch (e) {
           if (!disposed) console.warn('[pdf-reflow] figure', name, e)

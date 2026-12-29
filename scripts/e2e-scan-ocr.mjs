@@ -153,6 +153,50 @@ try {
     }
   }
 
+  if (process.env.SCAN_LEGACY === '1') {
+    // Simulate a package created before the OCR layout fix. Switching from the original
+    // offers a choice, and refreshing it once must clear the prompt.
+    await page.evaluate(async () => {
+      const db = await new Promise(resolve => {
+        const request = indexedDB.open('lightread-derived')
+        request.onsuccess = () => resolve(request.result)
+      })
+      await new Promise((resolve, reject) => {
+        const tx = db.transaction('reflow', 'readwrite')
+        const store = tx.objectStore('reflow')
+        const all = store.getAll()
+        all.onsuccess = () => {
+          for (const row of all.result.filter(row => row.scan)) {
+            delete row.pkg.scanLayout
+            store.put(row)
+          }
+        }
+        tx.oncomplete = resolve
+        tx.onabort = () => reject(tx.error)
+      })
+      db.close()
+    })
+    for (const action of ['读旧版', '重新识别']) {
+      await reveal()
+      await page.locator('.pdf-switch').click()
+      await original()
+      await entry.click()
+      const button = dialog.getByRole('button', { name: action, exact: true })
+      await button.waitFor()
+      await page.waitForTimeout(400)
+      await shot('legacy')
+      await button.click()
+      await page.waitForURL(/#\/read\//)
+      await ebookReady()
+    }
+    await reveal()
+    await page.locator('.pdf-switch').click()
+    await original()
+    await entry.click()
+    await page.waitForURL(/#\/read\//)
+    await ebookReady()
+  }
+
   // 断网、删掉识别包后, 转好的书照样打开
   await page.goto(`${base}/#/settings?${mobile ? 'page' : 'section'}=data`)
   const row = page.locator('.row').filter({ hasText: 'PDF 离线识别包' })

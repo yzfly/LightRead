@@ -76,7 +76,7 @@ export function speak(text: string, opts: SpeakOptions): Promise<'end' | 'cancel
 }
 
 export function stopSpeaking() {
-  speechSynthesis.cancel()
+  if (typeof speechSynthesis !== 'undefined') speechSynthesis.cancel()
 }
 
 export function pauseSpeaking() {

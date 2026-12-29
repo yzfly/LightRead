@@ -41,19 +41,37 @@ export async function decodeText(blob: Blob): Promise<string> {
 const escapeXml = (s: string) =>
   s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;')
 
+/** Copy only layout metadata to the generated XHTML roots. Never reattach page events. */
+export function pageAttributes(attrs: Iterable<Pick<Attr, 'name' | 'value'>>): string {
+  return Array.from(attrs)
+    .filter(({ name }) => /^(?:class|id|lang|dir|style|data-(?!lr-)[a-z0-9_.-]+)$/i.test(name))
+    .map(({ name, value }) => ` ${name}="${escapeXml(value)}"`).join('')
+}
+
+export function pageStyles(styles: Pick<HTMLStyleElement, 'media' | 'textContent'>[]): string {
+  return styles.map(el => {
+    const media = el.media?.trim()
+    const css = el.textContent ?? ''
+    return media ? `@media ${media} {${css}}` : css
+  }).join('\n')
+}
+
+interface PageRoots { html: string; body: string }
+
 /** 任意 HTML 字符串 → 良构 XHTML body 内容 (EPUB 要求 XML 良构); 页面自带的 <style> 单独取出 */
 function toWellFormedBody(html: string, options: { keepStyles?: boolean; headingIds?: boolean } = {}): {
   body: string
   title?: string
   css: string
+  roots?: PageRoots
   headings: Heading[]
 } {
   const doc = new DOMParser().parseFromString(html, 'text/html')
-  const title = doc.querySelector('title')?.textContent
+  const title = doc.head.querySelector('title')?.textContent
     ?? doc.querySelector('h1, h2')?.textContent
     ?? undefined
   // 移除脚本与外部引用, 保证离线与安全
-  doc.querySelectorAll('script, link, iframe, object, embed, noscript, base').forEach(el => el.remove())
+  doc.querySelectorAll('script, link, iframe, object, embed, noscript, base, meta[http-equiv]').forEach(el => el.remove())
   for (const el of Array.from(doc.body.querySelectorAll('*'))) {
     for (const attr of Array.from(el.attributes)) {
       if (/^on/i.test(attr.name) || /^\s*javascript:/i.test(attr.value)) el.removeAttribute(attr.name)
@@ -68,7 +86,10 @@ function toWellFormedBody(html: string, options: { keepStyles?: boolean; heading
     wrap.append(table)
   })
   const styles = Array.from(doc.querySelectorAll('style'))
-  const css = options.keepStyles ? styles.map(el => el.textContent ?? '').join('\n') : ''
+  const css = options.keepStyles ? pageStyles(styles) : ''
+  const roots = options.keepStyles && (css.trim() || doc.querySelector('[style]'))
+    ? { html: ' data-lr-html-page=""' + pageAttributes(doc.documentElement.attributes), body: pageAttributes(doc.body.attributes) }
+    : undefined
   styles.forEach(el => el.remove())
   // 目录: 文中 h1–h3 打锚点 (HTML 页面常把正文包在 div 里, 不按顶层标题切章)
   const headings: Heading[] = []
@@ -80,10 +101,13 @@ function toWellFormedBody(html: string, options: { keepStyles?: boolean; heading
       headings.push({ id: el.id, title: text, level: Number(el.tagName[1]) })
     })
   }
+  // Clear the original wrapper before serialization. Quoted '>' in a body attribute
+  // must not be mistaken for the end of the opening tag.
+  for (const attr of Array.from(doc.body.attributes)) doc.body.removeAttributeNode(attr)
   const body = new XMLSerializer().serializeToString(doc.body)
     .replace(/^<body[^>]*>/, '')
     .replace(/<\/body>$/, '')
-  return { body, title: title?.trim(), css, headings }
+  return { body, title: title?.trim(), css, roots, headings }
 }
 
 interface Heading {
@@ -255,14 +279,31 @@ details { margin: 0 0 1em; }
 summary { cursor: pointer; }
 `
 
+// Authored pages have their own type scale and spacing. Only constrain objects that can
+// overflow a reading pane. Avoid applying Markdown heading borders or table decorations.
+const HTML_CSS = `
+html, body { min-width: 0 !important; min-height: 0 !important; }
+body { box-sizing: border-box; width: auto !important; height: auto !important; overflow-wrap: anywhere; }
+:where(main, article, section, header, footer, aside, div, figure, pre, img, svg, video, canvas) {
+  box-sizing: border-box; min-width: 0; max-width: 100%;
+}
+:where(img, video) { height: auto; }
+:where(pre, .table-wrap) { overflow-x: auto; }
+:where(figure, tr) { break-inside: avoid; }
+[data-lr-keep-ink]::highlight(lr-wg-kw-s), [data-lr-keep-ink]::highlight(lr-wg-kw-w) {
+  color: currentColor; -webkit-text-fill-color: currentColor; background-color: transparent;
+  text-decoration: underline;
+}
+`
+
 /** 内存 EPUB 的版式版本; 变化会让旧的阅读位置 CFI 失效 (阅读页据此改按进度比例恢复) */
 export const TEXT_EPUB_LAYOUT = '3'
 
-function chapterXhtml(title: string, body: string, pageCss: boolean): string {
+function chapterXhtml(title: string, body: string, pageCss: boolean, roots?: PageRoots): string {
   return `<?xml version="1.0" encoding="utf-8"?>
-<html xmlns="http://www.w3.org/1999/xhtml">
+<html xmlns="http://www.w3.org/1999/xhtml"${roots?.html ?? ''}>
 <head><title>${escapeXml(title)}</title><link rel="stylesheet" href="style.css"/>${pageCss ? '<link rel="stylesheet" href="page.css"/>' : ''}</head>
-<body>${body}</body>
+<body${roots?.body ?? ''}>${body}</body>
 </html>`
 }
 
@@ -301,13 +342,14 @@ export async function convertToEpub(
   blob: Blob,
   fileName: string,
   format: 'txt' | 'md' | 'html',
-): Promise<{ epub: Blob; title: string }> {
+): Promise<{ epub: Blob; title: string; styledHtml: boolean }> {
   const baseName = fileName.replace(/\.[^.]+$/, '')
   const text = await decodeText(blob)
 
   let chapters: Chapter[]
   let title = textBookTitle(fileName, format)
   let pageCss = ''
+  let roots: PageRoots | undefined
   if (format === 'txt' && textViewForBook(fileName) === 'code') {
     chapters = codeChapters(text, fileName)
   } else if (format === 'txt') {
@@ -316,17 +358,18 @@ export async function convertToEpub(
     chapters = await splitMdChapters(text, baseName)
   } else {
     // HTML: 整页一章, 保留页面自带样式, 目录取文中标题
-    const { body, title: htmlTitle, css, headings } = toWellFormedBody(text, { keepStyles: true, headingIds: true })
+    const { body, title: htmlTitle, css, headings, roots: pageRoots } = toWellFormedBody(text, { keepStyles: true, headingIds: true })
     title = textBookTitle(fileName, format, htmlTitle)
     pageCss = css
+    roots = pageRoots
     chapters = [{ title, html: body || '<p>(空文件)</p>', headings }]
   }
-  const css = format === 'txt' ? TXT_CSS : DOC_CSS
+  const css = format === 'txt' ? TXT_CSS : roots ? HTML_CSS : DOC_CSS
 
   // 章 → 分节: 目录项指向分节内的章锚点 (foliate 按片段判定当前章节)
   const sections = packSections(chapters.map((c, i) => ({ ...c, id: `c${i}` })))
   const hrefOf = new Map<string, string>()
-  sections.forEach((sec, j) => sec.forEach(c => hrefOf.set(c.id, `s${j}.xhtml#${c.id}`)))
+  sections.forEach((sec, j) => sec.forEach(c => hrefOf.set(c.id, roots ? `s${j}.xhtml` : `s${j}.xhtml#${c.id}`)))
   const manifest = sections
     .map((_, j) => `<item id="s${j}" href="s${j}.xhtml" media-type="application/xhtml+xml"/>`)
     .join('\n    ')
@@ -391,10 +434,11 @@ export async function convertToEpub(
   }
   if (pageCss) files['OEBPS/page.css'] = strToU8(pageCss)
   sections.forEach((sec, j) => {
-    const body = sec.map(c => `<section class="chapter" id="${c.id}">\n${c.html}\n</section>`).join('\n')
-    files[`OEBPS/s${j}.xhtml`] = strToU8(chapterXhtml(sec[0].title, body, !!pageCss))
+    // A synthetic section would break selectors such as body > main and match the page's own section styles.
+    const body = roots ? sec[0].html : sec.map(c => `<section class="chapter" id="${c.id}">\n${c.html}\n</section>`).join('\n')
+    files[`OEBPS/s${j}.xhtml`] = strToU8(chapterXhtml(sec[0].title, body, !!pageCss, roots))
   })
 
   const zipped = zipSync(files, { level: 0 })
-  return { epub: new Blob([zipped.buffer as ArrayBuffer], { type: 'application/epub+zip' }), title }
+  return { epub: new Blob([zipped.buffer as ArrayBuffer], { type: 'application/epub+zip' }), title, styledHtml: !!roots }
 }

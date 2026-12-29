@@ -1,6 +1,7 @@
 <script setup lang="ts">
 /** Voice conversation of the AI chat, desktop and App. What was said joins the written chat when it ends. */
 import { computed, nextTick, onBeforeUnmount, ref, watch } from 'vue'
+import { stopAnswerSpeech } from '../composables/useAnswerSpeech'
 import AppModal from './AppModal.vue'
 import DraftInput from './DraftInput.vue'
 import { t } from '../i18n'
@@ -27,6 +28,7 @@ function start() {
   ;(document.activeElement as HTMLElement | null)?.blur?.()
   if (!key.value) return
   keep()
+  stopAnswerSpeech()
   props.chat.stop()
   emit('started')
   void voice.start(key.value, liveSession(props.chat.system(), settings.language, props.chat.spokenHistory(), props.page?.()))

@@ -1,6 +1,6 @@
 import { lineArtCSS } from './bookContrast.ts'
 import { firstLineIndentCSS } from './firstLineIndent.ts'
-import { paperPalette, readerTextColorCSS } from './readerPaper.ts'
+import { paperPalette, paragraphSpacingCSS, readerTextColorCSS } from './readerPaper.ts'
 import { inkUi } from './uiStyle.ts'
 import type { ReaderPrefs } from '../stores/settings'
 import { WORD_GUIDE_DEFAULT, guideAccent, guideTailAlpha } from './readingModes/wordGuideIntensity.ts'
@@ -105,9 +105,10 @@ export function lineHeightCSS(lineHeight: number): string {
 }
 
 /** 注入到 foliate 渲染 iframe 的样式 */
-export function getReaderCSS(prefs: ReaderPrefs, appDark: boolean, style?: ReaderModeStyle): string {
+export function getReaderCSS(prefs: ReaderPrefs, appDark: boolean, style?: ReaderModeStyle, page?: { lineHeight: boolean }): string {
   const theme = resolveReaderTheme(prefs.theme, appDark)
   const colors = resolveReaderColors(prefs.theme, appDark, style, prefs.pageColor)
+  const originalPaper = page && theme === 'light' && !prefs.pageColor && !style?.eink && !style?.textColor
   return `
     @namespace epub "http://www.idpf.org/2007/ops";
     html {
@@ -119,14 +120,15 @@ export function getReaderCSS(prefs: ReaderPrefs, appDark: boolean, style?: Reade
     }
     ${fontOverrideCSS(prefs.fontFamily)}
     /* 书自带的 body 字色 (Project Gutenberg 的 pgepub.css 写死 color: black) 盖过主题后, 夜间 / 半透明底上是黑字 */
-    body { background: none !important; color: ${colors.fg} !important; }
+    ${originalPaper ? '' : `body { background: none !important; color: ${colors.fg} !important; }`}
+    ${page && !originalPaper ? 'html { background: none !important; }' : ''}
     /* Project Gutenberg 版权页的作者列表写了 all: initial, 字色回到默认黑色, 不继承主题 */
     #pg-header :not(a), #pg-footer :not(a) { color: inherit !important; }
     ${style?.textColor ? '/* 摸鱼自选字色: 书里 p / 标题 / 链接写死的颜色一律让位, 整页同一种字色才能融进后面的网页 */\n    body * { color: inherit !important; }' : ''}
-    ${lineHeightCSS(prefs.lineHeight)}
-    ${prefs.paragraphSpacing > 0 ? `p + p { margin-block-start: ${Math.min(2, Math.max(0, prefs.paragraphSpacing))}em !important; }` : ''}
+    ${page && !page.lineHeight ? `:where(body) { line-height: ${prefs.lineHeight}; }` : lineHeightCSS(prefs.lineHeight)}
+    ${paragraphSpacingCSS(prefs.paragraphSpacing, !!page)}
     ${firstLineIndentCSS(prefs.firstLineIndent)}
-    p, li, blockquote, dd {
+    ${page ? ':where(p, li, blockquote, dd)' : 'p, li, blockquote, dd'} {
       ${prefs.justify ? 'text-align: justify;' : ''}
       -webkit-hyphens: auto;
       hyphens: auto;

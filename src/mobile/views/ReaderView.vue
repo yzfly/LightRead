@@ -4,14 +4,14 @@ import { useListenCountdown } from '../../composables/useListenCountdown'
 import { useSleepTimer } from '../../composables/useSleepTimer'
 import { textLang } from '../../i18n/locale.ts'
 import { errorCode, logFeature } from '../../services/featureLog.ts'
-import { readerWidth } from '../../services/readerPaper'
+import { HTML_PAGE_WIDTH, readerWidth } from '../../services/readerPaper'
 import type { EpubSource } from '../../services/foliateBook'
 import { scheduleListenTimer } from '../../services/audioQueue'
 import { explainQuestion } from '../../services/explainPrompt'
 import { useListeningSession } from '../../composables/useListeningSession'
 import type { SleepMode } from '../../services/sleepTimer'
 import { useComicLayout } from '../../composables/useComicLayout'
-import { enterBookLayout, gridAction, drawMargins, localCSS } from '../../services/bookTypography'
+import { bookLayout, enterBookLayout, gridAction, drawMargins, localCSS } from '../../services/bookTypography'
 import { useWallpaper } from '../../services/readerWallpaper'
 import { imagesArePages, useReaderMedia } from '../../services/readerMedia'
 import ReaderMedia from '../../components/ReaderMedia.vue'
@@ -439,8 +439,12 @@ const portraitView = usePortraitView()
 const lateModes = shallowRef<ReturnType<typeof useReadingModes>>()
 const lateDj = shallowRef<ReturnType<typeof useDianjing>>()
 // 生效版式的唯一出口: 用户保存的翻页 / 分栏 + 临时约束 (竖屏锁定、歌词要滚动、大字 / 歌词要单栏), 约束不回写设置
+const styledHtml = ref(false)
+const pageLayout = computed(() => styledHtml.value ? (bookLayout()?.manual ?? settings.layoutOverrides.reader) : undefined)
 const readerLayout = computed(() => effectiveReaderLayout({
-  flow: settings.readerPrefs.flow,
+  // A responsive page needs one viewport unless the reader explicitly chose pagination or columns.
+  flow: pageLayout.value && settings.readerPrefs.portraitScroll && !pageLayout.value.flow && !pageLayout.value.maxColumnCount
+    ? 'scrolled' : settings.readerPrefs.flow,
   maxColumnCount: settings.readerPrefs.maxColumnCount,
   portraitScroll: false, // 自动预设已逐项应用, 不再强制覆盖手动版式
   portrait: portraitView.value,
@@ -488,7 +492,7 @@ function layoutGeometry() {
     : `${settings.screenPreset.pageMargin}px`
   return {
     gap: `${prefs.gap}%`,
-    maxInline: `${readerWidth(prefs.readingWidth, settings.screenPreset.maxInlineSize)}px`,
+    maxInline: `${readerWidth(prefs.readingWidth, styledHtml.value ? HTML_PAGE_WIDTH : settings.screenPreset.maxInlineSize)}px`,
     margin,
   }
 }
@@ -531,7 +535,7 @@ function applyPrefs() {
     setRendererAttr(r, 'margin', geo.margin)
     // 歌词运行时的字号 / 行距只是生效值 (modes.typographyOverride), 不写回设置
     for (const content of view.renderer.getContents?.() ?? []) applyFirstLineIndent(content.doc, prefs.firstLineIndent)
-    view.renderer.setStyles?.(getReaderCSS({ ...prefs, ...modes.typographyOverride.value, fontFamily: fontChoice().family }, appDark.value, modes.readerStyle.value) + (localCSS(prefs.customCSS) ? '\n' + prefs.customCSS : ''))
+    view.renderer.setStyles?.(getReaderCSS({ ...prefs, ...modes.typographyOverride.value, fontFamily: fontChoice().family }, appDark.value, modes.readerStyle.value, pageLayout.value) + (localCSS(prefs.customCSS) ? '\n' + prefs.customCSS : ''))
     for (const content of view.renderer.getContents?.() ?? []) harmonizeColors(content.doc)
     updateMarginals()
     const custom = selectedCustomFont()
@@ -3364,7 +3368,8 @@ onMounted(async () => {
       pdfBook = await ebook.open(await storage.getBookFile(bookId))
       if (!pdfBook) return
     } else if (isTextLike(meta.value.format)) {
-      const { epub } = await convertToEpub(await storage.getBookFile(bookId), meta.value.fileName, meta.value.format as 'txt' | 'md' | 'html')
+      const { epub, styledHtml: styled } = await convertToEpub(await storage.getBookFile(bookId), meta.value.fileName, meta.value.format as 'txt' | 'md' | 'html')
+      styledHtml.value = styled
       file = new File([epub], `${meta.value.title}.epub`, { type: 'application/epub+zip' })
     } else if (meta.value.format === 'cbr') {
       const { cbrToCbz } = await import('../../services/comic.ts')
@@ -3424,9 +3429,10 @@ onMounted(async () => {
     // 文本类书籍的内存 EPUB 版式变过 (v2: 多章合为一个分节), 旧版式下存的 CFI 指向别处;
     // 这类书首次用新版式打开时按阅读进度比例定位, 之后照常用 CFI
     const layoutKey = `lightread-text-layout:${bookId}`
+    const textLayout = styledHtml.value ? 'html-1' : TEXT_EPUB_LAYOUT
     let staleTextLocation = false
     if (isTextLike(meta.value.format) && meta.value.location) {
-      try { staleTextLocation = localStorage.getItem(layoutKey) !== TEXT_EPUB_LAYOUT } catch { /* 存储不可用时按新版式处理 */ }
+      try { staleTextLocation = localStorage.getItem(layoutKey) !== textLayout } catch { /* 存储不可用时按新版式处理 */ }
     }
     if (pdfBook) {
       const start = ebook.start()
@@ -3440,7 +3446,7 @@ onMounted(async () => {
       await view.init({ lastLocation: meta.value.location })
     }
     if (isTextLike(meta.value.format)) {
-      try { localStorage.setItem(layoutKey, TEXT_EPUB_LAYOUT) } catch { /* 忽略 */ }
+      try { localStorage.setItem(layoutKey, textLayout) } catch { /* 忽略 */ }
     }
     loading.value = false
     logFeature('reader', 'open', { format: meta.value?.format, sections: view.book?.sections?.length, layout: view.book?.rendition?.layout, ms: Math.round(performance.now() - openedAt), outcome: 'ok' })

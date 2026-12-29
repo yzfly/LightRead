@@ -15,6 +15,7 @@ import { isWasmCrash } from '../wasmCrash.ts'
 
 /** 版面规则版本: 改了会生成不同的章节 / 块, 旧缓存作废, 旧划线位置可能偏移, 改动要谨慎 */
 export const REFLOW_VERSION = 1
+export const SCAN_LAYOUT = 2
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 type Mupdf = any
@@ -36,6 +37,7 @@ export interface ReflowPackage extends ReflowFiles {
   pageCount: number
   /** Source pages in a partial scan. Complete books omit this field. */
   scannedPages?: number[]
+  scanLayout?: number
   /** 正文字数 */
   chars: number
   language: string
@@ -187,7 +189,7 @@ export async function convertDocToReflow(
     ...(cover ? { cover: { page: 0, rect: { x0: 0, y0: 0, x1: pages[0].w, y1: pages[0].h }, raster: true } } : {}),
   })
   onProgress?.({ fraction: 1, stage: 'layout' })
-  return { ...files, version: REFLOW_VERSION, anchors: plan.anchors, pageCount, ...(partial ? { scannedPages: selected } : {}), chars, language }
+  return { ...files, version: REFLOW_VERSION, anchors: plan.anchors, pageCount, ...(scan ? { scanLayout: SCAN_LAYOUT } : {}), ...(partial ? { scannedPages: selected } : {}), chars, language }
 }
 
 /** 裁切渲染一张图 (封面整页) */
