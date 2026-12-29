@@ -147,11 +147,11 @@ test('689da386 只给没缩进的正文段落补两字，已缩进、居中、�
   assert.ok(needsIndent('正文', plain, 'universe recentered'))
 })
 
-test('689da386 默认保持书籍原样；桌面和 App 的样式、面板都接上，设置随同步', async () => {
+test('689da386 / 93ba3c9c: indentation is opt-in on desktop and mobile and follows layout sync', async () => {
   const { settingsDefaults } = await import('../src/stores/settings.ts')
   const { SETTING_CLASSES } = await import('../src/services/sync/settingsSync.ts')
   const prefs = settingsDefaults().reader
-  assert.equal(prefs.firstLineIndent, 'original')
+  assert.equal(prefs.firstLineIndent, 'none')
   assert.equal(SETTING_CLASSES['reader.firstLineIndent'], 'sync')
   assert.equal(firstLineIndentCSS(undefined), '')
   for (const dir of ['src/', 'src/mobile/']) {

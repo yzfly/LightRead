@@ -1,41 +1,81 @@
-/**
- * 段首缩进两字 (反馈 689da386): 有的中文电子书段首没有缩进。
- * 只补缺的: 书里已经缩进的 (样式或全角空格)、居中 / 靠右的、诗词、列表、表格、图注、只有图片的段落不动。
- * 这些要看实际样式才知道, CSS 选择器判断不了, 所以给该缩进的段落打标记, 由 firstLineIndentCSS 生效。
- */
-export type FirstLineIndent = 'original' | 'two'
+/** First-line indent for reflowable prose. Never edit text nodes or annotation offsets. */
+export type FirstLineIndent = 'none' | 'two'
 
 const MARK = 'data-lr-indent'
-/** 这些容器里的段落有自己的版式 */
+const FLUSH = 'data-lr-flush'
 const KEEP = 'li, dd, dt, td, th, figure, figcaption, blockquote, aside, header, footer, nav, pre, h1, h2, h3, h4, h5, h6, hgroup'
 const VERSE = /(?:^|[\s_-])(?:poem|poetry|verse|stanza|epigraph|dedication|signature|caption|center|centre)(?:$|[\s_\d-])/i
+const LEADING = /^[ \t\r\n\f]*([\u3000\u00a0\u2002\u2003]+)/
 
-export const firstLineIndentCSS = (mode: FirstLineIndent | undefined): string =>
-  mode === 'two' ? `p[${MARK}] { text-indent: 2em !important; }` : ''
+export function firstLineIndentCSS(mode: FirstLineIndent | undefined): string {
+  if (mode === undefined) return ''
+  return mode === 'two'
+    ? `p[${MARK}] { text-indent: 2em !important; }`
+    : `p[${FLUSH}] { text-indent: 0 !important; }
+       p[${FLUSH}="spaces"] { text-indent: var(--lr-leading-space) !important; }`
+}
 
 interface ParagraphStyle { textAlign: string; textIndent: string; display: string }
 
-/** 一段该不该补缩进; text 是段落原文 (不去首尾空白) */
-export function needsIndent(text: string, style: ParagraphStyle, className = ''): boolean {
-  // 源码里的换行和空格不算; 全角空格与不换行空格是书里自己排的缩进
-  const body = text.replace(/^[ \t\r\n\f]+/, '')
-  if (!body.trim() || /^[\u3000\u00a0\u2002\u2003]/.test(body)) return false
-  if (/^(?:center|right|end|-webkit-center|-webkit-right)$/.test(style.textAlign)) return false
-  if (Math.abs(parseFloat(style.textIndent) || 0) > 0.5) return false
-  if (/flex|grid|none/.test(style.display)) return false
-  return !VERSE.test(className)
+function isProse(text: string, style: ParagraphStyle, className: string) {
+  return !!text.trim() && !VERSE.test(className)
+    && !/^(?:center|right|end|-webkit-center|-webkit-right)$/.test(style.textAlign)
+    && !/flex|grid|none/.test(style.display)
 }
 
-/** 给一章里该缩进的段落打 / 去标记; 在排版之前调用, 不改文字和结构, 划线位置不受影响 */
+export function needsIndent(text: string, style: ParagraphStyle, className = ''): boolean {
+  return isProse(text, style, className) && !LEADING.test(text) && Math.abs(parseFloat(style.textIndent) || 0) <= 0.5
+}
+
+/** Cancel literal leading spaces visually. Measure in em so the offset scales with the book font. */
+function leadingWidth(p: HTMLElement, spaces: string, style: CSSStyleDeclaration): number {
+  const doc = p.ownerDocument
+  const walker = doc.createTreeWalker(p, 4 /* SHOW_TEXT */)
+  const range = doc.createRange()
+  let left = spaces.length
+  for (let n = walker.nextNode(); n; n = walker.nextNode()) {
+    const text = n.nodeValue ?? ''
+    const start = text.match(/^[ \t\r\n\f]*/)![0].length
+    if (start === text.length) continue
+    if (left === spaces.length) range.setStart(n, start)
+    const count = Math.min(left, text.length - start)
+    left -= count
+    if (!left) {
+      range.setEnd(n, start + count)
+      const rect = range.getBoundingClientRect()
+      const inline = style.writingMode.startsWith('vertical') ? rect.height : rect.width
+      return inline / parseFloat(style.fontSize) || spaces.length
+    }
+  }
+  return spaces.length
+}
+
 export function applyFirstLineIndent(doc: Document, mode: FirstLineIndent | undefined): void {
-  for (const p of doc.querySelectorAll(`p[${MARK}]`)) p.removeAttribute(MARK)
+  for (const p of doc.querySelectorAll<HTMLElement>(`p[${MARK}], p[${FLUSH}]`)) {
+    p.removeAttribute(MARK)
+    if (p.getAttribute(FLUSH) === 'spaces') p.style.removeProperty('--lr-leading-space')
+    p.removeAttribute(FLUSH)
+  }
   const view = doc.defaultView
-  if (mode !== 'two' || !view) return
-  // 先全部判断再改, 免得每改一段就重算一次样式
-  const marked = [...doc.querySelectorAll('p')].filter(p => {
-    if (p.closest(KEEP)) return false
+  if (!view || mode === undefined) return
+  // Read the book's own styles before writing any marks, avoiding layout per paragraph.
+  const marks: [HTMLElement, number][] = []
+  for (const p of doc.querySelectorAll('p')) {
+    if (p.closest(KEEP)) continue
     const names = `${p.className} ${p.parentElement?.className ?? ''}`
-    return needsIndent(p.textContent ?? '', view.getComputedStyle(p), names)
-  })
-  for (const p of marked) p.setAttribute(MARK, '')
+    const text = p.textContent ?? ''
+    const style = view.getComputedStyle(p)
+    if (mode === 'two') {
+      if (needsIndent(text, style, names)) marks.push([p, 0])
+    } else {
+      const indent = parseFloat(style.textIndent) || 0
+      const spaces = LEADING.exec(text)?.[1]
+      if ((!spaces && indent <= 0.5) || indent < -0.5 || !isProse(text, style, names)) continue
+      marks.push([p, spaces ? leadingWidth(p, spaces, style) : 0])
+    }
+  }
+  for (const [p, width] of marks) {
+    if (width) p.style.setProperty('--lr-leading-space', `-${width}em`)
+    p.setAttribute(mode === 'two' ? MARK : FLUSH, width ? 'spaces' : '')
+  }
 }

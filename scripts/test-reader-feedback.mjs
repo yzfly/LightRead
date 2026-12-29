@@ -1291,3 +1291,28 @@ test('Scan batches stop at the requested page and preserve the full document len
     }
   } finally { doc.destroy() }
 })
+
+// 2026-12-28, feedback 93ba3c9c. Preserving a book's own two-em indent left no way to turn it off.
+test('Body paragraphs start flush by default, even when the book specifies an indent', async () => {
+  const { settingsDefaults } = await import('../src/stores/settings.ts')
+  const { applyFirstLineIndent } = await import('../src/services/firstLineIndent.ts')
+  const prefs = settingsDefaults().reader
+  assert.equal(prefs.firstLineIndent, 'none')
+  const attributes = new Map()
+  const p = {
+    className: '', textContent: 'An ordinary paragraph.', closest: () => null,
+    getAttribute: k => attributes.get(k), setAttribute: (k, v) => attributes.set(k, v), removeAttribute: k => attributes.delete(k),
+  }
+  const doc = {
+    defaultView: { getComputedStyle: () => ({ display: 'block', textAlign: 'start', textIndent: '36px' }) },
+    querySelectorAll: () => [p],
+  }
+  applyFirstLineIndent(doc, prefs.firstLineIndent)
+  assert.ok(attributes.has('data-lr-flush'))
+  applyFirstLineIndent(doc, 'two')
+  assert.ok(!attributes.has('data-lr-flush'))
+  for (const dir of ['src/', 'src/mobile/']) {
+    const { getReaderCSS } = await import(`../${dir}services/readerTheme.ts`)
+    assert.match(getReaderCSS(prefs, false), /p\[data-lr-flush\].*text-indent: 0 !important/)
+  }
+})

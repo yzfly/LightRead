@@ -36,7 +36,7 @@ export interface ReaderPrefs {
   lineHeight: number
   /** 段落之间的额外间距 (em) */
   paragraphSpacing: number
-  /** 段首缩进: 书籍原样 / 给没有缩进的正文段落补两字 (services/firstLineIndent.ts) */
+  /** Start paragraphs flush or add two characters of indentation. */
   firstLineIndent: FirstLineIndent
   /** 页边距百分比 */
   gap: number
@@ -174,7 +174,7 @@ export interface FeaturePrefs {
 }
 
 /** 结构版本: 修正历史默认值时递增 */
-const SETTINGS_VERSION = 20
+const SETTINGS_VERSION = 21
 
 /** v3 时代曾并入用户设置的内置书库 (v4 起社区清单独立远程拉取, 此表仅供迁移清理) */
 const BUILTIN_BOOK_REPOS = [
@@ -455,7 +455,7 @@ const defaults: SettingsState = {
     fontSize: 18,
     lineHeight: 1.8,
     paragraphSpacing: 0.6,
-    firstLineIndent: 'original',
+    firstLineIndent: 'none',
     gap: 6,
     pageColor: '',
     readingWidth: 'auto',
@@ -783,6 +783,8 @@ function load(): SettingsState {
     if ((saved.version ?? 1) < 19 && merged.offlineCacheMinutes === 30) merged.offlineCacheMinutes = 5
     // v20: OpenAI's old speech models stop on 2027-01-06
     if ((saved.version ?? 1) < 20) moveOpenAiSpeech(merged)
+    // v21: the old "original" default could still indent TXT and styled EPUB paragraphs.
+    if (merged.reader.firstLineIndent !== 'two') merged.reader.firstLineIndent = 'none'
     if (merged.webdavFileDownload !== 'all') merged.webdavFileDownload = 'onOpen'
     // 正文翻译的显示方式改为按书记 (2026-12-12; 之前是全局的 bookTranslate, 更早是双语对照开关 bilingual):
     // 旧的全局值只交给当时在整本翻译的书 (见 parseBookRecords), 其余的书从「关」开始; 之后不再存这一项
