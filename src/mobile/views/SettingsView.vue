@@ -5,6 +5,7 @@ import { isIosApp } from '../../services/iosShell'
 import { askConfirm } from '../../services/confirm.ts'
 import AppSelect from '../../components/AppSelect.vue'
 import AppModal from '../../components/AppModal.vue'
+import { useAndroidMainBack } from '../composables/useAndroidMainBack'
 import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { MQ, useMediaQuery } from '../../composables/useMediaQuery.ts'
@@ -477,6 +478,7 @@ const phonePage = computed(() => {
   const page = route.query.page
   return phone.value && typeof page === 'string' && navSections.value.some(s => s.id === page) ? page : ''
 })
+useAndroidMainBack(() => !phonePage.value)
 const phonePageTitle = computed(() => navSections.value.find(s => s.id === phonePage.value)?.label ?? '')
 const showSection = (id: string) => !phone.value || phonePage.value === id
 function openPhonePage(id: string) {

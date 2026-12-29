@@ -252,6 +252,14 @@ class MainActivity : TauriActivity() {
   private inner class LifecycleBridge {
     @JavascriptInterface
     fun isForeground(): Boolean = activityResumed
+
+    // Leave the foreground without destroying the WebView or stopping playback.
+    @JavascriptInterface
+    fun moveTaskToBack() {
+      runOnUiThread {
+        if (activityResumed) this@MainActivity.moveTaskToBack(true)
+      }
+    }
   }
 
   @Volatile

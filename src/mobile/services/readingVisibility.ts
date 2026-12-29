@@ -1,6 +1,6 @@
 declare global {
   interface Window {
-    LightReadLifecycle?: { isForeground(): boolean }
+    LightReadLifecycle?: { isForeground(): boolean; moveTaskToBack(): void }
   }
 }
 

@@ -19,7 +19,9 @@ import { useReaderChat } from '../../composables/useReaderChat'
 import { readingMinutes } from '../composables/useReadingTimer'
 import { t } from '../../i18n'
 import { manualExcerpts } from '../services/manualExcerpts'
+import { useAndroidMainBack } from '../composables/useAndroidMainBack'
 
+useAndroidMainBack()
 const manual = import.meta.glob<string>('../../../docs/manual/0[2-5]-*.md', {
   query: '?raw', import: 'default', eager: true,
 })

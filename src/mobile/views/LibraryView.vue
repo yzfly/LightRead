@@ -4,6 +4,7 @@ let readerReturnBooklist: string | null = null
 </script>
 <script setup lang="ts">
 import { usePickerBooks } from '../../composables/usePickerBooks'
+import { useAndroidMainBack } from '../composables/useAndroidMainBack'
 import { useBooklistDeletion } from '../../composables/useBooklistDeletion'
 import SeriesEditor from '../../components/SeriesEditor.vue'
 import SeriesShelf from '../../components/SeriesShelf.vue'
@@ -206,17 +207,20 @@ onBeforeUnmount(() => {
   stopReadingLog?.()
 })
 
-/** Esc 逐层关闭: 弹窗 → 导入菜单 → 管理模式 */
+useAndroidMainBack(() => true, closeLibraryLayer)
+
 function onGlobalKeydown(e: KeyboardEvent) {
-  if (e.key !== 'Escape') return
-  if (showCloudUpload.value) return // 上传对话框自己处理关闭及忙碌状态
+  if (e.key === 'Escape' && closeLibraryLayer()) e.preventDefault()
+}
+
+function closeLibraryLayer() {
+  if (showCloudUpload.value) return false // 上传对话框自己处理关闭及忙碌状态
   if (showBooklistShare.value || showBooklistImport.value) {
     showBooklistShare.value = false
     showBooklistImport.value = false
-    e.preventDefault()
-    return
+    return true
   }
-  if (addSheet.value || menuBookId.value || infoBookId.value || batchMoreSheet.value || booklistSheet.value) return // AppModal 自己处理 Esc
+  if (addSheet.value || menuBookId.value || infoBookId.value || batchMoreSheet.value || booklistSheet.value) return false // AppModal 自己处理 Esc
   if (showTagManage.value) showTagManage.value = false
   else if (showUrlModal.value) { if (!urlImporting.value) showUrlModal.value = false }
   else if (showTagModal.value) showTagModal.value = false
@@ -227,8 +231,8 @@ function onGlobalKeydown(e: KeyboardEvent) {
   else if (manageMode.value) toggleManage()
   else if (activeBooklistId.value) showBooklists()
   else if (showBooklistOverview.value) showBooklistOverview.value = false
-  else return
-  e.preventDefault()
+  else return false
+  return true
 }
 
 const totalReadingTime = computed(() => {

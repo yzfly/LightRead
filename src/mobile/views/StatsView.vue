@@ -14,7 +14,9 @@ import TrendCard from '../../components/stats/TrendCard.vue'
 import ReadingCalendar from '../../components/stats/ReadingCalendar.vue'
 import Milestones from '../../components/stats/Milestones.vue'
 import DayDetailSheet from '../../components/stats/DayDetailSheet.vue'
+import { useAndroidMainBack } from '../composables/useAndroidMainBack'
 
+useAndroidMainBack()
 const router = useRouter()
 const library = useLibrary()
 const settings = useSettings()

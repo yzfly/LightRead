@@ -31,6 +31,66 @@ const { EXTRA_OPEN_MIME_TYPES, patchManifest } = await import('./patch-android-p
 
 const read = path => readFileSync(new URL(`../${path}`, import.meta.url), 'utf8')
 
+// 2026-12-29 feedback 4ab407be. Android Back replayed old tabs and reopened readers.
+test('Android Back leaves a main tab once, preserving nested Back handlers', async () => {
+  const { effectScope, ref, nextTick } = await import('vue')
+  const { useAndroidMainBack } = await import('../src/mobile/composables/useAndroidMainBack.ts')
+  const scope = effectScope()
+  const enabled = ref(true)
+  let modal = false, nested = true, exits = 0, removed = 0, back
+  const saved = { window: globalThis.window, document: globalThis.document }
+  try {
+    globalThis.window = {
+      LightReadLifecycle: { moveTaskToBack: () => exits++ },
+      __TAURI_INTERNALS__: {
+        transformCallback: () => 1,
+        async invoke(command, { event, handler }) {
+          assert.equal(event, 'back-button')
+          if (command.endsWith('register_listener') && handler) back = handler.onmessage
+          else removed++
+        },
+      },
+    }
+    globalThis.document = { querySelector: () => modal }
+    scope.run(() => useAndroidMainBack(() => enabled.value, () => {
+      if (!nested) return false
+      nested = false
+      return true
+    }))
+    await nextTick()
+    modal = true
+    back({ canGoBack: true })
+    assert.ok(nested)
+    modal = false
+    back({ canGoBack: true })
+    assert.ok(!nested)
+    assert.equal(exits, 0)
+    back({ canGoBack: true })
+    assert.equal(exits, 1)
+    enabled.value = false
+    await nextTick()
+    back({ canGoBack: true })
+    assert.equal(exits, 1)
+    enabled.value = true
+    await nextTick()
+    back({ canGoBack: false })
+    assert.equal(exits, 2)
+    scope.stop()
+    await new Promise(resolve => setImmediate(resolve))
+    assert.equal(removed, 2)
+    for (const view of ['Library', 'AiHelp', 'Catalog', 'Stats', 'Settings']) {
+      assert.match(read(`src/mobile/views/${view}View.vue`), /useAndroidMainBack\(/)
+    }
+    assert.match(read('src-tauri/android/MainActivity.kt'), /moveTaskToBack\(true\)/)
+  } finally {
+    scope.stop()
+    for (const [key, value] of Object.entries(saved)) {
+      if (value === undefined) delete globalThis[key]
+      else globalThis[key] = value
+    }
+  }
+})
+
 // 2026-12-29 feedback 4e670b14: saved prompts had only the chapter title.
 test('reader saved prompts use fresh chapter material without replaying chat history', async () => {
   for (const path of ['src/views/ReaderView.vue', 'src/mobile/views/ReaderView.vue']) {

@@ -44,6 +44,7 @@ import { toast } from '../../services/toast.ts'
 import { t } from '../../i18n/index.ts'
 import LibraryUploadDialog from '../../components/LibraryUploadDialog.vue'
 import AppModal from '../../components/AppModal.vue'
+import { useAndroidMainBack } from '../composables/useAndroidMainBack'
 import { libraryUploadTask } from '../../services/libraryUploadTask.ts'
 import { syncState } from '../../services/sync/index.ts'
 import { sourceKey } from '../../services/sync/merge.ts'
@@ -442,21 +443,11 @@ const downloading = ref<Set<string>>(new Set())
 const appendLoading = ref(false)
 
 // OPDS navigation is local component state, so Android Back must traverse it before leaving the page.
-watch(activeSource, (source, _previous, cleanup) => {
-  if (!source || !isTauri() || !/Android/i.test(navigator.userAgent)) return
-  let disposed = false
-  let unregister: (() => void) | undefined
-  cleanup(() => { disposed = true; unregister?.() })
-  void import('@tauri-apps/api/app').then(async ({ onBackButtonPress }) => {
-    if (disposed) return
-    const listener = await onBackButtonPress(() => {
-      if (disposed || !activeSource.value || document.querySelector('[data-app-modal]')) return
-      if (breadcrumbs.value.length > 1) void gotoCrumb(breadcrumbs.value.length - 2)
-      else backToSources()
-    })
-    if (disposed) await listener.unregister()
-    else unregister = () => { void listener.unregister() }
-  }).catch(error => console.warn('Catalog Back listener unavailable', error))
+useAndroidMainBack(() => true, () => {
+  if (!activeSource.value) return false
+  if (breadcrumbs.value.length > 1) void gotoCrumb(breadcrumbs.value.length - 2)
+  else backToSources()
+  return true
 })
 
 // 添加 / 编辑书源 (editingSource 非空为编辑)
