@@ -8,6 +8,9 @@ import { fetchRemote } from './net'
 import { detectReadableFormat } from './plainText'
 import { importFile, type ImportResult, type MetaOverrides } from './importer'
 import { t } from '../i18n'
+import { isWebpageResponse } from './catalogErrors'
+
+const MAX_PAGE_BYTES = 5 * 1024 * 1024
 
 /** GitHub 网页版文件链接 → raw 直链 */
 export function normalizeBookUrl(raw: string): string {
@@ -48,8 +51,17 @@ export async function importFromUrl(
   overrides?: MetaOverrides,
 ): Promise<ImportResult> {
   const url = normalizeBookUrl(rawUrl)
+  if (!/^https?:\/\//i.test(url)) throw new Error(t('library.urlInvalid'))
+  const target = new URL(url)
+  if (target.username || target.password) throw new Error(t('library.urlInvalid'))
   const res = await fetchRemote(url, undefined, { headers: { accept: '*/*' } })
-
+  const fileName = inferFileName(url, res)
+  const format = detectReadableFormat(fileName)
+  const type = res.headers.get('content-type') ?? ''
+  const html = /^(text\/html|application\/xhtml\+xml)\b/i.test(type)
+  const download = !!format && (target.hostname === 'raw.githubusercontent.com'
+    || /^attachment\b/i.test(res.headers.get('content-disposition') ?? ''))
+  const page = !download && (html || !format)
   const total = Number(res.headers.get('content-length') ?? 0)
   const chunks: Uint8Array[] = []
   let received = 0
@@ -58,6 +70,10 @@ export async function importFromUrl(
     for (;;) {
       const { done, value } = await reader.read()
       if (done) break
+      if (page && received + value.length > MAX_PAGE_BYTES) {
+        await reader.cancel()
+        throw new Error(t('library.urlNoArticle'))
+      }
       chunks.push(value)
       received += value.length
       onProgress({
@@ -77,8 +93,14 @@ export async function importFromUrl(
     offset += chunk.length
   }
 
-  const fileName = inferFileName(url, res)
-  if (!detectReadableFormat(fileName)) {
+  if (page && (html || isWebpageResponse(res.status, new TextDecoder().decode(data.subarray(0, 8192))))) {
+    if (received > MAX_PAGE_BYTES) throw new Error(t('library.urlNoArticle'))
+    const { webArticle } = await import('./webArticle.ts')
+    const article = await webArticle(data, type)
+    if (!article) throw new Error(t('library.urlNoArticle'))
+    return importFile(article, t('library.urlSource'), overrides)
+  }
+  if (!format) {
     throw new Error(t('library.urlUnsupported', { name: fileName }))
   }
   const file = new File([data as BlobPart], fileName)

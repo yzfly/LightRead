@@ -159,6 +159,7 @@
     "node-unrar-js": "^2.0.2",
     "onnxruntime-web": "^1.31.1",
     "opencc-js": "1.4.2",
+    "parse5": "8.0.1",
     "pinia": "^3.0.4",
     "postal-mime": "4.3.0",
     "vue": "^3.5.39",

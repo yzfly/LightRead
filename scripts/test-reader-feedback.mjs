@@ -1366,3 +1366,67 @@ test('a paginated chapter boundary requests content without scrolling to the spa
     assert.deepEqual(turns, [expected === 0 ? 3 : 5])
   }
 })
+
+// 2026-12-28 feedback 9c374229: the library rejected public articles without a file extension.
+test('Add from link saves an offline article and still imports file downloads', async () => {
+  const mock = registerHooks({
+    resolve(spec, ctx, next) {
+      const modules = {
+        './net': 'export const fetchRemote = url => globalThis.fetch(url)',
+        './importer': 'export const importFile = file => file',
+        '../i18n': 'export const t = key => key',
+      }
+      if (ctx.parentURL?.endsWith('/urlImport.ts') && Object.hasOwn(modules, spec)) {
+        return { shortCircuit: true, url: 'data:text/javascript,' + encodeURIComponent(modules[spec]) }
+      }
+      return next(spec, ctx)
+    },
+  })
+  const original = globalThis.fetch
+  try {
+    const { importFromUrl } = await import('../src/services/urlImport.ts')
+    const page = `<!doctype html><title>Gazette</title><nav>Skip menu</nav>
+      <article><h1>Harbor &amp; hills</h1><p onclick="skip()">The afternoon ferry leaves at four.</p>
+      <h2>Arrival</h2><p>There are <em>three</em> trails to the summit.</p>
+      <script>skip()</script><iframe src="/skip"></iframe><img src="/skip">
+      <div hidden>skip</div><aside>skip</aside><footer>skip</footer></article>`
+    let requested
+    const load = (path, data, type = 'text/html', disposition = '') => {
+      globalThis.fetch = async url => {
+        requested = url
+        return new Response(data, { headers: { 'Content-Type': type, 'Content-Disposition': disposition } })
+      }
+      return importFromUrl('https://' + path, () => {})
+    }
+    for (const path of ['example.org/posts/42?lang=en', 'example.org/story.php']) {
+      const file = await load(path, page)
+      assert.equal(file.name, 'Harbor & hills.html')
+      const body = await file.text()
+      assert.match(body, /<title>Harbor &amp; hills<\/title>/)
+      assert.match(body, /<p>The afternoon ferry leaves at four\.<\/p>/)
+      assert.match(body, /<h2>Arrival<\/h2>/)
+      assert.match(body, /<em>three<\/em>/)
+      assert.doesNotMatch(body, /skip|script|iframe|onclick|img|Gazette/i)
+    }
+    for (const title of ['Sign in', '安全验证', '404 Not Found']) {
+      await assert.rejects(load('example.org/story', page.replace('Gazette', title)))
+    }
+    const plain = '<title>Evening report</title><main><p>The crossing closes at dusk and reopens tomorrow morning.</p></main>'
+    const report = await load('example.org/42', '<!doctype html>' + plain, 'application/octet-stream')
+    assert.match(await report.text(), /<h1>Evening report<\/h1>/)
+    await assert.rejects(load('example.org/form', plain + '<form><input type=password></form>'))
+    await assert.rejects(load('example.org/challenge', '<meta http-equiv=refresh content="0">' + plain))
+    await assert.rejects(load('example.org/large', 'a'.repeat(5 * 1024 * 1024 + 1)))
+    await assert.rejects(importFromUrl('file:///book.txt', () => {}))
+    await assert.rejects(load('example.org/feed', '<nav>Next</nav><script>skip()</script>'))
+    await assert.rejects(load('example.org/unknown', 'binary', 'application/octet-stream'))
+    const raw = await load('github.com/sample/docs/blob/main/guide.md', '# Guide', 'text/plain')
+    assert.equal(requested, 'https://raw.githubusercontent.com/sample/docs/main/guide.md')
+    assert.equal(await raw.text(), '# Guide')
+    const book = await load('example.org/download', 'sample', 'application/pdf', 'attachment; filename="sample.pdf"')
+    assert.equal(book.name, 'sample.pdf')
+  } finally {
+    globalThis.fetch = original
+    mock.deregister()
+  }
+})
