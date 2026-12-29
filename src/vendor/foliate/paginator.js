@@ -37,6 +37,7 @@
  *    range as visible (SCROLL_SLACK), so reopening a book does not save the next line.
  *  - Continuous scroll ignores WebKit's zero-width rect at the end of the previous line when it
  *    scrolls to a range (firstRect, rangeBox), so reopening does not save the previous line.
+ *  - Paginated chapter turns keep the current page until the next document has loaded.
  * Vite resolves `foliate-js/view.js`'s `./paginator.js` to this file (vite.config.ts).
  */
 import * as CFI from 'foliate-js/epubcfi.js'
@@ -376,59 +377,58 @@ class View {
     get src() {
         return this.#iframe.src
     }
-    async load(src, afterLoad, beforeRender) {
+    async load(src, afterLoad, beforeRender, beforeShow) {
         if (typeof src !== 'string') throw new Error(`${src} is not string`)
-        return new Promise(resolve => {
-            this.#iframe.addEventListener('load', () => {
-                const doc = this.document
-                // LightRead: foliate (EPUB) 与 KF8 只把 src 换成书内资源, srcset 仍是原书的相对路径,
-                // 浏览器优先用 srcset 就成了坏图 (Standard Ebooks 等精排书的书名页、徽标)。
-                // 去掉 srcset, 浏览器改用已换好的 src
-                for (const el of doc.querySelectorAll('img[srcset], source[srcset]')) el.removeAttribute('srcset')
-                const mode = this.container.getAttribute('writing-mode')
-                if (mode === 'horizontal' || mode === 'vertical') {
-                    const axis = mode === 'vertical' ? 'vertical-rl' : 'horizontal-tb'
-                    const style = doc.createElement('style')
-                    const rule = `:root, body, body * { writing-mode: ${axis} !important; }`
-                    // Layered important rules take precedence over publisher styles, including IDs.
-                    // Keep a plain rule for WebViews without cascade layers.
-                    style.textContent = `${rule} @layer lightread-writing { ${rule} }`
-                    doc.head.prepend(style)
-                    for (const el of doc.querySelectorAll('[style]')) {
-                        if (el.style?.getPropertyPriority('writing-mode') === 'important')
-                            el.style.setProperty('writing-mode', axis, 'important')
-                    }
-                }
-                afterLoad?.(doc)
-
-                // it needs to be visible for Firefox to get computed style
-                this.#iframe.style.display = 'block'
-                const { vertical, rtl } = getDirection(doc)
-                // A standalone HTML page paints its own background inside the content pane.
-                const htmlPage = doc.documentElement.hasAttribute('data-lr-html-page')
-                this.docBackground = htmlPage ? 'none' : getBackground(doc)
-                if (!htmlPage) doc.body.style.background = 'none'
-                const background = this.docBackground
-                this.#iframe.style.display = 'none'
-
-                this.#vertical = vertical
-                this.#rtl = rtl
-
-                this.#contentRange.selectNodeContents(doc.body)
-                const layout = beforeRender?.({ vertical, rtl, background })
-                this.#iframe.style.display = 'block'
-                this.render(layout)
-                this.#observer.observe(doc.body)
-
-                // the resize observer above doesn't work in Firefox
-                // (see https://bugzilla.mozilla.org/show_bug.cgi?id=1832939)
-                // until the bug is fixed we can at least account for font load
-                doc.fonts.ready.then(() => this.expand())
-
-                resolve()
-            }, { once: true })
+        await new Promise(resolve => {
+            this.#iframe.addEventListener('load', resolve, { once: true })
             this.#iframe.src = src
         })
+        if (beforeShow && !await beforeShow()) return false
+        const doc = this.document
+        // LightRead: foliate (EPUB) 与 KF8 只把 src 换成书内资源, srcset 仍是原书的相对路径,
+        // 浏览器优先用 srcset 就成了坏图 (Standard Ebooks 等精排书的书名页、徽标)。
+        // 去掉 srcset, 浏览器改用已换好的 src
+        for (const el of doc.querySelectorAll('img[srcset], source[srcset]')) el.removeAttribute('srcset')
+        const mode = this.container.getAttribute('writing-mode')
+        if (mode === 'horizontal' || mode === 'vertical') {
+            const axis = mode === 'vertical' ? 'vertical-rl' : 'horizontal-tb'
+            const style = doc.createElement('style')
+            const rule = `:root, body, body * { writing-mode: ${axis} !important; }`
+            // Layered important rules take precedence over publisher styles, including IDs.
+            // Keep a plain rule for WebViews without cascade layers.
+            style.textContent = `${rule} @layer lightread-writing { ${rule} }`
+            doc.head.prepend(style)
+            for (const el of doc.querySelectorAll('[style]')) {
+                if (el.style?.getPropertyPriority('writing-mode') === 'important')
+                    el.style.setProperty('writing-mode', axis, 'important')
+            }
+        }
+        afterLoad?.(doc)
+
+        // it needs to be visible for Firefox to get computed style
+        this.#iframe.style.display = 'block'
+        const { vertical, rtl } = getDirection(doc)
+        // A standalone HTML page paints its own background inside the content pane.
+        const htmlPage = doc.documentElement.hasAttribute('data-lr-html-page')
+        this.docBackground = htmlPage ? 'none' : getBackground(doc)
+        if (!htmlPage) doc.body.style.background = 'none'
+        const background = this.docBackground
+        this.#iframe.style.display = 'none'
+
+        this.#vertical = vertical
+        this.#rtl = rtl
+
+        this.#contentRange.selectNodeContents(doc.body)
+        const layout = beforeRender?.({ vertical, rtl, background })
+        this.#iframe.style.display = 'block'
+        this.render(layout)
+        this.#observer.observe(doc.body)
+
+        // the resize observer above doesn't work in Firefox
+        // (see https://bugzilla.mozilla.org/show_bug.cgi?id=1832939)
+        // until the bug is fixed we can at least account for font load
+        doc.fonts.ready.then(() => this.expand())
+        return true
     }
     render(layout) {
         // LightRead: the document may be emptied while a section is being unloaded
@@ -919,17 +919,23 @@ export class Paginator extends HTMLElement {
                     `break-${x}: ${y ?? ''}column`))
         })
     }
-    #createView() {
+    #createView(staged) {
+        const view = new View({
+            container: this,
+            onExpand: () => this.#reanchor(),
+        })
+        if (staged) view.element.style.display = 'none'
+        else this.#activateView(view)
+        this.#container.append(view.element)
+        return view
+    }
+    #activateView(view) {
         if (this.#view) {
             this.#view.destroy()
             this.#container.removeChild(this.#view.element)
         }
-        this.#view = new View({
-            container: this,
-            onExpand: () => this.#reanchor(),
-        })
-        this.#container.append(this.#view.element)
-        return this.#view
+        this.#view = view
+        view.element.style.display = 'flex'
     }
     #replaceBackground(background, columnCount) {
         const doc = this.#view?.document
@@ -1206,13 +1212,15 @@ export class Paginator extends HTMLElement {
             Math.max(min, Math.min(max, (start + end) / 2
                 + (isNaN(d) ? 0 : d))) / size)
 
-        this.#scrollToPage(page, 'snap').then(() => {
-            const dir = page <= 0 ? -1 : page >= pages - 1 ? 1 : null
-            if (dir) return this.#goTo({
-                index: this.#adjacentIndex(dir),
-                anchor: dir < 0 ? () => 1 : () => 0,
-            })
-        })
+        const dir = page <= 0 ? -1 : page >= pages - 1 ? 1 : null
+        if (dir) {
+            // Do not leave a fully dragged page on the blank spacer during a slow load.
+            if (this.#locked) return
+            this.#clearFold()
+            this.containerPosition = offset
+            return this.#turnPage(dir, undefined, true)
+        }
+        this.#scrollToPage(page, 'snap')
     }
     #onTouchStart(e) {
         const touch = e.changedTouches[0]
@@ -1223,6 +1231,7 @@ export class Paginator extends HTMLElement {
         }
     }
     #onTouchMove(e) {
+        if (this.#locked && this.#busy) return
         const state = this.#touchState
         if (!state || state.pinched || !this.#scrollBounds) return
         state.pinched = globalThis.visualViewport.scale > 1
@@ -1267,6 +1276,7 @@ export class Paginator extends HTMLElement {
         this.#touchScrolled = false
         if (this.scrolled || !state || !this.#scrollBounds || e.touches.length) return
         this.#touchState = null
+        if (this.#locked && this.#busy) return
         const cancel = e.type === 'touchcancel' || state.pinched
         if (cancel) {
             const target = this.#slide?.target ?? this.#scrollBounds[0]
@@ -1583,12 +1593,12 @@ export class Paginator extends HTMLElement {
         }
         this.dispatchEvent(new CustomEvent('relocate', { detail }))
     }
-    async #display(promise) {
-        const { index, src, anchor, onLoad, select, focus } = await promise
-        this.#index = index
+    async #display({ index, src, anchor, onLoad, select, focus }, turn) {
+        const old = this.#view
+        if (!turn) this.#index = index
         const hasFocus = this.#view?.document?.hasFocus()
         if (src) {
-            const view = this.#createView()
+            const view = this.#createView(turn)
             const afterLoad = doc => {
                 if (doc.head) {
                     const $styleBefore = doc.createElement('style')
@@ -1602,7 +1612,24 @@ export class Paginator extends HTMLElement {
                 this.dispatchEvent(new CustomEvent('load', { detail: { doc, index } }))
             }
             const beforeRender = this.#beforeRender.bind(this)
-            await view.load(src, afterLoad, beforeRender)
+            // Keep the last readable page in place until both the section and its iframe
+            // are ready. A padding page is an animation target, never a reading position.
+            const beforeShow = async () => {
+                if (!old || this.#view !== old) return false
+                if (this.hasAttribute('animated') && !this.scrolled) {
+                    const target = turn < 0 ? 0 : this.pages - 1
+                    await this.#slideTo(this.size * (this.#rtl ? -target : target))
+                }
+                if (this.#view !== old) return false
+                this.#activateView(view)
+                this.#index = index
+                return true
+            }
+            if (!await view.load(src, afterLoad, beforeRender, turn ? beforeShow : null)) {
+                view.element.remove()
+                this.sections[index]?.unload?.()
+                return
+            }
             this.dispatchEvent(new CustomEvent('create-overlayer', {
                 detail: {
                     doc: view.document, index,
@@ -1644,18 +1671,20 @@ export class Paginator extends HTMLElement {
     #canGoToIndex(index) {
         return index >= 0 && index <= this.sections.length - 1
     }
-    async #goTo({ index, anchor, select, focus }) {
+    async #goTo({ index, anchor, select, focus }, turn) {
         if (index === this.#index) await this.#display({ index, anchor, select, focus })
         else {
             const oldIndex = this.#index
             const onLoad = () => this.sections[oldIndex]?.unload?.()
-            await this.#display(Promise.resolve(this.sections[index].load())
-                .then(src => ({ index, src, anchor, onLoad, select, focus }))
-                .catch(e => {
-                    console.warn(e)
-                    console.warn(new Error(`Failed to load section ${index}`))
-                    return {}
-                }))
+            let src
+            try { src = await this.sections[index].load() }
+            catch (e) {
+                console.warn(new Error(`Failed to load section ${index}`, { cause: e }))
+                if (turn && this.#view && this.#scrollBounds) this.containerPosition = this.#scrollBounds[0]
+                return
+            }
+            if (!this.#view && turn) return this.sections[index]?.unload?.()
+            await this.#display({ index, src, anchor, onLoad, select, focus }, turn)
         }
     }
     async goTo(target) {
@@ -1677,7 +1706,7 @@ export class Paginator extends HTMLElement {
         }
         if (this.atStart) return
         const page = this.page - 1
-        return this.#scrollToPage(page, 'page', true).then(() => page <= 0)
+        return page <= 0 || this.#scrollToPage(page, 'page', true)
     }
     #scrollNext(distance) {
         if (!this.#view) return true
@@ -1689,7 +1718,7 @@ export class Paginator extends HTMLElement {
         if (this.atEnd) return
         const page = this.page + 1
         const pages = this.pages
-        return this.#scrollToPage(page, 'page', true).then(() => page >= pages - 1)
+        return page >= pages - 1 || this.#scrollToPage(page, 'page', true)
     }
     get atStart() {
         if (this.#mode === 'cont') {
@@ -1712,17 +1741,22 @@ export class Paginator extends HTMLElement {
         for (let index = this.#index + dir; this.#canGoToIndex(index); index += dir)
             if (this.sections[index]?.linear !== 'no') return index
     }
-    async #turnPage(dir, distance) {
+    async #turnPage(dir, distance, across = false) {
         if (this.#locked) return
         this.#locked = true
-        const prev = dir === -1
-        const shouldGo = await (prev ? this.#scrollPrev(distance) : this.#scrollNext(distance))
-        if (shouldGo) await this.#goTo({
-            index: this.#adjacentIndex(dir),
-            anchor: prev ? () => 1 : () => 0,
-        })
-        if (shouldGo || !this.hasAttribute('animated')) await wait(100)
-        this.#locked = false
+        try {
+            const prev = dir === -1
+            const change = across || await (prev ? this.#scrollPrev(distance) : this.#scrollNext(distance))
+            if (change) {
+                const index = this.#adjacentIndex(dir)
+                if (index == null) return
+                const turn = this.#view && !this.scrolled ? dir : null
+                await this.#track(this.#goTo({ index, anchor: prev ? 1 : 0 }, turn))
+            }
+            if (change || !this.hasAttribute('animated')) await wait(100)
+        } finally {
+            this.#locked = false
+        }
     }
     async prev(distance) {
         if (this.#mode === 'cont') return await this.#contTurn(-1, distance)

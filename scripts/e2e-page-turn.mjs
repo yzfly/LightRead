@@ -53,7 +53,16 @@ async function turnOnce(forward) {
   const startBefore = r.start
   const done = forward ? r.next() : r.prev()
   let midSlide = null
-  await new Promise(resolve => setTimeout(resolve, 120))
+  // Crossing a chapter waits for its document. Sample 120 ms into the actual
+  // slide, even if decoding the chapter takes longer than that on the runner.
+  if (r.hasAttribute('animated')) {
+    let finished = false
+    done.then(() => { finished = true })
+    while (!finished && !frame()?.parentElement?.getAnimations?.().length) {
+      await new Promise(resolve => requestAnimationFrame(resolve))
+    }
+    await new Promise(resolve => setTimeout(resolve, 120))
+  }
   const el = frame()?.parentElement
   const anims = el?.getAnimations?.() ?? []
   if (anims.length) {
@@ -101,6 +110,40 @@ async function run(page, forwardCount) {
   return { seq, slides }
 }
 
+// Block the section resource until we have inspected what is still on screen.
+async function checkChapterWait(page) {
+  const result = await page.evaluate(async () => {
+    const r = document.querySelector('foliate-view').renderer
+    const sample = () => [r.getContents()[0].index, r.page, r.pages]
+    const checks = []
+    for (const animated of [false, true]) {
+      r.toggleAttribute('animated', animated)
+      await r.goTo({ index: 0, anchor: 1 })
+      for (const forward of [true, false]) {
+        const before = sample()
+        const section = r.sections[forward ? 1 : 0]
+        const load = section.load
+        let during
+        section.load = async function (...args) {
+          await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))
+          during = sample()
+          return load.apply(this, args)
+        }
+        try { await (forward ? r.next() : r.prev()) }
+        finally { section.load = load }
+        checks.push({ before, during, after: sample(), forward })
+      }
+    }
+    await r.goTo({ index: 0, anchor: 0 })
+    return checks
+  })
+  for (const { before, during, after, forward } of result) {
+    assert.deepEqual(during, before, 'keep showing the current page until the next chapter is ready')
+    assert.equal(after[0], forward ? 1 : 0)
+    assert.equal(after[1], forward ? 1 : after[2] - 2)
+  }
+}
+
 export async function checkPageTurns(browser, base, log = console.log) {
   for (const { kind, book } of PAGE_TURN_BOOKS) {
     const context = await browser.newContext({ viewport: { width: 900, height: 700 }, hasTouch: true, serviceWorkers: 'block', locale: 'zh-CN' })
@@ -109,10 +152,11 @@ export async function checkPageTurns(browser, base, log = console.log) {
     page.on('pageerror', e => errors.push(e.message))
     try {
       await openBook(page, base, book)
+      await checkChapterWait(page)
       const start = await page.evaluate(where)
       const animated = await run(page, TURNS)
       const slid = animated.slides.filter(Boolean)
-      // 每次翻页都有一个变换动画 (跨章那次从空白页换章, 也是先滑过去)
+      // 每次翻页都有一个变换动画
       assert.equal(slid.length, TURNS * 2, `${kind}: ${TURNS * 2 - slid.length} 次翻页没有滑动动画`)
       assert.ok(slid.every(s => s.transform && s.visualMoved), `${kind}: 翻页不是变换动画`)
       assert.ok(slid.every(s => s.committedStill), `${kind}: 滑动途中滚动位置被逐帧改写`)

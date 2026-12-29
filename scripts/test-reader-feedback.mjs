@@ -1349,3 +1349,20 @@ test('AI answers offer read-aloud on desktop, mobile and paper chat', () => {
     assert.match(read(path).match(/<AnswerSpeech\b/)?.[0] ?? '', /AnswerSpeech/, path)
   }
 })
+
+// 2026-12-28, feedback d50a2544. A slow section left the reader on an empty padding page.
+// e2e-page-turn exercises the real renderer with the next and previous loads held open.
+test('a paginated chapter boundary requests content without scrolling to the spacer', () => {
+  const source = read('src/vendor/foliate/paginator.js')
+  for (const [direction, page, expected] of [['Next', 8, 9], ['Prev', 1, 0]]) {
+    const body = source.split('    #scroll' + direction + '(distance) {')[1].split('\n    }')[0]
+    const scroll = new Function('distance', body.replaceAll('this.#', 'this.'))
+    const turns = []
+    const renderer = { view: {}, page, pages: 10, scrollToPage: n => { turns.push(n); return Promise.resolve() } }
+    assert.equal(scroll.call(renderer), true)
+    assert.deepEqual(turns, [])
+    renderer.page = 4
+    scroll.call(renderer)
+    assert.deepEqual(turns, [expected === 0 ? 3 : 5])
+  }
+})
