@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { useAnchoredPanel } from '../../composables/useAnchoredPanel'
 import { computed, nextTick, onBeforeUnmount, onMounted, ref } from 'vue'
 import { t } from '../../i18n'
 import { useRouter } from 'vue-router'
@@ -6,13 +7,29 @@ import { isTauri } from '../../storage/types'
 import { useKeyboardInset } from '../composables/useKeyboardInset'
 
 /** back: 面板里有下一级页面时, 标题前出现返回键; Esc / 系统返回键 / 浏览器后退只退一级 (emit back), 不关面板 */
-const props = defineProps<{ title: string; description?: string; initialFocus?: string; closeDisabled?: boolean; back?: boolean }>()
+const props = defineProps<{ anchor?: Element; title: string; description?: string; initialFocus?: string; closeDisabled?: boolean; back?: boolean }>()
 const router = useRouter()
 const emit = defineEmits<{ close: []; back: [] }>()
 function dismiss() { if (!props.closeDisabled) emit('close') }
 function goBack() { if (props.back) emit('back'); else dismiss() }
 const panel = ref<HTMLElement>()
 const mask = ref<HTMLElement>()
+useAnchoredPanel(panel, () => props.anchor)
+// Android can retarget a tap in the narrow outside margin to the nearest
+// header or paragraph. Keep the physical hit, but wait for a click so
+// scrolling a long note never dismisses it or turns the page underneath.
+let outsideTap = false
+function rememberTap(event: PointerEvent) {
+  outsideTap = !!props.anchor && event.pointerType === 'touch'
+    && document.elementFromPoint(event.clientX, event.clientY) === mask.value
+}
+function dismissRetargetedTap(event: MouseEvent) {
+  const outside = outsideTap
+  outsideTap = false
+  if (!outside || !event.detail || event.target === mask.value) return
+  event.stopPropagation()
+  dismiss()
+}
 const titleId = `app-modal-${Math.random().toString(36).slice(2)}`
 let previousFocus: HTMLElement | null = null
 const inertElements: Array<[HTMLElement, boolean]> = []
@@ -105,7 +122,8 @@ onBeforeUnmount(() => {
 
 <template>
   <Teleport to="body">
-    <div ref="mask" class="modal-mask app-modal-mask" data-app-modal :style="maskStyle" @keydown="keydown" @click.self="dismiss">
+    <div ref="mask" class="modal-mask app-modal-mask" :class="{ anchored: !!anchor }" data-app-modal :style="maskStyle"
+      @pointerdown.capture="rememberTap" @click.capture="dismissRetargetedTap" @keydown="keydown" @click.self="dismiss">
       <section ref="panel" class="app-modal" :style="panelStyle" role="dialog" aria-modal="true" :aria-labelledby="titleId" :aria-describedby="description ? `${titleId}-desc` : undefined" tabindex="-1">
         <div class="app-modal-handle" aria-hidden="true" />
         <header class="app-modal-header">
@@ -153,3 +171,4 @@ onBeforeUnmount(() => {
 @media (max-width: 720px) { .app-modal-mask { align-items: flex-end; padding: 0; padding-top: var(--lr-safe-top); }.app-modal { width: 100%; max-height: calc(90dvh - var(--lr-safe-top)); border-radius: var(--radius-xl) var(--radius-xl) 0 0; padding-bottom: var(--lr-safe-bottom); } }
 @media (min-width: 721px) { .app-modal-handle { display: none; }.app-modal-header { padding-top: var(--space-4); } }
 </style>
+<style scoped src="../../styles/anchoredPanel.css"></style>

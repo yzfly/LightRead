@@ -1,0 +1,38 @@
+.app-modal-mask.anchored {
+  /* A reading notification can otherwise cover the close button in landscape. */
+  z-index: 1501;
+  background: transparent;
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
+  animation: none;
+  gap: var(--space-3);
+  padding: calc(var(--lr-safe-top) + var(--space-3)) calc(var(--lr-safe-right) + var(--space-3))
+    calc(var(--lr-safe-bottom) + var(--space-3)) calc(var(--lr-safe-left) + var(--space-3));
+}
+.anchored .app-modal {
+  position: absolute;
+  width: min(23rem, calc(100% - var(--lr-safe-left) - var(--lr-safe-right) - 2 * var(--space-3)));
+  padding: 0;
+  border: thin solid var(--border);
+  border-radius: var(--radius-lg);
+  box-shadow: var(--shadow-3);
+}
+.anchored .app-modal-handle { display: none; }
+.anchored .app-modal-header { align-items: center; padding: 0 var(--space-1) 0 var(--space-4); border: none; }
+.anchored .app-modal-header h2 { font-size: var(--fs-small); color: var(--text-2); }
+.anchored .app-modal-close { background: transparent; }
+.anchored .app-modal-body { scrollbar-gutter: auto; }
+.anchored[data-side]:not([data-side="none"])::after {
+  content: '';
+  position: absolute;
+  pointer-events: none;
+  left: var(--tip-x);
+  top: var(--tip-y);
+  width: var(--space-3);
+  height: var(--space-3);
+  background: var(--card);
+  border-top: thin solid var(--border);
+  border-left: thin solid var(--border);
+  transform: translate(-50%, -50%) rotate(45deg);
+}
+.anchored[data-side="above"]::after { transform: translate(-50%, -50%) rotate(225deg); }

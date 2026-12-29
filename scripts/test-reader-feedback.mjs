@@ -601,6 +601,32 @@ test('1bb63251 已有划线改色并按章折叠，不影响全部导出', () =>
   for (const key of ['notes.expandAll', 'notes.collapseAll', 'aria-expanded']) assert.ok(groups.includes(key))
 })
 
+// 2026-12-29 feedback 14d757e4. Opening a note obscured the page and lost the reference.
+test('14d757e4 cross-chapter notes keep their source link, illustrations stay unanchored', async () => {
+  const { effectScope } = await import('vue')
+  const { useReaderMedia } = await import('../src/services/readerMedia.ts')
+  const scope = effectScope()
+  const reader = scope.run(useReaderMedia)
+  const a = { getAttributeNS: () => 'noteref' }
+  const note = { closest: () => note, cloneNode: () => ({ querySelectorAll: () => [], textContent: 'Inlet' }) }
+  const view = {
+    book: {
+      resolveHref: () => ({ index: 1, anchor: doc => doc.note }),
+      sections: [{}, { createDocument: async () => ({ note }) }],
+    },
+    renderer: { getContents: () => [] },
+  }
+  try {
+    await reader.link({ detail: { a, href: 'b.xhtml#n1' }, currentTarget: view, preventDefault() {} })
+    assert.equal(reader.media.value.text, 'Inlet')
+    assert.equal(reader.media.value.anchor, a)
+    reader.close()
+    assert.equal(reader.media.value, undefined)
+    assert.ok(reader.zoom({ closest: () => ({ currentSrc: 'blob:picture', getAttribute: () => '' }) }))
+    assert.equal(reader.media.value.anchor, undefined)
+  } finally { scope.stop() }
+})
+
 // 2026-12-24 功能复核：漫画整页都是图，加了「点图放大」后轻点只会弹放大窗，不能翻页也呼不出工具栏。
 test('漫画和整页图片的书轻点仍是翻页，文字书里的插图可以放大', async () => {
   const { imagesArePages } = await import('../src/services/readerMedia.ts')

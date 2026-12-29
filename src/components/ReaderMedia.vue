@@ -3,7 +3,7 @@ import { nextTick, ref } from 'vue'
 import AppModal from './AppModal.vue'
 import { t } from '../i18n'
 
-defineProps<{ image?: string; text: string }>()
+defineProps<{ image?: string; text: string; anchor?: Element }>()
 defineEmits<{ close: [] }>()
 const scale = ref(1)
 const stage = ref<HTMLElement>()
@@ -35,7 +35,7 @@ function grab(e: PointerEvent) {
 }
 </script>
 <template>
-  <AppModal :wide="!!image" :title="t(image ? 'layout.illustration' : 'layout.note')" @close="$emit('close')">
+  <AppModal :anchor="anchor" :wide="!!image" :title="t(image ? 'layout.illustration' : 'layout.note')" @close="$emit('close')">
     <template v-if="image">
       <div ref="stage" class="illustration" @dblclick="resize(scale > 1 ? 1 : 2)"
         @wheel.ctrl.prevent="resize(scale - $event.deltaY / 300)"
@@ -54,7 +54,7 @@ function grab(e: PointerEvent) {
   </AppModal>
 </template>
 <style scoped>
-.note { padding: var(--space-4) var(--space-5); line-height: 1.8; white-space: pre-line; overflow-wrap: anywhere; margin: 0; }
+.note { padding: 0 var(--space-4) var(--space-4); font-size: var(--fs-subtitle); line-height: 1.8; white-space: pre-line; overflow-wrap: anywhere; margin: 0; }
 .illustration { height: 55dvh; overflow: auto; overscroll-behavior: contain; touch-action: pan-x pan-y; cursor: grab; }
 .illustration img { display: block; max-width: none; max-height: none; object-fit: contain; }
 .zoom { padding-bottom: var(--space-4); display: flex; justify-content: center; gap: var(--space-3); margin-top: var(--space-3); }

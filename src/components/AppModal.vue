@@ -1,14 +1,16 @@
 <script setup lang="ts">
+import { useAnchoredPanel } from '../composables/useAnchoredPanel'
 import { nextTick, onBeforeUnmount, onMounted, ref } from 'vue'
 import { t } from '../i18n'
 import { useRouter } from 'vue-router'
 import { isTauri } from '../storage/types'
 
-const props = defineProps<{ title: string; description?: string; initialFocus?: string; wide?: boolean }>()
+const props = defineProps<{ anchor?: Element; title: string; description?: string; initialFocus?: string; wide?: boolean }>()
 const router = useRouter()
 const emit = defineEmits<{ close: [] }>()
 const panel = ref<HTMLElement>()
 const mask = ref<HTMLElement>()
+useAnchoredPanel(panel, () => props.anchor)
 const titleId = `app-modal-${Math.random().toString(36).slice(2)}`
 let previousFocus: HTMLElement | null = null
 const inertElements: Array<[HTMLElement, boolean]> = []
@@ -83,7 +85,7 @@ onBeforeUnmount(() => {
 
 <template>
   <Teleport to="body">
-    <div ref="mask" class="modal-mask app-modal-mask" data-app-modal @keydown="keydown" @click.self="emit('close')">
+    <div ref="mask" class="modal-mask app-modal-mask" :class="{ anchored: !!anchor }" data-app-modal @keydown="keydown" @click.self="emit('close')">
       <section ref="panel" class="app-modal" :class="{ wide }" role="dialog" aria-modal="true" :aria-labelledby="titleId" :aria-describedby="description ? `${titleId}-desc` : undefined" tabindex="-1">
         <header class="app-modal-header">
           <div><h2 :id="titleId">{{ title }}</h2><p v-if="description" :id="`${titleId}-desc`">{{ description }}</p></div>
@@ -114,3 +116,4 @@ onBeforeUnmount(() => {
   .app-modal { width: 100%; max-height: calc(90vh - var(--lr-safe-top)); max-height: calc(90dvh - var(--lr-safe-top)); border-radius: var(--radius-xl) var(--radius-xl) 0 0; border-bottom: 0; padding-left: var(--lr-safe-left); padding-right: var(--lr-safe-right); padding-bottom: var(--lr-safe-bottom); }
 }
 </style>
+<style scoped src="../styles/anchoredPanel.css"></style>

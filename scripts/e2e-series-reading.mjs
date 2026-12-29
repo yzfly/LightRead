@@ -263,7 +263,26 @@ try {
     await open()
     await doc(() => document.querySelector('foliate-view').renderer.getContents()[0].doc.querySelector('a').click())
     await page.locator('.app-modal .note', {hasText:'脚注正文在另一章'}).waitFor()
-    await click('.app-modal-close')
+    const placement = await doc(() => {
+      const link = document.querySelector('foliate-view').renderer.getContents()[0].doc.querySelector('a')
+      const rect = link.getBoundingClientRect()
+      const frame = link.ownerDocument.defaultView.frameElement.getBoundingClientRect()
+      const panel = document.querySelector('.app-modal').getBoundingClientRect()
+      const mask = getComputedStyle(document.querySelector('.app-modal-mask'))
+      return {
+        backdrop: mask.backdropFilter,
+        gap: panel.top - (rect.bottom + frame.top),
+        onScreen: panel.left >= 0 && panel.right <= innerWidth && panel.bottom <= innerHeight,
+      }
+    })
+    assert.equal(placement.backdrop, 'none')
+    assert.ok(placement.gap > 0 && placement.gap < 20 && placement.onScreen, JSON.stringify(placement))
+    if (mobile) {
+      // Touch near the left edge can be retargeted to the header on Android.
+      const panel = await page.locator('.app-modal').boundingBox()
+      await page.touchscreen.tap(panel.x - 7, panel.y + 18)
+      await page.locator('.app-modal').waitFor({ state: 'hidden' })
+    } else await click('.app-modal-close')
     await doc(() => document.querySelector('foliate-view').renderer.getContents()[0].doc.querySelector('img').click())
     await click('.zoom button:last-child')
     assert.match(await page.locator('.zoom').innerText(), /150%/)

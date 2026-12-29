@@ -30,7 +30,7 @@ export function imagesArePages(view: any) {
 }
 
 export function useReaderMedia() {
-  const media = shallowRef<{ image?: string; text: string }>()
+  const media = shallowRef<{ image?: string; text: string; anchor?: Element }>()
   let request = 0
   function close() { request++; media.value = undefined }
   onScopeDispose(close)
@@ -55,7 +55,7 @@ export function useReaderMedia() {
       const text = (doc && noteText(anchor(doc))) || a.getAttribute('title')?.trim()
       if (id !== request) return
       if (text) {
-        media.value = { text }
+        media.value = { text, anchor: a }
         return
       }
     } catch { /* fall back to the reader's ordinary link handling */ }
