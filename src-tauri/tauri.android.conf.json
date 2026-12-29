@@ -1,6 +1,6 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
-  "version": "3.2.1",
+  "version": "3.2.2",
   "app": {
     "windows": [
       {
