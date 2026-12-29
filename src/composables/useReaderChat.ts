@@ -11,8 +11,10 @@ import { computed, onBeforeUnmount, reactive, toRef, watch } from 'vue'
 import { aiSession, aiState, chatStream, type AiMessage } from '../services/ai.ts'
 import { withInitialPrompt } from '../services/explainPrompt.ts'
 import { continueAnswerPrompt } from '../services/aiChatCore.ts'
-import { LOCAL_AI_PROVIDER, stripThink } from '../services/localChatCore.ts'
-import { localChatCold, retryLocalChat } from '../services/localLlm.ts'
+import type { AiPrompt } from '../services/aiPrompts.ts'
+import { chapterMessages, type ChapterMaterial } from '../services/promptChapter.ts'
+import { chatCharBudget, LOCAL_CHAT_MAX_TOKENS, LOCAL_AI_PROVIDER, stripThink } from '../services/localChatCore.ts'
+import { localLlm, localChatCold, retryLocalChat } from '../services/localLlm.ts'
 import { aiErrorText } from '../services/aiErrorCore.ts'
 import { toast } from '../services/toast.ts'
 import type { SpokenTurn } from '../services/voiceChatCore.ts'
@@ -28,6 +30,7 @@ export interface UserTurn {
   label?: string
   /** 引用的正文 (划词解读时选中的那段) */
   quote?: string
+  saved?: boolean
 }
 
 export interface AssistantTurn {
@@ -74,7 +77,10 @@ function bookChat(bookId: ChatId): BookChat {
   return chat
 }
 
-export function useReaderChat(bookId: ChatId, systemPrompt: () => string, respond: typeof chatStream = chatStream) {
+export function useReaderChat(
+  bookId: ChatId, systemPrompt: () => string, respond: typeof chatStream = chatStream,
+  chapter?: (signal: AbortSignal) => Promise<ChapterMaterial | null>,
+) {
   const settings = useSettings()
   const chat = bookChat(bookId)
   const turns = toRef(chat, 'turns')
@@ -100,6 +106,7 @@ export function useReaderChat(bookId: ChatId, systemPrompt: () => string, respon
 
   /** 写一条新回答; 给了 cont 就是「继续」: 让模型从断开处接着写, 接在这条回答后面 */
   async function answer(cont?: AssistantTurn) {
+    const question = chat.turns.at(cont ? -2 : -1)
     let reply: AssistantTurn
     let messages: AiMessage[]
     if (cont) {
@@ -119,6 +126,22 @@ export function useReaderChat(bookId: ChatId, systemPrompt: () => string, respon
     const own = (controller = new AbortController())
     let truncated = false
     try {
+      // Read on demand. Keep the attachment out of turns, pending asks and spoken history.
+      if (question?.role === 'user' && question.saved && chapter) {
+        if (cont) {
+          messages = [messages[0], ...messages.slice(-3)]
+        } else {
+          const source = await chapter(own.signal)
+          if (own.signal.aborted) return
+          if (!source || now !== state.value || now.kind !== 'ready') {
+            stop()
+            return
+          }
+          const budget = now.service === LOCAL_AI_PROVIDER
+            ? chatCharBudget(localLlm.chatCtx, LOCAL_CHAT_MAX_TOKENS) : undefined
+          messages = chapterMessages(messages[0].content, question.content, source, textLang(settings.language), budget)
+        }
+      }
       for await (const delta of respond(messages, own.signal, { onDone: info => { truncated = info.truncated } })) {
         if (own.signal.aborted) return
         reply.loading = false
@@ -174,6 +197,14 @@ export function useReaderChat(bookId: ChatId, systemPrompt: () => string, respon
       return
     }
     chat.turns.push({ id: chat.nextId++, role: 'user', content: text, ...extra })
+    void answer()
+  }
+
+  function askSaved(prompt: AiPrompt) {
+    if (!chapter) return ask(prompt.content, { label: prompt.name })
+    // Never queue a reader attachment for automatic delivery to a later service.
+    if (streaming.value || state.value.kind !== 'ready') return
+    chat.turns.push({ id: chat.nextId++, role: 'user', content: prompt.content, label: prompt.name, saved: true })
     void answer()
   }
 
@@ -246,7 +277,7 @@ export function useReaderChat(bookId: ChatId, systemPrompt: () => string, respon
   // 离开阅读页: 停下正在写的回答 (对话留在模块里, 回到这本书还在)
   onBeforeUnmount(stop)
 
-  return { turns, pending, state, streaming, ask, stop, regenerate, continueAnswer, clear, useTrialForNow, retryOffline, flushPending, addSpoken, spokenHistory, system }
+  return { turns, pending, state, streaming, ask, askSaved, stop, regenerate, continueAnswer, clear, useTrialForNow, retryOffline, flushPending, addSpoken, spokenHistory, system }
 }
 
 export type ReaderChat = ReturnType<typeof useReaderChat>

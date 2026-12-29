@@ -70,6 +70,7 @@ import { matchesMQ, MQ } from '../../composables/useMediaQuery.ts'
 import { searchBook, type SearchHit } from '../../services/bookSearch.ts'
 import { readerSystemPrompt } from '../../services/ai.ts'
 import AiChatPanel from '../components/AiChatPanel.vue'
+import { readPromptChapter } from '../../services/promptChapter.ts'
 import { useReaderChat } from '../../composables/useReaderChat.ts'
 import { useKeyboardInset } from '../composables/useKeyboardInset.ts'
 import TocList, { type TocItem } from '../../components/TocList.vue'
@@ -389,7 +390,16 @@ const aiChat = useReaderChat(bookId, () => readerSystemPrompt(
   { title: meta.value?.title, author: meta.value?.author },
   chapterLabel.value,
   settings.language,
-))
+), undefined, async signal => {
+  const reader = view
+  const href = currentTocHref.value
+  const cfi = currentCfi.value
+  const items = tocAuto.value ? smartTocFlat : flattenToc(toc.value)
+  // A missing boundary could silently merge two chapters.
+  if (tocAnchors.length !== items.filter(item => item.href).length) return { text: '', notes: [] }
+  const chapter = await readPromptChapter(reader, bookId, href, tocAnchors, annotations.value, signal)
+  return reader === view && href === currentTocHref.value && cfi === currentCfi.value ? chapter : null
+})
 
 /** 划词 → AI 解读: 选中的正文作为引用显示在提问上方; 正在回答时停下那个回答, 问这一段 */
 function aiExplainSelection() {
@@ -650,7 +660,7 @@ let pageMeasure: PageMeasure = { key: '', pages: {} }
 let pageSaveTimer: ReturnType<typeof setTimeout> | undefined
 const PAGE_MEASURE_KEY = `lightread-pages:${bookId}`
 /** 目录项落点, 用于算「本章剩几页」(TXT 等一个分节会装多章, 不能按分节算) */
-let tocAnchors: Array<{ index: number; label: string; anchor?: (doc: Document) => Element | Range | null }> = []
+let tocAnchors: Array<{ href: string; index: number; label: string; anchor?: (doc: Document) => Element | Range | null }> = []
 let tocFractions: Array<{ fraction: number; label: string }> = []
 /** tocFractions 是普通数组, 用它通知依赖方重算 */
 const tocFractionsReady = ref(0)
@@ -709,6 +719,7 @@ async function buildTocAnchors() {
       const resolved = await v.resolveNavigation(item.href)
       if (typeof resolved?.index === 'number') {
         out.push({
+          href: item.href,
           index: resolved.index,
           label: item.label?.trim() ?? '',
           anchor: typeof resolved.anchor === 'function' ? resolved.anchor : undefined,

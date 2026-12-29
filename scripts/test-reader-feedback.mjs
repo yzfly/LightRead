@@ -31,6 +31,31 @@ const { EXTRA_OPEN_MIME_TYPES, patchManifest } = await import('./patch-android-p
 
 const read = path => readFileSync(new URL(`../${path}`, import.meta.url), 'utf8')
 
+// 2026-12-29 feedback 4e670b14: saved prompts had only the chapter title.
+test('reader saved prompts use fresh chapter material without replaying chat history', async () => {
+  for (const path of ['src/views/ReaderView.vue', 'src/mobile/views/ReaderView.vue']) {
+    assert.ok(read(path).includes('readPromptChapter('), path)
+  }
+  const { chapterMessages } = await import('../src/services/promptChapter.ts')
+  const system = 'Synthetic book by A, section B'
+  const prompt = 'Describe this chapter'
+  const build = (text, notes, budget) => chapterMessages(system, prompt, { text, notes }, 'en', budget)
+  const first = build('BODY_A', ['NOTE_A'])
+  assert.equal(first[0].content, system)
+  assert.match(first.at(-1).content, /BODY_A/)
+  assert.match(first.at(-1).content, /NOTE_A/)
+  assert.ok(first.at(-1).content.endsWith(prompt))
+  assert.doesNotMatch(JSON.stringify(build('BODY_B', [])), /BODY_A|NOTE_A/)
+  assert.deepEqual(build('', []), [{ role: 'system', content: system }, { role: 'user', content: prompt }])
+  for (const budget of [1200, 32000]) {
+    const long = build('BODY' + '"\n'.repeat(50000), ['NOTE' + 'x'.repeat(40000)], budget)
+    assert.ok(JSON.stringify(long).length <= budget)
+    assert.match(long.at(-1).content, /BODY/)
+    assert.match(long.at(-1).content, /NOTE/)
+    assert.ok(long.at(-1).content.endsWith(prompt))
+  }
+})
+
 // 2026-12-21 TestFlight / App Review：iOS 27 启动时因未采用 UIScene 被 UIKit 终止。
 test('iOS 启用 Tao 的场景生命周期，让系统能创建首个窗口', () => {
   const plist = read('src-tauri/Info.ios.plist').replace(/<!--[\s\S]*?-->/g, '')

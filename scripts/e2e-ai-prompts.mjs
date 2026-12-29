@@ -113,6 +113,46 @@ try {
     await p.locator('#ai-model').fill('qa-model')
   })
 
+  await step('shared title, split chapter, missing anchors and notes from other books', async () => {
+    const result = await p.evaluate(async () => {
+      const { readPromptChapter } = await import('/src/services/promptChapter.ts')
+      const sections = [
+        '<p>OTHER</p><h2 id="a">Title</h2><p>START</p>',
+        '<p>MIDDLE</p>',
+        '<p>END</p><h2 id="b">Title</h2><p>OTHER</p>',
+      ].map(html => ({ createDocument: async () => new DOMParser().parseFromString(html, 'text/html') }))
+      const view = {
+        book: { sections }, lastLocation: { section: { current: 1 } },
+        resolveCFI(cfi) {
+          if (cfi === 'epubcfi(stale)') throw Error('stale')
+          const index = cfi === 'epubcfi(other)' ? 2 : 1
+          return { index, anchor(doc) {
+            const r = doc.createRange()
+            r.selectNodeContents(doc.querySelector('p:last-child'))
+            return r
+          } }
+        },
+      }
+      const boundaries = [
+        { href: 'one#a', index: 0, anchor: doc => doc.getElementById('a') },
+        { href: 'two#b', index: 2, anchor: doc => doc.getElementById('b') },
+      ]
+      const note = { bookId: 'book', cfi: 'epubcfi(here)', note: 'KEEP' }
+      const annotations = [note, { ...note, kind: 'bookmark', note: 'BOOKMARK' },
+        { ...note, bookId: 'other', note: 'WRONG_BOOK' }, { ...note, cfi: 'epubcfi(other)', note: 'NEXT' },
+        { ...note, cfi: 'epubcfi(stale)', note: 'STALE' }]
+      const read = () => readPromptChapter(view, 'book', 'one#a', boundaries, annotations, new AbortController().signal)
+      const good = await read()
+      boundaries[1].anchor = () => null
+      return { good, missing: await read() }
+    })
+    assert.match(result.good.text, /START.*MIDDLE.*END/s)
+    assert.doesNotMatch(result.good.text, /OTHER/)
+    assert.deepEqual(result.good.notes, ['KEEP'])
+    assert.doesNotMatch(result.missing.text, /END|OTHER/)
+    assert.deepEqual(result.missing.notes, ['KEEP'])
+  })
+
   await step('settings → AI: create a prompt (empty fields cannot be saved)', async () => {
     await p.goto(base + (mobile ? '/#/settings?page=ai' : '/#/settings?section=ai'))
     const list = p.getByTestId('ai-prompts')
@@ -142,10 +182,25 @@ try {
 
   await step('reader AI chat: tapping a saved prompt sends its text, bubble shows its name', async () => {
     await p.goto(base + '/#/library')
-    const para = Array.from({ length: 12 }, (_, i) => `第${i + 1}段：苏格拉底与色拉叙马霍斯讨论什么是正义。`).join('\n\n')
-    await p.setInputFiles('input[type=file][multiple]', { name: '理想国提示词验收.txt', mimeType: 'text/plain', buffer: Buffer.from('第一卷 正义\n\n' + para) })
+    const para = Array.from({ length: 80 }, (_, i) => `第${i + 1}段：苏格拉底与色拉叙马霍斯讨论什么是正义。`).join('\n\n')
+    await p.setInputFiles('input[type=file][multiple]', { name: '理想国提示词验收.txt', mimeType: 'text/plain', buffer: Buffer.from('第一章 正义\n\n' + para + '\n\n第二章 思辨\n\n' + para.replaceAll('苏格拉底', 'SECOND_BODY')) })
     await p.locator('.book-card').filter({ hasText: '理想国提示词验收' }).click()
     await p.waitForFunction(() => document.querySelector('foliate-view')?.renderer?.getContents?.()[0]?.doc?.querySelectorAll('p').length > 5)
+    await p.evaluate(async () => {
+      const storage = await (await import('/src/storage/index.ts')).getStorage()
+      const view = document.querySelector('foliate-view')
+      const { doc, index } = view.renderer.getContents()[0]
+      const bookId = location.hash.split('/').at(-1).split('?')[0]
+      const range = doc.createRange()
+      for (const [marker, note] of [['苏格拉底', 'FIRST_NOTE'], ['SECOND_BODY', 'SECOND_NOTE']]) {
+        const para = [...doc.querySelectorAll('p')].find(el => el.textContent.includes(marker))
+        range.selectNodeContents(para.firstChild)
+        const cfi = view.getCFI(index, range)
+        await storage.addAnnotation({ bookId, cfi, kind: 'highlight', color: 'yellow', text: range.toString(), note, createdAt: Date.now() })
+      }
+    })
+    await p.reload()
+    await p.waitForFunction(() => document.querySelector('foliate-view')?.lastLocation?.range)
     await p.waitForTimeout(600)
     await openChat()
     await shot('chat-chips')
@@ -161,7 +216,11 @@ try {
       const offset = await center('.aichat-head button') - await center('.reader-panel-close')
       assert.ok(Math.abs(offset) < 2, 'AI delete and close icon offset ' + offset)
     }
-    assert.equal(await lastUserContent(), '用三条要点总结这一章，每条不超过 30 字。')
+    const request = await lastUserContent()
+    assert.match(request, /第80段：苏格拉底/)
+    assert.match(request, /FIRST_NOTE/)
+    assert.doesNotMatch(request, /SECOND_BODY|SECOND_NOTE/)
+    assert.equal(request.split('\n').at(-1), '用三条要点总结这一章，每条不超过 30 字。')
     assert.match(await p.evaluate(() => window.__qa.requests.at(-1).messages[0].content), /LR_QA_INITIAL$/)
     await shot('chat-sent')
   })
@@ -178,6 +237,26 @@ try {
     await p.waitForFunction(() => window.__qa.spoken.length === 2)
     await p.evaluate(() => window.__qa.active.onend())
     await play.waitFor()
+  })
+
+  await step('ordinary chat does not replay sources, next invocation follows the reader', async () => {
+    const input = mobile ? p.locator('.aichat-composer textarea') : p.locator('.ai-input-row input')
+    await input.fill('NORMAL_CHAT')
+    await input.press('Enter')
+    await p.waitForFunction(() => window.__qa.requests.at(-1).messages.at(-1).content === 'NORMAL_CHAT')
+    const ordinary = await p.evaluate(() => JSON.stringify(window.__qa.requests.at(-1)))
+    assert.doesNotMatch(ordinary, /FIRST_NOTE|苏格拉底|SECOND_BODY/)
+    await p.evaluate(async () => {
+      const view = document.querySelector('foliate-view')
+      await view.goTo(view.book.toc[1].href)
+    })
+    await p.waitForFunction(() => document.querySelector('foliate-view').lastLocation.tocItem?.label.includes('思辨'))
+    await chips().getByRole('button', { name: '本章要点' }).click()
+    await p.waitForFunction(() => window.__qa.requests.at(-1).messages.at(-1).content.includes('SECOND_BODY'))
+    const second = await p.evaluate(() => JSON.stringify(window.__qa.requests.at(-1)))
+    assert.match(second, /思辨/)
+    assert.match(second, /SECOND_NOTE/)
+    assert.doesNotMatch(second, /FIRST_NOTE|苏格拉底|NORMAL_CHAT/)
   })
 
   await step('chat「＋」starts a new prompt from what is typed in the input', async () => {

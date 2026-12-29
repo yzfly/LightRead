@@ -76,6 +76,7 @@ import AiFontPicker from '../components/AiFontPicker.vue'
 import AiPromptChips from '../components/AiPromptChips.vue'
 import VoiceChatDialog from '../components/VoiceChatDialog.vue'
 import { voiceChatOffered } from '../services/voiceChat'
+import { readPromptChapter } from '../services/promptChapter.ts'
 import { useReaderChat } from '../composables/useReaderChat'
 import ChatMarkdown from '../components/ChatMarkdown.vue'
 import AnswerSpeech from '../components/AnswerSpeech.vue'
@@ -396,7 +397,16 @@ const aiChat = useReaderChat(bookId, () => readerSystemPrompt(
   { title: meta.value?.title, author: meta.value?.author },
   chapterLabel.value,
   settings.language,
-))
+), undefined, async signal => {
+  const reader = view
+  const href = currentTocHref.value
+  const cfi = currentCfi.value
+  const items = tocAuto.value ? smartTocFlat : flattenToc(toc.value)
+  // A missing boundary could silently merge two chapters.
+  if (tocAnchors.length !== items.filter(item => item.href).length) return { text: '', notes: [] }
+  const chapter = await readPromptChapter(reader, bookId, href, tocAnchors, annotations.value, signal)
+  return reader === view && href === currentTocHref.value && cfi === currentCfi.value ? chapter : null
+})
 const aiInput = ref('')
 const aiListEl = ref<HTMLElement>()
 const voiceChatOpen = ref(false)
@@ -438,7 +448,7 @@ function sendAi() {
 /** 点了存的提示词: 发出它的内容, 气泡里显示名字 */
 function useAiPrompt(prompt: AiPrompt) {
   if (aiStreaming.value) return
-  aiChat.ask(prompt.content, { label: prompt.name })
+  aiChat.askSaved(prompt)
 }
 
 /** 划词 → AI 解读: 气泡里只放引用的原文和一句「解读这段文字」; 正在回答时停下那个回答, 问这一段 */
@@ -725,7 +735,7 @@ let pageMeasure: PageMeasure = { key: '', pages: {} }
 let pageSaveTimer: ReturnType<typeof setTimeout> | undefined
 const PAGE_MEASURE_KEY = `lightread-pages:${bookId}`
 /** 目录项落点, 用于算「本章剩几页」(TXT 等一个分节会装多章, 不能按分节算) */
-let tocAnchors: Array<{ index: number; label: string; anchor?: (doc: Document) => Element | Range | null }> = []
+let tocAnchors: Array<{ href: string; index: number; label: string; anchor?: (doc: Document) => Element | Range | null }> = []
 let tocFractions: Array<{ fraction: number; label: string }> = []
 /** tocFractions 是普通数组, 用它通知依赖方重算 */
 const tocFractionsReady = ref(0)
@@ -784,6 +794,7 @@ async function buildTocAnchors() {
       const resolved = await v.resolveNavigation(item.href)
       if (typeof resolved?.index === 'number') {
         out.push({
+          href: item.href,
           index: resolved.index,
           label: item.label?.trim() ?? '',
           anchor: typeof resolved.anchor === 'function' ? resolved.anchor : undefined,

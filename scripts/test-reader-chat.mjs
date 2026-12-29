@@ -34,6 +34,7 @@ const STUBS = {
       opts.onDone?.({ truncated: !!reply.truncated })
     }`,
   'services/localLlm': `
+    export const localLlm = { chatCtx: 4096 }
     export const local = { cold: true, retried: 0 }
     export const localChatCold = () => local.cold
     export async function retryLocalChat() { local.retried++ }`,
@@ -82,9 +83,9 @@ const renderer = createRenderer({
   setText() {}, setElementText() {}, insert() {}, remove() {}, patchProp() {},
   parentNode: () => null, nextSibling: () => null,
 })
-function openBook(bookId) {
+function openBook(bookId, chapter) {
   let chat
-  const app = renderer.createApp(defineComponent({ setup() { chat = useReaderChat(bookId, () => 'SYSTEM'); return () => null } }))
+  const app = renderer.createApp(defineComponent({ setup() { chat = useReaderChat(bookId, () => 'SYSTEM', undefined, chapter); return () => null } }))
   app.mount({})
   return { chat, close: () => app.unmount() }
 }
@@ -235,4 +236,55 @@ test('offline AI becoming usable ends the temporary built-in fallback', async ()
   await chat.retryOffline()
   assert.equal(local.retried, 1)
   close()
+})
+
+test('saved prompts attach only live material and never store it in ordinary or spoken history', async () => {
+  let chapter = 'FIRST'
+  let reads = 0
+  const { chat, close } = openBook(book(), async () => {
+    reads++
+    return { text: chapter + '_BODY', notes: [chapter + '_NOTE'] }
+  })
+  const prompt = { name: 'Summary', content: 'SAVED_TASK' }
+  chat.ask('ORDINARY')
+  await settle()
+  assert.equal(reads, 0)
+  chat.askSaved(prompt)
+  await settle()
+  assert.equal(reads, 1)
+  assert.equal(stub.requests[1].length, 2)
+  assert.match(stub.requests[1][1].content, /FIRST_BODY.*FIRST_NOTE.*SAVED_TASK/s)
+  assert.doesNotMatch(JSON.stringify([chat.turns.value, chat.spokenHistory(), chat.system()]), /FIRST_/)
+  chapter = 'SECOND'
+  chat.regenerate()
+  await settle()
+  assert.equal(reads, 2)
+  assert.match(stub.requests[2][1].content, /SECOND_BODY.*SECOND_NOTE/s)
+  assert.doesNotMatch(JSON.stringify(stub.requests[2]), /FIRST_|ORDINARY/)
+  chat.ask('NEXT')
+  await settle()
+  assert.doesNotMatch(JSON.stringify(stub.requests[3]), /FIRST_|SECOND_/)
+  close()
+})
+
+test('no automatic delivery of saved prompt material after setup, service change or leaving a book', async () => {
+  let resolve
+  const prompt = { name: 'Summary', content: 'SAVED_TASK' }
+  const { chat, close } = openBook(book(), () => new Promise(r => { resolve = r }))
+  stub.state.value = { kind: 'setup' }
+  chat.askSaved(prompt)
+  assert.equal(chat.pending.value, null)
+  stub.state.value = ready
+  await settle()
+  assert.equal(resolve, undefined)
+  chat.askSaved(prompt)
+  stub.state.value = { ...ready, service: 'custom' }
+  resolve({ text: 'CANCEL', notes: [] })
+  await settle()
+  assert.equal(chat.streaming.value, false)
+  chat.askSaved(prompt)
+  close()
+  resolve({ text: 'CANCEL', notes: [] })
+  await settle()
+  assert.equal(stub.requests.length, 0)
 })

@@ -95,7 +95,7 @@ function ask(text: string) {
 /** 点了存的提示词: 发出它的内容, 气泡里显示名字 */
 function usePrompt(prompt: AiPrompt) {
   if (streaming.value) return
-  props.chat.ask(prompt.content, { label: prompt.name })
+  props.chat.askSaved(prompt)
   following.value = true
 }
 
