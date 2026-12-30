@@ -1,11 +1,11 @@
 //! TXT (正文类) → EPUB 的原生实现, 与 src/services/textToEpub.ts 的 TXT 分支逐字节一致.
 //!
 //! 以前每次打开 TXT 都在 WebView 里解码、分章、拼 XHTML、打包 (30 MB 约 0.6 s, 且整本在 JS 内存里两份)。
-//! 现在桌面由 Rust 转换一次并缓存在书库 (`books/<id>.txt.v<版式>.epub`), 之后直接读缓存。
+//! 现在桌面由 Rust 转换一次并缓存在书库 (`books/<id>.txt.v<版式>.d<解码版本>.epub`), 之后直接读缓存。
 //! 代码 / 配置类 TXT (代码视图)、Markdown、HTML 仍走前端 (依赖 marked / DOMParser)。
 //!
 //! 与 JS 对齐的细节 (改动时两边一起改, 由 testdata/txt-epub-golden 回归):
-//!  - 解码: UTF-16 BOM → 对应 UTF-16; 否则严格 UTF-8 (去 BOM), 失败按 GB18030 (encoding_rs = WHATWG, 与 TextDecoder 同规范)
+//!  - Honor UTF-8 and UTF-16 BOMs. Only unmarked input falls back from strict UTF-8 to GB18030 or Big5.
 //!  - 空白: JS 的 `trim()` / `\s` 含 U+FEFF、不含 U+0085, 与 Rust 的 `char::is_whitespace` 不同, 这里按 JS 集合
 //!  - 长度: `.{0,40}` 与分节上限按 UTF-16 码元计数 (JS 字符串长度)
 //!  - CHAPTER_RE 的前瞻 `(?=$|…)` 改为: 正则匹配开头 + 手工检查后续 (后续只受上限约束, 取最长开头即等价)
@@ -18,6 +18,8 @@ use crate::backup_zip::{write_zip, Source};
 
 /// 与 textToEpub.ts 的 TEXT_EPUB_LAYOUT 一致; 变化时缓存文件名随之变化
 pub const LAYOUT: &str = "3";
+/// Rebuild cached text without invalidating the reader's layout-based positions.
+pub const DECODER: &str = "2";
 /// txtParagraphs.ts SECTION_CHARS
 const SECTION_CHARS: usize = 40_000;
 const MIN_LINES: usize = 20;
@@ -37,14 +39,11 @@ fn utf16_len(s: &str) -> usize {
 
 /// textToEpub.ts decodeText
 pub fn decode_text(bytes: &[u8]) -> String {
-  if bytes.starts_with(&[0xFF, 0xFE]) {
-    return encoding_rs::UTF_16LE.decode_with_bom_removal(bytes).0.into_owned();
-  }
-  if bytes.starts_with(&[0xFE, 0xFF]) {
-    return encoding_rs::UTF_16BE.decode_with_bom_removal(bytes).0.into_owned();
+  if let Some((encoding, bom_len)) = encoding_rs::Encoding::for_bom(bytes) {
+    return encoding.decode_without_bom_handling(&bytes[bom_len..]).0.into_owned();
   }
   match std::str::from_utf8(bytes) {
-    Ok(s) => s.strip_prefix('\u{FEFF}').unwrap_or(s).to_string(),
+    Ok(s) => s.to_string(),
     Err(_) => legacy_chinese_encoding(bytes).decode_without_bom_handling(bytes).0.into_owned(),
   }
 }
@@ -433,8 +432,7 @@ pub fn txt_to_epub_file(src: &Path, dest: &Path, file_name: &str) -> Result<u64,
   result
 }
 
-/// 书库里的正文类 TXT (`rel`) → EPUB 缓存 `<rel>.v<版式>.epub`; 缓存不比原书旧时直接复用.
-/// 返回缓存的书库相对路径. 旧版式的缓存顺手删掉.
+/// Reuse an up-to-date TXT conversion for this layout and decoder. Return its library-relative path.
 #[tauri::command]
 pub async fn txt_epub_cache<R: tauri::Runtime>(
   app: tauri::AppHandle<R>,
@@ -444,7 +442,7 @@ pub async fn txt_epub_cache<R: tauri::Runtime>(
 ) -> Result<String, String> {
   use crate::http_upload::{resolve_library_file, FileRef};
   use tauri::Manager;
-  let cache_rel = format!("{rel}.v{LAYOUT}.epub");
+  let cache_rel = format!("{rel}.v{LAYOUT}.d{DECODER}.epub");
   let app_data = app.path().app_data_dir().ok();
   let src = resolve_library_file(app_data.clone(), &FileRef { root: root.clone(), rel })?;
   let dest = resolve_library_file(app_data, &FileRef { root, rel: cache_rel.clone() })?;
@@ -453,7 +451,7 @@ pub async fn txt_epub_cache<R: tauri::Runtime>(
     let fresh = matches!((modified(&dest), modified(&src)), (Some(c), Some(o)) if c >= o);
     if !fresh {
       txt_to_epub_file(&src, &dest, &file_name)?;
-      // 旧版式缓存: <书文件名>.v<其它>.epub
+      // Remove stale layout and decoder caches only after rebuilding.
       if let (Some(dir), Some(name)) = (src.parent(), src.file_name().and_then(|n| n.to_str())) {
         let keep = dest.file_name().map(|n| n.to_os_string());
         for entry in std::fs::read_dir(dir).into_iter().flatten().flatten() {

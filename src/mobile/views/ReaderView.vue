@@ -28,6 +28,7 @@ import { useSettings } from '../../stores/settings.ts'
 import { useLibrary } from '../../stores/library.ts'
 import { isTextLike } from '../../services/format.ts'
 import { convertToEpub, TEXT_EPUB_LAYOUT } from '../../services/textToEpub.ts'
+import { restoreReaderLocation } from '../../services/restoreReaderLocation.ts'
 import { createDoubleTap, tapZone, turnDirection, zoneTurn, type TurnInput } from '../../services/readerTapZone.ts'
 import { getReaderCSS, resolveReaderColors, resolveReaderTheme, HIGHLIGHT_COLORS, listenMarkStyle, type ListenMarkStyle } from '../services/readerTheme.ts'
 import { drawHighlight, storedHighlightStyle, type HighlightStyle } from '../../services/highlightStyle.ts'
@@ -3480,12 +3481,8 @@ onMounted(async () => {
       const start = ebook.start()
       await view.init(start.cfi ? { lastLocation: start.cfi } : {})
       if (start.href) await view.goTo(start.href)
-    // 只有进度比例、没有位置的书 (如由 MOBI 等转换来的 EPUB): 按比例定位
-    } else if (staleTextLocation || (!meta.value.location && meta.value.progress)) {
-      await view.init({})
-      if (meta.value.progress) await view.goToFraction(meta.value.progress)
     } else {
-      await view.init({ lastLocation: meta.value.location })
+      await restoreReaderLocation(view, meta.value, staleTextLocation)
     }
     if (isTextLike(meta.value.format)) {
       try { localStorage.setItem(layoutKey, textLayout) } catch { /* 忽略 */ }

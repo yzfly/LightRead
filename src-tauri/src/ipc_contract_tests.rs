@@ -2,6 +2,7 @@
 //! 覆盖 src/services/backup.ts 与 src/storage/tauri.ts 的调用: 导出藏书包 → 打开 → 校验 → 解到书库 →
 //! 读封面 → 换书库文件夹 → 改名. 运行: `cargo test --manifest-path src-tauri/Cargo.toml ipc_contract`
 
+use std::io::Read;
 use std::path::{Path, PathBuf};
 
 use serde_json::{json, Value};
@@ -305,20 +306,27 @@ fn txt_epub_cache_and_remove_derived() {
   let base: PathBuf = std::env::temp_dir().join(format!("lr-ipc-txt-{}", std::process::id()));
   let _ = std::fs::remove_dir_all(&base);
   library(&base, b"x");
-  std::fs::write(base.join("books/t1.txt"), "第一章 开始\n正文\n".as_bytes()).unwrap();
+  let text = ["\u{feff}第一章 开始\n正文\n小桥".as_bytes(), &[0xe6, 0xb5], "明月\n".as_bytes()].concat();
+  std::fs::write(base.join("books/t1.txt"), text).unwrap();
   std::fs::write(base.join("books/t1.txt.v1.epub"), b"old layout").unwrap();
+  let old_cache = base.join(format!("books/t1.txt.v{}.epub", crate::txt_epub::LAYOUT));
+  std::fs::write(&old_cache, b"previous decoder").unwrap();
   let w = app();
   let root = base.to_str().unwrap();
   let args = json!({ "root": root, "rel": "books/t1.txt", "fileName": "我的书.txt" });
   let rel = json_of(call(&w, "txt_epub_cache", args.clone()));
-  let want = format!("books/t1.txt.v{}.epub", crate::txt_epub::LAYOUT);
+  let want = format!("books/t1.txt.v{}.d{}.epub", crate::txt_epub::LAYOUT, crate::txt_epub::DECODER);
   assert_eq!(rel, json!(want));
   assert!(!base.join("books/t1.txt.v1.epub").exists(), "旧版式缓存应删掉");
+  assert!(!old_cache.exists());
   let epub = std::fs::read(base.join(&want)).unwrap();
   let mut f = std::io::Cursor::new(epub);
-  let names: Vec<String> = crate::backup_zip::read_central(&mut f).unwrap().into_iter().map(|e| e.name).collect();
-  assert_eq!(names[0], "mimetype");
-  assert!(names.contains(&"OEBPS/s0.xhtml".to_string()));
+  let entries = crate::backup_zip::read_central(&mut f).unwrap();
+  assert_eq!(entries[0].name, "mimetype");
+  let section = entries.iter().find(|e| e.name == "OEBPS/s0.xhtml").unwrap();
+  let mut body = String::new();
+  crate::backup_zip::open_entry(&mut f, section).unwrap().read_to_string(&mut body).unwrap();
+  assert!(body.contains("小桥\u{fffd}明月"));
   // 再次调用复用缓存 (不改写)
   let before = std::fs::metadata(base.join(&want)).unwrap().modified().unwrap();
   assert_eq!(json_of(call(&w, "txt_epub_cache", args)), json!(want));

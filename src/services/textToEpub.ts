@@ -25,16 +25,16 @@ export function legacyChineseEncoding(bytes: Uint8Array): 'gb18030' | 'big5' {
   return big5 > gb ? 'big5' : 'gb18030'
 }
 
-/** TXT 解码: 带 BOM 的 UTF-16 按 BOM; 否则严格 UTF-8, 失败再在 GB18030 与 Big5 里挑 (与 Rust txt_epub::decode_text 一致) */
+/** A BOM fixes the encoding even if a later byte is damaged. Keep in sync with txt_epub::decode_text. */
 export async function decodeText(blob: Blob): Promise<string> {
-  const buf = await blob.arrayBuffer()
-  const head = new Uint8Array(buf, 0, Math.min(2, buf.byteLength))
-  if (head[0] === 0xff && head[1] === 0xfe) return new TextDecoder('utf-16le').decode(buf)
-  if (head[0] === 0xfe && head[1] === 0xff) return new TextDecoder('utf-16be').decode(buf)
+  const bytes = new Uint8Array(await blob.arrayBuffer())
+  if (bytes[0] === 0xef && bytes[1] === 0xbb && bytes[2] === 0xbf) return new TextDecoder('utf-8').decode(bytes)
+  if (bytes[0] === 0xff && bytes[1] === 0xfe) return new TextDecoder('utf-16le').decode(bytes)
+  if (bytes[0] === 0xfe && bytes[1] === 0xff) return new TextDecoder('utf-16be').decode(bytes)
   try {
-    return new TextDecoder('utf-8', { fatal: true }).decode(buf)
+    return new TextDecoder('utf-8', { fatal: true }).decode(bytes)
   } catch {
-    return new TextDecoder(legacyChineseEncoding(new Uint8Array(buf))).decode(buf)
+    return new TextDecoder(legacyChineseEncoding(bytes)).decode(bytes)
   }
 }
 

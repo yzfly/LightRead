@@ -1630,3 +1630,32 @@ test('TXT decoding still recognizes unmarked GBK and Big5 and both UTF-16 BOMs',
   assert.equal(await decode([0xff, 0xfe, 0x29, 0x59]), '天')
   assert.equal(await decode([0xfe, 0xff, 0x59, 0x29]), '天')
 })
+
+test('TXT reopening keeps a valid CFI and recovers a stale offset at the original progress', async () => {
+  const { restoreReaderLocation } = await import('../src/services/restoreReaderLocation.ts')
+  const cfi = 'epubcfi(/6/2!/4/2/1:73)'
+  const saved = { format: 'txt', location: cfi, progress: 0.63 }
+  const error = new DOMException('Offset exceeds node length', 'IndexSizeError')
+  const calls = []
+  const view = {
+    async init({ lastLocation }) {
+      calls.push(lastLocation)
+      if (lastLocation === cfi) {
+        saved.progress = 0
+        throw error
+      }
+    },
+    async goToFraction(fraction) { calls.push({ fraction }) },
+  }
+  await restoreReaderLocation(view, saved, false)
+  assert.deepEqual(calls, [cfi, { fraction: 0.63 }])
+  calls.length = 0
+  await restoreReaderLocation(view, saved, false)
+  assert.deepEqual(calls, [cfi, { fraction: 0 }])
+  calls.length = 0
+  await restoreReaderLocation(view, { ...saved, location: cfi.replace('73', '2') }, false)
+  assert.deepEqual(calls, [cfi.replace('73', '2')])
+  await assert.rejects(restoreReaderLocation(view, { ...saved, format: 'epub' }, false), error)
+  const failed = { async init() { throw new Error('read failure') } }
+  await assert.rejects(restoreReaderLocation(failed, saved, false), /read failure/)
+})
