@@ -344,3 +344,39 @@ test('IPA is opt-in, uses its own latest verified release and keeps TestFlight a
   apiOnline = false
   assert.equal(await go('ipa'), GH + file)
 })
+
+test('a truncated Atom feed recovers a verified APK without exposing a draft', async t => {
+  const site = 'https://code.jiangshu.ai/LightRead/download/'
+  const release = 'app-v3.1.7'
+  const draft = 'app-v3.1.8'
+  const oldCache = globalThis.caches
+  globalThis.caches = { default: { match: async () => undefined, put: async () => {} } }
+  t.after(() => { if (oldCache === undefined) delete globalThis.caches; else globalThis.caches = oldCache })
+  let available = true
+  let hasChecksum = true
+  const checked = []
+  t.mock.method(globalThis, 'fetch', async (url, init) => {
+    if (url.includes('api.github.com')) return new Response(null, { status: 403 })
+    if (url.includes('api.gitcode.com')) return Response.json([])
+    if (url.endsWith('/releases.atom')) {
+      const tags = ['v3.1.8', 'v3.1.7', 'v3.1.6', 'v3.1.5', 'v3.1.4', 'v3.1.3', 'v3.1.2', 'v3.1.1', 'ios-v3.1.7', 'ios-v3.1.6']
+      return new Response(tags.map(tag => `<entry><link href="https://github.com/yzfly/LightRead/releases/tag/${tag}"/></entry>`).join(''))
+    }
+    assert.equal(init.method, 'HEAD')
+    checked.push(url)
+    const ok = url === GH + 'v3.1.7/LightRead_3.1.7_x64-setup.exe' ||
+      (available && url === GH + release + '/' + apk(release)[0]) ||
+      (hasChecksum && url === GH + release + '/SHA256SUMS')
+    return new Response(null, { status: ok ? 302 : 404 })
+  })
+  const get = path => downloads.fetch(new Request(site + path), {}, { waitUntil() {} })
+  const app = async () => (await (await get('latest.json')).json()).platforms.find(p => p.platform === 'android')
+  assert.equal((await app())?.version, '3.1.7')
+  assert.ok(checked.includes(GH + draft + '/' + apk(draft)[0]))
+  assert.equal((await get('android?mirror=github')).headers.get('location'), GH + release + '/' + apk(release)[0])
+  hasChecksum = false
+  assert.equal(await app(), undefined)
+  hasChecksum = true
+  available = false
+  assert.equal(await app(), undefined)
+})

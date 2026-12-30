@@ -87,9 +87,21 @@ async function githubFeedList(): Promise<unknown[]> {
     for (const tag of tags.filter(t => re.test(t)).slice(0, 3)) if (await published(tag, file(tag))) return tag
     return undefined
   }
+  // The ten Atom entries can all be desktop and iOS tags. Paired desktop tags
+  // suggest APK versions, but only public artifacts establish a release.
+  const android = async () => {
+    const apk = (tag: string) => `LightRead_${tag}_android_arm64.apk`
+    const explicit = await pick(/^app-v\d+\.\d+\.\d+$/, apk)
+    if (explicit) return explicit
+    const candidates = new Set(tags.filter(t => /^v\d+\.\d+\.\d+$/.test(t)).map(t => `app-${t}`))
+    for (const tag of [...candidates].slice(0, 3)) {
+      if (!tags.includes(tag) && await published(tag, apk(tag)) && await published(tag, 'SHA256SUMS')) return tag
+    }
+    return undefined
+  }
   const [desktop, app, ios] = await Promise.all([
     pick(/^v\d+\.\d+\.\d+$/, t => `LightRead_${t.slice(1)}_x64-setup.exe`),
-    pick(/^app-v\d+\.\d+\.\d+$/, t => `LightRead_${t}_android_arm64.apk`),
+    android(),
     pick(/^ios-v\d+\.\d+\.\d+$/, t => ipaName(t)),
   ])
   const out: unknown[] = []
