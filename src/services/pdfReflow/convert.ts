@@ -107,6 +107,18 @@ export async function convertPdfToReflow(
   }
 }
 
+/** Background and foreground scans must use identical geometry and checkpoint indices. */
+export function recognizePage(mupdf: Mupdf, doc: any, page: RawPage, scan: ScanSession) {
+  return readScanPage(page, scale => {
+    const source = doc.loadPage(page.index)
+    try {
+      return renderRegion(mupdf, source, { x0: 0, y0: 0, x1: page.w, y1: page.h }, scale, false)
+    } finally {
+      source.destroy()
+    }
+  }, scan)
+}
+
 /** 已打开的文档 → 重排包 (不关闭文档, 之后还能用它渲染图) */
 export async function convertDocToReflow(
   mupdf: Mupdf,
@@ -141,15 +153,7 @@ export async function convertDocToReflow(
     }
     if (scan) {
       onProgress?.({ fraction: 0.85 * index / end, stage: 'ocr', page: index + 1, total: end })
-      const render = (scale: number) => {
-        const source = doc.loadPage(i)
-        try {
-          return renderRegion(mupdf, source, { x0: 0, y0: 0, x1: page.w, y1: page.h }, scale, false)
-        } finally {
-          source.destroy()
-        }
-      }
-      pages.push(broken ? page : await readScanPage(page, render, scan))
+      pages.push(broken ? page : await recognizePage(mupdf, doc, page, scan))
       // 已存过识别结果的页不会真正等待，不让步的话取消和进度都轮不到
       if (Date.now() - last > 40) {
         await yieldNow()

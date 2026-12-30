@@ -1464,6 +1464,18 @@ test('Scan batches stop at the requested page and preserve the full document len
   } finally { doc.destroy() }
 })
 
+// 2026-12-29, feedback 9e6e7c18. Reading stopped at each fixed OCR batch.
+test('Continuous OCR follows the source page, never wraps and reuses completed work', async () => {
+  const { scanAheadPages } = await import('../src/services/pdfReflow/scanPages.ts')
+  const done = Array.from({ length: 10 }, (_, i) => i + 1)
+  assert.deepEqual(scanAheadPages(23, done, 1), [11])
+  assert.deepEqual(scanAheadPages(23, [...done, 11], 2), [12])
+  assert.deepEqual(scanAheadPages(23, done, 10), [11, 12, 13, 14, 15, 16, 17, 18, 19, 20])
+  assert.deepEqual(scanAheadPages(23, [18, 19, 20], 19), [21, 22, 23])
+  assert.deepEqual(scanAheadPages(23, [21, 22, 23], 23), [])
+  assert.deepEqual(scanAheadPages(23, done, 0), [])
+})
+
 // 2026-12-28, feedback 93ba3c9c. Preserving a book's own two-em indent left no way to turn it off.
 test('Body paragraphs start flush by default, even when the book specifies an indent', async () => {
   const { settingsDefaults } = await import('../src/stores/settings.ts')

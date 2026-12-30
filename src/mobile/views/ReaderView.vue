@@ -427,11 +427,11 @@ let pendingProgress: { cfi: string; frac: number } | null = null
 
 // ---- PDF 的电子书形态 (重排, docs/plans/pdf-reflow.md) ----
 const ebook = usePdfEbook(bookId, meta)
-const { isPdf, conversion, recognizing, partial } = ebook
+const { isPdf, conversion, recognizing, partial, canFollow, following, prepared } = ebook
 
-function extendScan(pages: number[]) {
+function extendScan(pages: number[], automatic = false) {
   if (ttsState.value !== 'stopped') stopTTS()
-  ebook.extend(pages, !!view?.renderer?.atEnd || fraction.value >= 0.999)
+  void ebook.extend(pages, !!view?.renderer?.atEnd || fraction.value >= 0.999, automatic)
 }
 
 async function switchToOriginal() {
@@ -923,15 +923,16 @@ function turnPage(dir: TurnInput) {
   // 固定版式 (漫画等) 的渲染器不报版面方向: 左右跟着书的翻页方向
   const layout = { ...(view.renderer?.layoutDirection ?? { vertical: false, rtl: bookRtl }), bookRtl }
   const next = turnDirection(dir, layout) === 'next'
-  if (next && partial.value && view.renderer?.atEnd) return showBars()
+  if (next && partial.value && view.renderer?.atEnd) {
+    const pages = ebook.nextBatch()
+    return pages ? extendScan(pages, true) : showBars()
+  }
   void (next ? view.next() : view.prev())
 }
 
 /** 音量键翻页: 上 = 上一页, 下 = 下一页 (按阅读顺序, 不随从右往左排版颠倒) */
 function turnPageByVolume(key: VolumeKey) {
-  interruptTTSForReposition()
-  hideBars()
-  void (key === 'prev' ? view?.prev() : view?.next())
+  turnPage(key)
 }
 
 function handleKeydown(e: KeyboardEvent) {
@@ -2579,6 +2580,16 @@ function onSectionLoad(e: CustomEvent) {
       e.stopImmediatePropagation()
       return
     }
+    // A new swipe past the loaded boundary, not the one that landed there.
+    if (st.atScanEnd && view?.renderer?.atEnd && following.value && !doc.getSelection()?.toString()) {
+      const horizontal = Math.abs(dx) >= 60 && Math.abs(dx) > Math.abs(dy)
+      if (horizontal || (dy <= -60 && Math.abs(dy) > Math.abs(dx))) {
+        e.stopImmediatePropagation()
+        suppressClickUntil = Date.now() + 700
+        turnPage(horizontal ? (dx < 0 ? 'right' : 'left') : 'next')
+        return
+      }
+    }
     // 翻页模式下明显的上下滑动也翻页 (上滑下一页 / 下滑上一页), 单手竖向阅读更顺手;
     // 正在选字 (长按后拖动) 不算。foliate 对竖向滑动本无动作, 但其 touchend 会做
     // 吸附动画, 与翻页动画抢滚动位置, 先拦掉
@@ -2664,6 +2675,7 @@ interface TouchTrack {
   /** 起手时已停在本节顶 / 底 (滚动模式) */
   atTop: boolean
   atBottom: boolean
+  atScanEnd: boolean
   /** 途中离起点的最大距离 */
   moved: number
   crossed?: boolean
@@ -2681,6 +2693,7 @@ function beginTouch(e: TouchEvent): TouchTrack | null {
     t: Date.now(),
     atTop: !!scrolled && r.start <= 1,
     atBottom: !!scrolled && r.viewSize - r.end <= 2,
+    atScanEnd: following.value && !!r?.atEnd,
     moved: 0,
   }
 }
@@ -2696,7 +2709,7 @@ function trackTouch(st: TouchTrack, t0: Touch): { dx: number; dy: number } {
 // 即进入下一节, 停在节首继续下滑回到上一节末尾; renderer.next / prev 在边界处切换分节
 function crossSectionBySwipe(st: TouchTrack, dx: number, dy: number, doc: Document | null) {
   // 跨章连续滚动时章与章首尾相接, 原生滚动就能滑过去
-  if (st.crossed || effectiveFlow.value !== 'scrolled' || isContinuous()) return
+  if (st.crossed || st.atScanEnd || effectiveFlow.value !== 'scrolled' || isContinuous()) return
   if (Math.abs(dy) < 48 || Math.abs(dy) < Math.abs(dx) * 1.5) return
   const sel = doc?.getSelection()
   if (sel && !sel.isCollapsed) return
@@ -3646,7 +3659,8 @@ watch(() => sheetOpen.value || jumpOpen.value, open => { if (open) hideOneHandTi
 
     <!-- 底栏: 章节跳转 + 进度; 手机端下方再加一排常用入口 (目录 / 笔记 / 听书 / 自动 / 排版) -->
     <footer v-if="!recognizing" class="bar bottom" :class="{ hidden: !barsVisible }" @mouseenter="cancelBarsTimer">
-      <PdfOcrContinue v-if="partial && !loading && !error" :book-id="bookId" v-bind="partial" @extend="extendScan" />
+      <PdfOcrContinue v-if="partial && !loading && !error" :book-id="bookId" v-bind="partial"
+        :can-follow="canFollow" :following="following" :prepared="prepared" @follow="ebook.setFollowing" @extend="extendScan" />
       <div class="progress-meta"><span class="progress-chapter">{{ chapterLabel || meta?.title }}</span>        <button
           class="percent progress-label"
           :class="{ active: jumpOpen }"

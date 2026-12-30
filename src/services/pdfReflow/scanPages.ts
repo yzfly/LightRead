@@ -22,6 +22,16 @@ export function scanPageRanges(pages: number[]): string {
   return ranges.join(', ')
 }
 
+/** Only look forward from the visible source page. Never fill unrelated gaps. */
+export function scanAheadPages(total: number, done: number[], current: number): number[] {
+  if (!Number.isInteger(current) || current < 1) return []
+  const pages: number[] = []
+  for (let page = current + 1; page <= Math.min(current + 10, total); page++) {
+    if (!done.includes(page)) pages.push(page)
+  }
+  return pages
+}
+
 /** Continue after the last scanned page, then fill gaps left by a custom range. */
 export function nextScanPages(total: number, done: number[], count: number): number[] {
   const seen = new Set(done)

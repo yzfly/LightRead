@@ -12,11 +12,11 @@ import {
 } from './cache.ts'
 import { classifyPdf } from './classify.ts'
 import {
-  convertDocToReflow, openPdf, renderFigure, ReflowEmptyError, REFLOW_VERSION, SCAN_LAYOUT,
+  convertDocToReflow, openPdf, recognizePage, renderFigure, ReflowEmptyError, REFLOW_VERSION, SCAN_LAYOUT,
   type ReflowMeta, type ReflowPackage, type ReflowProgress,
 } from './convert.ts'
 import { figureMediaType, type FigureRef } from './epub.ts'
-import { samplePdf } from './extract.ts'
+import { extractPage, samplePdf } from './extract.ts'
 import { setCachedPdfKind } from './viewMode.ts'
 import type { PdfKind } from './types.ts'
 import { parseScanPages } from './scanPages.ts'
@@ -139,6 +139,7 @@ export interface ReflowBook {
   /** foliate 的 book 对象, 直接交给 view.open */
   book: any
   pkg: ReflowPackage
+  preparePages?: (next: () => number | undefined, ready: (page: number) => void, signal: AbortSignal) => Promise<void>
   dispose(): void
 }
 
@@ -249,6 +250,27 @@ export async function openReflowBook(o: OpenReflowOptions): Promise<ReflowBook> 
   return {
     book,
     pkg,
+    // Warm only the OCR checkpoints. Rebuilding the displayed EPUB on every
+    // page would change pagination and interrupt selection and speech.
+    preparePages: o.ocr && pkg.scannedPages ? async (next, ready, signal) => {
+      const ocr = o.ocr!
+      const checkpoint = await openScanCheckpoint(o.bookId, key)
+      const mupdf = await initMupdf()
+      const bytes = await o.file.arrayBuffer()
+      signal.throwIfAborted()
+      const doc = openPdf(mupdf, bytes)
+      try {
+        while (!signal.aborted && !disposed) {
+          const page = next()
+          if (!page) break
+          await recognizePage(mupdf, doc, extractPage(mupdf, doc, page - 1), { ocr, checkpoint, signal })
+          if (!signal.aborted) ready(page)
+        }
+      } finally {
+        doc.destroy()
+        await ocr.release()
+      }
+    } : undefined,
     dispose() {
       disposed = true
       ;(engine as ReflowEngine | null)?.dispose()

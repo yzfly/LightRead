@@ -4,11 +4,11 @@
  *  - usePdfEbookEntry: 原版阅读页 (PaperReaderView) 一侧
  * 重排引擎见 docs/plans/pdf-reflow.md。
  */
-import { computed, nextTick, onBeforeUnmount, ref, shallowRef, type Ref } from 'vue'
+import { computed, nextTick, onBeforeUnmount, ref, shallowRef, watch, type Ref } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { t } from '../i18n'
 import type { BookMeta } from '../storage'
-import { scanPageRanges } from '../services/pdfReflow/scanPages'
+import { scanAheadPages, scanPageRanges } from '../services/pdfReflow/scanPages'
 import { anchorForPage } from '../services/pdfReflow/book'
 import { canReflow } from '../services/pdfReflow/classify'
 import type { ReflowBook } from '../services/pdfReflow/client'
@@ -50,6 +50,50 @@ export function usePdfEbook(bookId: string, meta: Ref<BookMeta | undefined>) {
   const partial = shallowRef<{ done: number[]; pages: number } | null>(null)
   let reflow: ReflowBook | null = null
   let pos: PdfPos | null = null
+  // Only a continuous range has a single forward boundary. Keep arbitrary
+  // selections explicit so jumping between excerpts never fills their gaps.
+  const canFollow = computed(() => {
+    const scan = partial.value
+    if (!scan) return false
+    const last = scan.done.at(-1)!
+    return last < scan.pages && last - scan.done[0] + 1 === scan.done.length
+  })
+  const following = ref(route.query.ocrAhead === '1')
+  const prepared = ref(0)
+  let worker: AbortController | undefined
+  let running: Promise<void> | undefined
+  let extending = false
+
+  function ahead() {
+    const scan = partial.value!
+    const page = pos?.page ?? scan.done[0]
+    const last = scan.done.at(-1)!
+    return scanAheadPages(scan.pages, scan.done, page).find(n => n > last + prepared.value)
+  }
+
+  function warmPages() {
+    if (!following.value || !canFollow.value || running || extending || task.signal.aborted || !reflow?.preparePages || !ahead()) return
+    const controller = worker = new AbortController()
+    running = reflow.preparePages(ahead, () => prepared.value++, controller.signal)
+      .catch(() => {
+        if (controller.signal.aborted) return
+        following.value = false
+        toast(t('pdfOcr.aheadFailed'))
+      })
+      .finally(() => {
+        running = worker = undefined
+        warmPages()
+      })
+  }
+
+  function setFollowing(enabled: boolean) {
+    following.value = enabled && canFollow.value
+    if (following.value) {
+      toast(t('pdfOcr.aheadHint'))
+      warmPages()
+    } else worker?.abort()
+  }
+  watch(() => route.path, () => setFollowing(false))
 
   function readLoc(): { cfi: string; page: number } | null {
     try {
@@ -117,6 +161,7 @@ export function usePdfEbook(bookId: string, meta: Ref<BookMeta | undefined>) {
   /** 翻页后: 返回要写进 location 的原版页码 (原版阅读页与其它设备都认), 精确的 CFI 记在本机 */
   function locate(cfi: string, range: Range | undefined): string {
     pos = pdfPosOfRange(range) ?? pos
+    warmPages()
     if (!pos) return ''
     try { localStorage.setItem(locKey, JSON.stringify({ cfi, page: pos.page })) } catch { /* 忽略 */ }
     return String(pos.page)
@@ -128,13 +173,28 @@ export function usePdfEbook(bookId: string, meta: Ref<BookMeta | undefined>) {
     return scan ? fraction * scan.done.length / scan.pages : fraction
   }
 
-  function extend(pages: number[], atEnd: boolean) {
+  function nextBatch() {
     const scan = partial.value
-    if (!scan || task.signal.aborted || !pages.length) return
+    if (!scan || !following.value || !canFollow.value) return
+    // A fast reader need only wait for the first missing page.
+    return scanAheadPages(scan.pages, scan.done, scan.done.at(-1)!).slice(0, Math.max(1, prepared.value))
+  }
+
+  async function extend(pages: number[], atEnd: boolean, automatic = false) {
+    const scan = partial.value
+    if (!scan || task.signal.aborted || extending || !pages.length) return
+    extending = true
+    worker?.abort()
+    await running
+    if (task.signal.aborted || route.path !== '/read/' + bookId) return
     // Page anchors survive relayout even if the last paragraph joins the next page.
     const page = atEnd ? pages[0] : pos?.page ?? scan.done[0]
     const y = atEnd ? 0 : pos?.y ?? 0
-    void router.replace({ path: route.path, query: { ocrPages: scanPageRanges(pages), pdfPage: String(page), pdfY: y.toFixed(3) } })
+    try {
+      await router.replace({ path: route.path, query: { ocrPages: scanPageRanges(pages), pdfPage: String(page), pdfY: y.toFixed(3), ocrAhead: automatic ? '1' : undefined } })
+    } finally {
+      extending = false
+    }
   }
 
   /** 转换中: 先看原版 (记为原版, 下次也按原版打开) */
@@ -152,12 +212,13 @@ export function usePdfEbook(bookId: string, meta: Ref<BookMeta | undefined>) {
 
   function dispose() {
     task.abort()
+    worker?.abort()
     reflow?.dispose()
     reflow = null
   }
   onBeforeUnmount(dispose)
 
-  return { isPdf, conversion, recognizing, partial, extend, bookFraction, open, start, locate, viewOriginalNow, switchToOriginal }
+  return { isPdf, conversion, recognizing, partial, extend, canFollow, following, prepared, setFollowing, nextBatch, bookFraction, open, start, locate, viewOriginalNow, switchToOriginal }
 }
 
 export function usePdfEbookEntry(o: {

@@ -1,6 +1,7 @@
 // 扫描 PDF → 电子书 (网页版): 从 R2 下载真实识别包, 逐页识别、中断续转、来回切换、删除识别包。
 //   E2E_BASE=http://localhost:<端口> npm run e2e:scan-ocr      (E2E_MOBILE=1 测 App 界面; SHOTS=<目录> 存截图)
 //   SCAN_BATCH=1 uses a 23-page scan to check the 10 + 10 + 3 path.
+//   SCAN_AHEAD=1 checks automatic continuation on the same scan.
 //   SCAN_PDF=<文件> SCAN_TEXT=<书里的一段字> 换成自己的扫描书
 import assert from 'node:assert/strict'
 import { mkdirSync, readFileSync } from 'node:fs'
@@ -9,7 +10,8 @@ import * as mupdf from 'mupdf'
 
 const base = process.env.E2E_BASE ?? 'http://localhost:4173'
 const mobile = process.env.E2E_MOBILE === '1'
-const batches = process.env.SCAN_BATCH === '1'
+const follow = process.env.SCAN_AHEAD === '1'
+const batches = follow || process.env.SCAN_BATCH === '1'
 const pages = batches ? 23 : 4
 const shots = process.env.SHOTS
 if (shots) mkdirSync(shots, { recursive: true })
@@ -135,21 +137,51 @@ try {
     await ebookReady()
     await reveal()
     assert.match(await more.innerText(), /10 \/ 23/)
-    await page.evaluate(() => document.querySelector('foliate-view').goToFraction(1))
-    await page.waitForFunction(() => document.querySelector('foliate-view').renderer.atEnd)
-    for (const [first, end] of [[11, 20], [21, 23]]) {
-      await reveal()
-      await more.locator('button').click()
-      await dialog.locator('.btn-primary').waitFor()
-      assert.ok((await dialog.innerText()).includes(`${first}-${end}`))
-      await shot(`batch-${first}`)
-      await dialog.locator('.btn-primary').click()
-      await page.waitForURL(url => url.hash.includes(`ocrPages=${first}-${end}`))
-      await ebookReady()
-      if (end === 20) {
-        assert.match(page.url(), /pdfPage=11(?:&|$)/)
-        assert.match(await more.innerText(), /20 \/ 23/)
-      } else assert.equal(await more.count(), 0)
+    if (follow) {
+      const toggle = more.getByRole('button', { name: '自动续识别' })
+      assert.equal(await toggle.getAttribute('aria-pressed'), 'false')
+      await toggle.click()
+      await page.waitForFunction(() => document.querySelector('.ocr-continue')?.textContent.includes('11 / 23'))
+      await toggle.click()
+      assert.equal(await toggle.getAttribute('aria-pressed'), 'false')
+      await toggle.click()
+      let loaded = 10
+      while (loaded < pages) {
+        await page.evaluate(() => document.querySelector('foliate-view').goToFraction(1))
+        await page.waitForFunction(() => document.querySelector('foliate-view').renderer.atEnd)
+        // A spread can start one or more PDF pages before the last loaded page.
+        const current = await page.evaluate(() => {
+          const key = Object.keys(localStorage).find(k => k.startsWith('lightread-pdf-reflow-loc:'))
+          return JSON.parse(localStorage.getItem(key)).page
+        })
+        const end = Math.min(pages, current + 10)
+        assert.ok(end > loaded && current <= loaded)
+        await page.waitForFunction(n => document.querySelector('.ocr-continue')?.textContent.includes(n + ' / 23'),
+          end, { timeout: 180000 })
+        await page.keyboard.press('PageDown')
+        await page.waitForURL(url => url.hash.includes('pdfPage=' + (loaded + 1)))
+        await ebookReady()
+        loaded = end
+        if (loaded < pages) assert.equal(await more.locator('.auto').getAttribute('aria-pressed'), 'true')
+      }
+      assert.equal(await more.count(), 0)
+    } else {
+      await page.evaluate(() => document.querySelector('foliate-view').goToFraction(1))
+      await page.waitForFunction(() => document.querySelector('foliate-view').renderer.atEnd)
+      for (const [first, end] of [[11, 20], [21, 23]]) {
+        await reveal()
+        await more.locator('button.more').click()
+        await dialog.locator('.btn-primary').waitFor()
+        assert.ok((await dialog.innerText()).includes(`${first}-${end}`))
+        await shot(`batch-${first}`)
+        await dialog.locator('.btn-primary').click()
+        await page.waitForURL(url => url.hash.includes(`ocrPages=${first}-${end}`))
+        await ebookReady()
+        if (end === 20) {
+          assert.match(page.url(), /pdfPage=11(?:&|$)/)
+          assert.match(await more.innerText(), /20 \/ 23/)
+        } else assert.equal(await more.count(), 0)
+      }
     }
   }
 
