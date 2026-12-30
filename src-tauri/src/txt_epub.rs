@@ -512,6 +512,8 @@ mod tests {
   #[test]
   fn decodes_like_text_decoder() {
     assert_eq!(decode_text("\u{FEFF}中文".as_bytes()), "中文");
+    let damaged = ["\u{feff}第一章\n小桥流水".as_bytes(), &[0xe6, 0xb5], "。\n第二章\n山间明月".as_bytes()].concat();
+    assert_eq!(decode_text(&damaged), "第一章\n小桥流水\u{fffd}。\n第二章\n山间明月");
     let (gbk, _, _) = encoding_rs::GB18030.encode("中文 GBK");
     assert_eq!(decode_text(&gbk), "中文 GBK");
     // 港台 Big5 的 TXT 不能当 GBK 解成乱码 (同一段文字两种编码都要认对)

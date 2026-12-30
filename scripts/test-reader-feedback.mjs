@@ -1614,3 +1614,19 @@ test('Add from link saves an offline article and still imports file downloads', 
     mock.deregister()
   }
 })
+
+// 2026-12-30. A broken multibyte sequence near the end made a UTF-8 BOM book unreadable.
+test('UTF-8 BOM keeps a damaged TXT readable on both sides of the error', async () => {
+  const { decodeText } = await import('../src/services/textToEpub.ts')
+  const blob = new Blob(['\uFEFF第一章\n小桥流水', Uint8Array.of(0xe6, 0xb5), '。\n第二章\n山间明月'])
+  assert.equal(await decodeText(blob), '第一章\n小桥流水\uFFFD。\n第二章\n山间明月')
+})
+
+test('TXT decoding still recognizes unmarked GBK and Big5 and both UTF-16 BOMs', async () => {
+  const { decodeText } = await import('../src/services/textToEpub.ts')
+  const decode = bytes => decodeText(new Blob([Uint8Array.from(bytes)]))
+  assert.equal(await decode([204, 236, 207, 194, 180, 243, 211, 234]), '天下大雨') // GBK
+  assert.equal(await decode([164, 209, 164, 85, 164, 106, 171, 66]), '天下大雨') // Big5
+  assert.equal(await decode([0xff, 0xfe, 0x29, 0x59]), '天')
+  assert.equal(await decode([0xfe, 0xff, 0x59, 0x29]), '天')
+})
