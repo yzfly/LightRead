@@ -42,14 +42,16 @@ export function allowBackgroundSynthesis(): boolean {
 let last = ''
 
 /** 状态、书名或章节变了才通知原生层; 桥不存在或调用失败都不影响听书 */
-export function reportListenState(state: ListenKeepAliveState, title = '', text = ''): void {
+export function reportListenState(state: ListenKeepAliveState, title = '', text = '', checkAudio?: () => void): void {
   const host = globalThis as unknown as Host
   const bridge = host.LightReadListen
   if (!bridge) return
+  host.__lightreadListenPump = state === 'playing' && checkAudio
+    ? () => { pumpListenTimers(); checkAudio() }
+    : pumpListenTimers
   const key = state === 'stopped' ? state : `${state}\n${title}\n${text}`
   if (key === last) return
   last = key
-  host.__lightreadListenPump = pumpListenTimers
   if (bridge.setLabels && (state === 'playing' || state === 'paused' || state === 'pausedCaching')) {
     try { bridge.setLabels(t('tts.prevParagraph'), t('common.pause'), t('common.resume'), t('tts.nextParagraph')) } catch { /* 旧壳仍需上报状态 */ }
   }

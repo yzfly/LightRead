@@ -31,6 +31,30 @@ const { EXTRA_OPEN_MIME_TYPES, patchManifest } = await import('./patch-android-p
 
 const read = path => readFileSync(new URL(`../${path}`, import.meta.url), 'utf8')
 
+// 2026-12-29 feedback 4b4c00c4. Android could stop advancing queued speech after screen lock.
+test('Android background ticks check the audio clock only during playback', async () => {
+  const { reportListenState, resetListenKeepAliveForTest } = await import('../src/mobile/services/listenKeepAlive.ts')
+  let checks = 0
+  const check = () => { checks++ }
+  globalThis.LightReadListen = { setState() {} }
+  try {
+    reportListenState('playing', 'Island', 'One', check)
+    globalThis.__lightreadListenPump()
+    globalThis.__lightreadListenPump()
+    assert.equal(checks, 2)
+    for (const state of ['pausedCaching', 'caching', 'paused', 'stopped']) {
+      reportListenState(state, 'Island', 'One', check)
+      globalThis.__lightreadListenPump()
+    }
+    assert.equal(checks, 2)
+    assert.match(read('src/mobile/views/ReaderView.vue'), /useListenKeepAlive\([\s\S]*?listenPlayer\.recoverBackgroundAudio\(\)/)
+  } finally {
+    delete globalThis.LightReadListen
+    delete globalThis.__lightreadListenPump
+    resetListenKeepAliveForTest()
+  }
+})
+
 // 2026-12-29 feedback 4ab407be. Android Back replayed old tabs and reopened readers.
 test('Android Back leaves a main tab once, preserving nested Back handlers', async () => {
   const { effectScope, ref, nextTick } = await import('vue')

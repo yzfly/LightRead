@@ -128,6 +128,7 @@ export class ListenPlayer {
 
   // ---- Web Audio 时间线 ----
   private ctx: AudioContext | null = null
+  private backgroundResumePending = false
   /** 所有块经过的总音量 (定时关闭的淡出只动它, 不碰各块的响度对齐) */
   private master: GainNode | null = null
   private webAudioOff = false
@@ -212,6 +213,16 @@ export class ListenPlayer {
     if (this.systemActive) (androidSpeech() ?? speechSynthesis).resume()
     this.ticker.tick()
     this.refresh()
+  }
+
+  /** Android can suspend an already scheduled timeline without delivering statechange.
+   * Retry on a native tick, leaving the queued clips and their sentence marks in place. */
+  recoverBackgroundAudio(): void {
+    const ctx = this.ctx
+    if (!this.active || this.paused || !this.clips.length || ctx?.state !== 'suspended') return
+    if (this.backgroundResumePending) return
+    this.backgroundResumePending = true
+    ctx.resume().catch(() => {}).finally(() => { this.backgroundResumePending = false })
   }
 
   /** 停止并清空所有预合成; 会触发 onEnd('stopped') (空闲时调用无事发生) */

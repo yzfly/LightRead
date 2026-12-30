@@ -1192,6 +1192,42 @@ test('系统语音报错时停止，不能跳过失败句或误报读完', async
   }
 })
 
+test('Android background ticks recover a missed suspension event without skipping speech or overriding pause', async () => {
+  resetEnv('edge')
+  const sentences = book(12, { section: 4 })
+  const { player, log } = makePlayer()
+  player.play(makeFeed(sentences))
+  try {
+    await until(() => log.keys.length && player.aheadSeconds > 15)
+    const ctx = env.ctx
+    await ctx.suspend()
+    const resume = ctx.resume.bind(ctx)
+    let attempts = 0
+    ctx.resume = async () => {
+      if (++attempts === 1) throw new Error('temporarily unavailable')
+      return resume()
+    }
+    player.recoverBackgroundAudio()
+    await tick()
+    assert.equal(ctx.state, 'suspended')
+    player.recoverBackgroundAudio()
+    await tick()
+    assert.equal(ctx.state, 'running')
+    player.pause()
+    player.recoverBackgroundAudio()
+    assert.equal(ctx.state, 'suspended')
+    assert.equal(attempts, 2)
+    player.resume()
+    await until(() => log.ends.length)
+    assert.deepEqual(log.ends, ['finished'])
+    assert.deepEqual(log.keys, sentences.map(s => s.key))
+    player.recoverBackgroundAudio()
+    assert.equal(ctx.state, 'suspended')
+  } finally {
+    player.stop()
+  }
+})
+
 test('6e04f6b4 熄屏时自动恢复被系统挂起的音频时钟，用户暂停后不恢复', async () => {
   resetEnv('edge')
   const { player, log } = makePlayer()

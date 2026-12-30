@@ -2268,7 +2268,7 @@ const keepAliveText = () => {
 }
 
 // 安卓后台听书保活。背景音单独播放时本来就在页面隐藏后暂停, 不需要保活
-useListenKeepAlive(keepAliveState, () => meta.value?.title ?? '', keepAliveText)
+useListenKeepAlive(keepAliveState, () => meta.value?.title ?? '', keepAliveText, () => listenPlayer.recoverBackgroundAudio())
 
 // 换音色 / 倍速 / 引擎: 从正在读的这一句开头按新设置重读 (拖语速滑条时停手 0.4 秒再重读一次);
 // 暂停中改的, 继续时从这句开头读
