@@ -37,6 +37,8 @@
  *    range as visible (SCROLL_SLACK), so reopening a book does not save the next line.
  *  - Continuous scroll ignores WebKit's zero-width rect at the end of the previous line when it
  *    scrolls to a range (firstRect, rangeBox), so reopening does not save the previous line.
+ *  - Selecting text turns the page only while a pointer is held down (not for Android's handles),
+ *    and the browser's own scrolling to the caret is undone, so the page stays where it is.
  *  - Paginated chapter turns keep the current page until the next document has loaded.
  * Vite resolves `foliate-js/view.js`'s `./paginator.js` to this file (vite.config.ts).
  */
@@ -761,6 +763,7 @@ export class Paginator extends HTMLElement {
             // LightRead: someone else scrolled (the reader, navigation, compensation): drop the remainder
             if (this.#drift && this.#container.scrollTop !== this.#drift.whole) this.#dropDrift()
         })
+        this.#container.addEventListener('scroll', () => this.#undoSelectionScroll())
         this.#container.addEventListener('scroll', () => this.dispatchEvent(new Event('scroll')))
         this.#container.addEventListener('scroll', () => {
             if (this.#mode === 'cont') this.#contOnScroll()
@@ -810,8 +813,12 @@ export class Paginator extends HTMLElement {
                 else setSelectionTo(this.#anchor, -1)
             }
         })
+        // LightRead: only while the mouse button or finger is really down. A long press on Android ends
+        // with pointercancel, and the selection handles send no pointer events at all: the flag stayed
+        // set and every change of the selection turned another page.
+        let isPointerSelecting = false
         const checkPointerSelection = debounce((range, sel) => {
-            if (!sel.rangeCount) return
+            if (!isPointerSelecting || !sel.rangeCount) return
             const selRange = sel.getRangeAt(0)
             const backward = selectionIsBackward(sel)
             if (backward && selRange.compareBoundaryPoints(Range.START_TO_START, range) < 0)
@@ -820,9 +827,9 @@ export class Paginator extends HTMLElement {
                 this.next()
         }, 700)
         this.addEventListener('load', ({ detail: { doc } }) => {
-            let isPointerSelecting = false
             doc.addEventListener('pointerdown', () => isPointerSelecting = true)
-            doc.addEventListener('pointerup', () => isPointerSelecting = false)
+            for (const type of ['pointerup', 'pointercancel'])
+                doc.addEventListener(type, () => isPointerSelecting = false)
             let isKeyboardSelecting = false
             doc.addEventListener('keydown', () => isKeyboardSelecting = true)
             doc.addEventListener('keyup', () => isKeyboardSelecting = false)
@@ -1120,7 +1127,21 @@ export class Paginator extends HTMLElement {
             this.#setScroll(newVal + (slot?.view ? this.#slotTop(slot, st) : 0))
             return
         }
-        this.#container[this.scrollProp] = newVal
+        this.#writePosition(newVal)
+    }
+    // LightRead: the position this class last put the pager at (browsers may round it).
+    #ownPosition = null
+    #writePosition(position) {
+        this.#container[this.scrollProp] = position
+        this.#ownPosition = this.#container[this.scrollProp]
+    }
+    // Dragging a selection handle makes Chromium scroll the hidden overflow to bring the caret into view.
+    // At the end of a line the caret counts as outside the page, and the view landed between two pages.
+    // The scroll event comes before the frame is painted, so putting it back is not visible.
+    #undoSelectionScroll() {
+        if (this.scrolled || this.#slide || this.#ownPosition == null) return
+        if (this.#container[this.scrollProp] === this.#ownPosition) return
+        if (this.#view?.document?.getSelection()?.type === 'Range') this.#writePosition(this.#ownPosition)
     }
 
     // ---- LightRead: sub-pixel drift (auto scroll, typewriter follow) ----
@@ -1373,6 +1394,7 @@ export class Paginator extends HTMLElement {
         this.#stopSlide(true)
         const { size } = this
         if (this.containerPosition === offset) {
+            this.#ownPosition = offset
             this.#clearFold()
             this.#scrollBounds = [offset, this.atStart ? 0 : size, this.atEnd ? 0 : size]
             this.#afterScroll(reason)
@@ -1417,7 +1439,7 @@ export class Paginator extends HTMLElement {
         const from = this.#container[this.scrollProp]
         const delta = target - from
         if (!el?.animate || !delta) {
-            this.#container[this.scrollProp] = target
+            this.#writePosition(target)
             return Promise.resolve()
         }
         // scrollLeft / scrollTop growing by d shows the content d px further left / up
@@ -1455,7 +1477,7 @@ export class Paginator extends HTMLElement {
             const { m41, m42 } = new DOMMatrixReadOnly(getComputedStyle(slide.el).transform)
             position = slide.from - (this.scrollProp === 'scrollTop' ? m42 : m41)
         }
-        this.#container[this.scrollProp] = position
+        this.#writePosition(position)
         slide.anim.cancel()
         slide.resolve()
     }
