@@ -20,7 +20,8 @@ function ignore(el: Tree.Element) {
   return discard.has(el.tagName) || el.attrs.some(a => a.name === 'hidden')
     || attr(el, 'aria-hidden') === 'true' || /(?:display\s*:\s*none|visibility\s*:\s*hidden)/i.test(attr(el, 'style'))
     || /^(navigation|menu|banner|contentinfo|complementary|dialog)$/.test(attr(el, 'role'))
-    || noise.test(attr(el, 'class') + ' ' + attr(el, 'id'))
+    // On these, a class such as has-sidebar describes the page and does not mark clutter
+    || (!/^(?:html|body|main|article)$/.test(el.tagName) && noise.test(attr(el, 'class') + ' ' + attr(el, 'id')))
 }
 
 function text(node: Tree.Node): string {
