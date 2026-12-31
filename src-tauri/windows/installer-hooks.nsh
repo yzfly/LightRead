@@ -26,7 +26,7 @@
 
 ; Keep shortcuts on the current executable and refresh Explorer's icon cache after updates.
 !macro NSIS_HOOK_POSTINSTALL
-  File /oname=$PLUGINSDIR\refresh-icon.ps1 "refresh-icon.ps1"
+  File /oname=$PLUGINSDIR\refresh-icon.ps1 "${__FILEDIR__}\refresh-icon.ps1"
   ExecWait '"$SYSDIR\WindowsPowerShell\v1.0\powershell.exe" -NoProfile -NonInteractive -ExecutionPolicy Bypass -File "$PLUGINSDIR\refresh-icon.ps1" -Executable "$INSTDIR\lightread.exe"'
   Delete "$PLUGINSDIR\refresh-icon.ps1"
 !macroend
