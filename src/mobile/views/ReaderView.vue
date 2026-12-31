@@ -100,6 +100,7 @@ import { djThemeName } from '../../services/dianjing/theme.ts'
 import { useAmbient } from '../../services/ambient/index.ts'
 import type { ReadingModeProgress } from '../../services/readingModes/progress.ts'
 import { buildSmartToc, findCurrentSmartItem, flattenToc } from '../../services/smartToc.ts'
+import { resolveChapterScope } from '../../services/chapterScope.ts'
 import {
   sectionSizes, sectionPageCounts, fallbackBytesPerPage, pagePosition, pageToFraction, fractionToPage, parseJumpInput,
   type PageMeasure, type PagePosition,
@@ -138,6 +139,7 @@ const toc = ref<TocItem[]>([])
 const tocAuto = ref(false)
 let smartTocFlat: Array<{ label: string; href: string }> = []
 const currentTocHref = ref<string>()
+let currentSectionIndex = 0
 const fraction = ref(0)
 const chapterLabel = ref('')
 const panel = ref<'none' | 'toc' | 'annotations' | 'search' | 'ai'>('none')
@@ -605,11 +607,13 @@ function onRelocate(e: CustomEvent) {
   if (ttsState.value === 'playing' || modes.progressActive.value) pingReadingAuto()
   else pingReading()
   const { cfi, fraction: frac, tocItem } = e.detail
+  if (typeof e.detail?.section?.current === 'number') currentSectionIndex = e.detail.section.current
   fraction.value = frac ?? 0
   chapterLabel.value = tocItem?.label?.trim() ?? ''
   currentTocHref.value = tocItem?.href
   currentCfi.value = cfi ?? ''
   if (tocAuto.value) syncSmartTocPosition()
+  tr.inspect()
   updatePages(e.detail)
   updateMarginals()
   const loc = isPdf.value && cfi ? ebook.locate(cfi, e.detail.range) : cfi
@@ -2070,7 +2074,11 @@ const zh = zhConvertController(
 watch(() => settings.zhConvert, mode => { void zh.setMode(mode) }, { immediate: true })
 
 // ---- 正文翻译 (composables/useBookTranslate): 本机翻译模型跟读 / 整本翻译, 译文挂在段落末尾, 划线与进度不受影响 ----
-const tr = useBookTranslate({ view: () => view, bookId: () => bookId })
+const tr = useBookTranslate({
+  view: () => view,
+  bookId: () => bookId,
+  chapterScope: () => resolveChapterScope(currentTocHref.value, currentSectionIndex, tocAnchors, view?.book?.sections?.length ?? 0),
+})
 if (settings.ttsEngine === 'qwen' && !localLlm.loaded) void refreshLocalLlm()
 // 听书面板里要不要出现「本机」语音取决于原生状态 (这台手机带不带得动)
 watch(ttsPanel, open => { if (open && !localLlm.loaded) void refreshLocalLlm() })

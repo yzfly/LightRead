@@ -1664,6 +1664,8 @@
   "reader.translateBookResume": "繼續",
   "reader.translateBookStart": "開始",
   "reader.translateBookStop": "停止",
+  "reader.translateChapter": "本章翻譯",
+  "reader.translateChapterHint": "只翻譯當前章節，譯文儲存在本機",
   "reader.translateChargingOnly": "只在充電時整本翻譯",
   "reader.translateClearAll": "清除全部譯文",
   "reader.translateClearAllConfirm": "刪除所有書儲存的譯文（{n} 段，{size}）？各書的整本翻譯進度也會清掉。",

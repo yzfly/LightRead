@@ -1081,6 +1081,8 @@ export default {
   'reader.translateFailed': 'The on-device translation model failed; translation paused',
   'reader.translateUnavailable': 'Can’t read this book’s file, so it can’t be translated right now',
   'reader.translateBook': 'Whole book',
+  'reader.translateChapter': 'This chapter',
+  'reader.translateChapterHint': 'Translate the current chapter and save it on this device',
   'reader.translateBookHint': 'Translate the whole book on this device; keep the book open, it carries on with the screen locked',
   'reader.translateBookStart': 'Start',
   'reader.translateBookPause': 'Pause',

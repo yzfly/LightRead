@@ -1055,6 +1055,8 @@ export default {
   'reader.translateFailed': '本机翻译模型出错，翻译已暂停',
   'reader.translateUnavailable': '读不到这本书的文件，暂时不能翻译',
   'reader.translateBook': '整本翻译',
+  'reader.translateChapter': '本章翻译',
+  'reader.translateChapterHint': '只翻译当前章节，译文保存在本机',
   'reader.translateBookHint': '在本机把整本书翻完，之后直接显示译文；翻译时保持这本书打开',
   'reader.translateBookStart': '开始',
   'reader.translateBookPause': '暂停',

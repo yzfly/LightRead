@@ -15,6 +15,7 @@ import {
   SEG_MAX_CHARS, joinParts, planQueue, plainText, segKey, slotsIn, splitTagged, validatePlaceholders,
 } from '../src/services/bookTranslateCore.ts'
 import { paragraphHash } from '../src/services/bilingualCore.ts'
+import { resolveChapterScope } from '../src/services/chapterScope.ts'
 
 /** 旧双语对照缓存的键 (已删掉的 bilingualCore.entryKey): `语言:段落指纹` */
 const entryKey = (text, lang) => `${lang}:${paragraphHash(text)}`
@@ -338,6 +339,8 @@ test('按书记的显示方式与语言: 新书为关; 坏字段丢掉, 没有�
   const recs = parseBookRecords({
     old: { lang: 'zh-Hans', status: 'running', at: 1 }, // 以前只存整本状态
     cur: { view: 'translation', lang: 'ja', run: 'paused', at: 2 },
+    chapter: { view: 'bilingual', lang: 'zh-Hans', run: 'running', runScope: { kind: 'chapter', key: 'text.xhtml#two' }, at: 7 },
+    invalidChapter: { view: 'bilingual', lang: 'zh-Hans', run: 'running', runScope: { kind: 'chapter', key: 2 }, at: 8 },
     badLang: { view: 'bilingual', lang: 'xx', run: 'running', at: 3 },
     badView: { view: 'side-by-side', lang: 'en', at: 4 },
     badRun: { view: 'off', lang: 'en', run: 'gone', at: '5' },
@@ -347,6 +350,8 @@ test('按书记的显示方式与语言: 新书为关; 坏字段丢掉, 没有�
   assert.deepEqual(recs, {
     old: { view: 'bilingual', lang: 'zh-Hans', run: 'running', at: 1 },
     cur: { view: 'translation', lang: 'ja', run: 'paused', at: 2 },
+    chapter: { view: 'bilingual', lang: 'zh-Hans', run: 'running', runScope: { kind: 'chapter', key: 'text.xhtml#two' }, at: 7 },
+    invalidChapter: { view: 'bilingual', lang: 'zh-Hans', run: 'running', at: 8 },
     badLang: { view: 'bilingual', at: 3 },
     badView: { view: 'off', lang: 'en', at: 4 },
     badRun: { view: 'off', lang: 'en', at: 0 },
@@ -436,6 +441,23 @@ test('整本剩余时间按最近的实测速度估, 少于 3 段不估', () => 
   assert.equal(etaSeconds(1000, [{ chars: 100, ms: 1000 }, { chars: 100, ms: 1000 }, { chars: 100, ms: 1000 }]), 10)
   const slowThenFast = [...Array(30).fill({ chars: 10, ms: 10000 }), ...Array(20).fill({ chars: 100, ms: 1000 })]
   assert.equal(etaSeconds(1000, slowThenFast), 10, '只看最近 20 段')
+})
+
+test('当前章节范围: 目录跨分节时只包含当前章, 同一分节的下一章从边界处切开', () => {
+  const boundaries = [
+    { href: 'text.xhtml#one', index: 0, label: 'One' },
+    { href: 'text.xhtml#two', index: 0, label: 'Two' },
+    { href: 'chapter-3.xhtml', index: 1, label: 'Three' },
+  ]
+  assert.deepEqual(resolveChapterScope('text.xhtml#two', 0, boundaries, 3), {
+    key: 'text.xhtml#two', label: 'Two', first: 0, last: 0,
+    start: boundaries[1], end: boundaries[2],
+  })
+  assert.deepEqual(resolveChapterScope('chapter-3.xhtml', 1, boundaries, 3), {
+    key: 'chapter-3.xhtml', label: 'Three', first: 1, last: 2,
+    start: boundaries[2],
+  })
+  assert.deepEqual(resolveChapterScope(undefined, 2, [], 3), { key: 'section:2', label: '', first: 2, last: 2 })
 })
 
 test('电源: 拿不到电池信息或在充电时不停; 电量低于 20% 停; 只在充电时则没充电就停', () => {

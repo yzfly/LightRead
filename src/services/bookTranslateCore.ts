@@ -563,6 +563,8 @@ export interface BookRecord {
   lang?: TranslateLang
   /** 整本翻译: 关掉阅读页再打开时据此接着翻; 没在整本翻时没有 */
   run?: RunStatus
+  /** 正在翻整本或当前章节; 旧记录缺省为整本 */
+  runScope?: 'book' | { kind: 'chapter'; key: string }
   at: number
 }
 
@@ -584,7 +586,11 @@ export function parseBookRecords(raw: unknown, legacyView: TranslateView = 'off'
     const view: TranslateView = (TRANSLATE_VIEWS as readonly string[]).includes(r.view) ? r.view : 'view' in r ? 'off' : legacyView
     const lang = LANGS.has(r.lang) ? (r.lang as TranslateLang) : undefined
     const status = r.run ?? r.status
-    const rec = updateBookRecord(undefined, { view, lang, run: lang && RUN_STATUSES.has(status) ? status : undefined }, typeof r.at === 'number' ? r.at : 0)
+    const run = lang && RUN_STATUSES.has(status) ? status as RunStatus : undefined
+    const runScope = run && r.runScope?.kind === 'chapter' && typeof r.runScope.key === 'string'
+      ? { kind: 'chapter' as const, key: r.runScope.key }
+      : undefined
+    const rec = updateBookRecord(undefined, { view, lang, run, runScope }, typeof r.at === 'number' ? r.at : 0)
     if (rec) out[id] = rec
   }
   return out
@@ -594,7 +600,10 @@ export function parseBookRecords(raw: unknown, legacyView: TranslateView = 'off'
 export function updateBookRecord(prev: BookRecord | undefined, patch: Partial<Omit<BookRecord, 'at'>>, at: number): BookRecord | null {
   const next: BookRecord = { view: 'off', ...prev, ...patch, at }
   if (!next.lang) delete next.lang
-  if (!next.run) delete next.run
+  if (!next.run) {
+    delete next.run
+    delete next.runScope
+  } else if (next.runScope === undefined) delete next.runScope
   return next.view === 'off' && !next.lang && !next.run ? null : next
 }
 

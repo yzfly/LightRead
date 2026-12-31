@@ -202,7 +202,14 @@ const LANG_OPTIONS = BOOK_LANGS.map(value => ({ value, label: langName(value) })
 const offer = computed(() => bookTranslateOffer())
 const usesApi = computed(() => settings.bookTranslateEngine === 'api')
 const canTranslate = computed(() => (usesApi.value ? apiTranslateOffer().kind === 'ready' : offer.value.kind === 'ready'))
-const bookRun = computed(() => trCtl?.state.run ?? null)
+const bookRun = computed(() => trCtl?.state.runScope === 'book' ? trCtl.state.run : null)
+const currentChapter = computed(() => trCtl?.currentChapter() ?? null)
+const chapterRun = computed(() => {
+  const scope = trCtl?.state.runScope
+  return scope && scope !== 'book' && scope.kind === 'chapter' && scope.key === currentChapter.value?.key ? trCtl?.state.run ?? null : null
+})
+const chapterBusy = computed(() => !!trCtl?.state.run && !chapterRun.value)
+const bookBusy = computed(() => !!trCtl?.state.run && !bookRun.value)
 /** 下载了但闪退停用的翻译模型: 说明 + 再试一次 */
 const crashedModel = computed(() => {
   const o = offer.value
@@ -426,13 +433,13 @@ let systemFontsLoading = false
       <p v-if="settings.zhConvert !== 'off'" class="set-note" role="note">{{ t('reader.zhConvertHint') }}</p>
       <!-- Book translation: fixed-layout books have no paragraphs to reflow -->
       <template v-if="trCtl && !fixedLayout">
-        <div class="set-row">
+        <div class="set-row translate-row">
           <span class="tp-label">{{ t('reader.translate') }}</span>
           <div class="seg" role="group" :aria-label="t('reader.translate')">
             <button v-for="mode in TRANSLATE_VIEWS" :key="mode" type="button" :class="{ active: trCtl.state.view === mode }" :aria-pressed="trCtl.state.view === mode" @click="trCtl.setView(mode)">{{ t(TRANSLATE_VIEW_LABEL[mode]) }}</button>
           </div>
         </div>
-        <div v-if="trCtl.state.lang" class="set-row">
+        <div v-if="trCtl.state.lang" class="set-row translate-target-row">
           <span class="tp-label">{{ t('translate.target') }}</span>
           <AppSelect :model-value="trCtl.state.lang" :options="LANG_OPTIONS" class="input" :aria-label="t('translate.target')" @update:model-value="trCtl.setLang($event)" />
         </div>
@@ -459,11 +466,21 @@ let systemFontsLoading = false
           <button type="button" class="btn btn-sm" @click="trCtl.retry()">{{ t('reader.translateRetry') }}</button>
         </div>
         <!-- 整本: 能翻时; 没有能用的模型时只要有记下的整本也显示 (等模型, 可停止) -->
-        <template v-if="(canTranslate || bookRun) && !trCtl.state.sameLang">
+        <template v-if="(canTranslate || trCtl.state.run) && !trCtl.state.sameLang">
+          <div class="tp-portrait">
+            <span>{{ t('reader.translateChapter') }}<small>{{ currentChapter?.label || t('reader.translateChapterHint') }}<template v-if="chapterRun"> · {{ bookRunText(chapterRun) }}</template></small></span>
+            <span v-if="chapterRun?.status !== 'done'" class="tp-run">
+              <button v-if="!chapterRun" type="button" class="btn btn-sm" :disabled="chapterBusy || !currentChapter" @click="trCtl.startChapterRun()">{{ t('reader.translateBookStart') }}</button>
+              <button v-else-if="chapterRun.status === 'paused' && chapterRun.reason !== 'model'" type="button" class="btn btn-sm" @click="trCtl.resumeRun()">{{ t('reader.translateBookResume') }}</button>
+              <button v-else-if="chapterRun.status !== 'paused'" type="button" class="btn btn-sm" @click="trCtl.pauseRun()">{{ t('reader.translateBookPause') }}</button>
+              <button v-if="chapterRun" type="button" class="btn btn-sm" @click="trCtl.cancelRun()">{{ t('reader.translateBookStop') }}</button>
+            </span>
+          </div>
+          <span v-if="chapterRun?.total" class="tp-progress" role="progressbar" :aria-label="t('reader.translateChapter')" :aria-valuenow="chapterRun.done" aria-valuemin="0" :aria-valuemax="chapterRun.total"><i :style="{ width: `${(chapterRun.done / chapterRun.total) * 100}%` }" /></span>
           <div class="tp-portrait">
             <span>{{ t('reader.translateBook') }}<small>{{ bookRunText(bookRun) }}</small></span>
             <span v-if="bookRun?.status !== 'done'" class="tp-run">
-              <button v-if="!bookRun" type="button" class="btn btn-sm" @click="trCtl.startRun()">{{ t('reader.translateBookStart') }}</button>
+              <button v-if="!bookRun" type="button" class="btn btn-sm" :disabled="bookBusy || !canTranslate" @click="trCtl.startRun()">{{ t('reader.translateBookStart') }}</button>
               <button v-else-if="bookRun.status === 'paused' && bookRun.reason !== 'model'" type="button" class="btn btn-sm" @click="trCtl.resumeRun()">{{ t('reader.translateBookResume') }}</button>
               <button v-else-if="bookRun.status !== 'paused'" type="button" class="btn btn-sm" @click="trCtl.pauseRun()">{{ t('reader.translateBookPause') }}</button>
               <button v-if="bookRun" type="button" class="btn btn-sm" @click="trCtl.cancelRun()">{{ t('reader.translateBookStop') }}</button>
@@ -997,6 +1014,29 @@ let systemFontsLoading = false
 @media (pointer: coarse) {
   .tp-tabs button { min-height: 44px; }
   .step-btn { min-width: 44px; }
+}
+@media (max-width: 420px) {
+  .translate-row,
+  .translate-target-row {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    gap: 8px;
+    align-items: stretch;
+  }
+  .translate-row .tp-label,
+  .translate-target-row .tp-label {
+    width: auto;
+    white-space: nowrap;
+  }
+  .translate-row .seg,
+  .translate-target-row .app-select-trigger {
+    width: 100%;
+  }
+  .translate-row .seg button {
+    white-space: normal;
+    line-height: 1.15;
+    text-overflow: clip;
+  }
 }
 @media (max-width: 380px) {
   .font-size-row { display: grid; grid-template-columns: 44px minmax(0, 1fr) 58px; }

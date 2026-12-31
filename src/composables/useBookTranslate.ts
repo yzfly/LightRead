@@ -17,10 +17,11 @@ import {
   apiTranslateOffer, bookEngineChoice, bookTranslateController, clearAllTranslations, savedTranslationStats,
   type BookTranslateController, type RunState,
 } from '../services/bookTranslate'
+import type { ChapterScope } from '../services/chapterScope'
 
 const KEY: InjectionKey<BookTranslateController> = Symbol('bookTranslate')
 
-export function useBookTranslate(host: { view: () => any; bookId: () => string | undefined }) {
+export function useBookTranslate(host: { view: () => any; bookId: () => string | undefined; chapterScope?: () => ChapterScope | null }) {
   const settings = useSettings()
   const ctl = bookTranslateController({
     ...host,
