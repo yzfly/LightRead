@@ -1,4 +1,4 @@
-import { chatStream, type AiMessage } from '../../services/ai'
+import { chatStream, EmptyReplyError, type AiMessage } from '../../services/ai'
 import { stripThink } from '../../services/localChatCore'
 import { localDay } from '../../services/readingLog'
 import { weekStartOf } from '../../services/readingStats'
@@ -32,6 +32,7 @@ export function agentStream(options: AgentOptions): typeof chatStream {
     const evidence: Evidence[] = []
     const seen = new Set<string>()
     let run: Awaited<ReturnType<typeof readingTools>> | undefined
+    let planTokens: number | undefined = 400
     function context(system: string): AiMessage[] {
       const budget = options.local ? 1500 : 13500
       const sources = evidence.map((r, i) => {
@@ -50,9 +51,20 @@ export function agentStream(options: AgentOptions): typeof chatStream {
       if (signal.aborted) return
       options.onStep('plan')
       let plan = ''
-      for await (const chunk of chatStream(context(planner), signal, { temperature: 0, maxTokens: 400 })) {
-        if (signal.aborted) return
-        plan += chunk
+      try {
+        for await (const chunk of chatStream(context(planner), signal, { temperature: 0, maxTokens: planTokens })) {
+          if (signal.aborted) return
+          plan += chunk
+        }
+      } catch (error) {
+        // A reasoning model can spend the entire planning budget without emitting JSON.
+        // Once we have sources, another lookup is optional. The answer is still required.
+        if (!(error instanceof EmptyReplyError)) throw error
+        if (evidence.length) break
+        // Without any, ask once more and leave room for the reasoning.
+        if (!error.truncated || !planTokens) throw error
+        planTokens = undefined
+        continue
       }
       const calls = parseCalls(stripThink(plan))
       if (!calls && step === 0) continue

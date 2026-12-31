@@ -8,6 +8,7 @@ const bundle = await build({
     contents: `
       export { chatCompletionsUrl, chatStream, readChatStream, chooseAiService, aiState } from './src/services/ai'
       export { streamDianjing } from './src/services/dianjing/client'
+      export { agentStream } from './src/mobile/services/readingAgent'
     `,
     resolveDir: process.cwd(),
   },
@@ -20,15 +21,18 @@ const bundle = await build({
         i18n: 'export const t = key => key',
         localLlm: 'export const localChat = null, localChatStatus = null, LOCAL_CHAT_NOT_READY = "not ready"',
         vue: 'export const reactive = value => value',
+        storage: 'export const getStorage = () => globalThis.__qaAI.storage',
+        agentBook: 'export const readPassages = () => { throw Error("unexpected book access") }',
+        baseline: 'export const createDexieSyncStore = () => { throw Error("unexpected sync") }',
       }
-      builder.onResolve({ filter: /(^|\/)(net|settings|localLlm|i18n|vue)(\.ts)?$/ }, ({ path }) =>
+      builder.onResolve({ filter: /(^|\/)(net|settings|localLlm|i18n|vue|storage|agentBook|baseline)(\.ts)?$/ }, ({ path }) =>
         ({ path: path.split('/').at(-1).replace(/\.ts$/, ''), namespace: 'mock' }))
       builder.onLoad({ filter: /.*/, namespace: 'mock' }, ({ path }) => ({ contents: replacements[path] }))
     },
   }],
   format: 'esm', bundle: true, write: false, platform: 'node',
 })
-const { chatCompletionsUrl, readChatStream, chatStream, streamDianjing, chooseAiService, aiState } =
+const { chatCompletionsUrl, readChatStream, chatStream, streamDianjing, chooseAiService, aiState, agentStream } =
   await import('data:text/javascript;base64,' + Buffer.from(bundle.outputFiles[0].contents).toString('base64'))
 const own = { kind: 'own', baseUrl: 'https://example.test/proxy/v1/chat/completions/?rev=2', apiKey: 'test-only', model: ' test-model ' }
 const req = { mode: 'mark', lang: 'zh', book: {}, text: '[1.1] 这是测试。' }
@@ -43,6 +47,40 @@ function provider(reply) {
   }
   return calls
 }
+
+// 2026-12-29 feedback 76b2d3de. A blank follow-up plan used to discard retrieved notes.
+test('76b2d3de library assistant uses retrieved notes after an empty follow-up plan', async () => {
+  const question = [{ role: 'system', content: 'Test library' }, { role: 'user', content: 'Review annotations' }]
+  const message = content => Response.json({ choices: [{ message: { content } }] })
+  const plan = () => message('{"calls":[{"tool":"notes"}]}')
+  const empty = () => new Response('data: {"choices":[{"delta":{"reasoning_content":"internal"},"finish_reason":"length"}]}\n\ndata: [DONE]\n')
+  const run = (...responses) => {
+    const calls = provider(() => responses.shift()())
+    globalThis.__qaAI.storage = {
+      listBooks: () => [{ id: 'a', title: 'Almanac' }, { id: 'b', title: 'Hidden', noSync: true }],
+      listAnnotations: id => [{ text: 'Orion', note: 'winter-' + id, createdAt: 1700000000000 }],
+    }
+    const steps = []
+    const stream = agentStream({ privateBooks: false, local: false, onStep: step => steps.push(step), onEvidence() {} })
+    return { calls, steps, result: Array.fromAsync(stream(question)) }
+  }
+  for (const blank of [empty, () => message('  ')]) {
+    const { result, calls, steps } = run(plan, blank, () => message('Winter skies [1]'))
+    assert.deepEqual(await result, ['Winter skies [1]'])
+    assert.deepEqual(steps, ['plan', 'notes', 'plan', 'answer'])
+    assert.equal(calls.length, 3)
+    assert.match(calls[2].body.messages.at(-1).content, /winter-a/)
+    assert.doesNotMatch(JSON.stringify(calls), /winter-b|Hidden|internal/)
+  }
+  // A first plan that was all reasoning is asked for once more, without the length limit
+  const roomy = run(empty, plan, () => message('{"calls":[]}'), () => message('Winter skies [1]'))
+  assert.deepEqual(await roomy.result, ['Winter skies [1]'])
+  assert.deepEqual(roomy.calls.map(call => call.body.max_tokens), [400, undefined, undefined, undefined])
+  await assert.rejects(run(empty, empty).result, { name: 'EmptyReplyError' })
+  await assert.rejects(run(() => message(' ')).result, { name: 'EmptyReplyError' })
+  await assert.rejects(run(plan, () => new Response('busy', { status: 429 })).result, /429/)
+  await assert.rejects(run(plan, () => message('{"calls":[]}'), empty).result, { name: 'EmptyReplyError' })
+})
 
 test('20562e28 代理查询参数保留在末尾，完整接口不重复拼接', () => {
   assert.equal(chatCompletionsUrl(own.baseUrl), 'https://example.test/proxy/v1/chat/completions?rev=2')
