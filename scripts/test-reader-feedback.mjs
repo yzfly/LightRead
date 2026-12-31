@@ -1120,6 +1120,7 @@ test('e3faa8bc Android 阅读 ZIP 只取当前章节所需片段，损坏目录�
 })
 
 // 2026-12-23 自定义服务测试显示成功，但助手与点睛都没有可用结果。
+// 2026-12-29 feedback 76b2d3de. An empty follow-up plan interrupted the App library assistant.
 import './test-custom-ai-feedback.mjs'
 
 // 2026-12-25 大 PDF、书库地址填成网站、段首缩进。
@@ -1551,6 +1552,27 @@ test('a paginated chapter boundary requests content without scrolling to the spa
   }
 })
 
+// 2026-12-31 feedback d48ffb76: a saved prompt written with {text} reached the AI with the bare placeholder.
+// The whole path (chapter, selection, library assistant) is covered in scripts/test-reader-chat.mjs.
+test('d48ffb76 saved prompts fill in {text} in both readers', async () => {
+  const { fillPromptSlot } = await import('../src/services/explainPrompt.ts')
+  for (const slot of ['{text}', '{{text}}', '{ TEXT }', '｛text｝']) {
+    assert.equal(fillPromptSlot('Review: ' + slot, 'a $& b', 'chapter', 'en'), 'Review: a $& b')
+    for (const lang of ['zh', 'en']) {
+      for (const source of ['chapter', 'chat', 'none']) assert.doesNotMatch(fillPromptSlot(slot, '', source, lang), /[{｛]\s*text/i)
+    }
+  }
+  assert.equal(fillPromptSlot('Keep {title}', 'x', 'chapter', 'en'), 'Keep {title}')
+})
+
+// 2026-12-31 feedback 5f5f49f6: on Android the page jumped while a highlight was being selected. A long press ends with
+// pointercancel, and the browser scrolls the page box to the caret. Behaviour: scripts/e2e-select-touch.mjs.
+test('5f5f49f6 selecting text by touch does not turn or shift the page', () => {
+  const pager = read('src/vendor/foliate/paginator.js')
+  assert.match(pager, /for \(const type of \['pointerup', 'pointercancel'\]\)/)
+  assert.match(pager, /addEventListener\('scroll', [^\n]*#undoSelectionScroll\(\)/)
+})
+
 // 2026-12-28 feedback 9c374229: the library rejected public articles without a file extension.
 test('Add from link saves an offline article and still imports file downloads', async () => {
   const mock = registerHooks({
@@ -1595,6 +1617,9 @@ test('Add from link saves an offline article and still imports file downloads', 
     for (const title of ['Sign in', '安全验证', '404 Not Found']) {
       await assert.rejects(load('example.org/story', page.replace('Gazette', title)))
     }
+    // 2026-12-31 review: a page whose body or article says has-sidebar is not itself a sidebar
+    const themed = page.replace('<nav>', '<body class="single has-sidebar"><nav>').replace('<article>', '<article class="post comments-open">')
+    assert.match(await (await load('example.org/themed', themed)).text(), /<p>The afternoon ferry leaves at four\.<\/p>/)
     const plain = '<title>Evening report</title><main><p>The crossing closes at dusk and reopens tomorrow morning.</p></main>'
     const report = await load('example.org/42', '<!doctype html>' + plain, 'application/octet-stream')
     assert.match(await report.text(), /<h1>Evening report<\/h1>/)
