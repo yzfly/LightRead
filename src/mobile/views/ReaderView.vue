@@ -41,7 +41,7 @@ import type { ListenKeepAliveState } from '../services/listenKeepAlive.ts'
 import { copyText } from '../../services/shareOut.ts'
 import { injectFontIntoDoc } from '../../services/fonts.ts'
 import { harmonizeBookColors } from '../../services/bookContrast'
-import { applyFirstLineIndent } from '../../services/firstLineIndent'
+import { applyFirstLineIndent, copyWithLeadingSpaces, withLeadingSpaces } from '../../services/firstLineIndent'
 import { noticeMissingReaderFont, readerFontChoice } from '../services/fontResources.ts'
 import { isTauri } from '../../storage/types.ts'
 import { listenErrorKey, resetEdgeFailure, systemSpeechAvailable } from '../services/tts.ts'
@@ -521,6 +521,10 @@ function setRendererAttr(r: any, name: string, value: string) {
   if (r.getAttribute(name) !== value) r.setAttribute(name, value)
 }
 
+function indentSections() {
+  for (const content of view?.renderer?.getContents?.() ?? []) applyFirstLineIndent(content.doc, settings.readerPrefs.firstLineIndent)
+}
+
 function applyPrefs() {
   if (!view) return
   const prefs = settings.readerPrefs
@@ -547,8 +551,8 @@ function applyPrefs() {
     setRendererAttr(r, 'column-count', String(layout.maxColumnCount))
     setRendererAttr(r, 'margin', geo.margin)
     // 歌词运行时的字号 / 行距只是生效值 (modes.typographyOverride), 不写回设置
-    for (const content of view.renderer.getContents?.() ?? []) applyFirstLineIndent(content.doc, prefs.firstLineIndent)
     view.renderer.setStyles?.(getReaderCSS({ ...prefs, ...modes.typographyOverride.value, fontFamily: fontChoice().family }, appDark.value, modes.readerStyle.value, pageLayout.value) + (localCSS(prefs.customCSS) ? '\n' + prefs.customCSS : ''))
+    indentSections()
     for (const content of view.renderer.getContents?.() ?? []) harmonizeColors(content.doc)
     updateMarginals()
     const custom = selectedCustomFont()
@@ -2072,7 +2076,11 @@ const zh = zhConvertController(
   () => (view?.renderer?.getContents?.() ?? []).map((c: { doc?: Document }) => c.doc).filter((d: Document | undefined): d is Document => !!d),
   () => toast(t('reader.zhConvertFailed'), 'error'),
 )
-watch(() => settings.zhConvert, mode => { void zh.setMode(mode) }, { immediate: true })
+watch(() => settings.zhConvert, async mode => {
+  await zh.setMode(mode)
+  // Conversion rewrites the text, including the leading spaces hidden for flush paragraphs
+  indentSections()
+}, { immediate: true })
 
 // ---- 正文翻译 (composables/useBookTranslate): 本机翻译模型跟读 / 整本翻译, 译文挂在段落末尾, 划线与进度不受影响 ----
 const tr = useBookTranslate({
@@ -2491,13 +2499,14 @@ function onSectionLoad(e: CustomEvent) {
   applyFirstLineIndent(doc, settings.readerPrefs.firstLineIndent)
   harmonizeColors(doc)
   doc.addEventListener('keydown', handleKeydown)
+  doc.addEventListener('copy', copyWithLeadingSpaces)
   const updateSelection = () => {
     const sel = doc.getSelection()
     if (!sel || sel.isCollapsed) {
       selection.value = null
       return
     }
-    const text = sel.toString().trim()
+    const text = withLeadingSpaces(sel.toString()).trim()
     if (!text) {
       selection.value = null
       return

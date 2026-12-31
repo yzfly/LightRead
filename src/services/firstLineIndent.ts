@@ -1,4 +1,4 @@
-/** First-line indent for reflowable prose. Never edit text nodes or annotation offsets. */
+/** First-line indent for reflowable prose. Text may only change one character for one: annotation offsets depend on it. */
 export type FirstLineIndent = 'none' | 'two'
 
 const MARK = 'data-lr-indent'
@@ -11,8 +11,7 @@ export function firstLineIndentCSS(mode: FirstLineIndent | undefined): string {
   if (mode === undefined) return ''
   return mode === 'two'
     ? `p[${MARK}] { text-indent: 2em !important; }`
-    : `p[${FLUSH}] { text-indent: 0 !important; }
-       p[${FLUSH}="spaces"] { text-indent: var(--lr-leading-space) !important; }`
+    : `p[${FLUSH}] { text-indent: 0 !important; }`
 }
 
 interface ParagraphStyle { textAlign: string; textIndent: string; display: string }
@@ -27,55 +26,77 @@ export function needsIndent(text: string, style: ParagraphStyle, className = '')
   return isProse(text, style, className) && !LEADING.test(text) && Math.abs(parseFloat(style.textIndent) || 0) <= 0.5
 }
 
-/** Cancel literal leading spaces visually. Measure in em so the offset scales with the book font. */
-function leadingWidth(p: HTMLElement, spaces: string, style: CSSStyleDeclaration): number {
-  const doc = p.ownerDocument
-  const walker = doc.createTreeWalker(p, 4 /* SHOW_TEXT */)
-  const range = doc.createRange()
-  let left = spaces.length
-  for (let n = walker.nextNode(); n; n = walker.nextNode()) {
-    const text = n.nodeValue ?? ''
-    const start = text.match(/^[ \t\r\n\f]*/)![0].length
-    if (start === text.length) continue
-    if (left === spaces.length) range.setStart(n, start)
-    const count = Math.min(left, text.length - start)
-    left -= count
-    if (!left) {
-      range.setEnd(n, start + count)
-      const rect = range.getBoundingClientRect()
-      const inline = style.writingMode.startsWith('vertical') ? rect.height : rect.width
-      return inline / parseFloat(style.fontSize) || spaces.length
-    }
+/** Renders nothing, takes no letter spacing and is never stretched by justification; still white space to trim() and \s. */
+const HIDDEN = '\ufeff'
+interface Hidden { node: Text; at: number; spaces: string }
+/** What the book had, so the spaces can come back. Kept for the life of the paragraph. */
+const hidden = new WeakMap<Element, Hidden[]>()
+
+/**
+ * Swap the leading spaces for hidden characters, one for one, so every text offset stays valid.
+ * Moving the line with a negative indent cannot work: justified lines stretch the spaces by an amount
+ * that depends on the indent itself. replaceData keeps live ranges and selections in place.
+ */
+function hideSpaces(p: Element, spaces: string): void {
+  const found: Hidden[] = []
+  const walker = p.ownerDocument.createTreeWalker(p, 4 /* SHOW_TEXT */)
+  let done = 0
+  for (let n = walker.nextNode() as Text | null; n && done < spaces.length; n = walker.nextNode() as Text | null) {
+    const at = done ? 0 : n.data.search(/[^ \t\r\n\f]/)
+    if (at < 0) continue
+    const part = spaces.slice(done, done + n.data.length - at)
+    if (!part || n.data.substr(at, part.length) !== part) break
+    n.replaceData(at, part.length, HIDDEN.repeat(part.length))
+    found.push({ node: n, at, spaces: part })
+    done += part.length
   }
-  return spaces.length
+  if (found.length) hidden.set(p, found)
+}
+
+function showSpaces(p: Element): void {
+  for (const { node, at, spaces } of hidden.get(p) ?? []) {
+    if (node.data.substr(at, spaces.length) === HIDDEN.repeat(spaces.length)) node.replaceData(at, spaces.length, spaces)
+  }
+}
+
+/** Text taken from the page (copy, highlights) with the hidden characters turned back into spaces. */
+export const withLeadingSpaces = (text: string) => text.replaceAll(HIDDEN, '\u3000')
+
+/** Copy handler for section documents: the clipboard gets the book's spaces, not the hidden characters. */
+export function copyWithLeadingSpaces(e: ClipboardEvent): void {
+  const text = (e.currentTarget as Document).getSelection()?.toString() ?? ''
+  if (!text.includes(HIDDEN) || !e.clipboardData) return
+  e.clipboardData.setData('text/plain', withLeadingSpaces(text))
+  e.preventDefault()
 }
 
 export function applyFirstLineIndent(doc: Document, mode: FirstLineIndent | undefined): void {
   for (const p of doc.querySelectorAll<HTMLElement>(`p[${MARK}], p[${FLUSH}]`)) {
     p.removeAttribute(MARK)
-    if (p.getAttribute(FLUSH) === 'spaces') p.style.removeProperty('--lr-leading-space')
     p.removeAttribute(FLUSH)
   }
   const view = doc.defaultView
+  const paragraphs = [...doc.querySelectorAll('p')]
+  for (const p of paragraphs) showSpaces(p)
   if (!view || mode === undefined) return
   // Read the book's own styles before writing any marks, avoiding layout per paragraph.
-  const marks: [HTMLElement, number][] = []
-  for (const p of doc.querySelectorAll('p')) {
+  const marks: [HTMLElement, string][] = []
+  for (const p of paragraphs) {
     if (p.closest(KEEP)) continue
     const names = `${p.className} ${p.parentElement?.className ?? ''}`
     const text = p.textContent ?? ''
     const style = view.getComputedStyle(p)
     if (mode === 'two') {
-      if (needsIndent(text, style, names)) marks.push([p, 0])
+      if (needsIndent(text, style, names)) marks.push([p, ''])
     } else {
       const indent = parseFloat(style.textIndent) || 0
-      const spaces = LEADING.exec(text)?.[1]
+      const spaces = LEADING.exec(text)?.[1] ?? ''
       if ((!spaces && indent <= 0.5) || indent < -0.5 || !isProse(text, style, names)) continue
-      marks.push([p, spaces ? leadingWidth(p, spaces, style) : 0])
+      marks.push([p, spaces])
     }
   }
-  for (const [p, width] of marks) {
-    if (width) p.style.setProperty('--lr-leading-space', `-${width}em`)
-    p.setAttribute(mode === 'two' ? MARK : FLUSH, width ? 'spaces' : '')
+  for (const [p, spaces] of marks) {
+    if (spaces) hideSpaces(p, spaces)
+    p.setAttribute(mode === 'two' ? MARK : FLUSH, '')
   }
 }

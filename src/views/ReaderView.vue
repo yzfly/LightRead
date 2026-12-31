@@ -36,7 +36,7 @@ import { resolvedTheme, setPageTheme } from '../services/appearance'
 import { setPageBarsDark, setSystemBarsHidden, setKeepScreenOn } from '../services/systemBars'
 import { injectFontIntoDoc, resolveFontFamily } from '../services/fonts'
 import { harmonizeBookColors } from '../services/bookContrast'
-import { applyFirstLineIndent } from '../services/firstLineIndent'
+import { applyFirstLineIndent, copyWithLeadingSpaces, withLeadingSpaces } from '../services/firstLineIndent'
 import { isTauri } from '../storage/types'
 import { listVoicesSorted, warmUpSpeech, resetEdgeFailure } from '../services/tts'
 import { AheadCache, ListenPlayer, type ListenFeed } from '../services/listenPlayer'
@@ -592,6 +592,10 @@ function setRendererAttr(r: any, name: string, value: string) {
   if (r.getAttribute(name) !== value) r.setAttribute(name, value)
 }
 
+function indentSections() {
+  for (const content of view?.renderer?.getContents?.() ?? []) applyFirstLineIndent(content.doc, settings.readerPrefs.firstLineIndent)
+}
+
 function applyPrefs() {
   if (!view) return
   const prefs = settings.readerPrefs
@@ -621,8 +625,8 @@ function applyPrefs() {
     // 摸鱼时可另选字色 (正文与链接同色, 融进窗口后面的网页)
     const stealthFg = stealth.value ? stealthColor(settings.stealth.textColor) : ''
     const style = stealthFg ? { ...modes.readerStyle.value, textColor: stealthFg } : modes.readerStyle.value
-    for (const content of view.renderer.getContents?.() ?? []) applyFirstLineIndent(content.doc, prefs.firstLineIndent)
     view.renderer.setStyles?.(getReaderCSS({ ...prefs, ...modes.typographyOverride.value, fontFamily: resolveFontFamily(effectiveFontFamily()) }, appDark.value, style, pageLayout.value) + (localCSS(prefs.customCSS) ? '\n' + prefs.customCSS : ''))
+    indentSections()
     for (const content of view.renderer.getContents?.() ?? []) harmonizeColors(content.doc)
     updateMarginals()
     const custom = selectedCustomFont()
@@ -2153,7 +2157,11 @@ const zh = zhConvertController(
   () => (view?.renderer?.getContents?.() ?? []).map((c: { doc?: Document }) => c.doc).filter((d: Document | undefined): d is Document => !!d),
   () => toast(t('reader.zhConvertFailed'), 'error'),
 )
-watch(() => settings.zhConvert, mode => { void zh.setMode(mode) }, { immediate: true })
+watch(() => settings.zhConvert, async mode => {
+  await zh.setMode(mode)
+  // Conversion rewrites the text, including the leading spaces hidden for flush paragraphs
+  indentSections()
+}, { immediate: true })
 
 // ---- 正文翻译 (composables/useBookTranslate): 本机翻译模型跟读 / 整本翻译, 译文挂在段落末尾, 划线与进度不受影响 ----
 const tr = useBookTranslate({
@@ -2438,13 +2446,14 @@ function onSectionLoad(e: CustomEvent) {
   applyFirstLineIndent(doc, settings.readerPrefs.firstLineIndent)
   harmonizeColors(doc)
   doc.addEventListener('keydown', handleKeydown)
+  doc.addEventListener('copy', copyWithLeadingSpaces)
   const updateSelection = () => {
     const sel = doc.getSelection()
     if (!sel || sel.isCollapsed) {
       selection.value = null
       return
     }
-    const text = sel.toString().trim()
+    const text = withLeadingSpaces(sel.toString()).trim()
     if (!text) {
       selection.value = null
       return

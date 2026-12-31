@@ -1502,6 +1502,38 @@ test('Body paragraphs start flush by default, even when the book specifies an in
   }
 })
 
+// 2026-12-31. Paragraphs that begin with full-width spaces started unevenly, too far to the right, in justified text.
+test('Leading spaces are hidden one for one, come back on request and keep text offsets', async () => {
+  const { applyFirstLineIndent, withLeadingSpaces } = await import('../src/services/firstLineIndent.ts')
+  const original = '\n\u3000\u3000山风吹过石村。'
+  const node = { data: original, replaceData(at, n, text) { this.data = this.data.slice(0, at) + text + this.data.slice(at + n) } }
+  const attributes = new Map()
+  const p = {
+    className: '', get textContent() { return node.data }, closest: () => null,
+    getAttribute: k => attributes.get(k), setAttribute: (k, v) => attributes.set(k, v), removeAttribute: k => attributes.delete(k),
+  }
+  const doc = {
+    defaultView: { getComputedStyle: () => ({ display: 'block', textAlign: 'start', textIndent: '0px' }) },
+    querySelectorAll: () => [p],
+    createTreeWalker: () => { let left = 1; return { nextNode: () => (left-- > 0 ? node : null) } },
+  }
+  p.ownerDocument = doc
+  for (let i = 0; i < 2; i++) {
+    applyFirstLineIndent(doc, 'none')
+    assert.equal(node.data, '\n\ufeff\ufeff山风吹过石村。')
+  }
+  assert.equal(node.data.length, original.length)
+  assert.equal(node.data.trim(), '山风吹过石村。')
+  assert.equal(withLeadingSpaces(node.data), original)
+  applyFirstLineIndent(doc, 'two')
+  assert.equal(node.data, original)
+  // Turning script conversion off restores the text from before; the next pass has to hide the spaces again.
+  applyFirstLineIndent(doc, 'none')
+  node.data = original
+  applyFirstLineIndent(doc, 'none')
+  assert.equal(node.data, '\n\ufeff\ufeff山风吹过石村。')
+})
+
 // 2026-12-28, feedback 3d60d766. Imported HTML lost its page selectors and applied print rules to the screen.
 test('HTML retains page layout attributes and media conditions without copying event handlers', async () => {
   const { pageAttributes, pageStyles } = await import('../src/services/textToEpub.ts')

@@ -75,7 +75,8 @@ const indents = () => p.evaluate(() => {
     const s = doc.defaultView.getComputedStyle(el)
     if (id === 'full') {
       const text = el.firstChild
-      if (!text.data.startsWith('　　')) throw new Error('The source spaces were removed')
+      // Flush paragraphs swap the spaces one for one for zero-width characters; offsets must not move
+      if (!/^[\u3000\ufeff]{2}[^\s]/.test(text.data)) throw new Error('The source spaces were removed')
       const glyph = doc.createRange()
       glyph.setStart(text, 2)
       glyph.setEnd(text, 3)
