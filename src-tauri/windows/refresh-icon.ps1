@@ -1,0 +1,18 @@
+param([Parameter(Mandatory=$true)][string]$Executable)
+$ErrorActionPreference = 'Stop'
+$exe = [IO.Path]::GetFullPath($Executable)
+if (!(Test-Path -LiteralPath $exe)) { exit 0 }
+$shell = New-Object -ComObject WScript.Shell
+$paths = @(
+  [IO.Path]::Combine([Environment]::GetFolderPath('Desktop'), 'LightRead.lnk'),
+  [IO.Path]::Combine([Environment]::GetFolderPath('Programs'), 'LightRead.lnk')
+)
+foreach ($path in $paths) {
+  if (!(Test-Path -LiteralPath $path)) { continue }
+  $shortcut = $shell.CreateShortcut($path)
+  $shortcut.TargetPath = $exe
+  $shortcut.WorkingDirectory = [IO.Path]::GetDirectoryName($exe)
+  $shortcut.IconLocation = "$exe,0"
+  $shortcut.Save()
+}
+Start-Process "$env:WINDIR\System32\ie4uinit.exe" -ArgumentList '-show' -Wait -WindowStyle Hidden
