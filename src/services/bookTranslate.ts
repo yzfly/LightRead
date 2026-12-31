@@ -57,9 +57,9 @@ export interface BookTranslateHost {
   /** 本机模型出错: 跟读停下, 整本暂停 */
   onError: (e: unknown) => void
   /** 整本译完 */
-  onDone: () => void
+  onDone: (scope: 'book' | 'chapter') => void
   /** Before a whole book goes to a paid service: how much will be sent. false cancels the run */
-  confirmRun?: (size: { paragraphs: number; chars: number }) => Promise<boolean>
+  confirmRun?: (size: { paragraphs: number; chars: number; scope: 'book' | 'chapter' }) => Promise<boolean>
   /** 读不到书籍文件 (算不出指纹), 这本书暂时不能翻 */
   onUnavailable: () => void
   /** The chapter at the current reading position, using the reader's resolved TOC anchors. */
@@ -631,9 +631,11 @@ export function bookTranslateController(host: BookTranslateHost) {
   }
 
   function plan(): Seg[] {
-    if (state.run?.status === 'running' && bookSegs) return planQueue(bookSegs, cursorNow(), 'book', k => isDone(k) || isFailed(k))
-    if (view !== 'off') return planQueue(followSegs(), cursorNow(), 'follow', k => isDone(k) || isFailed(k))
-    return []
+    const skip = (k: SegKey) => isDone(k) || isFailed(k)
+    const run = state.run?.status === 'running' && bookSegs ? planQueue(bookSegs, cursorNow(), 'book', skip) : []
+    // A chapter run may be about a chapter the reader has left: the page on screen comes first
+    if (view === 'off' || (run.length && state.runScope === 'book')) return run
+    return [...planQueue(followSegs(), cursorNow(), 'follow', skip), ...run]
   }
 
   function abortInflight() {
@@ -716,11 +718,12 @@ export function bookTranslateController(host: BookTranslateHost) {
 
   // ---- 整本 ----
 
-  function inBoundary(doc: Document, el: Element, boundary: ChapterScope['start'], start: boolean): boolean {
-    if (!boundary?.anchor) return true
+  /** Whether a paragraph lies on this chapter's side of a boundary; null when the boundary is not in the document */
+  function inBoundary(doc: Document, el: Element, boundary: ChapterScope['start'], start: boolean): boolean | null {
+    if (!boundary?.anchor) return null
     let target: Element | Range | null
-    try { target = boundary.anchor(doc) } catch { return true }
-    if (!target) return true
+    try { target = boundary.anchor(doc) } catch { return null }
+    if (!target) return null
     const edge = doc.createRange()
     try {
       if ('startContainer' in target) edge.setStart(target.startContainer, target.startOffset)
@@ -728,9 +731,14 @@ export function bookTranslateController(host: BookTranslateHost) {
       edge.collapse(true)
       const point = doc.createRange()
       point.selectNodeContents(el)
+      // An anchor inside the heading, before its text, marks the heading itself
+      if (el.contains(edge.startContainer)) {
+        point.setEnd(edge.startContainer, edge.startOffset)
+        if (!point.toString().trim()) return start
+      }
       const relation = edge.comparePoint(point.startContainer, point.startOffset)
       return start ? relation >= 0 : relation < 0
-    } catch { return true }
+    } catch { return null }
   }
 
   async function segmentBook(target: TranslateLang, scope: 'book' | ChapterScope = 'book'): Promise<Seg[]> {
@@ -750,8 +758,8 @@ export function bookTranslateController(host: BookTranslateHost) {
         continue
       }
       for (const { seg, el } of segmentSection(doc, index)) {
-        if (scope !== 'book' && index === scope.first && !inBoundary(doc, el, scope.start, true)) continue
-        if (scope !== 'book' && index === scope.last && scope.end && !inBoundary(doc, el, scope.end, false)) continue
+        if (scope !== 'book' && index === scope.first && inBoundary(doc, el, scope.start, true) === false) continue
+        if (scope !== 'book' && index === scope.last && scope.end?.index === index && !(inBoundary(doc, el, scope.end, false) ?? index === scope.first)) continue
         if (segNeedsTranslation(seg, target, uiLang())) out.push(seg)
       }
       // 让出主线程, 大书切分不挡翻页; 在后台 (锁屏) 时没有要让的, 定时器也慢, 不让
@@ -805,7 +813,7 @@ export function bookTranslateController(host: BookTranslateHost) {
       saveRun('done')
       flushSave()
       // 没有要翻的文字 (都已是目标语言、只有插图) 不报「完成」, 面板上另有说明
-      if (p.total) host.onDone()
+      if (p.total) host.onDone(state.runScope === 'book' ? 'book' : 'chapter')
     }
   }
 
@@ -855,6 +863,45 @@ export function bookTranslateController(host: BookTranslateHost) {
     run.status = 'running'
     saveRun('running')
     progress()
+    pump()
+  }
+
+  /** Start on the whole book or one chapter. A finished run, or one for another chapter, makes way; what it translated stays */
+  async function start(scope: 'book' | ChapterScope) {
+    const free = () => !state.run || state.run.status === 'done' || (state.runScope !== 'book' && state.runScope?.key !== (scope === 'book' ? '' : scope.key))
+    if (!engine || !free() || fixedLayout()) return
+    if (!(await ensurePack()) || !free()) return
+    state.runScope = scope === 'book' ? 'book' : { kind: 'chapter', key: scope.key }
+    state.run = { status: 'preparing', reason: null, done: 0, total: 0, failed: 0, eta: null }
+    const run = state.run
+    saveRun('running')
+    abortIfOutsideFollow()
+    await prepareBook(scope)
+    if (state.run !== run) return // stopped, or replaced by another run
+    if (run.status !== 'preparing') {
+      progress() // 统计期间就点了暂停
+      return
+    }
+    if (engine?.billed && bookSegs && host.confirmRun) {
+      const p = runProgress(bookSegs, isDone, isFailed)
+      if (p.remainingChars && !(await host.confirmRun({ paragraphs: p.total - p.done - p.failed, chars: p.remainingChars, scope: scope === 'book' ? 'book' : 'chapter' }))) {
+        if (state.run === run) cancelRun()
+        return
+      }
+      if (state.run !== run || run.status !== 'preparing') return
+    }
+    run.status = 'running'
+    state.halted = false
+    progress()
+    pump()
+  }
+
+  /** 停止 (已译的保留, 跟读照常) */
+  function cancelRun() {
+    state.run = null
+    state.runScope = null
+    saveRun(null)
+    abortIfOutsideFollow()
     pump()
   }
 
@@ -926,8 +973,8 @@ export function bookTranslateController(host: BookTranslateHost) {
       const old = await takeLegacy(id)
       if (!old.length) return
       const hash = pack.slice(0, 64) as BookHash
-      const segs = bookSegs ?? (await segmentBook(lang))
-      bookSegs ??= segs
+      // Always the whole book: bookSegs may hold one chapter, and the old cache is dropped afterwards
+      const segs = await segmentBook(lang)
       const storage = await getStorage()
       let moved = 0
       for (const { model, entries } of old) {
@@ -1064,8 +1111,13 @@ export function bookTranslateController(host: BookTranslateHost) {
         pump()
       })
     },
-    onRelocate(detail: { range?: Range | null }) {
+    /** Call once the reader knows the chapter of the new position; cheap, it runs on every page turn */
+    chapterMoved() {
+      const before = state.chapter?.key
       syncChapter()
+      if (state.chapter?.key !== before) afterBookOpen()
+    },
+    onRelocate(detail: { range?: Range | null }) {
       if (detail.range) lastRange = detail.range
       if (!inflight.size) {
         pump()
@@ -1094,67 +1146,14 @@ export function bookTranslateController(host: BookTranslateHost) {
         detail.cfi = getCFI(at.index, r)
       } catch { /* 保留原值 */ }
     },
-    async startRun() {
-      if (!engine || state.run || fixedLayout()) return
-      if (!(await ensurePack())) return
-      state.runScope = 'book'
-      state.run = { status: 'preparing', reason: null, done: 0, total: 0, failed: 0, eta: null }
-      saveRun('running', 'book')
-      await prepareBook('book')
-      const run = state.run
-      if (!run || run.status !== 'preparing') {
-        progress() // 统计期间就点了暂停
-        return
-      }
-      if (engine?.billed && bookSegs && host.confirmRun) {
-        const p = runProgress(bookSegs, isDone, isFailed)
-        if (p.remainingChars && !(await host.confirmRun({ paragraphs: p.total - p.done - p.failed, chars: p.remainingChars }))) {
-          if (state.run === run) this.cancelRun()
-          return
-        }
-        if (state.run !== run || run.status !== 'preparing') return
-      }
-      run.status = 'running'
-      state.halted = false
-      progress()
-      pump()
-    },
+    startRun: () => start('book'),
     async startChapterRun() {
-      if (!engine || state.run || fixedLayout()) return
       const scope = host.chapterScope?.()
-      if (!scope || !(await ensurePack())) return
-      state.runScope = { kind: 'chapter', key: scope.key }
-      state.run = { status: 'preparing', reason: null, done: 0, total: 0, failed: 0, eta: null }
-      saveRun('running', state.runScope)
-      await prepareBook(scope)
-      const run = state.run
-      if (!run || run.status !== 'preparing') {
-        progress()
-        return
-      }
-      if (engine?.billed && bookSegs && host.confirmRun) {
-        const p = runProgress(bookSegs, isDone, isFailed)
-        if (p.remainingChars && !(await host.confirmRun({ paragraphs: p.total - p.done - p.failed, chars: p.remainingChars }))) {
-          if (state.run === run) this.cancelRun()
-          return
-        }
-        if (state.run !== run || run.status !== 'preparing') return
-      }
-      run.status = 'running'
-      state.halted = false
-      progress()
-      pump()
+      if (scope) await start(scope)
     },
     pauseRun: () => pause('user'),
     resumeRun: resume,
-    /** 停止整本 (已译的保留, 跟读照常) */
-    cancelRun() {
-      state.run = null
-      state.runScope = null
-      saveRun(null)
-      abortIfOutsideFollow()
-      pump()
-    },
+    cancelRun,
     destroy() {
       destroyed = true
       live.delete(self)

@@ -34,11 +34,11 @@ export function useBookTranslate(host: { view: () => any; bookId: () => string |
       // 闪退停用的模型要从原生层重新读一次状态, 面板上才出现「再试一次」
       void refreshLocalLlm()
     },
-    confirmRun: ({ paragraphs, chars }) => {
+    confirmRun: ({ paragraphs, chars, scope }) => {
       const offer = apiTranslateOffer()
-      return offer.kind === 'ready' ? askConfirm(t('reader.translateApiRunConfirm', { host: offer.host, n: paragraphs, chars: chars.toLocaleString() }), { title: t('reader.translateBook'), confirmLabel: t('reader.translateBookStart') }) : Promise.resolve(false)
+      return offer.kind === 'ready' ? askConfirm(t('reader.translateApiRunConfirm', { host: offer.host, n: paragraphs, chars: chars.toLocaleString() }), { title: t(scope === 'book' ? 'reader.translateBook' : 'reader.translateChapter'), confirmLabel: t('reader.translateBookStart') }) : Promise.resolve(false)
     },
-    onDone: () => toast(t('reader.translateBookDoneToast'), 'success'),
+    onDone: scope => toast(t(scope === 'book' ? 'reader.translateBookDoneToast' : 'reader.translateChapterDone'), 'success'),
     onUnavailable: () => toast(t('reader.translateUnavailable'), 'error'),
   })
   provide(KEY, ctl)
@@ -50,7 +50,7 @@ export function useBookTranslate(host: { view: () => any; bookId: () => string |
   watch(() => [settings.translateTarget, settings.language], () => ctl.inspect())
   watch(() => settings.bookTranslateChargingOnly, () => ctl.onPower())
   onBeforeUnmount(() => {
-    if (runActive(ctl.state.run?.status)) toast(t('reader.translateBookLeaveToast'))
+    if (runActive(ctl.state.run?.status)) toast(t(ctl.state.runScope === 'book' ? 'reader.translateBookLeaveToast' : 'reader.translateChapterLeaveToast'))
     ctl.destroy()
   })
   return ctl
@@ -70,12 +70,12 @@ function humanTime(seconds: number) {
 }
 
 /** 整本翻译的一行状态 (两个面板共用); 没译出来的段落另在「重试」那一行说 */
-export function bookRunText(run: RunState | null): string {
+export function bookRunText(run: RunState | null, scope: 'book' | 'chapter' = 'book'): string {
   if (!run) return t(useSettings().bookTranslateEngine === 'api' ? 'reader.translateBookHintApi' : 'reader.translateBookHint')
   if (run.status === 'preparing') return t('reader.translateBookPreparing')
-  if (run.status === 'done' && !run.total) return t('reader.translateBookNothing')
+  if (run.status === 'done' && !run.total) return t(scope === 'book' ? 'reader.translateBookNothing' : 'reader.translateChapterNothing')
   const count = t('reader.translateBookProgress', { done: run.done, total: run.total })
-  if (run.status === 'done') return run.failed ? count : t('reader.translateBookDone')
+  if (run.status === 'done') return run.failed ? count : t(scope === 'book' ? 'reader.translateBookDone' : 'reader.translateChapterDone')
   if (run.status === 'paused') {
     const why = run.reason === 'battery' ? 'reader.translateBookPausedBattery'
       : run.reason === 'charging' ? 'reader.translateBookPausedCharging'

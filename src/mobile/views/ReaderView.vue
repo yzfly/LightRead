@@ -613,7 +613,7 @@ function onRelocate(e: CustomEvent) {
   currentTocHref.value = tocItem?.href
   currentCfi.value = cfi ?? ''
   if (tocAuto.value) syncSmartTocPosition()
-  tr.inspect()
+  tr.chapterMoved()
   updatePages(e.detail)
   updateMarginals()
   const loc = isPdf.value && cfi ? ebook.locate(cfi, e.detail.range) : cfi
@@ -735,6 +735,7 @@ async function buildTocAnchors() {
   if (v !== view) return
   // 按分节排序 (稳定排序保留同一分节内的目录顺序)
   tocAnchors = out.sort((a, b) => a.index - b.index)
+  tr.chapterMoved()
   tocFractions = []
   tocFractionsReady.value = 0
   clearTimeout(tocFractionTimer)

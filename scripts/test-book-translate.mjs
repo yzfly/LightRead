@@ -458,6 +458,12 @@ test('当前章节范围: 目录跨分节时只包含当前章, 同一分节的�
     start: boundaries[2],
   })
   assert.deepEqual(resolveChapterScope(undefined, 2, [], 3), { key: 'section:2', label: '', first: 2, last: 2 })
+  // Kindle contents entries point into a section without a '#': the tail before the next chapter still belongs to this one
+  for (const [one, two] of [['filepos:0000000100', 'filepos:0000009000'], ['kindle:pos:fid:0001:off:0000000000', 'kindle:pos:fid:0003:off:0000000040']]) {
+    const kindle = [{ href: one, index: 0, label: 'One' }, { href: two, index: 2, label: 'Two' }]
+    assert.equal(resolveChapterScope(one, 0, kindle, 4)?.last, 2)
+    assert.equal(resolveChapterScope(one, 2, kindle, 4)?.key, one)
+  }
 })
 
 test('电源: 拿不到电池信息或在充电时不停; 电量低于 20% 停; 只在充电时则没充电就停', () => {

@@ -16,6 +16,9 @@ export interface ChapterScope {
   end?: ChapterBoundary
 }
 
+/** Whether a contents entry can point into the middle of a section (`filepos:` and `kindle:` are the two Kindle formats) */
+export const pointsInside = (href: string) => /#|^(?:epubcfi\(|filepos:|kindle:)/.test(href)
+
 /**
  * Resolve the current chapter from the same anchors used for chapter progress.
  * A section fallback keeps books without a usable TOC actionable.
@@ -33,7 +36,7 @@ export function resolveChapterScope(
   }
   const start = boundaries[at]
   const end = boundaries.slice(at + 1).find(item => item.href !== start.href)
-  const nextStartsSection = !!end && !end.href.includes('#') && !end.href.startsWith('epubcfi(') && end.index > start.index
+  const nextStartsSection = !!end && !pointsInside(end.href) && end.index > start.index
   const first = start.index
   const last = end ? end.index - (nextStartsSection ? 1 : 0) : sectionCount - 1
   if (first < 0 || last < first || currentSection < first || currentSection > last) return null

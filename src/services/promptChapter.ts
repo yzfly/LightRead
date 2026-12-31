@@ -1,5 +1,6 @@
 import type { AnnotationRec } from '../storage/types.ts'
 import type { AiMessage } from './ai.ts'
+import { pointsInside } from './chapterScope.ts'
 
 export interface ChapterMaterial {
   text: string
@@ -20,7 +21,7 @@ interface ChapterView {
 
 function edge(doc: Document, item: Boundary, range: Range, start: boolean) {
   const target = item.anchor?.(doc)
-  if (target == null && (item.href.includes('#') || item.href.startsWith('epubcfi('))) return false
+  if (target == null && pointsInside(item.href)) return false
   if (typeof target === 'number' && target !== 0) return false
   if (!target) {
     if (!start) range.setEnd(doc.body, 0)
@@ -46,7 +47,7 @@ export async function readPromptChapter(
   const start = boundaries[at]
   const end = boundaries.slice(at + 1).find(item => item.href !== href)
   const first = start?.index ?? current
-  const nextStartsSection = end && !end.href.includes('#') && !end.href.startsWith('epubcfi(') && end.index > first
+  const nextStartsSection = end && !pointsInside(end.href) && end.index > first
   const last = !start ? current : !end ? view.book.sections.length - 1 : end.index - (nextStartsSection ? 1 : 0)
   if (first < 0 || current < first || current > last || last >= view.book.sections.length || (!start && end && end.index < current)) return empty
 

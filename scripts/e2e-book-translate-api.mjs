@@ -69,7 +69,7 @@ const doc = 'document.querySelector("foliate-view").renderer.getContents()[0].do
 const waitReader = () => p.waitForFunction(() => document.querySelector('foliate-view')?.renderer?.getContents?.()[0]?.doc?.querySelectorAll('p').length > 5)
 const setView = name => pop().getByRole('group', { name: '翻译', exact: true }).getByRole('button', { name, exact: true }).click()
 const row = () => pop().locator('.tp-portrait').filter({ hasText: '整本翻译' }).first()
-const dialog = () => p.getByRole('dialog').filter({ hasText: 'qa-ai.test' })
+const dialog = () => p.getByRole('dialog').filter({ hasText: 'qa-ai.test' }).filter({ hasNot: p.locator('.tp-portrait') })
 const para = (ch, i) => `${ch}.${i} When *Elizabeth* walked to **Netherfield** she met [Mr. Darcy](#darcy) by the gate. It was a fine morning.`
 const book = [[1, 40], [2, 30]].map(([ch, n]) => `# Chapter ${ch}\n\n${Array.from({ length: n }, (_, i) => para(ch, i + 1)).join('\n\n')}`).join('\n\n')
 
