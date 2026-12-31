@@ -451,7 +451,7 @@ function sendAi() {
 /** 点了存的提示词: 发出它的内容, 气泡里显示名字 */
 function useAiPrompt(prompt: AiPrompt) {
   if (aiStreaming.value) return
-  aiChat.askSaved(prompt)
+  aiChat.askSaved(prompt, selection.value?.text.slice(0, 1500))
 }
 
 /** 划词 → AI 解读: 气泡里只放引用的原文和一句「解读这段文字」; 正在回答时停下那个回答, 问这一段 */

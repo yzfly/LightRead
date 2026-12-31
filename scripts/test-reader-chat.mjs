@@ -267,6 +267,38 @@ test('saved prompts attach only live material and never store it in ordinary or 
   close()
 })
 
+// 2026-12-31 feedback d48ffb76: a saved prompt written with {text} reached the AI with the bare placeholder.
+test('d48ffb76 {text} in a saved prompt means the selected text, else the chapter', async () => {
+  const slot = { id: 'p2', name: 'Review', content: 'Review this: ｛ TEXT ｝ and {{text}}' }
+  const run = async (chapter, ...args) => {
+    const id = Symbol('slot')
+    const before = stub.requests.length
+    const { chat, close } = openBook(id, chapter)
+    if (args[1]) { chat.ask(args[1]); await settle() }
+    chat.askSaved(slot, args[0])
+    await settle()
+    const sent = stub.requests.at(-1).at(-1).content
+    const turn = chat.turns.value.filter(t => t.role === 'user').at(-1)
+    close()
+    assert.ok(stub.requests.length > before)
+    assert.doesNotMatch(sent + turn.content, /[{｛]\s*text\s*[}｝]/i)
+    assert.equal(turn.label, 'Review')
+    return { sent, turn }
+  }
+  const material = async () => ({ text: 'BODY_A', notes: [] })
+  const whole = await run(material)
+  assert.match(whole.sent, /BODY_A/)
+  assert.match(whole.turn.content, /本章正文/)
+  assert.equal(whole.turn.quote, undefined)
+  // Text selected next to the open panel (desktop) goes in literally, whatever it contains
+  const picked = await run(material, ' $& picked ')
+  assert.equal(picked.turn.content, 'Review this: $& picked and $& picked')
+  assert.equal(picked.turn.quote, '$& picked')
+  // The library assistant has no chapter
+  assert.doesNotMatch((await run(undefined)).sent, /本章/)
+  assert.match((await run(undefined, undefined, 'Hello')).sent, /上面的对话/)
+})
+
 test('no automatic delivery of saved prompt material after setup, service change or leaving a book', async () => {
   let resolve
   const prompt = { name: 'Summary', content: 'SAVED_TASK' }

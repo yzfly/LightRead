@@ -9,7 +9,7 @@
 import { textLang } from '../i18n/locale.ts'
 import { computed, onBeforeUnmount, reactive, toRef, watch } from 'vue'
 import { aiSession, aiState, chatStream, type AiMessage } from '../services/ai.ts'
-import { withInitialPrompt } from '../services/explainPrompt.ts'
+import { fillPromptSlot, hasExplainSlot, withInitialPrompt } from '../services/explainPrompt.ts'
 import { continueAnswerPrompt } from '../services/aiChatCore.ts'
 import type { AiPrompt } from '../services/aiPrompts.ts'
 import { chapterMessages, type ChapterMaterial } from '../services/promptChapter.ts'
@@ -200,11 +200,15 @@ export function useReaderChat(
     void answer()
   }
 
-  function askSaved(prompt: AiPrompt) {
-    if (!chapter) return ask(prompt.content, { label: prompt.name })
+  /** selected: text selected in the book at this moment, for a prompt that says {text} */
+  function askSaved(prompt: AiPrompt, selected = '') {
+    const quote = hasExplainSlot(prompt.content) ? selected.trim() : ''
+    const content = fillPromptSlot(prompt.content, quote, chapter ? 'chapter' : chat.turns.length ? 'chat' : 'none', textLang(settings.language))
+    const extra = { label: prompt.name, ...(quote && { quote }) }
+    if (!chapter) return ask(content, extra)
     // Never queue a reader attachment for automatic delivery to a later service.
     if (streaming.value || state.value.kind !== 'ready') return
-    chat.turns.push({ id: chat.nextId++, role: 'user', content: prompt.content, label: prompt.name, saved: true })
+    chat.turns.push({ id: chat.nextId++, role: 'user', content, ...extra, saved: true })
     void answer()
   }
 

@@ -12,6 +12,17 @@ export function hasExplainSlot(prompt: string): boolean {
   return SLOT.test(prompt)
 }
 
+/**
+ * A saved prompt sent from the AI chat. The reader may have written {text} in it, as for「AI 解读」: put the
+ * selected text there, or without one say what is meant instead, so that the bare placeholder never goes out.
+ */
+export function fillPromptSlot(prompt: string, selected: string, source: 'chapter' | 'chat' | 'none', lang: 'zh' | 'en'): string {
+  const instead = lang === 'en'
+    ? { chapter: '(the chapter text above)', chat: '(our conversation above)', none: '(the text I will send next)' }
+    : { chapter: '（即上面的本章正文）', chat: '（即上面的对话）', none: '（即我接下来发的文字）' }
+  return prompt.replace(SLOTS, () => selected || instead[source])
+}
+
 /** 划词解读默认的要求 (不含选中的文字) */
 export function defaultExplainInstruction(lang: 'zh' | 'en'): string {
   return lang === 'en'
