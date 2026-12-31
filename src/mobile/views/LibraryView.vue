@@ -702,21 +702,20 @@ const booklistSheet = ref(false)
 const menuBook = computed(() => library.books.find(book => book.id === menuBookId.value))
 
 /** 最近打开的书; 搜索 / 筛选 / 书单 / 选择时不显示 */
-const resumeBook = computed(() => {
+const resumeBooks = computed(() => {
   if (!phone.value || manageMode.value || settings.features.resumeCard === 'off') return undefined
   if (keyword.value.trim() || tagFilter.value || activeBooklistId.value || paperStatus.value) return undefined
-  let last: BookMeta | undefined
-  for (const book of kindBooks.value) if (book.lastReadAt && (!last || book.lastReadAt > (last.lastReadAt ?? 0))) last = book
-  return last
+  return kindBooks.value
+    .filter(book => book.lastReadAt)
+    .sort((a, b) => (b.lastReadAt ?? 0) - (a.lastReadAt ?? 0))
+    .slice(0, 8)
 })
-const resumePercent = computed(() => Math.min(100, Math.max(0, Math.round((resumeBook.value?.progress ?? 0) * 100))))
-function agoText(at: number) {
-  const minutes = Math.floor((Date.now() - at) / 60000)
-  if (minutes < 1) return t('library.agoJustNow')
-  if (minutes < 60) return t('library.agoMinutes', { n: minutes })
-  if (minutes < 1440) return t('library.agoHours', { n: Math.floor(minutes / 60) })
-  return t('library.agoDays', { n: Math.floor(minutes / 1440) })
-}
+const resumeBook = computed(() => resumeBooks.value?.[0])
+const resumeShelfActiveId = ref('')
+const resumeShelfActiveBook = computed(() => resumeBooks.value?.find(book => book.id === resumeShelfActiveId.value) ?? resumeBook.value)
+watch(resumeBooks, books => {
+  if (!books?.some(book => book.id === resumeShelfActiveId.value)) resumeShelfActiveId.value = books?.[0]?.id ?? ''
+}, { immediate: true })
 
 /** 论文页码: PDF 阅读器存 location=当前页, progress=当前页/总页数 */
 function paperPages(book: BookMeta): { current: number; total: number } | undefined {
@@ -959,20 +958,32 @@ async function batchClearTags() {
     <!-- 手机端的格式说明在添加面板里 -->
     <p v-if="!phone" class="add-books-hint">{{ t(touchPrimary ? 'library.addFormatsHintTouch' : 'library.addFormatsHint') }}<span v-if="activeBooklist"> · {{ t('library.addIntoBooklist', { name: activeBooklist.name }) }}</span></p>
 
-    <!-- 手机: 继续阅读 (最近打开的书) -->
-    <section v-if="resumeBook && settings.features.resumeCard !== 'off' && !showBooklistOverview && !activeBooklistId" class="resume card" :class="{ 'cover-only': settings.features.resumeCard === 'cover' }" role="button" tabindex="0" :aria-label="`${t('library.continueReading')}: ${resumeBook.title}`" @click="openBook(resumeBook)" @keydown.enter.prevent="openBook(resumeBook)">
-      <div class="resume-cover" aria-hidden="true">
-        <BookCover :title="shortTitle(resumeBook.title)" :author="shortAuthor(resumeBook.author)" :src="library.coverUrls[resumeBook.id]" />
+    <!-- 手机: 在读 (最近打开的书) -->
+    <section v-if="resumeBooks?.length && settings.features.resumeCard !== 'off' && !showBooklistOverview && !activeBooklistId" class="resume-shelf" :aria-label="t('library.inReading')">
+      <div class="resume-shelf-heading">
+        <h2>{{ t('library.inReading') }}</h2>
+        <span>{{ resumeBooks.length }} {{ t('library.booksUnit') }}</span>
       </div>
-      <div v-if="settings.features.resumeCard === 'full'" class="resume-info">
-        <span class="resume-eyebrow">{{ t('library.continueReadingAgo', { time: agoText(resumeBook.lastReadAt!) }) }}</span>
-        <span class="resume-title">{{ shortTitle(resumeBook.title) }}</span>
-        <span class="resume-author">{{ (paperMode ? resumeBook.author : shortAuthor(resumeBook.author)) || t('common.anonymous') }}</span>
-        <span class="resume-foot">
-          <span class="resume-track" aria-hidden="true"><span class="resume-fill" :style="{ width: `${Math.max(resumePercent, 2)}%` }" /></span>
-          <span class="resume-pct">{{ paperMode ? paperProgressText(resumeBook) : `${resumePercent}%` }}</span>
-          <span class="resume-go" aria-hidden="true">{{ t('library.continue') }}</span>
-        </span>
+      <div class="resume-shelf-track" role="list">
+        <button
+          v-for="(book, index) in resumeBooks"
+          :key="book.id"
+          class="resume-shelf-card"
+          :class="{ 'resume-shelf-card--active': book.id === resumeShelfActiveBook?.id, 'resume-shelf-card--first': index === 0 }"
+          type="button"
+          role="listitem"
+          :aria-label="`${t('library.continueReading')}: ${book.title}`"
+          @click="resumeShelfActiveId = book.id; openBook(book)"
+        >
+          <span class="resume-shelf-cover" aria-hidden="true">
+            <BookCover :title="shortTitle(book.title)" :author="shortAuthor(book.author)" :src="library.coverUrls[book.id]" />
+          </span>
+          <span v-if="settings.features.resumeCard === 'full' && book.id === resumeShelfActiveBook?.id" class="resume-shelf-info">
+            <span class="resume-shelf-title">{{ shortTitle(book.title) }}</span>
+            <span class="resume-shelf-meta">{{ paperMode ? paperProgressText(book) : `${Math.min(100, Math.max(0, Math.round((book.progress ?? 0) * 100)))}%` }}</span>
+            <span class="resume-shelf-progress" aria-hidden="true"><span :style="{ width: `${Math.max(2, Math.round((book.progress ?? 0) * 100))}%` }" /></span>
+          </span>
+        </button>
       </div>
     </section>
 
@@ -2394,6 +2405,99 @@ async function batchClearTags() {
   }
 
   /* 继续阅读 */
+  .resume-shelf {
+    margin: 4px 0 18px;
+  }
+  .resume-shelf-heading {
+    display: flex;
+    align-items: baseline;
+    gap: var(--space-2);
+    margin-bottom: var(--space-3);
+  }
+  .resume-shelf-heading h2 {
+    margin: 0;
+    font-size: var(--fs-xl);
+    font-weight: 700;
+  }
+  .resume-shelf-heading span {
+    color: var(--text-3);
+    font-size: var(--fs-sm);
+  }
+  .resume-shelf-track {
+    display: flex;
+    align-items: flex-start;
+    gap: var(--space-3);
+    margin-inline: calc(-1 * var(--page-x));
+    padding-inline: var(--page-x);
+    overflow-x: auto;
+    scrollbar-width: none;
+    scroll-snap-type: x proximity;
+  }
+  .resume-shelf-track::-webkit-scrollbar {
+    display: none;
+  }
+  .resume-shelf-card {
+    flex: 0 0 clamp(4rem, 18vw, 6rem);
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-2);
+    padding: 0;
+    border: 0;
+    background: none;
+    color: var(--text);
+    text-align: left;
+    scroll-snap-align: start;
+  }
+  .resume-shelf-card--first,
+  .resume-shelf-card--active {
+    flex-basis: clamp(7rem, 34vw, 12rem);
+  }
+  .resume-shelf-card:active .resume-shelf-cover {
+    transform: scale(.98);
+  }
+  .resume-shelf-cover {
+    display: block;
+    flex: none;
+    width: 100%;
+    aspect-ratio: 2 / 3;
+    overflow: hidden;
+    border-radius: var(--radius);
+    box-shadow: var(--cover-shadow);
+    transition: transform var(--dur-fast) var(--ease);
+  }
+  .resume-shelf-cover :deep(.book-cover) {
+    width: 100%;
+    height: 100%;
+  }
+  .resume-shelf-info {
+    width: 100%;
+    min-width: 0;
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-2);
+  }
+  .resume-shelf-title {
+    font-size: var(--fs-lg);
+    font-weight: 700;
+    line-height: 1.35;
+  }
+  .resume-shelf-meta {
+    color: var(--text-3);
+    font-size: var(--fs-sm);
+  }
+  .resume-shelf-progress {
+    display: block;
+    height: var(--space-1);
+    overflow: hidden;
+    border-radius: var(--radius-pill);
+    background: var(--surface-3);
+  }
+  .resume-shelf-progress span {
+    display: block;
+    height: 100%;
+    border-radius: inherit;
+    background: var(--brand);
+  }
   .resume {
     display: flex;
     gap: 14px;

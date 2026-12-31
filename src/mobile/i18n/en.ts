@@ -106,6 +106,8 @@ export default {
   // Phone library: continue reading / list header / selection / add sheet
   'library.finished': "Finished",
   'library.continueReading': "Continue reading",
+  'library.inReading': 'Reading now',
+  'library.booksUnit': 'books',
   'library.continueReadingAgo': "Continue reading · {time}",
   'library.continue': "Resume",
   'library.agoJustNow': "just now",

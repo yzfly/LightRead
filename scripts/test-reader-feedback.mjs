@@ -796,6 +796,15 @@ test('206d2210 继续阅读可隐藏；70c9deba 金句独立草稿', () => {
   assert.ok(card.includes('v-model="quoteDraft"') && card.includes('text: quoteDraft.value'))
 })
 
+// 2026-12-31 feedback edf61aa6. The phone home should show recent reading as a scalable shelf.
+test('edf61aa6 手机首页在读书架显示多个可缩放封面', () => {
+  const view = read('src/mobile/views/LibraryView.vue')
+  assert.match(view, /resumeBooks/)
+  assert.match(view, /resume-shelf/)
+  assert.match(view, /resume-shelf-card/)
+  assert.match(view, /resume-shelf-card--active/)
+})
+
 test('cd54e404 / cdc0b507 论文入口可关闭且数据仍保留', () => {
   for (const root of ['src', 'src/mobile']) {
     const nav = read(root === 'src' ? 'src/App.vue' : 'src/mobile/views/LibraryView.vue')
