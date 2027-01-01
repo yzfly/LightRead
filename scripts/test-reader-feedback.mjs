@@ -577,13 +577,16 @@ test('Windows 安装器: 选了写不进去的文件夹时先说明原因, 不�
   assert.match(pre, /Delete "\$INSTDIR\\[^"]+"/, '试写的文件要删掉')
 })
 
-test('Windows 安装器: 更新快捷方式的 PowerShell 命令可被 NSIS 解析', () => {
-  const conf = JSON.parse(read('src-tauri/tauri.conf.json'))
-  const hooks = read(`src-tauri/${conf.bundle.windows.nsis.installerHooks.replace(/^\.\//, '')}`)
-  const start = hooks.indexOf('!macro NSIS_HOOK_POSTINSTALL')
-  const post = hooks.slice(start, hooks.indexOf('!macroend', start))
-  assert.match(post, /ExecWait[^\n]*-EncodedCommand [A-Za-z0-9+/=]+/, '安装后命令要通过编码脚本传递')
-  assert.doesNotMatch(post, /ExecWait[^\n]*''/, 'NSIS 命令参数中不能嵌套未转义的单引号')
+test('Windows installer passes the executable path to the bundled shortcut script', () => {
+  const hooks = read('src-tauri/windows/installer-hooks.nsh')
+  const post = hooks.split('!macro NSIS_HOOK_POSTINSTALL')[1]?.split('!macroend')[0] ?? ''
+  assert.match(post, /File .*refresh-icon\.ps1"/)
+  assert.match(post, /ExecWait .* -File "\$PLUGINSDIR\\refresh-icon\.ps1" "\$INSTDIR\\lightread\.exe"/)
+  assert.doesNotMatch(post, /-EncodedCommand/)
+  const script = read('src-tauri/windows/refresh-icon.ps1')
+  assert.match(script, /\$shortcut\.IconLocation = "\$exe,0"/)
+  assert.match(script, /Is64BitProcess.*'Sysnative'/)
+  assert.match(script, /ie4uinit\.exe[\s\S]*-show/)
 })
 
 // 2026-12-21 #43：只释放当前设备空间，不能把删书操作同步给其他设备。

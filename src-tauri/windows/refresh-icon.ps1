@@ -15,4 +15,9 @@ foreach ($path in $paths) {
   $shortcut.IconLocation = "$exe,0"
   $shortcut.Save()
 }
-Start-Process "$env:WINDIR\System32\ie4uinit.exe" -ArgumentList '-show' -Wait -WindowStyle Hidden
+# NSIS starts 32-bit PowerShell. Sysnative reaches the native Explorer utilities.
+$system = if ([Environment]::Is64BitOperatingSystem -and ![Environment]::Is64BitProcess) { 'Sysnative' } else { 'System32' }
+$refresh = Join-Path $env:WINDIR "$system\ie4uinit.exe"
+if (Test-Path -LiteralPath $refresh) {
+  Start-Process $refresh -ArgumentList '-show' -Wait -WindowStyle Hidden
+}
