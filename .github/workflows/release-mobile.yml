@@ -75,8 +75,9 @@ jobs:
           test "$(gh release view "$RELEASE_TAG" --json isDraft --jq .isDraft)" = true
           node "$RUNNER_TEMP/check-release.mjs" --self-test
           node "$RUNNER_TEMP/check-release.mjs" --platform android --tag "$RELEASE_TAG"
+          rm -rf release-assets
           mkdir release-assets
-          gh release download "$RELEASE_TAG" --dir release-assets
+          gh release download "$RELEASE_TAG" --dir release-assets --clobber
           export APK_NAME="LightRead_${RELEASE_TAG}_android_arm64.apk"
           node --input-type=module <<'JS'
           import assert from 'node:assert/strict';
