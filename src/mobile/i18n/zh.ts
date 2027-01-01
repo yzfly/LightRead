@@ -106,8 +106,6 @@ export default {
   // 手机藏书页: 继续阅读 / 列表标题 / 选择 / 添加面板
   'library.finished': '读完',
   'library.continueReading': '继续阅读',
-  'library.inReading': '在读',
-  'library.booksUnit': '本',
   'library.continueReadingAgo': '继续阅读 · {time}',
   'library.continue': '继续',
   'library.agoJustNow': '刚刚',
