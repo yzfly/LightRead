@@ -231,6 +231,11 @@ export const useLibrary = defineStore('library', {
       const booklist = this.booklists.find(item => item.id === booklistId)
       if (booklist) booklist.updatedAt = Date.now()
     },
+    async updateBook(id: string, patch: Partial<Omit<BookMeta, 'id'>>) {
+      const book = this.books.find(item => item.id === id)
+      if (book) Object.assign(book, patch)
+      await track(getStorage().then(storage => storage.updateBook(id, patch)))
+    },
     async saveProgress(id: string, location: string, progress: number) {
       const patch = { location, progress, lastReadAt: Date.now() }
       // 先改内存再落盘: 离开阅读页时补存的进度和藏书页的 refresh 并发, refresh 读到旧值会盖掉卡片进度 (R3 overall R3O-01)
