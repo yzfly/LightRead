@@ -29,6 +29,7 @@ export interface BookMetaVal {
   isbn?: string
   publisher?: string
   publishedAt?: string
+  doubanRating?: number
   originalTitle?: string
   originalAuthor?: string
   metadataSource?: string

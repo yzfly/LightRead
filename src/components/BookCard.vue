@@ -98,6 +98,16 @@ const metaProgress = computed(() => {
   return p >= 99 ? t('library.finished') : `${p}%`
 })
 const metaAuthor = computed(() => shortAuthor(props.book.author) || (props.compact ? t('common.anonymous') : ''))
+const metadataSummary = computed(() => {
+  const book = props.book
+  const parts: string[] = []
+  if (book.publisher) parts.push(`${t('bookInfo.publisher')} ${book.publisher}`)
+  if (book.publishedAt) parts.push(`${t('bookInfo.published')} ${book.publishedAt}`)
+  if (book.isbn) parts.push(`ISBN ${book.isbn}`)
+  if (book.tags.length) parts.push(`${t('bookInfo.tags')} ${book.tags.slice(0, 2).join(' · ')}`)
+  if (book.doubanRating != null) parts.push(`${t('bookInfo.doubanRating')} ${book.doubanRating.toFixed(1)}`)
+  return parts.join(' · ')
+})
 
 function activate(e?: MouseEvent) {
   if (props.selectable) emit('toggleSelect')
@@ -221,6 +231,7 @@ function onKeydown(e: KeyboardEvent) {
         <svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true"><circle cx="5" cy="12" r="1.7" fill="currentColor"/><circle cx="12" cy="12" r="1.7" fill="currentColor"/><circle cx="19" cy="12" r="1.7" fill="currentColor"/></svg>
       </button>
     </div>
+    <div v-if="metadataSummary" class="book-metadata" data-testid="book-card-metadata" :title="metadataSummary">{{ metadataSummary }}</div>
     <!-- 桌面操作菜单: 始终在 DOM 里 (v-show), 便于按类名找到某本书的某个操作 -->
     <div
       v-if="!selectable && !compact"
@@ -660,6 +671,25 @@ function onKeydown(e: KeyboardEvent) {
 }
 .meta-done {
   color: var(--success);
+}
+.book-metadata {
+  margin-top: 4px;
+  padding: 4px 6px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: var(--surface-2);
+  color: var(--text-2);
+  font-size: var(--fs-caption);
+  line-height: 1.35;
+  white-space: normal;
+  overflow: hidden;
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 3;
+}
+.book-card.compact .book-metadata {
+  font-size: 10px;
+  padding: 3px 4px;
 }
 /* 36×36 按钮, 上下负边距不撑高作者行; 热区再外扩到 ≥44px */
 .meta-more {

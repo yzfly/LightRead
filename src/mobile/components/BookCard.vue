@@ -35,6 +35,7 @@ const emit = defineEmits<{
   convert: []
   /** 发送到其他设备 (互传) */
   send: []
+  author: [value: string]
   /** compact: 点「⋯」 */
   menu: []
   /** compact: 长按封面 */
@@ -75,6 +76,16 @@ const metaProgress = computed(() => {
   return p >= 99 ? t('library.finished') : `${p}%`
 })
 const metaAuthor = computed(() => shortAuthor(props.book.author) || t('common.anonymous'))
+const metadataSummary = computed(() => {
+  const book = props.book
+  const parts: string[] = []
+  if (book.publisher) parts.push(`${t('bookInfo.publisher')} ${book.publisher}`)
+  if (book.publishedAt) parts.push(`${t('bookInfo.published')} ${book.publishedAt}`)
+  if (book.isbn) parts.push(`ISBN ${book.isbn}`)
+  if (book.tags.length) parts.push(`${t('bookInfo.tags')} ${book.tags.slice(0, 2).join(' · ')}`)
+  if (book.doubanRating != null) parts.push(`${t('bookInfo.doubanRating')} ${book.doubanRating.toFixed(1)}`)
+  return parts.join(' · ')
+})
 
 function activate() {
   if (props.selectable) emit('toggleSelect')
@@ -247,7 +258,7 @@ function onKeydown(e: KeyboardEvent) {
       <svg v-if="compact && book.pinnedAt" class="pinned-mark" viewBox="0 0 24 24" width="12" height="12" :aria-label="t('library.pin')"><path fill="currentColor" d="M14.6 2.6a2 2 0 0 1 2.83 0l4 4a2 2 0 0 1 0 2.82l-3.18 3.18.35 2.47a2 2 0 0 1-.56 1.7l-1.1 1.1a1 1 0 0 1-1.42 0L11.6 13.9l-5.9 5.9a1 1 0 0 1-1.4-1.42l5.88-5.89-3.95-3.95a1 1 0 0 1 0-1.41l1.1-1.1a2 2 0 0 1 1.7-.57l2.47.35 3.1-3.2z"/></svg><span v-if="book.cloudHash" class="cloud-mark" :title="t('library.cloudBadge')"><svg viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 13v8m-4-4 4 4 4-4M4.4 15.3A7 7 0 1 1 15.7 8h1.8a4.5 4.5 0 0 1 2.4 8.3"/></svg></span>{{ displayTitle }}
     </div>
     <div v-if="compact" class="meta">
-      <span class="meta-text"><template v-if="metaProgress"><span :class="{ 'meta-done': progress != null && progress >= 99 }">{{ metaProgress }}</span> · </template>{{ metaAuthor }}</span>
+      <span class="meta-text"><template v-if="metaProgress"><span :class="{ 'meta-done': progress != null && progress >= 99 }">{{ metaProgress }}</span> · </template><button v-if="book.author" type="button" class="author-link" @click.stop="emit('author', book.author)">{{ metaAuthor }}</button><template v-else>{{ metaAuthor }}</template></span>
       <button
         v-if="!selectable"
         type="button"
@@ -260,7 +271,8 @@ function onKeydown(e: KeyboardEvent) {
         <svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true"><circle cx="5" cy="12" r="1.7" fill="currentColor"/><circle cx="12" cy="12" r="1.7" fill="currentColor"/><circle cx="19" cy="12" r="1.7" fill="currentColor"/></svg>
       </button>
     </div>
-    <div v-else class="author">{{ book.author || t('common.anonymous') }}</div>
+    <div v-if="metadataSummary" class="book-metadata" data-testid="book-card-metadata" :title="metadataSummary">{{ metadataSummary }}</div>
+    <div v-if="!compact" class="author">{{ book.author || t('common.anonymous') }}</div>
   </div>
 </template>
 
@@ -555,6 +567,10 @@ function onKeydown(e: KeyboardEvent) {
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+.author-link { border: 0; padding: 0; color: inherit; background: transparent; cursor: pointer; font: inherit; pointer-events: auto; position: relative; z-index: 3; display: inline-block; }
+.author-link:hover { color: var(--brand); text-decoration: underline; }
+.book-metadata { margin-top: 4px; padding: 4px 6px; border: 1px solid var(--border); border-radius: 6px; background: var(--surface-2); color: var(--text-2); font-size: var(--fs-caption); line-height: 1.35; white-space: normal; overflow: hidden; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; }
+.compact .book-metadata { font-size: 10px; padding: 3px 4px; }
 
 /* ---- 手机书格 (compact): 封面像书, 只留进度条; 书名 + 「进度 · 作者 ⋯」 ---- */
 .compact,
@@ -678,6 +694,9 @@ function onKeydown(e: KeyboardEvent) {
   color: var(--brand);
 }
 .meta {
+  position: relative;
+  z-index: 2;
+  pointer-events: none;
   display: flex;
   align-items: center;
   margin-top: 2px;
@@ -692,12 +711,14 @@ function onKeydown(e: KeyboardEvent) {
   overflow: hidden;
   text-overflow: ellipsis;
   font-variant-numeric: tabular-nums;
+  pointer-events: none;
 }
 .meta-done {
   color: var(--success);
 }
 /* 36×36 按钮, 上下负边距不撑高作者行; 热区再外扩到 ≥44px */
 .meta-more {
+  pointer-events: auto;
   position: relative;
   flex-shrink: 0;
   width: 36px;

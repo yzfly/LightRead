@@ -47,7 +47,9 @@ function chineseEpub() {
   }))
 }
 
-const browser = await chromium.launch()
+const browser = await chromium.launch({
+  ...(process.env.E2E_CHROMIUM_PATH ? { executablePath: process.env.E2E_CHROMIUM_PATH } : {}),
+})
 const errors = []
 
 async function newPage(width) {
@@ -91,7 +93,11 @@ async function seed(p) {
     await lib.addReadingTime(epub.id, 600)
     await lib.addReadingTime(txt.id, 300)
     await lib.saveProgress(epub.id, 'epubcfi(/6/4!/4/2/1:0)', 0.3)
-    await s.updateBook(epub.id, { lastReadAt: Date.now() })
+    await s.updateBook(epub.id, {
+      lastReadAt: Date.now(), publisher: '自定义出版社', publishedAt: '2024-01-02',
+      isbn: '978-7-0000-0000-0', tags: ['历史', '精选'], doubanRating: 8.7,
+    })
+    await s.updateBook(txt.id, { author: '测试作者' })
     await lib.refresh()
     return { epub: epub.id, txt: txt.id }
   })
@@ -159,6 +165,32 @@ try {
   if (!mobile) {
     const p = await newPage()
     const ids = await seed(p)
+    await step('书架书卡显示书目信息, 点击作者筛选同作者书籍', async () => {
+      const card = p.locator('.book-card', { hasText: TITLE }).first()
+      await card.getByTestId('book-card-metadata').getByText(/自定义出版社/).waitFor()
+      await card.getByTestId('book-card-metadata').getByText(/豆瓣评分 8.7/).waitFor()
+      await card.getByRole('button', { name: '测试作者' }).click()
+      await p.locator('.book-card').filter({ hasText: TITLE }).waitFor()
+      assert.equal(await p.locator('.book-card').count(), 2, '作者筛选保留同作者的两本书')
+      await p.locator('input.search').fill('')
+    })
+    await step('编辑书目信息后列表与存储都保留评分', async () => {
+      const card = p.locator('.book-card', { hasText: TITLE }).first()
+      await card.click({ button: 'right' })
+      await card.locator('.action.info').click()
+      const d = dialog(p)
+      await d.getByRole('button', { name: '编辑' }).click()
+      await d.getByLabel('出版社').fill('新出版社')
+      await d.getByLabel('豆瓣评分').fill('9.1')
+      await d.getByRole('button', { name: '保存' }).click()
+      await d.getByText('9.1/10', { exact: true }).waitFor()
+      await p.keyboard.press('Escape')
+      await d.waitFor({ state: 'detached' })
+      assert.equal(await inApp(p, (lib, s, id) => s.getBook(id), ids.epub).then(book => book.doubanRating), 9.1)
+      await p.reload()
+      await p.locator('.book-card', { hasText: TITLE }).getByTestId('book-card-metadata').getByText(/新出版社/).waitFor()
+      await p.locator('.book-card', { hasText: TITLE }).getByTestId('book-card-metadata').getByText(/豆瓣评分 9.1/).waitFor()
+    })
     await step('右键书卡 → 书籍信息: 字段齐全, 字数统计出来', async () => {
       await p.locator('.book-card', { hasText: TITLE }).first().click({ button: 'right' })
       await p.locator('.book-card', { hasText: TITLE }).first().locator('.action.info').click()

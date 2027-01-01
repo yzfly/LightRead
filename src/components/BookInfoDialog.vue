@@ -41,12 +41,12 @@ const restartFrom = ref<number | null | undefined>(readingRestartOf(props.bookId
 const annotations = ref<AnnotationRec[]>()
 const editing = ref(false)
 const saving = ref(false)
-const draft = ref({ author: '', isbn: '', publisher: '', publishedAt: '', tags: '' })
+const draft = ref({ author: '', isbn: '', publisher: '', publishedAt: '', tags: '', doubanRating: '' })
 
 function beginEdit() {
   const b = book.value
   if (!b) return
-  draft.value = { author: b.author, isbn: b.isbn ?? '', publisher: b.publisher ?? '', publishedAt: b.publishedAt ?? '', tags: b.tags.join(', ') }
+  draft.value = { author: b.author, isbn: b.isbn ?? '', publisher: b.publisher ?? '', publishedAt: b.publishedAt ?? '', tags: b.tags.join(', '), doubanRating: b.doubanRating == null ? '' : String(b.doubanRating) }
   editing.value = true
 }
 async function saveMetadata() {
@@ -54,10 +54,15 @@ async function saveMetadata() {
   if (!b || saving.value) return
   saving.value = true
   try {
+    const rawRating = String(draft.value.doubanRating ?? '').trim()
+    const parsedRating = rawRating ? Number(rawRating) : undefined
+    const doubanRating = parsedRating != null && Number.isFinite(parsedRating)
+      ? Math.min(10, Math.max(0, Math.round(parsedRating * 10) / 10))
+      : undefined
     await library.updateBook(b.id, {
       author: draft.value.author.trim(), isbn: draft.value.isbn.trim() || undefined,
       publisher: draft.value.publisher.trim() || undefined, publishedAt: draft.value.publishedAt.trim() || undefined,
-      tags: [...new Set(draft.value.tags.split(/[,，]/).map(v => v.trim()).filter(Boolean))], metadataUpdatedAt: Date.now(),
+      tags: [...new Set(draft.value.tags.split(/[,，]/).map(v => v.trim()).filter(Boolean))], doubanRating, metadataUpdatedAt: Date.now(),
     })
     editing.value = false
   } finally { saving.value = false }
@@ -193,6 +198,7 @@ const bookRows = computed(() => {
   if (b.publishedAt && !s?.published) rows.push([t('bookInfo.published'), b.publishedAt])
   if (b.isbn) rows.push([t('bookInfo.isbn'), b.isbn])
   if (b.tags.length) rows.push([t('bookInfo.tags'), b.tags.join(' · ')])
+  if (b.doubanRating != null) rows.push([t('bookInfo.doubanRating'), `${b.doubanRating.toFixed(1)}/10`])
   rows.push([t('bookInfo.added'), fmtDate(b.addedAt)])
   if (b.source) rows.push([t('bookInfo.source'), b.source])
   return rows
@@ -223,6 +229,7 @@ async function clearRecords() {
           <label>{{ t('bookInfo.published') }}<input v-model="draft.publishedAt" class="input" placeholder="YYYY-MM-DD" /></label>
           <label>{{ t('bookInfo.isbn') }}<input v-model="draft.isbn" class="input" /></label>
           <label>{{ t('bookInfo.tags') }}<input v-model="draft.tags" class="input" :placeholder="t('bookInfo.tagsHint')" /></label>
+          <label>{{ t('bookInfo.doubanRating') }}<input v-model="draft.doubanRating" class="input" type="number" min="0" max="10" step="0.1" :placeholder="t('bookInfo.doubanRatingHint')" /></label>
           <div class="metadata-actions"><button type="submit" class="btn btn-primary btn-sm" :disabled="saving">{{ t('common.save') }}</button><button type="button" class="btn btn-ghost btn-sm" @click="editing = false">{{ t('common.cancel') }}</button></div>
         </form>
         <div v-if="!editing" class="metadata-external">

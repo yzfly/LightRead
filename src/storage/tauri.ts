@@ -29,6 +29,7 @@ interface BookRow {
   isbn: string | null
   publisher: string | null
   published_at: string | null
+  douban_rating: number | null
   original_title: string | null
   original_author: string | null
   metadata_source: string | null
@@ -59,6 +60,7 @@ const rowToMeta = (r: BookRow): BookMeta => ({
   isbn: r.isbn ?? undefined,
   publisher: r.publisher ?? undefined,
   publishedAt: r.published_at ?? undefined,
+  doubanRating: r.douban_rating ?? undefined,
   originalTitle: r.original_title ?? undefined,
   originalAuthor: r.original_author ?? undefined,
   metadataSource: r.metadata_source ?? undefined,
@@ -102,6 +104,7 @@ const META_COLUMNS: Record<string, string> = {
   isbn: 'isbn',
   publisher: 'publisher',
   publishedAt: 'published_at',
+  doubanRating: 'douban_rating',
   originalTitle: 'original_title',
   originalAuthor: 'original_author',
   metadataSource: 'metadata_source',
@@ -225,6 +228,7 @@ export class TauriStorage implements LibraryStorage {
       'ALTER TABLE books ADD COLUMN isbn TEXT',
       'ALTER TABLE books ADD COLUMN publisher TEXT',
       'ALTER TABLE books ADD COLUMN published_at TEXT',
+      'ALTER TABLE books ADD COLUMN douban_rating REAL',
       'ALTER TABLE books ADD COLUMN original_title TEXT',
       'ALTER TABLE books ADD COLUMN original_author TEXT',
       'ALTER TABLE books ADD COLUMN metadata_source TEXT',
@@ -308,8 +312,8 @@ export class TauriStorage implements LibraryStorage {
       `INSERT INTO books (id, title, author, format, file_name, description, language,
         tags, added_at, last_read_at, location, progress, source, has_cover, kind,
         reading_seconds, pinned_at, no_sync, cloud_hash, isbn, publisher, published_at,
-        original_title, original_author, metadata_source, metadata_updated_at)
-       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22,$23,$24,$25)`,
+        original_title, original_author, metadata_source, metadata_updated_at, douban_rating)
+       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22,$23,$24,$25,$26)`,
       [id, meta.title, meta.author, meta.format, meta.fileName,
         meta.description ?? null, meta.language ?? null, JSON.stringify(meta.tags),
         meta.addedAt, meta.lastReadAt ?? null, meta.location ?? null,
@@ -317,7 +321,7 @@ export class TauriStorage implements LibraryStorage {
         meta.kind === 'paper' ? 'paper' : 'book',
         Math.round(meta.readingSeconds ?? 0), meta.pinnedAt || null, meta.noSync ? 1 : 0, meta.cloudHash ?? null,
         meta.isbn ?? null, meta.publisher ?? null, meta.publishedAt ?? null, meta.originalTitle ?? null,
-        meta.originalAuthor ?? null, meta.metadataSource ?? null, meta.metadataUpdatedAt ?? null])
+        meta.originalAuthor ?? null, meta.metadataSource ?? null, meta.metadataUpdatedAt ?? null, meta.doubanRating ?? null])
   }
 
   // ---- 同步: 书的内容由原生层读写 (src-tauri/src/library_files.rs), 不经过 WebView ----

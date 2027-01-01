@@ -15,6 +15,8 @@ export interface BookMeta {
   isbn?: string
   publisher?: string
   publishedAt?: string
+  /** User-entered Douban score, on a 0-10 scale. */
+  doubanRating?: number
   originalTitle?: string
   originalAuthor?: string
   metadataSource?: string

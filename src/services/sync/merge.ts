@@ -91,6 +91,7 @@ export function bookMetaFrom(meta: BookMeta): BookMetaVal {
   setOpt(v, 'isbn', meta.isbn)
   setOpt(v, 'publisher', meta.publisher)
   setOpt(v, 'publishedAt', meta.publishedAt)
+  if (meta.doubanRating !== undefined) v.doubanRating = meta.doubanRating
   setOpt(v, 'originalTitle', meta.originalTitle)
   setOpt(v, 'originalAuthor', meta.originalAuthor)
   setOpt(v, 'metadataSource', meta.metadataSource)
@@ -498,7 +499,7 @@ export function mergeDocs(docs: SyncDoc[], ctx: { deviceId: string; now: number 
 
 const META_KEYS = [
   'title', 'author', 'format', 'fileName', 'description', 'language', 'isbn', 'publisher',
-  'publishedAt', 'originalTitle', 'originalAuthor', 'metadataSource',
+  'publishedAt', 'originalTitle', 'originalAuthor', 'metadataSource', 'doubanRating',
   'tags', 'addedAt', 'kind', 'source', 'pinnedAt',
 ] as const
 /** 可选字符串字段: 合并结果里去掉了就写空串 (空串规范化后等同缺省) */
