@@ -52,6 +52,7 @@ const emit = defineEmits<{
   longPress: []
   /** 书籍信息 */
   info: []
+  author: [value: string]
 }>()
 
 const progress = computed(() => {
@@ -203,7 +204,7 @@ function onKeydown(e: KeyboardEvent) {
       <svg v-if="book.pinnedAt" class="pinned-mark" viewBox="0 0 24 24" width="12" height="12" :aria-label="t('library.pin')"><path fill="currentColor" d="M14.6 2.6a2 2 0 0 1 2.83 0l4 4a2 2 0 0 1 0 2.82l-3.18 3.18.35 2.47a2 2 0 0 1-.56 1.7l-1.1 1.1a1 1 0 0 1-1.42 0L11.6 13.9l-5.9 5.9a1 1 0 0 1-1.4-1.42l5.88-5.89-3.95-3.95a1 1 0 0 1 0-1.41l1.1-1.1a2 2 0 0 1 1.7-.57l2.47.35 3.1-3.2z"/></svg><span v-if="book.cloudHash" class="cloud-mark" :title="t('library.cloudBadge')"><svg viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 13v8m-4-4 4 4 4-4M4.4 15.3A7 7 0 1 1 15.7 8h1.8a4.5 4.5 0 0 1 2.4 8.3"/></svg></span>{{ displayTitle }}
     </div>
     <div class="meta">
-      <span class="meta-text"><svg v-if="!compact && book.noSync" class="meta-private" viewBox="0 0 24 24" width="11" height="11" :aria-label="t('library.privateBadge')"><path fill="currentColor" d="M12 2a5 5 0 0 1 5 5v3h1a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2v-8a2 2 0 0 1 2-2h1V7a5 5 0 0 1 5-5zm0 2a3 3 0 0 0-3 3v3h6V7a3 3 0 0 0-3-3z"/></svg><template v-if="metaProgress"><span :class="{ 'meta-done': progress != null && progress >= 99 }">{{ metaProgress }}</span><template v-if="metaAuthor"> · </template></template>{{ metaAuthor }}<template v-if="!metaProgress && !metaAuthor">{{ t('library.unread') }}</template></span>
+      <span class="meta-text"><svg v-if="!compact && book.noSync" class="meta-private" viewBox="0 0 24 24" width="11" height="11" :aria-label="t('library.privateBadge')"><path fill="currentColor" d="M12 2a5 5 0 0 1 5 5v3h1a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2v-8a2 2 0 0 1 2-2h1V7a5 5 0 0 1 5-5zm0 2a3 3 0 0 0-3 3v3h6V7a3 3 0 0 0-3-3z"/></svg><template v-if="metaProgress"><span :class="{ 'meta-done': progress != null && progress >= 99 }">{{ metaProgress }}</span><template v-if="metaAuthor"> · </template></template><button v-if="metaAuthor && book.author" type="button" class="author-link" @click.stop="emit('author', book.author)">{{ metaAuthor }}</button><template v-else>{{ metaAuthor }}</template><template v-if="!metaProgress && !metaAuthor">{{ t('library.unread') }}</template></span>
       <button
         v-if="!selectable"
         ref="moreEl"
@@ -683,6 +684,8 @@ function onKeydown(e: KeyboardEvent) {
 .meta-more:active {
   background: var(--surface-3);
 }
+.author-link { border: 0; padding: 0; color: inherit; background: transparent; cursor: pointer; font: inherit; }
+.author-link:hover { color: var(--brand); text-decoration: underline; }
 .meta-more:focus-visible {
   outline: 2px solid var(--brand);
   outline-offset: 1px;

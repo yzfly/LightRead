@@ -11,6 +11,14 @@ export interface BookMeta {
   id: string
   title: string
   author: string
+  /** Optional bibliographic metadata edited in Book info. */
+  isbn?: string
+  publisher?: string
+  publishedAt?: string
+  originalTitle?: string
+  originalAuthor?: string
+  metadataSource?: string
+  metadataUpdatedAt?: number
   format: BookFormat
   fileName: string
   description?: string

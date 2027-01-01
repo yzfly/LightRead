@@ -1315,6 +1315,7 @@ async function batchClearTags() {
         @open-window="openBookWindow(book)"
         @menu="menuBookId = book.id"
         @info="infoBookId = book.id"
+        @author="keyword = $event"
         @long-press="onLongPress(book)"
         @remove="removeBook(book)"
         @toggle-select="toggleSelect(book.id)"
@@ -1484,7 +1485,7 @@ async function batchClearTags() {
 
     <BookRemovalDialog v-if="pendingRemoval.length" :books="pendingRemoval" :paper="paperMode"
       @removed="selectedIds.delete($event)" @close="pendingRemoval = []" />
-    <BookInfoDialog v-if="infoBookId" :book-id="infoBookId" @close="infoBookId = ''" />
+    <BookInfoDialog v-if="infoBookId" :book-id="infoBookId" @close="infoBookId = ''" @author="keyword = $event; infoBookId = ''" />
 
     <!-- 手机: 批量「更多」 -->
     <AppModal v-if="batchMoreSheet" :title="t('library.selectedCount', { count: selectedIds.size })" @close="batchMoreSheet = false">

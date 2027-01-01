@@ -20,9 +20,11 @@ import { readingRestartOf } from '../services/readingRestart'
 import { bookReadingSummary } from '../services/readingStats'
 import { bookFileSize, cachedBookStats, confirmClearReading, loadBookStats, type StatsState } from '../services/bookInfo'
 import { countKind, estimateSecondsLeft, formatBytes, formatCount, formatPublished, type BookTextStats } from '../services/bookInfoCore'
+import { doubanSearchUrl } from '../services/booklists'
+import { openDownload } from '../services/updater'
 
 const props = defineProps<{ bookId: string }>()
-const emit = defineEmits<{ close: [] }>()
+const emit = defineEmits<{ close: []; author: [value: string] }>()
 
 const library = useLibrary()
 const settings = useSettings()
@@ -37,6 +39,34 @@ const reading = ref({ seconds: 0, days: 0 })
 /** 删过阅读记录: 本机记得删除时的进度就从那里算起, 否则 (别的设备删的) 不按本人速度估算 */
 const restartFrom = ref<number | null | undefined>(readingRestartOf(props.bookId))
 const annotations = ref<AnnotationRec[]>()
+const editing = ref(false)
+const saving = ref(false)
+const draft = ref({ author: '', isbn: '', publisher: '', publishedAt: '', tags: '' })
+
+function beginEdit() {
+  const b = book.value
+  if (!b) return
+  draft.value = { author: b.author, isbn: b.isbn ?? '', publisher: b.publisher ?? '', publishedAt: b.publishedAt ?? '', tags: b.tags.join(', ') }
+  editing.value = true
+}
+async function saveMetadata() {
+  const b = book.value
+  if (!b || saving.value) return
+  saving.value = true
+  try {
+    await library.updateBook(b.id, {
+      author: draft.value.author.trim(), isbn: draft.value.isbn.trim() || undefined,
+      publisher: draft.value.publisher.trim() || undefined, publishedAt: draft.value.publishedAt.trim() || undefined,
+      tags: [...new Set(draft.value.tags.split(/[,，]/).map(v => v.trim()).filter(Boolean))], metadataUpdatedAt: Date.now(),
+    })
+    editing.value = false
+  } finally { saving.value = false }
+}
+function openDouban() {
+  const b = book.value
+  if (!b) return
+  void openDownload(doubanSearchUrl(b.title, b.author)).catch(() => {})
+}
 
 async function loadReading() {
   try {
@@ -159,6 +189,10 @@ const bookRows = computed(() => {
   if (s?.publisher) rows.push([t('bookInfo.publisher'), s.publisher])
   const published = formatPublished(s?.published)
   if (published) rows.push([t('bookInfo.published'), published])
+  if (b.publisher && !s?.publisher) rows.push([t('bookInfo.publisher'), b.publisher])
+  if (b.publishedAt && !s?.published) rows.push([t('bookInfo.published'), b.publishedAt])
+  if (b.isbn) rows.push([t('bookInfo.isbn'), b.isbn])
+  if (b.tags.length) rows.push([t('bookInfo.tags'), b.tags.join(' · ')])
   rows.push([t('bookInfo.added'), fmtDate(b.addedAt)])
   if (b.source) rows.push([t('bookInfo.source'), b.source])
   return rows
@@ -180,6 +214,22 @@ async function clearRecords() {
     @close="emit('close')"
   >
     <div class="book-info">
+      <section class="metadata-editor group">
+        <div class="metadata-heading"><h3>{{ t('bookInfo.metadata') }}</h3><button v-if="!editing" type="button" class="btn btn-ghost btn-sm" @click="beginEdit">{{ t('bookInfo.editMetadata') }}</button></div>
+        <button v-if="!editing && book.author" type="button" class="author-link" @click="emit('author', book.author)">{{ book.author }} · {{ t('bookInfo.findAuthorBooks') }}</button>
+        <form v-if="editing" class="metadata-form" @submit.prevent="saveMetadata">
+          <label>{{ t('bookInfo.author') }}<input v-model="draft.author" class="input" /></label>
+          <label>{{ t('bookInfo.publisher') }}<input v-model="draft.publisher" class="input" /></label>
+          <label>{{ t('bookInfo.published') }}<input v-model="draft.publishedAt" class="input" placeholder="YYYY-MM-DD" /></label>
+          <label>{{ t('bookInfo.isbn') }}<input v-model="draft.isbn" class="input" /></label>
+          <label>{{ t('bookInfo.tags') }}<input v-model="draft.tags" class="input" :placeholder="t('bookInfo.tagsHint')" /></label>
+          <div class="metadata-actions"><button type="submit" class="btn btn-primary btn-sm" :disabled="saving">{{ t('common.save') }}</button><button type="button" class="btn btn-ghost btn-sm" @click="editing = false">{{ t('common.cancel') }}</button></div>
+        </form>
+        <div v-if="!editing" class="metadata-external">
+          <button type="button" class="btn btn-ghost btn-sm" @click="openDouban">{{ t('bookInfo.douban') }}</button>
+          <span>{{ t('bookInfo.doubanHint') }}</span>
+        </div>
+      </section>
       <TextCoverEditor v-if="book.format === 'txt'" :book="book" />
       <div class="summary">
         <div class="cell">
@@ -243,6 +293,12 @@ async function clearRecords() {
   border-radius: var(--radius);
   background: var(--surface-2);
 }
+.metadata-heading { display:flex; align-items:center; justify-content:space-between; gap:var(--space-3); }
+.author-link { border:0; padding:0; background:transparent; color:var(--brand); text-align:left; cursor:pointer; }
+.metadata-form { display:grid; gap:var(--space-3); }
+.metadata-form label { display:grid; gap:var(--space-1); color:var(--text-2); font-size:var(--fs-caption); }
+.metadata-actions { display:flex; gap:var(--space-2); justify-content:flex-end; }
+.metadata-external { display:flex; align-items:center; gap:var(--space-2); color:var(--text-3); font-size:var(--fs-caption); }
 .cell {
   display: flex;
   flex-direction: column;
