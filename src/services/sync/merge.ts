@@ -88,6 +88,12 @@ export function bookMetaFrom(meta: BookMeta): BookMetaVal {
   }
   setOpt(v, 'description', meta.description)
   setOpt(v, 'language', meta.language)
+  setOpt(v, 'isbn', meta.isbn)
+  setOpt(v, 'publisher', meta.publisher)
+  setOpt(v, 'publishedAt', meta.publishedAt)
+  setOpt(v, 'originalTitle', meta.originalTitle)
+  setOpt(v, 'originalAuthor', meta.originalAuthor)
+  setOpt(v, 'metadataSource', meta.metadataSource)
   setOpt(v, 'source', meta.source)
   return v
 }
@@ -491,11 +497,14 @@ export function mergeDocs(docs: SyncDoc[], ctx: { deviceId: string; now: number 
 // ---- 落地到本地 ----
 
 const META_KEYS = [
-  'title', 'author', 'format', 'fileName', 'description', 'language',
+  'title', 'author', 'format', 'fileName', 'description', 'language', 'isbn', 'publisher',
+  'publishedAt', 'originalTitle', 'originalAuthor', 'metadataSource',
   'tags', 'addedAt', 'kind', 'source', 'pinnedAt',
 ] as const
 /** 可选字符串字段: 合并结果里去掉了就写空串 (空串规范化后等同缺省) */
-const OPTIONAL_STR = new Set<string>(['description', 'language', 'source'])
+const OPTIONAL_STR = new Set<string>([
+  'description', 'language', 'isbn', 'publisher', 'publishedAt', 'originalTitle', 'originalAuthor', 'metadataSource', 'source',
+])
 const PROGRESS_KEYS = ['location', 'progress', 'lastReadAt'] as const
 
 type BookPatch = Extract<ApplyOp, { op: 'updateBook' }>['patch']

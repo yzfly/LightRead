@@ -250,6 +250,12 @@ function newBookMeta(meta: BookMetaVal, progress: ProgressVal, readingSeconds: n
   }
   if (meta.description !== undefined) out.description = meta.description
   if (meta.language !== undefined) out.language = meta.language
+  if (meta.isbn !== undefined) out.isbn = meta.isbn
+  if (meta.publisher !== undefined) out.publisher = meta.publisher
+  if (meta.publishedAt !== undefined) out.publishedAt = meta.publishedAt
+  if (meta.originalTitle !== undefined) out.originalTitle = meta.originalTitle
+  if (meta.originalAuthor !== undefined) out.originalAuthor = meta.originalAuthor
+  if (meta.metadataSource !== undefined) out.metadataSource = meta.metadataSource
   if (meta.source !== undefined) out.source = meta.source
   if (meta.pinnedAt) out.pinnedAt = meta.pinnedAt
   if (progress.location !== undefined) out.location = progress.location

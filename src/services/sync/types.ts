@@ -26,6 +26,12 @@ export interface BookMetaVal {
   fileName: string
   description?: string
   language?: string
+  isbn?: string
+  publisher?: string
+  publishedAt?: string
+  originalTitle?: string
+  originalAuthor?: string
+  metadataSource?: string
   tags: string[]
   addedAt: number
   kind: 'book' | 'paper'
