@@ -1197,7 +1197,8 @@ test('MiMo chunks fit a slow link, and a busy service is retried with backoff', 
   const { onlineRetryPolicy, synthWithRetry } = await import('../src/services/listenRecovery.ts')
   // MiMo answers when the whole chunk is done, and the phone fetches two at a time: about 30 seconds of speech each
   assert.ok(cloudChunkProfile({ cloudTtsProvider: 'mimo' }).max / WEIGHT_PER_SECOND < 35)
-  assert.match(read('src-tauri/src/cloud_tts.rs'), /"audio": \{ "format": "mp3", "voice": req\.voice \}/)
+  assert.match(read('src-tauri/src/cloud_tts.rs'), /"audio": \{ "format": "pcm16", "voice": req\.voice \}/)
+  assert.match(read('src-tauri/src/cloud_tts.rs'), /"stream": true/)
   const policy = onlineRetryPolicy({ kind: 'cloud', retryable: isTransientCloudError })
   const run = async (code, times) => {
     let calls = 0

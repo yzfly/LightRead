@@ -95,8 +95,8 @@ fn minimax_body(req: &CloudTtsRequest) -> Value {
     })
 }
 
-/// MP3 is about 7 times smaller than the WAV MiMo also offers. As base64 WAV one second of speech is 64 KB, more than
-/// a phone on a slow route downloads in a second, so listening always ran dry (measured on a K30, 2026-12-26).
+/// MiMo's low-latency stream keeps a long-lived phone connection active while the model produces a chunk. The
+/// stream is PCM16LE at 24 kHz, which we wrap as WAV before handing it back to the WebView.
 fn mimo_body(req: &CloudTtsRequest) -> Value {
     json!({
         "model": req.model.as_deref().unwrap_or("mimo-v2.5-tts"),
@@ -104,43 +104,13 @@ fn mimo_body(req: &CloudTtsRequest) -> Value {
             { "role": "user", "content": "请自然、清晰地朗读下面的文字。" },
             { "role": "assistant", "content": req.text },
         ],
-        "audio": { "format": "mp3", "voice": req.voice },
-        "stream": false,
+        "audio": { "format": "pcm16", "voice": req.voice },
+        "stream": true,
     })
 }
 
 fn is_wav(bytes: &[u8]) -> bool {
     bytes.len() > 44 && bytes.starts_with(b"RIFF") && &bytes[8..12] == b"WAVE"
-}
-
-fn is_mp3(bytes: &[u8]) -> bool {
-    bytes.starts_with(b"ID3") || (bytes.len() > 4 && bytes[0] == 0xff && bytes[1] & 0xe0 == 0xe0)
-}
-
-/// Decode speech (mono; stereo is mixed down) so that its speed can be changed on the device
-fn mp3_to_wav(bytes: &[u8]) -> Option<Vec<u8>> {
-    let mut decoder = nanomp3::Decoder::new();
-    let mut pcm = [0f32; nanomp3::MAX_SAMPLES_PER_FRAME];
-    let mut samples: Vec<i16> = Vec::new();
-    let mut sample_rate = 0;
-    let mut rest = bytes;
-    while !rest.is_empty() {
-        let (used, frame) = decoder.decode(rest, &mut pcm);
-        if let Some(frame) = frame {
-            let channels = frame.channels.num() as usize;
-            sample_rate = frame.sample_rate;
-            samples.extend(
-                pcm[..frame.samples_produced * channels]
-                    .chunks_exact(channels)
-                    .map(|c| (c.iter().sum::<f32>() / channels as f32 * 32767.0).clamp(-32768.0, 32767.0) as i16),
-            );
-        }
-        if used == 0 {
-            break;
-        }
-        rest = &rest[used.min(rest.len())..];
-    }
-    (!samples.is_empty() && sample_rate > 0).then(|| stretch::write_wav(&samples, sample_rate))
 }
 
 fn custom_endpoint(req: &CloudTtsRequest) -> Result<reqwest::Url, String> {
@@ -159,14 +129,24 @@ fn custom_body(req: &CloudTtsRequest) -> Value {
     json!({"model": req.model.as_deref().unwrap_or("tts-1"), "input": req.text, "voice": req.voice, "response_format": "wav", "speed": req.rate.clamp(0.5, 2.0)})
 }
 
-fn mimo_audio(body: &[u8]) -> Result<Vec<u8>, String> {
-    let value: Value = serde_json::from_slice(body).map_err(|e| fail("bad_response", format!("JSON: {e}")))?;
-    let data = value["choices"][0]["message"]["audio"]["data"].as_str()
-        .ok_or_else(|| fail("bad_response", "MiMo 未返回音频"))?;
-    let bytes = base64::engine::general_purpose::STANDARD.decode(data)
-        .map_err(|e| fail("bad_response", format!("MiMo 音频 base64 无效: {e}")))?;
-    if bytes.is_empty() { return Err(fail("bad_response", "MiMo 返回空音频")); }
-    Ok(bytes)
+/// Parse MiMo's SSE stream. Each audio delta is base64 PCM16LE mono at 24 kHz.
+fn mimo_stream_audio(body: &[u8]) -> Result<Vec<u8>, String> {
+    let mut samples = Vec::new();
+    for line in body.split(|b| *b == b'\n') {
+        let line = line.strip_suffix(b"\r").unwrap_or(line);
+        let Some(payload) = line.strip_prefix(b"data:") else { continue };
+        let payload = payload.trim_ascii();
+        if payload.is_empty() || payload == b"[DONE]" { continue }
+        let value: Value = serde_json::from_slice(payload)
+            .map_err(|e| fail("bad_response", format!("MiMo 流式 JSON 无效: {e}")))?;
+        let Some(data) = value["choices"][0]["delta"]["audio"]["data"].as_str() else { continue };
+        let bytes = base64::engine::general_purpose::STANDARD.decode(data)
+            .map_err(|e| fail("bad_response", format!("MiMo 音频 base64 无效: {e}")))?;
+        if bytes.len() % 2 != 0 { return Err(fail("bad_response", "MiMo PCM 音频长度无效")); }
+        samples.extend(bytes.chunks_exact(2).map(|c| i16::from_le_bytes([c[0], c[1]])));
+    }
+    if samples.is_empty() { return Err(fail("bad_response", "MiMo 未返回音频")); }
+    Ok(stretch::write_wav(&samples, 24_000))
 }
 
 fn minimax_audio(body: &[u8]) -> Result<Vec<u8>, String> {
@@ -490,19 +470,8 @@ async fn synthesize_at(req: &CloudTtsRequest, base: Option<&str>, cache: Option<
             if let Some(error) = status_error(status, "") {
                 return Err(error);
             }
-            let audio = mimo_audio(&bytes)?;
-            let rate = req.rate.clamp(0.5, 2.0) as f32;
-            if is_wav(&audio) {
-                return Ok(stretch::stretch_wav(audio, rate));
-            }
-            if !is_mp3(&audio) {
-                return Err(fail("bad_response", "invalid MiMo audio"));
-            }
-            if (rate - 1.0).abs() < 0.02 {
-                return Ok(audio);
-            }
-            let wav = mp3_to_wav(&audio).ok_or_else(|| fail("bad_response", "invalid MiMo MP3"))?;
-            Ok(stretch::stretch_wav(wav, rate))
+            let audio = mimo_stream_audio(&bytes)?;
+            Ok(stretch::stretch_wav(audio, req.rate.clamp(0.5, 2.0) as f32))
         }
         "custom" => {
             let endpoint = custom_endpoint(req)?;
@@ -562,7 +531,7 @@ async fn synthesize_at(req: &CloudTtsRequest, base: Option<&str>, cache: Option<
     }
 }
 
-/// 合成一段文本, 返回音频字节流 (MiniMax / 豆包是 mp3, 百炼是 wav, MiMo 原速是 mp3、变速后是 wav)
+/// 合成一段文本, 返回音频字节流 (MiniMax / 豆包是 mp3, 百炼 / MiMo 是 wav)
 #[tauri::command]
 pub async fn cloud_tts_synthesize(app: tauri::AppHandle, request: CloudTtsRequest) -> Result<tauri::ipc::Response, String> {
     let cache = crate::local_llm::cloud_speech_cache_dir(&app).ok();
@@ -707,6 +676,12 @@ mod tests {
         stretch::write_wav(samples, 24_000)
     }
 
+    fn mimo_stream(samples: &[i16]) -> String {
+        let bytes: Vec<u8> = samples.iter().flat_map(|s| s.to_le_bytes()).collect();
+        let data = base64::engine::general_purpose::STANDARD.encode(bytes);
+        format!("data: {}\n\ndata: [DONE]\n", json!({"choices":[{"delta":{"audio":{"data":data}}}]}))
+    }
+
     /// 回环服务按顺序各答一个请求: 合成请求的响应里带着下一个服务 (音频地址) 的地址
     async fn serve_bailian(audio: Vec<u8>) -> (String, tokio::task::JoinHandle<String>, tokio::task::JoinHandle<String>) {
         let (audio_base, audio_seen) = serve_bytes("200 OK", audio).await;
@@ -826,12 +801,11 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn mimo_request_and_local_speed() {
+    async fn mimo_request_on_the_wire_and_local_speed() {
         let mut req = request("mimo");
         req.model = None;
         req.rate = 2.0;
-        let data = base64::engine::general_purpose::STANDARD.encode(wav(&vec![1; 24000]));
-        let reply = json!({"choices":[{"message":{"audio":{"data":data}}}]}).to_string();
+        let reply = mimo_stream(&vec![1; 24_000]);
         let (base, seen) = serve_once("200 OK", reply).await;
         let output = synthesize_at(&req, Some(&base), None).await.unwrap();
         let (hz, samples) = stretch::parse_wav(&output).unwrap();
@@ -845,29 +819,31 @@ mod tests {
         let payload: Value = serde_json::from_str(body).unwrap();
         assert_eq!(payload["model"], "mimo-v2.5-tts");
         assert_eq!(payload["audio"]["voice"], req.voice);
-        assert_eq!(payload["audio"]["format"], "mp3");
+        assert_eq!(payload["audio"]["format"], "pcm16");
+        assert_eq!(payload["stream"], true);
         assert_eq!(payload["messages"][1]["content"], req.text);
     }
 
-    /// testdata/mimo-hello.mp3: MiMo reading the app's own preview sentence
+    /// MiMo can split a stream into multiple SSE audio deltas. They must join in order before speed changes.
     #[tokio::test]
-    async fn mimo_mp3_passes_through_and_changes_speed() {
-        let mp3 = include_bytes!("testdata/mimo-hello.mp3").to_vec();
-        let data = base64::engine::general_purpose::STANDARD.encode(&mp3);
-        let reply = json!({"choices":[{"message":{"audio":{"data":data}}}]}).to_string();
+    async fn mimo_stream_chunks_join_and_change_speed() {
+        let samples = vec![1i16; 24_000];
+        let bytes: Vec<u8> = samples.iter().flat_map(|s| s.to_le_bytes()).collect();
+        let first = base64::engine::general_purpose::STANDARD.encode(&bytes[..bytes.len() / 2]);
+        let second = base64::engine::general_purpose::STANDARD.encode(&bytes[bytes.len() / 2..]);
+        let reply = format!("data: {}\n\ndata: {}\n\ndata: [DONE]\n",
+            json!({"choices":[{"delta":{"audio":{"data":first}}}]}),
+            json!({"choices":[{"delta":{"audio":{"data":second}}}]}));
         let mut req = request("mimo");
         req.rate = 1.0;
         let (base, _) = serve_once("200 OK", reply.clone()).await;
-        assert_eq!(synthesize_at(&req, Some(&base), None).await.unwrap(), mp3);
-        let (hz, normal) = stretch::parse_wav(&mp3_to_wav(&mp3).unwrap()).unwrap();
+        let (hz, normal) = stretch::parse_wav(&synthesize_at(&req, Some(&base), None).await.unwrap()).unwrap();
         assert_eq!(hz, 24000);
-        assert!((8..30).contains(&(normal.len() / 24000)), "{} samples", normal.len());
-        assert!(normal.iter().any(|s| s.unsigned_abs() > 3000), "not silence");
+        assert_eq!(normal, samples);
         req.rate = 1.5;
         let (base, _) = serve_once("200 OK", reply).await;
         let (_, fast) = stretch::parse_wav(&synthesize_at(&req, Some(&base), None).await.unwrap()).unwrap();
         assert!((normal.len() as f32 / fast.len() as f32 - 1.5).abs() < 0.1);
-        assert!(mp3_to_wav(b"\xff\xfb").is_none());
     }
 
     #[test]
