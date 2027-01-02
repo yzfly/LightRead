@@ -14,7 +14,8 @@
 | **上传 (同步 / 互传)** | `http_upload.rs` | 从磁盘流式上传, 显式 Content-Length, `http_upload_file` 带进度 |
 | **拖入 / 选择文件夹与本地文件导入** | `library_import.rs`（`folder_scan.rs` 保留兼容接口） | 原生拖放路径批量扫描，递归目录、重叠路径去重、错误与深度限制反馈；Rust 直接复制到书库暂存区，索引失败清理；不再从 JS 整本回写 |
 | **CBR → CBZ (桌面)** | `comic.rs` | 导入时 UnRAR 原生解包一次 (顺带取封面), store CBZ 缓存在 `books/<id>.cbr.cbz`, 打开直接读缓存; 删书一并删除; 移动端 / 网页仍用 unrar wasm |
-| **TXT (正文) → EPUB (桌面)** | `txt_epub.rs` | 解码 / 分章 / 段落还原 / XHTML / 打包与前端 `convertToEpub` 逐字节一致 (`testdata/txt-epub-golden.json` 10 组样本, `scripts/gen-txt-epub-golden.mjs` 重新生成); 转换一次缓存为 `<书文件>.v<版式>.epub`, 版式变化自动失效; 代码视图 TXT / Markdown / HTML 仍在前端 (marked / DOMParser) |
+| **TXT (正文) → EPUB (桌面)** | `txt_epub.rs` | 解码 / 分章 / 段落还原 / XHTML / 打包与前端 `convertToEpub` 逐字节一致 (`testdata/txt-epub-golden.json` 15 组样本, `scripts/gen-txt-epub-golden.mjs` 重新生成); 转换一次缓存为 `<书文件>.v<版式>.epub`, 版式变化自动失效; Markdown / HTML 仍在前端 (marked / DOMParser) |
+| **Source code, logs and other plain text (desktop)** | `plain_text.rs` | Recognises text by name and content before a file is read, and lays out the code view exactly as `plainText.ts` does; cached together with TXT |
 | **导入 EPUB 元数据 + 封面 (桌面)** | `epub_meta.rs` | 与 foliate getMetadata / 封面查找 + importer flattenMeta 一致 (`testdata/epub-meta-golden.json` 12 组, `scripts/gen-epub-meta-golden.mjs` 用 foliate 生成); 有意不复刻 foliate 对缺失封面文件返回 4 字节垃圾 Blob 的问题; 失败退回 foliate |
 | **中文分词核心 cutHan (全平台, WebAssembly)** | `wasm/zh-segment` → `src/wasm/zh_segment.wasm` (26 KB) | 页面 (仿生阅读) 与重点词 Worker 同步调用, 不走 IPC; 词表代价由 JS 传入, 与 JS 逐位一致 (4.7 万段 × 3 种阈值, 及分词→新词发现→全书统计→打分整条管线), 约 2.5–3× 快; 不支持 wasm 时回退 JS (`npm run test:zh-segment-wasm`, `scripts/build-zh-segment-wasm.sh`) |
 | **在线语音 Sec-MS-GEC v2** | `edge_tts.rs` + `mobile/edge_gec.rs` | 桌面与 App 共用 (v1 已被 403) |
@@ -28,7 +29,7 @@
 |---|---|---|
 | 阅读引擎 (foliate EPUB/MOBI/AZW3/FB2/CBZ, MuPDF / PDFium wasm, djvu.js) | 渲染在 WebView 内, 必须拿到字节; 原生只会多一次 IPC | 留在 JS |
 | PDF 原生渲染 | 账本: 每页成本 clear ~5 ms、MuPDF run ~15 ms、putImageData ~16 ms、合成 Commit ~80 ms。原生只能替代「run」, 却要把 DPR 2 下 ~20 MB RGBA/页经 IPC 送回再 putImageData | 收益上限 <15 ms/页且很可能为负; 真正的方向是 Worker + OffscreenCanvas, 不是 Rust |
-| Markdown / HTML / 代码视图 TXT → EPUB | 依赖 marked 与 DOMParser 生成良构 XHTML; 正文 TXT 已原生 (见上) | 留在 JS |
+| Markdown / HTML → EPUB | 依赖 marked 与 DOMParser 生成良构 XHTML; 正文 TXT 已原生 (见上) | 留在 JS |
 | 导入元数据 PDF | PDFium wasm 打开 69 MB / 600 页: 热 112–118 ms (首次含 wasm 初始化 ~500 ms) + 封面 6–14 ms | 不做 |
 | 书源 / 链接下载 | 桌面 `fetchRemote` 已是 plugin-http (Rust reqwest); 元数据仍需字节 | 不做 |
 | MOBI/AZW3 → EPUB | 依赖 foliate 的 MOBI/KF8 解析与 DOM 改写; Rust 版等于再写一套 PalmDoc/HUFF-CDIC/KF8 解码 + HTML 重写, 而阅读 MOBI 仍要 foliate; 用户主动触发, 已分片让出主线程 | 不做 |

@@ -93,7 +93,8 @@ async function drainOpenFiles(router: Router) {
           if (!result.ok || !result.bookId) throw new Error(result.error)
           opened.push(result.bookId)
         } catch (error: any) {
-          toast(`${name}: ${error?.message ?? error}`, 'error', 6000)
+          const message = error === 'unsupported-file' ? t('library.importUnsupported') : error?.message ?? error
+          toast(`${name}: ${message}`, 'error', 6000)
         }
       }
       if (attachments.length) sharedWish.value = attachments

@@ -53,13 +53,38 @@ export const EXTRA_OPEN_MIME_TYPES = [
   'image/vnd.djvu',
   'image/x-djvu',
   'text/x-markdown',
+  // Source code, data and logs. Keep the application types in step with TEXT_MIME_TYPES in src/services/plainText.ts
+  'text/*',
+  'application/json',
+  'application/ld+json',
+  'application/x-ndjson',
+  'application/x-ipynb+json',
+  'application/xml',
+  'application/yaml',
+  'application/x-yaml',
+  'application/toml',
+  'application/javascript',
+  'application/x-javascript',
+  'application/typescript',
+  'video/mp2t',
+  'application/sql',
+  'application/x-sql',
+  'application/x-sh',
+  'application/x-csh',
+  'application/x-httpd-php',
+  'application/x-tex',
+  'application/x-latex',
+  'application/x-subrip',
+  'application/rls-services+xml',
 ]
 const OPEN_FILTER_MARK = '<!-- lightread-open-with -->'
 
 function patchOpenWith(xml) {
   if (xml.includes(OPEN_FILTER_MARK)) {
-    if (xml.includes('android:mimeType="image/webp"')) return xml
-    xml = xml.replace(/<!-- lightread-open-with -->[\s\S]*?<\/intent-filter>/, '')
+    const current = [...EXTRA_OPEN_MIME_TYPES, 'image/webp'].every(type => xml.includes(`android:mimeType="${type}"`))
+    if (current) return xml
+    // Older projects have one or two of our filters after the mark; Tauri's own follow a comment
+    xml = xml.replace(/<!-- lightread-open-with -->(?:\s*<intent-filter>[\s\S]*?<\/intent-filter>)+/, '')
   }
   const activity = xml.match(/<activity\b[^>]*android:name="\.MainActivity"[\s\S]*?<\/activity>/)
   if (!activity) throw new Error('AndroidManifest.xml 缺少 .MainActivity')

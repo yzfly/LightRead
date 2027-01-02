@@ -994,7 +994,7 @@ async function batchClearTags() {
       </div>
       <!-- 手机端换行点: 标题+今日+添加 一行, 搜索一行 (排序 / 选择在书格上方的列表标题里) -->
       <span class="row-break" aria-hidden="true" />
-      <input ref="fileInput" type="file" multiple :accept="ACCEPT_READABLE" hidden @change="onPick" />
+      <input ref="fileInput" type="file" multiple :accept="touchPrimary ? ACCEPT_READABLE : undefined" hidden @change="onPick" />
       <!-- 选文件夹: 不带 multiple, e2e 的 input[type=file][multiple] 仍只指向上面的文件输入框 -->
       <input v-if="folderSupported" ref="folderInput" type="file" webkitdirectory hidden data-folder-input @change="onFolderPick" />
     </header>

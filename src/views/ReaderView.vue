@@ -26,7 +26,6 @@ import { useLibrary } from '../stores/library'
 import { isTextLike } from '../services/format'
 import { convertToEpub, TEXT_EPUB_LAYOUT } from '../services/textToEpub'
 import { restoreReaderLocation } from '../services/restoreReaderLocation'
-import { textViewForBook } from '../services/plainText'
 import { tapZone, turnDirection, zoneTurn, type TurnInput } from '../services/readerTapZone'
 import { getReaderCSS, resolveReaderColors, resolveReaderTheme, HIGHLIGHT_COLORS, listenMarkStyle, type ListenMarkStyle } from '../services/readerTheme'
 import { drawHighlight, storedHighlightStyle, type HighlightStyle } from '../services/highlightStyle'
@@ -3339,9 +3338,9 @@ onMounted(async () => {
       pdfBook = await ebook.open(await storage.getBookFile(bookId))
       if (!pdfBook) return
     } else if (isTextLike(meta.value.format)) {
-      // 桌面正文类 TXT: 原生转换一次并缓存 (src-tauri/src/txt_epub.rs, 与 convertToEpub 逐字节一致);
-      // 代码视图 TXT、Markdown、HTML 与其它平台在前端转换
-      const native = meta.value.format === 'txt' && textViewForBook(meta.value.fileName) === 'prose'
+      // Desktop TXT, source code included: converted once by Rust and cached (src-tauri/src/txt_epub.rs, the same
+      // output as convertToEpub). Markdown, HTML and the other platforms are converted here
+      const native = meta.value.format === 'txt'
         ? await storage.getTextEpub?.(bookId)
         : undefined
       const { epub, styledHtml: styled } = native ? { epub: native, styledHtml: false }

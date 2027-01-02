@@ -4,9 +4,10 @@ import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import {
   codeChapters, cleanControlChars, detectReadableFormat, formatLabelOf, looksLikeText, plainTextLabel,
-  prettyJsonIfMinified, textViewForBook, textViewOf,
+  ACCEPT_READABLE, isPlainTextType, prettyJsonIfMinified, TEXT_MIME_TYPES, textViewForBook, textViewOf,
 } from '../src/services/plainText.ts'
 import { detectFormat } from '../src/services/format.ts'
+import { EXTRA_OPEN_MIME_TYPES, patchManifest } from './patch-android-project.mjs'
 
 const bytes = s => new TextEncoder().encode(s)
 
@@ -82,4 +83,27 @@ test('代码视图: 每行一个 li, 转义, 行号续接', () => {
 
   const [empty] = codeChapters('', 'empty.json')
   assert.equal((empty.html.match(/<li>/g) ?? []).length, 1)
+})
+
+test('text under an application/* type can be picked and opened on Android', () => {
+  const accept = ACCEPT_READABLE.split(',')
+  for (const type of ['text/*', ...TEXT_MIME_TYPES]) {
+    assert.ok(accept.includes(type), type)
+    assert.ok(EXTRA_OPEN_MIME_TYPES.includes(type), `patch-android-project.mjs: ${type}`)
+  }
+})
+
+test('an Android project patched by an older version gets the new types once, and keeps other filters', () => {
+  const fresh = '<manifest>\n    <queries>\n    </queries>\n    <application>\n        <activity android:name=".MainActivity">\n            <!-- tauri -->\n            <intent-filter><data android:mimeType="application/pdf" /></intent-filter>\n        </activity>\n        <provider android:name="androidx.core.content.FileProvider" android:authorities="${applicationId}.fileprovider" />\n    </application>\n</manifest>\n'
+  const now = patchManifest(fresh)
+  const old = now.replace(/\n.*mimeType="text\/\*".*/, '')
+  assert.notEqual(old, now)
+  const upgraded = patchManifest(old)
+  for (const type of ['text/*', 'image/webp', 'application/pdf']) assert.equal(upgraded.split(`android:mimeType="${type}"`).length, 2, type)
+  assert.equal(patchManifest(upgraded), upgraded)
+})
+
+test('a link that serves plain text is a file, a web page is not', () => {
+  for (const type of ['text/plain; charset=utf-8', 'text/x-python', 'application/json', 'Application/YAML']) assert.ok(isPlainTextType(type), type)
+  for (const type of ['text/html; charset=utf-8', 'application/xhtml+xml', 'application/octet-stream', 'video/mp2t', '']) assert.ok(!isPlainTextType(type), type)
 })

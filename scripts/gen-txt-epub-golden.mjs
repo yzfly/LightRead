@@ -26,6 +26,12 @@ const cases = [
   ['特殊标题.txt', utf8(`序章\n开场\n番外篇2：后来\n番外\nChapter IV The End\n结束\n第一章${'字'.repeat(41)}\n不是标题\n前言后语\n也不是`)],
   ['空.txt', ''],
   ['a.b 我的书.txt', utf8('第一章 a&b <c> "d"\n\'quote\' & <tag>')],
+  // Code view (src-tauri/src/plain_text.rs)
+  ['main.rs', utf8('\ufefffn main() {\r\n\tlet s = "a & b" < \'c\';\r\n\r\n}\n')],
+  ['app.log', utf8(Array.from({ length: 2500 }, (_, i) => `\x1b[32mINFO\x1b[0m 第 ${i + 1} 行\x07`).join('\n'))],
+  ['data.json', utf8(JSON.stringify({ 名: '轻"阅"\n', list: [1, -2.5, true, null, [], {}], pad: 'x'.repeat(120), deep: [{ a: { b: [] } }] }))],
+  ['Dockerfile', utf8('FROM scratch')],
+  ['empty.py', ''],
 ]
 
 const browser = await chromium.launch()

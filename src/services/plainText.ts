@@ -203,8 +203,27 @@ export function detectReadableFormat(fileName: string): BookFormat | null {
   return detectFormat(fileName) ?? (textViewOf(fileName) ? 'txt' : null)
 }
 
-/** 文件选择框: 书籍扩展名 + 常见文本 MIME (其余文本文件可拖入或用系统「打开方式」) */
-export const ACCEPT_READABLE = ACCEPT + ',text/*,application/json,application/xml,application/x-yaml,application/toml,application/javascript,application/x-sh'
+/**
+ * Text files that systems report under a type other than `text/*` (Android's MimeTypeMap even calls `.ts`
+ * video/mp2t). Used by the file pickers and by the Android "Open with" filter (patch-android-project.mjs).
+ */
+export const TEXT_MIME_TYPES = [
+  'application/json', 'application/ld+json', 'application/x-ndjson', 'application/x-ipynb+json',
+  'application/xml', 'application/yaml', 'application/x-yaml', 'application/toml',
+  'application/javascript', 'application/x-javascript', 'application/typescript', 'video/mp2t',
+  'application/sql', 'application/x-sql', 'application/x-sh', 'application/x-csh', 'application/x-httpd-php',
+  'application/x-tex', 'application/x-latex', 'application/x-subrip', 'application/rls-services+xml',
+] as const
+
+/** Does a Content-Type promise plain text (web pages excluded)? */
+export function isPlainTextType(contentType: string): boolean {
+  const type = contentType.split(';')[0]!.trim().toLowerCase()
+  if (type === 'text/html' || type === 'video/mp2t') return false
+  return type.startsWith('text/') || (TEXT_MIME_TYPES as readonly string[]).includes(type)
+}
+
+/** Picker on touch devices: book extensions and text types. With a mouse the picker shows every file. */
+export const ACCEPT_READABLE = ACCEPT + ',text/*,' + TEXT_MIME_TYPES.join(',')
 
 /**
  * App 的文件选择框。Android 的选择器只认 MIME: wry 把 `.azw3` 这类扩展名查系统 MimeTypeMap, 查不到就丢掉,

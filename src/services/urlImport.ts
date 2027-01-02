@@ -5,7 +5,7 @@
  *  - 文件名与格式从 URL 路径 / Content-Disposition 推断
  */
 import { fetchRemote } from './net'
-import { detectReadableFormat } from './plainText'
+import { detectReadableFormat, isPlainTextType } from './plainText'
 import { importFile, type ImportResult, type MetaOverrides } from './importer'
 import { t } from '../i18n'
 import { isWebpageResponse } from './catalogErrors'
@@ -62,6 +62,8 @@ export async function importFromUrl(
   const download = !!format && (target.hostname === 'raw.githubusercontent.com'
     || /^attachment\b/i.test(res.headers.get('content-disposition') ?? ''))
   const page = !download && (html || !format)
+  // Text under a name we do not know: the importer checks the content
+  const plain = !format && isPlainTextType(type)
   const total = Number(res.headers.get('content-length') ?? 0)
   const chunks: Uint8Array[] = []
   let received = 0
@@ -70,7 +72,7 @@ export async function importFromUrl(
     for (;;) {
       const { done, value } = await reader.read()
       if (done) break
-      if (page && received + value.length > MAX_PAGE_BYTES) {
+      if (page && !plain && received + value.length > MAX_PAGE_BYTES) {
         await reader.cancel()
         throw new Error(t('library.urlNoArticle'))
       }
@@ -100,7 +102,7 @@ export async function importFromUrl(
     if (!article) throw new Error(t('library.urlNoArticle'))
     return importFile(article, t('library.urlSource'), overrides)
   }
-  if (!format) {
+  if (!format && !plain) {
     throw new Error(t('library.urlUnsupported', { name: fileName }))
   }
   const file = new File([data as BlobPart], fileName)

@@ -36,6 +36,7 @@ mod local_llm;
 mod media_controls;
 mod model_download;
 mod pdf_ocr;
+mod plain_text;
 mod sys_info;
 mod translations;
 mod txt_epub;
@@ -52,31 +53,18 @@ struct OpenFilesData {
 #[derive(Default)]
 struct OpenFilesState(Mutex<OpenFilesData>);
 
-const SUPPORTED_EXTENSIONS: &[&str] = &[
-    "epub", "epup", "mobi", "azw", "azw3", "fb2", "fbz", "cbz", "cbr", "djvu", "djv", "pdf", "txt",
-    "html", "htm", "xhtml", "md", "markdown",
-];
-
-fn is_supported_path(path: &Path) -> bool {
-    let name = path
-        .file_name()
-        .and_then(|name| name.to_str())
-        .unwrap_or_default()
-        .to_ascii_lowercase();
-    name.ends_with(".fb2.zip")
-        || path
-            .extension()
-            .and_then(|ext| ext.to_str())
-            .is_some_and(|ext| SUPPORTED_EXTENSIONS.contains(&ext.to_ascii_lowercase().as_str()))
+/// Files handed over by the system or the command line. Any existing file counts; `read_open_file` checks the
+/// content and answers the reader. An extension list here silently dropped source code and logs.
+fn existing_files(args: impl IntoIterator<Item = String>) -> Vec<String> {
+    args.into_iter()
+        .filter(|arg| Path::new(arg).is_file())
+        .collect()
 }
 
-fn supported_paths(args: impl IntoIterator<Item = String>) -> Vec<String> {
-    args.into_iter()
-        .filter(|arg| {
-            let path = Path::new(arg);
-            path.is_file() && is_supported_path(path)
-        })
-        .collect()
+/// Files named on a command line. The first argument is the program itself, for a second launch as well:
+/// without skipping it, starting LightRead again would try to open its own executable.
+fn files_on_command_line(args: impl IntoIterator<Item = String>) -> Vec<String> {
+    existing_files(args.into_iter().skip(1))
 }
 
 fn queue_open_files(app: &tauri::AppHandle, paths: Vec<String>) {
@@ -115,8 +103,16 @@ fn read_open_file(
     if !android_inbox && !state.0.lock().unwrap().allowed.contains(&path) {
         return Err("未获授权的文件".into());
     }
-    if !file.is_file() || (!android_inbox && !is_supported_path(file)) {
-        return Err("无效或不支持的文件".into());
+    if !file.is_file() {
+        return Err("文件不存在或不是普通文件".into());
+    }
+    if !plain_text::is_readable_file(file).map_err(|error| format!("读取文件失败: {error}"))?
+    {
+        if is_ios_inbox_copy(file) || android_inbox {
+            let _ = std::fs::remove_file(file);
+        }
+        // externalOpen.ts turns this into a message in the reader's language
+        return Err("unsupported-file".into());
     }
     let bytes = std::fs::read(file).map_err(|error| format!("读取文件失败: {error}"))?;
     // iOS「用轻阅打开」交来的是系统拷进 Documents/Inbox 的副本, Android 是自己拷进 open-inbox 的副本:
@@ -159,34 +155,46 @@ fn is_inbox_path(path: &Path) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use super::is_supported_path;
     use std::path::Path;
 
     #[test]
-    fn recognizes_all_reader_file_extensions() {
-        for name in [
-            "book.epub",
-            "book.mobi",
-            "book.azw",
-            "book.azw3",
-            "book.fb2",
-            "book.fbz",
-            "book.fb2.zip",
-            "book.cbz",
-            "book.cbr",
-            "book.djvu",
-            "book.djv",
-            "book.pdf",
-            "book.txt",
-            "book.html",
-            "book.htm",
-            "book.xhtml",
-            "book.md",
-            "book.markdown",
-        ] {
-            assert!(is_supported_path(Path::new(name)), "{name}");
-        }
-        assert!(!is_supported_path(Path::new("archive.zip")));
+    fn any_existing_file_can_be_opened_but_not_folders_or_flags() {
+        let dir = std::env::temp_dir().join(format!("lightread-open-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        // Books, text and source code, then names whose extension says nothing
+        let exts = [
+            "epub", "epup", "mobi", "azw", "azw3", "fb2", "fbz", "fb2.zip", "cbz", "cbr", "djvu",
+            "djv", "pdf", "txt", "html", "htm", "xhtml", "md", "markdown", "py", "json", "log",
+            "xyz",
+        ];
+        let names = exts.iter().map(|ext| format!("book.{ext}"));
+        let files: Vec<String> = names
+            .chain(["Dockerfile".to_string(), ".gitignore".to_string()])
+            .map(|name| {
+                let path = dir.join(name);
+                std::fs::write(&path, b"text").unwrap();
+                path.to_string_lossy().into_owned()
+            })
+            .collect();
+        let mut args = files.clone();
+        args.push(dir.to_string_lossy().into_owned());
+        args.push(dir.join("missing.txt").to_string_lossy().into_owned());
+        args.push("--flag".into());
+        let found = super::existing_files(args);
+        std::fs::remove_dir_all(&dir).unwrap();
+        assert_eq!(found, files);
+    }
+
+    #[test]
+    fn a_second_launch_does_not_open_the_program_itself() {
+        let program = std::env::current_exe().unwrap();
+        let program = program.to_string_lossy().into_owned();
+        let book = concat!(env!("CARGO_MANIFEST_DIR"), "/Cargo.toml").to_string();
+        assert!(super::files_on_command_line([program.clone()]).is_empty());
+        assert_eq!(
+            super::files_on_command_line([program, book.clone()]),
+            [book]
+        );
     }
 
     #[test]
@@ -241,7 +249,7 @@ pub fn run() {
         .plugin(tauri_plugin_single_instance::init(|app, args, _cwd| {
             // 再次启动轻阅: 把窗口找回来 (包括被摸鱼模式老板键藏起的窗口), 再处理要打开的文件
             stealth::reveal(app);
-            queue_open_files(app, supported_paths(args));
+            queue_open_files(app, files_on_command_line(args));
         }))
         // 摸鱼模式的老板键 (stealth.rs)
         .plugin(tauri_plugin_global_shortcut::Builder::new().build());
@@ -420,7 +428,7 @@ pub fn run() {
                 window_chrome::setup(&window);
             }
             // Windows/Linux 冷启动时，关联文件路径直接出现在进程参数中。
-            queue_open_files(app.handle(), supported_paths(std::env::args().skip(1)));
+            queue_open_files(app.handle(), files_on_command_line(std::env::args()));
             Ok(())
         })
         .build(tauri::generate_context!())
@@ -463,7 +471,7 @@ pub fn run() {
                 .into_iter()
                 .filter_map(|url| url.to_file_path().ok())
                 .map(|path| path.to_string_lossy().into_owned());
-            queue_open_files(app_handle, supported_paths(paths));
+            queue_open_files(app_handle, existing_files(paths));
         }
     });
 }

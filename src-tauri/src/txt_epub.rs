@@ -1,8 +1,9 @@
-//! TXT (正文类) → EPUB 的原生实现, 与 src/services/textToEpub.ts 的 TXT 分支逐字节一致.
+//! TXT → EPUB 的原生实现, 与 src/services/textToEpub.ts 的 TXT 分支逐字节一致.
 //!
 //! 以前每次打开 TXT 都在 WebView 里解码、分章、拼 XHTML、打包 (30 MB 约 0.6 s, 且整本在 JS 内存里两份)。
 //! 现在桌面由 Rust 转换一次并缓存在书库 (`books/<id>.txt.v<版式>.d<解码版本>.epub`), 之后直接读缓存。
-//! 代码 / 配置类 TXT (代码视图)、Markdown、HTML 仍走前端 (依赖 marked / DOMParser)。
+//! Source code and other files for the code view are laid out by plain_text.rs and packed here.
+//! Markdown、HTML 仍走前端 (依赖 marked / DOMParser)。
 //!
 //! 与 JS 对齐的细节 (改动时两边一起改, 由 testdata/txt-epub-golden 回归):
 //!  - Honor UTF-8 and UTF-16 BOMs. Only unmarked input falls back from strict UTF-8 to GB18030 or Big5.
@@ -19,7 +20,8 @@ use crate::backup_zip::{write_zip, Source};
 /// 与 textToEpub.ts 的 TEXT_EPUB_LAYOUT 一致; 变化时缓存文件名随之变化
 pub const LAYOUT: &str = "3";
 /// Rebuild cached text without invalidating the reader's layout-based positions.
-pub const DECODER: &str = "2";
+/// 3: source code gets the code view; older caches hold it in the layout for novels.
+pub const DECODER: &str = "3";
 /// txtParagraphs.ts SECTION_CHARS
 const SECTION_CHARS: usize = 40_000;
 const MIN_LINES: usize = 20;
@@ -41,7 +43,7 @@ fn js_space(c: char) -> bool {
 fn js_trim(s: &str) -> &str {
     s.trim_matches(js_space)
 }
-fn utf16_len(s: &str) -> usize {
+pub(crate) fn utf16_len(s: &str) -> usize {
     s.chars().map(char::len_utf16).sum()
 }
 
@@ -259,8 +261,8 @@ fn to_paragraphs(lines: &[&str], hard_wrapped: bool) -> Vec<String> {
 // ---------------- textToEpub.ts ----------------
 
 pub(crate) struct Chapter {
-    title: String,
-    html: String,
+    pub(crate) title: String,
+    pub(crate) html: String,
 }
 
 fn finish_chapter(title: &str, lines: &[&str], wrapped: bool) -> Chapter {
@@ -275,7 +277,7 @@ fn finish_chapter(title: &str, lines: &[&str], wrapped: bool) -> Chapter {
 }
 
 /// JS `text.split(/\r\n?|\n/)`
-fn split_lines(text: &str) -> Vec<&str> {
+pub(crate) fn split_lines(text: &str) -> Vec<&str> {
     let mut out = Vec::new();
     let bytes = text.as_bytes();
     let (mut start, mut i) = (0, 0);
@@ -371,7 +373,7 @@ fn pack_sections(chapters: &[Chapter]) -> Vec<Vec<usize>> {
 const TXT_CSS: &str = include_str!("txt_epub.css");
 
 /// JS `fileName.replace(/\.[^.]+$/, '')`
-fn base_name(file_name: &str) -> &str {
+pub(crate) fn base_name(file_name: &str) -> &str {
     match file_name.rfind('.') {
         Some(i) if i + 1 < file_name.len() => &file_name[..i],
         _ => file_name,
@@ -381,7 +383,11 @@ fn base_name(file_name: &str) -> &str {
 /// 生成 EPUB 各文件 (名字, 内容), 顺序与 JS 一致
 pub fn txt_epub_entries(text: &str, file_name: &str) -> Vec<(String, String)> {
     let base = base_name(file_name);
-    let chapters = split_txt_chapters(text, base);
+    let chapters = if crate::plain_text::is_code_name(file_name) {
+        crate::plain_text::code_chapters(text, file_name)
+    } else {
+        split_txt_chapters(text, base)
+    };
     let sections = pack_sections(&chapters);
     let mut href = vec![String::new(); chapters.len()];
     for (j, sec) in sections.iter().enumerate() {
@@ -411,7 +417,7 @@ pub fn txt_epub_entries(text: &str, file_name: &str) -> Vec<(String, String)> {
         })
         .collect::<Vec<_>>()
         .join("\n      ");
-    let title = base;
+    let title = crate::plain_text::book_title(file_name);
     let opf = format!(
         r#"<?xml version="1.0" encoding="utf-8"?>
 <package xmlns="http://www.idpf.org/2007/opf" version="3.0" unique-identifier="uid">
