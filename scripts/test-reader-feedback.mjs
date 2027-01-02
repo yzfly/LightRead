@@ -868,6 +868,31 @@ test('2026-12-24 复核 d9da861c：漫画切换方向与单双页，恢复原书
   assert.deepEqual(flow, { rendition: { layout: 'reflowable' } })
 })
 
+test('2027-01-02 feedback f2c648f8: fixed MOBI pictures fit the page without stretching or shifting', async () => {
+  globalThis.__APP_VERSION__ = 'test'
+  const { useComicLayout } = await import('../src/composables/useComicLayout.ts')
+  delete globalThis.__APP_VERSION__
+  function page({ mobi = true, layout = 'pre-paginated', text = '', count = 1 } = {}) {
+    const view = new EventTarget()
+    const prepare = useComicLayout(() => view, () => ({ comicSpread: 'original', comicDirection: 'original' }))
+    prepare({ mobi: mobi ? {} : undefined, rendition: { layout } })
+    const images = Array.from({ length: count }, () => ({
+      naturalWidth: 1600, naturalHeight: 1200, style: {},
+    }))
+    const doc = { images, body: { textContent: text, style: {}, querySelector: () => null } }
+    view.dispatchEvent(new CustomEvent('load', { detail: { doc } }))
+    return images[0].style
+  }
+  const picture = page()
+  assert.equal(picture.objectFit, 'contain')
+  assert.equal(picture.width, '100vw')
+  assert.equal(picture.height, '100vh')
+  assert.equal(picture.inset, '0')
+  for (const options of [{ mobi: false }, { layout: 'reflowable' }, { text: 'Caption' }, { count: 2 }]) {
+    assert.deepEqual(page(options), {})
+  }
+})
+
 test('2026-12-24 听书通知栏提供上一段、播放暂停、下一段操作', () => {
   const kt = read('src-tauri/android/MainActivity.kt')
   const service = kt.slice(kt.indexOf('class ListenService'))
