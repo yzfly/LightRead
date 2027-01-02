@@ -398,9 +398,8 @@ const aiChat = useReaderChat(bookId, () => readerSystemPrompt(
   const href = currentTocHref.value
   const cfi = currentCfi.value
   const items = tocAuto.value ? smartTocFlat : flattenToc(toc.value)
-  // A missing boundary could silently merge two chapters.
-  if (tocAnchors.length !== items.filter(item => item.href).length) return { text: '', notes: [] }
-  const chapter = await readPromptChapter(reader, bookId, href, tocAnchors, annotations.value, signal)
+  const hrefs = items.flatMap(item => item.href || [])
+  const chapter = await readPromptChapter(reader, bookId, href, hrefs, tocAnchors, annotations.value, signal)
   return reader === view && href === currentTocHref.value && cfi === currentCfi.value ? chapter : null
 })
 

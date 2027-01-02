@@ -281,6 +281,8 @@ export interface SettingsState {
   /** Interface style; a new design is only ever used after someone picks it here (services/uiStyle.ts) */
   uiStyle: UiStyle
   windowZoom: number
+  /** Desktop: opening a book always gives it a window of its own (services/bookWindows.ts) */
+  bookWindows: boolean
   /** Desktop column widths in px, dragged by the reader (services/columnWidths.ts) */
   sidebarWidth: number
   settingsNavWidth: number
@@ -445,6 +447,7 @@ const defaults: SettingsState = {
   appearance: 'system',
   uiStyle: 'classic',
   windowZoom: 100,
+  bookWindows: false,
   sidebarWidth: SIDEBAR_WIDTH.initial,
   settingsNavWidth: SETTINGS_NAV_WIDTH.initial,
   customFonts: [],

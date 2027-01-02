@@ -24,8 +24,7 @@ import { MQ, useMediaQuery } from '../composables/useMediaQuery'
 import { ACCEPT_READABLE } from '../services/plainText'
 import { toast } from '../services/toast'
 import { formatReadingTime } from '../composables/useReadingTimer'
-import { readerPath } from '../services/readerRoute'
-import { focusBookWindow, openBookWindow } from '../services/bookWindows'
+import { openBookHere, openBookWindow } from '../services/bookWindows'
 import { paperState, type PaperState } from '../services/paperState'
 import { loadDaily, localDay, onReadingLogChange } from '../services/readingLog'
 import { weekStartOf } from '../services/readingStats'
@@ -127,7 +126,7 @@ async function convertBooks(ids: string[]) {
     const { bookId, annotations } = created[0]
     toast(t(annotations ? 'convert.successNotes' : 'convert.success'), 'success', 8000, {
       label: t('convert.open'),
-      run: () => router.push(readerPath({ id: bookId, format: 'epub' })),
+      run: () => openBookHere(router, library.books.find(b => b.id === bookId) ?? { id: bookId, format: 'epub' }),
     })
   } else if (created.length) {
     toast(t('convert.successBatch', { count: created.length }), 'success', 5000)
@@ -446,9 +445,8 @@ function onDrop(e: DragEvent) {
 async function openBook(book: BookMeta, event?: MouseEvent) {
   // Ctrl (⌘ on a Mac) with a click opens another window, as in a browser
   if (event && (event.ctrlKey || event.metaKey)) return openBookWindow(book)
-  if (await focusBookWindow(book.id)) return
   // PDF 统一走论文阅读器 (可选 MuPDF/PDFium 渲染 + PDFium 交互几何), 藏书与论文共用
-  router.push(readerPath(book))
+  await openBookHere(router, book)
 }
 
 const pendingRemoval = ref<BookMeta[]>([])

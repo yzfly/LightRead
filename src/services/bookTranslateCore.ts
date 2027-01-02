@@ -266,6 +266,37 @@ export function echoesPrompt(out: string, prompt: string, source: string): boole
   return prompt.replace(source, '').split('\n').map(l => l.trim()).some(l => l.length >= 8 && out.includes(l))
 }
 
+/** How the heading of the background comes back once a model has translated it, in the languages books are translated into */
+const REFERENCE_ONLY = /仅供参考|僅供參考|(?:请勿|請勿|不要|无需|無需)(?:翻译|翻譯)|for reference only|do not translate|参考(?:用|のみ)|翻訳しない|참고용|번역하지|(?:pour|à titre de) référence|ne pas traduire|nur (?:als|zur) referenz|nicht übersetzen|(?:solo|sólo) (?:como|para|de) referencia|no traducir|только для справки|не переводи/i
+const PREVIOUS_LABEL = /(?:(?:前一|上一|前)段落?|前の段落|이전 (?:단락|문단)|previous paragraph|paragraphe précédent|vorheriger absatz|párrafo anterior|предыдущий абзац)\s*[:：]/i
+
+/** Rough width in Latin letters: one Chinese, Japanese or Korean character carries about as much as two */
+function textWidth(text: string): number {
+  const cjk = text.match(/[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}]/gu)?.length ?? 0
+  return text.length + cjk * 1.2
+}
+
+/**
+ * The model translated the background along with the paragraph (feedback 1dba0169): a heading of ours is in the answer in
+ * whatever language, or the answer is long enough to hold the previous paragraph too.
+ */
+export function leaksBackground(out: string, source: string, near: Pick<BatchContext, 'before' | 'title'>): boolean {
+  const before = near.before.at(-1) ?? ''
+  if (!before && !near.title) return false
+  for (const mark of [REFERENCE_ONLY, PREVIOUS_LABEL]) if (mark.test(out) && !mark.test(source)) return true
+  const own = textWidth(source)
+  const all = textWidth(out)
+  return !!before && all > own * 1.7 + 40 && all - own * 1.2 > textWidth(before.slice(-BACKGROUND_CHARS)) / 2
+}
+
+/** Same for a translation saved before this was checked. Only the previous-paragraph label counts: it is never a guess */
+export function savedLeak(tr: Pick<SegTranslation, 'text' | 'engine'> | undefined, source: string): boolean {
+  return !!tr?.engine.startsWith('api:') && PREVIOUS_LABEL.test(tr.text) && !PREVIOUS_LABEL.test(source)
+}
+
+/** The previous paragraph is sent as background (pronouns, tone); longer ones only with their end */
+export const BACKGROUND_CHARS = 400
+
 /**
  * 收下一段模型输出: 占位符完整为精确, 否则退化 (调用方可以拿退化结果再试一次);
  * 空输出、抄了提示词的输出不收 (返回 null)。去掉模型偶尔加的「译文：」前缀。
@@ -758,13 +789,19 @@ export async function translateSeg(
   engine: TranslateEngine, seg: Seg, target: TranslateLang, signal: AbortSignal, now: () => number = Date.now, near: Pick<BatchContext, 'before' | 'title'> = { before: [] },
 ): Promise<SegTranslation | null> {
   if (!segFits(seg, target, engine.contextTokens)) return null
-  const ask = async (strict: boolean) => {
-    const out = (await engine.translate({ target, context: { ...near, glossary: [], segs: [seg] }, strict }, signal)).get(seg.key)
+  const ask = async (strict: boolean, context: Pick<BatchContext, 'before' | 'title'>) => {
+    const out = (await engine.translate({ target, context: { ...context, glossary: [], segs: [seg] }, strict }, signal)).get(seg.key)
+    if (out && leaksBackground(out.raw, seg.source, context)) return 'leak' as const
     return out ? acceptOutput(seg, out.raw, out.prompt, engine.id, now()) : null
   }
-  const first = await ask(false)
+  // Only the first request carries background: an answer that went wrong is asked for again without it
+  const bare = { before: [] }
+  const answer = await ask(false, near)
+  const first = answer === 'leak' ? await ask(false, bare) : answer
+  if (first === 'leak') return null
   if (first && (first.quality === 'exact' || !engine.formatting)) return first
-  const second = await ask(true)
+  const second = await ask(true, bare)
+  if (second === 'leak') return first
   return second?.quality === 'exact' ? second : (first ?? second)
 }
 

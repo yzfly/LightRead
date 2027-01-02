@@ -976,6 +976,10 @@ const APPEARANCE_OPTIONS = [
           <span class="pl-text"><span class="pl-title">{{ t('settings.windowZoom') }}</span></span>
           <AppSelect v-model="settings.windowZoom" class="window-zoom" :options="WINDOW_ZOOM_OPTIONS" :aria-label="t('settings.windowZoom')" />
         </div>
+        <label v-if="isTauri()" class="pl-row pl-sub">
+          <span class="pl-text"><span class="pl-title">{{ t('settings.bookWindows') }}</span></span>
+          <span class="switch"><input v-model="settings.bookWindows" type="checkbox" role="switch" :aria-checked="settings.bookWindows" /><span class="switch-track" aria-hidden="true"></span></span>
+        </label>
         <button type="button" class="pl-row" @click="phoneSheet = 'language'">
           <span class="pl-ico tone-brand" aria-hidden="true"><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 5h9M8.5 3v2M6 5c1 4 4 7 7 8M11 5c-1 4-4 7-7 8M13 21l4-9 4 9M14.5 18h5"/></svg></span>
           <span class="pl-text"><span class="pl-title">{{ t('settings.language') }}</span></span>
@@ -1384,6 +1388,10 @@ const APPEARANCE_OPTIONS = [
         </div>
         <AppSelect v-model="settings.windowZoom" class="window-zoom" :options="WINDOW_ZOOM_OPTIONS" :aria-label="t('settings.windowZoom')" />
       </div>
+      <label v-if="isTauri()" class="toggle-row">
+        <span class="toggle-text"><span class="row-title">{{ t('settings.bookWindows') }}</span><span class="row-desc">{{ t('settings.bookWindowsDesc') }}</span></span>
+        <span class="switch"><input v-model="settings.bookWindows" type="checkbox" role="switch" :aria-checked="settings.bookWindows" :aria-label="t('settings.bookWindows')" /><span class="switch-track" aria-hidden="true"></span></span>
+      </label>
     </section>
 
     <!-- 功能: 可选功能开关 (默认关) -->

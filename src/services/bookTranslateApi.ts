@@ -9,14 +9,12 @@ import { requestChat } from './aiRequest'
 import { EmptyReplyError, readChatStream } from './ai'
 import { sleep } from './audioQueue'
 import { translateMaxTokens, type TranslateLang } from './translateCore'
-import { engineId, tokenize, type BatchContext, type Seg, type SegKey, type TranslateEngine } from './bookTranslateCore'
+import { BACKGROUND_CHARS, engineId, tokenize, type BatchContext, type Seg, type SegKey, type TranslateEngine } from './bookTranslateCore'
 
 /** Bump when the fixed part of the prompt below changes */
-export const API_PROMPT_VERSION = 1
+export const API_PROMPT_VERSION = 2
 /** Paragraphs in flight at once: most services answer a paragraph in 1-3 seconds, so one at a time would take hours per book */
 export const API_PARALLEL = 4
-/** The previous paragraph is sent as context (pronouns, tone); longer ones only with their end */
-const CONTEXT_CHARS = 400
 /** Output cap for models that spend part of it on thinking */
 const ROOMY_TOKENS = 8000
 /** Waits before retrying a busy or unreachable service */
@@ -50,11 +48,12 @@ export function apiSegMessages(instruction: string, seg: Pick<Seg, 'source'>, ta
       : []),
     ...(strict ? ['Your previous answer lost or changed a marker. Check every marker before you reply.'] : []),
   ]
-  const before = context.before.at(-1)?.slice(-CONTEXT_CHARS)
+  const before = context.before.at(-1)?.slice(-BACKGROUND_CHARS)
   const background = [context.title && `Chapter: ${context.title}`, before && `Previous paragraph: ${before}`].filter(Boolean).join('\n')
+  // The user message holds nothing but the text to translate: some models translated whatever stood next to it
   return {
-    system: `${instruction}\n\n${rules.join('\n')}`,
-    user: `${background ? `For reference only, do not translate:\n${background}\n\n` : ''}<source>\n${seg.source}\n</source>`,
+    system: `${instruction}\n\n${rules.join('\n')}${background ? `\n\nFor reference only, do not translate or repeat:\n${background}` : ''}`,
+    user: `<source>\n${seg.source}\n</source>`,
     guard: `${rules.join('\n')}\n${background}`,
   }
 }

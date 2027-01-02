@@ -17,6 +17,7 @@ import { getStorage } from '../storage'
 import { t } from '../i18n'
 import { useSettings } from '../stores/settings'
 import { logEvent } from './diagnostics'
+import { toast } from './toast'
 import { ownAiService } from './ai'
 import { aiErrorText } from './aiErrorCore'
 import { TranslateServiceError, apiEngine, defaultTranslateInstruction } from './bookTranslateApi'
@@ -28,7 +29,7 @@ import { LOCAL_TRANSLATE_LITE_MODEL, LOCAL_TRANSLATE_MODEL, translateMaxTokens, 
 import {
   BOOK_CTX_TOKENS, BOOK_LANGS, BOOK_RECORDS_KEY, BOOK_TRANSLATE_MODEL, FOLLOW_AHEAD, LOCAL_PROMPT_VERSION, fatalModelError,
   bookTarget, engineId, etaSeconds, joinParts, localSegPrompt, migrateBilingualEntries, packId, parseBookHash, parseBookRecords,
-  planQueue, plainText, powerPause, restoreOnOpen, restoredRun, runProgress, sameLanguage, segNeedsTranslation, strictPrompt,
+  planQueue, plainText, powerPause, restoreOnOpen, restoredRun, runProgress, sameLanguage, savedLeak, segNeedsTranslation, strictPrompt,
   textLanguage, translateOffer, translateSeg, translationDone, updateBookRecord,
   type BookHash, type BookRecord, type Cursor, type PackId, type RunPhase, type RunStatus, type Seg, type SegKey,
   type SegTranslation, type SpeedSample, type TranslateEngine, type TranslateOffer, type TranslateView,
@@ -366,6 +367,30 @@ export function bookTranslateController(host: BookTranslateHost) {
   /** 译好了: 有译文, 且不是换上 Hy-MT3 后要重翻的纯文字退化译文, 也不是读者要求重翻的 */
   const isDone = (k: SegKey) => !redo.has(k) && translationDone(cache.get(k), !!engine?.formatting && !engine.billed)
   const isFailed = (k: SegKey) => failed.has(k)
+
+  /** Saved translations with the previous paragraph in them (savedLeak): offered once, redone only when the reader agrees */
+  let leaks: 'unasked' | 'asked' | 'redo' = 'unasked'
+  function checkLeaks() {
+    if (!engine || !pack || view === 'off' || leaks === 'asked') return
+    const found = [...new Set(followSegs().filter(s => !redo.has(s.key) && savedLeak(cache.get(s.key), s.source)).map(s => s.key))]
+    if (!found.length) return
+    if (leaks === 'redo') {
+      for (const key of found) redo.add(key)
+      return
+    }
+    leaks = 'asked'
+    toast(t(engine.billed ? 'reader.translateLeakPaid' : 'reader.translateLeak', { n: found.length }), 'info', 15_000, {
+      label: t('reader.translateLeakFix'),
+      run: () => {
+        if (destroyed) return
+        leaks = 'redo'
+        checkLeaks()
+        failStreak = 0
+        state.halted = false
+        pump()
+      },
+    })
+  }
 
   // ---- 落盘 (最多 1.5 秒一次; 切到后台 / 关页前立即) ----
   const unsaved = new Map<SegKey, SegTranslation>()
@@ -1033,6 +1058,7 @@ export function bookTranslateController(host: BookTranslateHost) {
       await fetchKeys(l.items.map(i => i.seg.key))
       render(l)
     }
+    checkLeaks()
     afterBookOpen()
     pump()
   }
@@ -1108,6 +1134,7 @@ export function bookTranslateController(host: BookTranslateHost) {
       render(l)
       void fetchKeys(l.items.map(i => i.seg.key)).then(() => {
         if (loaded.get(detail.doc) === l) render(l)
+        checkLeaks()
         pump()
       })
     },

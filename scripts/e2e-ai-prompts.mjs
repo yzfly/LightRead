@@ -141,16 +141,21 @@ try {
       const annotations = [note, { ...note, kind: 'bookmark', note: 'BOOKMARK' },
         { ...note, bookId: 'other', note: 'WRONG_BOOK' }, { ...note, cfi: 'epubcfi(other)', note: 'NEXT' },
         { ...note, cfi: 'epubcfi(stale)', note: 'STALE' }]
-      const read = () => readPromptChapter(view, 'book', 'one#a', boundaries, annotations, new AbortController().signal)
+      const read = () => readPromptChapter(view, 'book', 'one#a', ['one#a', 'two#b'], boundaries, annotations, new AbortController().signal)
       const good = await read()
       boundaries[1].anchor = () => null
-      return { good, missing: await read() }
+      const missing = await read()
+      // Feedback 0a1b7891: an entry that leads nowhere follows this chapter, so only the section on screen is certain
+      const nearby = await readPromptChapter(view, 'book', 'one#a', ['one#a', 'gone', 'two#b'], boundaries, annotations, new AbortController().signal)
+      return { good, missing, nearby }
     })
     assert.match(result.good.text, /START.*MIDDLE.*END/s)
     assert.doesNotMatch(result.good.text, /OTHER/)
     assert.deepEqual(result.good.notes, ['KEEP'])
     assert.doesNotMatch(result.missing.text, /END|OTHER/)
     assert.deepEqual(result.missing.notes, ['KEEP'])
+    assert.deepEqual([result.good.scope, result.nearby.scope, result.nearby.text], ['chapter', 'nearby', 'MIDDLE'])
+    assert.deepEqual(result.nearby.notes, ['KEEP'])
   })
 
   await step('settings → AI: create a prompt (empty fields cannot be saved)', async () => {
@@ -222,6 +227,7 @@ try {
     assert.doesNotMatch(request, /SECOND_BODY|SECOND_NOTE/)
     assert.equal(request.split('\n').at(-1), '用三条要点总结这一章，每条不超过 30 字。')
     assert.match(await p.evaluate(() => window.__qa.requests.at(-1).messages[0].content), /LR_QA_INITIAL$/)
+    await p.locator('.prompt-source', { hasText: '已附上本章正文' }).filter({ hasText: '1 条笔记' }).waitFor()
     await shot('chat-sent')
   })
 

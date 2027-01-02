@@ -9,7 +9,7 @@ import { useSettings } from '../stores/settings'
 import { toast } from '../services/toast'
 import { detectFormat } from '../services/format'
 import { detectReadableFormat } from '../services/plainText'
-import { readerPath } from '../services/readerRoute'
+import { openBookHere } from '../services/bookWindows'
 import {
   copyText, importTransferFile, openExternalLink, removeTransfer, saveTextToLibrary, saveTransferFile,
 } from '../services/transfer'
@@ -102,7 +102,7 @@ const saveTxt = () => run(async () => {
   const book = await saveTextToLibrary(props.item)
   toast(t('transfer.savedToLibrary'), 'success', 6000, {
     label: t('transfer.openLink'),
-    run: () => router.push(readerPath(book)),
+    run: () => openBookHere(router, book),
   })
 })
 
@@ -118,7 +118,7 @@ const importLink = () => run(async () => {
   const book = useLibrary().books.find(b => b.id === res.bookId)
   toast(t('transfer.imported', { title: book?.title ?? res.fileName }), 'success', 6000, book && {
     label: t('transfer.openLink'),
-    run: () => router.push(readerPath(book)),
+    run: () => openBookHere(router, book),
   })
 })
 
@@ -126,7 +126,7 @@ const importOpen = () => run(async () => {
   progress.value = 0
   const book = await importTransferFile(props.item, p => { progress.value = p })
   toast(t('transfer.imported', { title: props.item.title || props.item.filename || '' }), 'success')
-  await router.push(readerPath(book))
+  await openBookHere(router, book)
 })
 
 const download = () => run(async () => {

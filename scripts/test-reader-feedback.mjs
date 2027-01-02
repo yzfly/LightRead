@@ -122,10 +122,10 @@ test('reader saved prompts use fresh chapter material without replaying chat his
   for (const path of ['src/views/ReaderView.vue', 'src/mobile/views/ReaderView.vue']) {
     assert.ok(read(path).includes('readPromptChapter('), path)
   }
-  const { chapterMessages } = await import('../src/services/promptChapter.ts')
+  const { chapterPrompt } = await import('../src/services/promptChapter.ts')
   const system = 'Synthetic book by A, section B'
   const prompt = 'Describe this chapter'
-  const build = (text, notes, budget) => chapterMessages(system, prompt, { text, notes }, 'en', budget)
+  const build = (text, notes, budget) => chapterPrompt(system, prompt, { text, notes }, 'en', budget).messages
   const first = build('BODY_A', ['NOTE_A'])
   assert.equal(first[0].content, system)
   assert.match(first.at(-1).content, /BODY_A/)
@@ -1423,7 +1423,7 @@ test('A second document opens in its own window and leaves the first one alone',
   assert.deepEqual(placeOpened(['b'], { reading: true, bookId: 'a' }), { here: undefined, windows: ['b'] })
   assert.deepEqual(placeOpened(['a'], { reading: true, bookId: 'a' }), { here: undefined, windows: [] })
   assert.deepEqual(placeOpened(['a', 'b', 'c', 'b'], { reading: false }), { here: 'a', windows: ['b', 'c'] })
-  assert.match(read('src/services/externalOpen.ts'), /placeOpened\(waiting, \{ reading/)
+  assert.match(read('src/services/externalOpen.ts'), /placeOpened\(waiting, \{ reading: reading/)
 })
 
 // 2026-12-28, found while adding book windows. Settings are saved as one piece, so two windows undid each other's choices.
@@ -1773,4 +1773,78 @@ test('installed apps: every INSERT has one value for each column', async () => {
   assert.equal(call.params.length, columns.length, 'books: columns and parameters')
   assert.equal(call.params[columns.indexOf('douban_rating')], 8.5)
   assert.deepEqual([...call.sql.matchAll(/\$(\d+)/g)].map(m => Number(m[1])), columns.map((_, i) => i + 1))
+})
+
+// 2027-01-02, feedback 1dba0169 (also a6781822). Some online models translated the background sent with a paragraph, so the
+// book showed "for reference only, do not translate", the chapter title and the whole previous paragraph again.
+test('Translated background never ends up in the book, and paragraphs that already have it are found', async () => {
+  const { leaksBackground, savedLeak, translateSeg } = await import('../src/services/bookTranslateCore.ts')
+  const source = 'But now, whenever I slip, the voice lets loose a string of insults.'
+  const near = { title: 'The Enemy Within', before: ['It was eight years ago, when I lived alone after a long relationship. I had never noticed the voice before.'] }
+  const clean = '但现在，每次我失手，那个声音便会吐出一连串辱骂。'
+  const leaks = [
+    `仅供参考，请勿翻译以下内容： 章节：内心的敌人 前一段：那是在八年前，我在一段长期关系之后独自生活。我从未注意到这个声音。 ${clean}`,
+    `章节：内心的敌人\n上一段：那是在八年前。\n\n${clean}`,
+    // No label left, only the previous paragraph in front of this one
+    `那是在八年前，我在一段长期的感情结束之后独自一人生活。在那以前，我从来都没有注意到过这个声音的存在，一次也没有，真的是一次都没有。${clean}`,
+  ]
+  for (const text of leaks) assert.equal(leaksBackground(text, source, near), true, text)
+  assert.equal(leaksBackground(clean, source, near), false)
+  assert.equal(leaksBackground(leaks[2], source, { before: [] }), false, 'nothing was sent that could leak')
+  assert.equal(savedLeak({ text: leaks[0], engine: 'api:demo@p1' }, source), true)
+  assert.equal(savedLeak({ text: clean, engine: 'api:demo@p1' }, source), false)
+  assert.equal(savedLeak({ text: leaks[0], engine: 'local:hy-mt3@p1' }, source), false, 'the on-device model gets no background')
+  assert.equal(savedLeak({ text: '章节：一 前一段：二', engine: 'api:demo@p1' }, 'Chapter: one. Previous paragraph: two.'), false, 'the book says so itself')
+
+  const asked = []
+  const engine = {
+    id: 'api:demo@p2', maxBatch: 1, contextTokens: 16000, formatting: true, billed: true,
+    async translate({ context }) {
+      asked.push(context.before.length + (context.title ? 1 : 0))
+      return new Map([['k', { raw: asked.length === 1 ? leaks[0] : clean, prompt: '' }]])
+    },
+  }
+  const result = await translateSeg(engine, { key: 'k', section: 0, order: 0, source, chars: source.length, slots: [] }, 'zh-Hans', new AbortController().signal, () => 1, near)
+  assert.equal(result.text, clean)
+  assert.deepEqual(asked, [2, 0], 'asked once more, this time without background')
+})
+
+// 2027-01-02, feedback 0a1b7891 (after 4e670b14). One contents entry that leads nowhere took the chapter text away from saved
+// prompts in the whole book, and nothing said so.
+test('One broken contents entry does not take the chapter away from saved prompts elsewhere', async () => {
+  const { chapterBounds, chapterPrompt } = await import('../src/services/promptChapter.ts')
+  const toc = ['one', 'two', 'broken', 'three', 'four']
+  const at = href => ({ href, index: toc.indexOf(href) })
+  const boundaries = ['one', 'two', 'three', 'four'].map(at)
+  assert.deepEqual(chapterBounds('one', toc, boundaries), { start: at('one'), end: at('two') })
+  assert.deepEqual(chapterBounds('four', toc, boundaries), { start: at('four'), end: undefined })
+  assert.equal(chapterBounds('two', toc, boundaries), null, 'the end of this one is unknown')
+  assert.equal(chapterBounds('broken', toc, boundaries), null)
+  const ask = source => chapterPrompt('system', 'TASK', source, 'zh')
+  assert.deepEqual(ask({ text: 'BODY', notes: ['a', 'b'], scope: 'chapter' }).attached, { scope: 'chapter', chars: 4, notes: 2, cut: false })
+  assert.deepEqual(ask({ text: 'BODY', notes: [], scope: 'nearby' }).attached, { scope: 'nearby', chars: 4, notes: 0, cut: false })
+  assert.deepEqual(ask({ text: '', notes: [] }).attached, { scope: 'none', chars: 0, notes: 0, cut: false })
+  assert.equal(ask({ text: 'x'.repeat(90000), notes: [], scope: 'chapter' }).attached.cut, true)
+  for (const file of ['src/views/ReaderView.vue', 'src/mobile/components/AiChatPanel.vue']) assert.match(read(file), /<PromptSource /, file)
+})
+
+// 2026-12-28, found in the log of feedback f9b5312a. With the Downloads folder moved to another drive, every update ended in
+// "forbidden path": the app may open files there but not write them.
+test('Updates can be saved when the Downloads folder is outside the user folder', () => {
+  const { permissions } = JSON.parse(read('src-tauri/capabilities/default.json'))
+  for (const id of ['fs:scope', 'opener:allow-open-path']) {
+    assert.ok(permissions.find(p => p.identifier === id).allow.some(rule => rule.path === '$DOWNLOAD/**'), id)
+  }
+})
+
+// 2027-01-01, feedback 1e1b86f0 (issue #57). Books could only be opened in their own window one at a time, by hand.
+test('Books can always open in their own window; the choice is off until made and stays on the device', async () => {
+  assert.match(read('src/stores/settings.ts'), /^  bookWindows: false,$/m)
+  assert.match(read('src/services/sync/settingsSync.ts'), /^  bookWindows: LOCAL,$/m)
+  for (const file of ['views/LibraryView.vue', 'views/StatsView.vue', 'views/CatalogView.vue', 'components/TransferItemCard.vue']) {
+    const source = read(`src/${file}`)
+    assert.match(source, /openBookHere\(/, file)
+    assert.doesNotMatch(source, /router\.push\((?:readerPath|[^)]*\/read)/, file)
+  }
+  assert.match(read('src/services/externalOpen.ts'), /reading: reading \|\| useSettings\(\)\.bookWindows/)
 })

@@ -13,7 +13,7 @@ import {
   looksLikeConnectionText, parseConnectionText, pickPrimaryAcquisition, splitUrlCredentials,
   userOpdsSources, withTimeout, type ConnectionInfo,
 } from '../services/privateLibrary'
-import { readerPath } from '../services/readerRoute'
+import { openBookHere } from '../services/bookWindows'
 import { arxivRootPage, arxivSearchUrl, isArxivUrl, loadArxivPage } from '../services/arxiv'
 import {
   calibreAvailable, importCalibreBook, listCalibreBooks, pickCalibreLibrary,
@@ -574,8 +574,8 @@ const importedFromSource = (source: CatalogSourceRec, pub: OpdsPublication) =>
   library.books.find(b => b.source === source.title && b.title === pub.title &&
     b.format.toUpperCase() === primaryAcq(pub)?.label.toUpperCase())
 
-function openLibraryBook(book: { id: string; format: any }) {
-  router.push(readerPath(book))
+function openLibraryBook(book: { id: string; format: any; title?: string }) {
+  void openBookHere(router, book)
 }
 
 /** 一步到位: 下载 (带书库账号) → 导入藏书 → 打开阅读; open=false 时只入库 */
@@ -769,7 +769,7 @@ async function calibreImport(book: CalibreBook, thenOpen = false) {
     await library.refresh()
     if (thenOpen && result.bookId) {
       const imported = library.books.find(b => b.id === result.bookId)
-      router.push(imported?.format === 'pdf' ? `/read-paper/${result.bookId}` : `/read/${result.bookId}`)
+      if (imported) await openBookHere(router, imported)
     } else {
       toast(t('catalog.bookImported', { title: book.title }), 'success')
     }
@@ -783,7 +783,7 @@ async function calibreImport(book: CalibreBook, thenOpen = false) {
 function openImported(book: CalibreBook) {
   const imported = library.books.find(b => b.source === 'Calibre' && b.title === book.title)
   if (!imported) return
-  router.push(imported.format === 'pdf' ? `/read-paper/${imported.id}` : `/read/${imported.id}`)
+  void openBookHere(router, imported)
 }
 
 async function calibreImportAllNew() {

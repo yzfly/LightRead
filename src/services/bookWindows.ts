@@ -2,9 +2,10 @@
 import type { Router } from 'vue-router'
 import type { BookMeta } from '../storage'
 import { isTauri } from '../storage/types'
-import { saveSettingsNow } from '../stores/settings'
+import { saveSettingsNow, useSettings } from '../stores/settings'
 import { listeningSession } from '../composables/useListeningSession'
 import { t } from '../i18n'
+import { UI } from '../i18n/ui'
 import { readerPath } from './readerRoute'
 import { toast } from './toast'
 import { onWindowMessage, tellWindows } from './windowBus'
@@ -34,6 +35,15 @@ export async function openBookWindow(book: Book): Promise<void> {
   } catch (error) {
     toast(t('window.openFailed', { msg: String((error as Error)?.message ?? error) }), 'error', 6000)
   }
+}
+
+/** Open a book the way the reader chose: in the main window, or always in a window of its own (desktop app) */
+export async function openBookHere(router: Router, book: Pick<Book, 'id' | 'format'> & { title?: string }): Promise<void> {
+  if (UI !== 'mobile' && isTauri()) {
+    if (useSettings().bookWindows) return openBookWindow({ ...book, title: book.title ?? '' })
+    if (await focusBookWindow(book.id)) return
+  }
+  await router.push(readerPath(book))
 }
 
 /** Where files opened from the system go: the main window takes one if no book is open there, the others get windows */

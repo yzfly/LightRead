@@ -141,6 +141,30 @@ try {
     await p.waitForTimeout(500)
     assert.equal(sent.length, n)
   })
+  await step('saved paragraphs with the previous one in them are offered once and redone only after a yes', async () => {
+    await p.evaluate(() => new Promise((resolve, reject) => {
+      const open = indexedDB.open('lightread-translations')
+      open.onerror = () => reject(open.error)
+      open.onsuccess = () => {
+        const store = open.result.transaction('segs', 'readwrite').objectStore('segs')
+        store.getAll().onsuccess = e => {
+          const row = e.target.result.find(r => r.text.startsWith('〔译〕1.2 '))
+          store.put({ ...row, engine: 'api:demo@p1', text: '仅供参考，请勿翻译以下内容： 章节：一 前一段：LEAKED' })
+          store.transaction.oncomplete = () => { open.result.close(); resolve() }
+        }
+      }
+    }))
+    const n = sent.length
+    await p.reload()
+    await waitReader()
+    const offer = p.getByText('有 1 段译文混进了上一段的内容', { exact: false })
+    await offer.waitFor()
+    await p.screenshot({ path: `${out}/leak.png` })
+    assert.equal(sent.length, n, 'nothing is sent before the reader agrees')
+    await p.getByRole('button', { name: '重新翻译', exact: true }).click()
+    await p.waitForFunction(`![...${doc}.querySelectorAll('.lr-bilingual')].some(s => s.textContent.includes('LEAKED'))`)
+    assert.equal(sent.length, n + 1)
+  })
   await step('another host is not used until the reader agrees again', async () => {
     const n = sent.length
     await p.evaluate(() => { document.querySelector('#app').__vue_app__.config.globalProperties.$pinia._s.get('settings').aiBaseUrl = 'https://other-ai.test/v1' })

@@ -76,6 +76,7 @@ import AiFontPicker from '../components/AiFontPicker.vue'
 import AiPromptChips from '../components/AiPromptChips.vue'
 import VoiceChatDialog from '../components/VoiceChatDialog.vue'
 import { voiceChatOffered } from '../services/voiceChat'
+import PromptSource from '../components/PromptSource.vue'
 import { readPromptChapter } from '../services/promptChapter.ts'
 import { resolveChapterScope } from '../services/chapterScope.ts'
 import { useReaderChat } from '../composables/useReaderChat'
@@ -404,9 +405,8 @@ const aiChat = useReaderChat(bookId, () => readerSystemPrompt(
   const href = currentTocHref.value
   const cfi = currentCfi.value
   const items = tocAuto.value ? smartTocFlat : flattenToc(toc.value)
-  // A missing boundary could silently merge two chapters.
-  if (tocAnchors.length !== items.filter(item => item.href).length) return { text: '', notes: [] }
-  const chapter = await readPromptChapter(reader, bookId, href, tocAnchors, annotations.value, signal)
+  const hrefs = items.flatMap(item => item.href || [])
+  const chapter = await readPromptChapter(reader, bookId, href, hrefs, tocAnchors, annotations.value, signal)
   return reader === view && href === currentTocHref.value && cfi === currentCfi.value ? chapter : null
 })
 const aiInput = ref('')
@@ -4095,6 +4095,7 @@ onBeforeUnmount(() => {
               <div v-if="turn.role === 'user'" class="ai-bubble">
                 <!-- 划词解读: 引用的原文 + 一句短问话, 不显示整段提示词 -->
                 <span v-if="turn.quote" class="ai-quote" :aria-label="t('ai.quoteLabel')">{{ turn.quote }}</span>{{ turn.label ?? turn.content }}
+                <PromptSource :attached="turn.attached" />
               </div>
               <div v-else class="ai-bubble">
                 <ChatMarkdown v-if="turn.content" :text="turn.content" :streaming="turn.status === 'streaming' || turn.status === 'stopped'" />

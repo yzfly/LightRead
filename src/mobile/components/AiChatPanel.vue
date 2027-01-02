@@ -8,6 +8,7 @@
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useRouter } from 'vue-router'
 import ChatMarkdown from '../../components/ChatMarkdown.vue'
+import PromptSource from '../../components/PromptSource.vue'
 import AnswerSpeech from '../../components/AnswerSpeech.vue'
 import AiFontPicker from '../../components/AiFontPicker.vue'
 import AiPromptChips from '../../components/AiPromptChips.vue'
@@ -255,6 +256,7 @@ const offlineText = computed(() => {
                 <span>{{ turn.quote }}</span>
               </blockquote>
               <div class="aichat-bubble">{{ turn.label ?? turn.content }}</div>
+              <PromptSource :attached="turn.attached" />
             </div>
 
             <div v-else class="aichat-answer" :class="turn.status">

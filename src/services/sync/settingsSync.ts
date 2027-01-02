@@ -37,6 +37,7 @@ export const SETTINGS_SYNC_SPEC: SettingsSpec = {
   /** Chosen by hand on each device: picking Ink on the phone must not restyle the computer */
   uiStyle: LOCAL,
   windowZoom: LOCAL,
+  bookWindows: LOCAL,
   sidebarWidth: LOCAL,
   settingsNavWidth: LOCAL,
   reader: {

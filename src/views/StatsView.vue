@@ -4,7 +4,7 @@ import { useRouter } from 'vue-router'
 import { useLibrary } from '../stores/library'
 import { useSettings } from '../stores/settings'
 import { t } from '../i18n'
-import { readerPath } from '../services/readerRoute'
+import { openBookHere } from '../services/bookWindows'
 import { loadDaily, localDay, onReadingLogChange } from '../services/readingLog'
 import { ACTIVE_DAY_SECONDS, addDays, streaks, weekStrip, type DailyMap } from '../services/readingStats'
 import type { BookMeta } from '../storage'
@@ -67,7 +67,7 @@ function setGoal(m: number) {
   settings.dailyGoalMinutes = m
 }
 function openBook(book: BookMeta) {
-  void router.push(readerPath(book))
+  void openBookHere(router, book)
 }
 
 // ---- 当天详情 (桌面右侧面板 / 手机底部面板) ----

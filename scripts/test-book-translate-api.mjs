@@ -55,13 +55,23 @@ const run = (engine, near, signal = new AbortController().signal) => translateSe
 test('request: instruction, target language, markers and nearby text; the text to translate is delimited', async () => {
   const calls = fixture(() => answer('当<1>伊丽莎白</1>离开时{2}，她笑了。'))
   const res = await run(apiEngine(service, '术语：Elizabeth 译作伊丽莎白'), { before: ['It rained.'], title: 'Chapter 1' })
-  assert.deepEqual(res, { text: '当<1>伊丽莎白</1>离开时{2}，她笑了。', engine: 'api:demo@p1', quality: 'exact', at: 1 })
+  assert.deepEqual(res, { text: '当<1>伊丽莎白</1>离开时{2}，她笑了。', engine: 'api:demo@p2', quality: 'exact', at: 1 })
   const [system, user] = calls[0].messages.map(m => m.content)
   assert.match(system, /^术语：Elizabeth 译作伊丽莎白\n/)
   assert.match(system, /into Simplified Chinese/)
   assert.match(system, /exactly once: <1> <\/1> \{2\}/)
-  assert.match(user, /do not translate:\nChapter: Chapter 1\nPrevious paragraph: It rained\./)
-  assert.ok(user.endsWith(`<source>\n${source}\n</source>`))
+  assert.match(system, /do not translate or repeat:\nChapter: Chapter 1\nPrevious paragraph: It rained\.$/)
+  assert.equal(user, `<source>\n${source}\n</source>`, 'nothing stands next to the text to translate')
+})
+
+// 2027-01-02, feedback 1dba0169
+test('translated background is thrown away and the paragraph asked for once more without it', async () => {
+  const near = { before: ['It rained all night and nobody slept.'], title: 'Chapter 1' }
+  const clean = '当<1>伊丽莎白</1>离开时{2}，她笑了。'
+  const calls = fixture(() => answer(`仅供参考，请勿翻译：\n章节：第一章\n前一段：整夜下雨，无人入睡。\n\n${clean}`), () => answer(clean))
+  assert.equal((await run(apiEngine(service, 'x'), near)).text, clean)
+  assert.equal(calls.length, 2)
+  assert.doesNotMatch(JSON.stringify(calls[1]), /rained|Chapter 1|lost or changed a marker/)
 })
 
 test("a glossary line in the reader's instruction may appear in the translation", async () => {

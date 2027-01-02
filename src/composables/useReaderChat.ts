@@ -12,7 +12,7 @@ import { aiSession, aiState, chatStream, type AiMessage } from '../services/ai.t
 import { fillPromptSlot, hasExplainSlot, withInitialPrompt } from '../services/explainPrompt.ts'
 import { continueAnswerPrompt } from '../services/aiChatCore.ts'
 import type { AiPrompt } from '../services/aiPrompts.ts'
-import { chapterMessages, type ChapterMaterial } from '../services/promptChapter.ts'
+import { chapterPrompt, type ChapterMaterial, type PromptAttachment } from '../services/promptChapter.ts'
 import { chatCharBudget, LOCAL_CHAT_MAX_TOKENS, LOCAL_AI_PROVIDER, stripThink } from '../services/localChatCore.ts'
 import { localLlm, localChatCold, retryLocalChat } from '../services/localLlm.ts'
 import { aiErrorText } from '../services/aiErrorCore.ts'
@@ -31,6 +31,8 @@ export interface UserTurn {
   /** 引用的正文 (划词解读时选中的那段) */
   quote?: string
   saved?: boolean
+  /** A saved prompt: what of the chapter went along with it */
+  attached?: PromptAttachment
 }
 
 export interface AssistantTurn {
@@ -139,7 +141,9 @@ export function useReaderChat(
           }
           const budget = now.service === LOCAL_AI_PROVIDER
             ? chatCharBudget(localLlm.chatCtx, LOCAL_CHAT_MAX_TOKENS) : undefined
-          messages = chapterMessages(messages[0].content, question.content, source, textLang(settings.language), budget)
+          const prompt = chapterPrompt(messages[0].content, question.content, source, textLang(settings.language), budget)
+          messages = prompt.messages
+          question.attached = prompt.attached
         }
       }
       for await (const delta of respond(messages, own.signal, { onDone: info => { truncated = info.truncated } })) {

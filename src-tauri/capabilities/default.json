@@ -41,6 +41,9 @@
           "path": "$APPCONFIG/**"
         },
         {
+          "path": "$DOWNLOAD/**"
+        },
+        {
           "path": "$HOME/**"
         },
         {

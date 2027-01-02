@@ -9,6 +9,7 @@ import { UI } from '../i18n/ui'
 import { focusBookWindow, openBookWindow, placeOpened } from './bookWindows'
 import { readerPath } from './readerRoute'
 import { useLibrary } from '../stores/library'
+import { useSettings } from '../stores/settings'
 import { t } from '../i18n'
 import { toast } from './toast'
 
@@ -46,7 +47,7 @@ async function showOpened(router: Router, opened: string[]) {
   // A book that is being read stays where it is; the new ones get windows of their own
   const waiting: string[] = []
   for (const id of opened) if (!(await focusBookWindow(id))) waiting.push(id)
-  const { here, windows } = placeOpened(waiting, { reading, bookId: reading ? String(current.params.id) : undefined })
+  const { here, windows } = placeOpened(waiting, { reading: reading || useSettings().bookWindows, bookId: reading ? String(current.params.id) : undefined })
   const first = book(here)
   if (first) await router.push(readerPath(first))
   for (const id of windows) {
