@@ -1057,8 +1057,32 @@ test('2026-12-19 1a1e125c 普通阅读自选底色，深色反白，保留墨水
   }
 })
 
+// 2027-01-01 feedback f8283519. Only text books accepted custom covers.
+test('f8283519 replace and remove a cover without changing the book or its progress', async () => {
+  const { saveBookCover } = await import('../src/services/bookCover.ts')
+  for (const format of ['epub', 'pdf', 'md', 'cbz']) {
+    const original = { id: 'sample', format, fileName: 'sample.' + format, title: 'Island', progress: 0.4, hasCover: true }
+    const book = { ...original }
+    const urls = { sample: 'blob:old' }
+    const cover = new Blob(['image'], { type: 'image/jpeg' })
+    const storage = {
+      async setCover(id, blob) { assert.equal(id, book.id); assert.equal(blob, cover) },
+      async clearCover(id) { assert.equal(id, book.id) },
+      async getCoverUrl() { return 'blob:new' },
+    }
+    await assert.rejects(saveBookCover({ ...storage, async setCover() { throw new Error('full') } }, book, urls, cover), /full/)
+    assert.equal(urls.sample, 'blob:old')
+    await saveBookCover(storage, book, urls, cover)
+    assert.equal(urls.sample, 'blob:new')
+    assert.deepEqual(book, original)
+    await saveBookCover(storage, book, urls, null)
+    assert.deepEqual(urls, {})
+    assert.deepEqual(book, { ...original, hasCover: false })
+  }
+})
+
 test('2026-11-22 a8041d26 TXT 封面可更换和清除，不改原文件和进度', async () => {
-  const { saveTextCover } = await import('../src/services/textCover.ts')
+  const { saveBookCover } = await import('../src/services/bookCover.ts')
   const book = { id: 'txt1', format: 'txt', hasCover: false, fileName: '书.txt', progress: 0.45 }
   const urls = {}
   let saved
@@ -1068,11 +1092,11 @@ test('2026-11-22 a8041d26 TXT 封面可更换和清除，不改原文件和进�
     async getCoverUrl() { return 'blob:cover' },
   }
   const cover = new Blob(['test'], { type: 'image/jpeg' })
-  await saveTextCover(storage, book, urls, cover)
+  await saveBookCover(storage, book, urls, cover)
   assert.equal(saved, cover)
   assert.equal(urls[book.id], 'blob:cover')
   assert.equal(book.hasCover, true)
-  await saveTextCover(storage, book, urls, null)
+  await saveBookCover(storage, book, urls, null)
   assert.equal(saved, null)
   assert.deepEqual(urls, {})
   assert.deepEqual(book, { id: 'txt1', format: 'txt', hasCover: false, fileName: '书.txt', progress: 0.45 })

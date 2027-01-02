@@ -206,7 +206,7 @@ async function importOne(
   if (overrides?.description) meta.description = overrides.description
   meta.kind = overrides?.kind ?? 'book'
   if (format === 'txt' && !cover) {
-    cover = await import('./textCover').then(m => m.titleCover(meta.title, meta.author)).catch(() => undefined)
+    cover = await import('./bookCover').then(m => m.titleCover(meta.title, meta.author)).catch(() => undefined)
   }
 
   const bookId = staged && storage.addBookFromStaged

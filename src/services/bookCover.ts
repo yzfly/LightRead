@@ -41,11 +41,11 @@ export async function titleCover(title: string, author: string) {
   return encodeJpeg(canvas)
 }
 
-export async function saveTextCover(
+export async function saveBookCover(
   storage: Pick<LibraryStorage, 'setCover' | 'clearCover' | 'getCoverUrl'>,
   book: BookMeta, urls: Record<string, string>, cover: Blob | null,
 ) {
-  if (book.format !== 'txt' || !storage.setCover || !storage.clearCover) throw new Error('unsupported cover')
+  if (!storage.setCover || !storage.clearCover) throw new Error('unsupported cover')
   if (cover) {
     await storage.setCover(book.id, cover)
     book.hasCover = true

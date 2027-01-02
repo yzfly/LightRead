@@ -232,9 +232,9 @@ export const useLibrary = defineStore('library', {
       if (booklist) booklist.updatedAt = Date.now()
     },
     async updateBook(id: string, patch: Partial<Omit<BookMeta, 'id'>>) {
+      await track(getStorage().then(storage => storage.updateBook(id, patch)))
       const book = this.books.find(item => item.id === id)
       if (book) Object.assign(book, patch)
-      await track(getStorage().then(storage => storage.updateBook(id, patch)))
     },
     async saveProgress(id: string, location: string, progress: number) {
       const patch = { location, progress, lastReadAt: Date.now() }

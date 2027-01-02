@@ -146,7 +146,7 @@ onBeforeUnmount(() => {
 .app-modal-mask { z-index: 1300; }
 .app-modal { display: flex; flex-direction: column; width: min(480px, 100%); max-height: 86vh; max-height: 86dvh; color: var(--text); background: var(--card); border: 1px solid var(--border); border-radius: var(--radius-xl); box-shadow: var(--shadow-lg); overflow: hidden; }
 .app-modal-header { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; padding: 20px 16px 16px 20px; flex-shrink: 0; border-bottom: 1px solid var(--border); }
-.app-modal-header h2 { margin: 0; font-size: 18px; line-height: 1.5; font-weight: 600; }
+.app-modal-header h2 { max-height: 6em; max-height: 4lh; overflow-y: auto; overflow-wrap: anywhere; margin: 0; font-size: 18px; line-height: 1.5; font-weight: 600; }
 .app-modal-header p { margin: 5px 0 0; font-size: 13px; line-height: 1.5; color: var(--text-3); }
 .app-modal-close { display: grid; place-items: center; width: 44px; height: 44px; flex-shrink: 0; border: none; border-radius: var(--radius); background: var(--surface-2); color: var(--text-2); cursor: pointer; }
 .app-modal-close:focus-visible { outline: 2px solid var(--brand); outline-offset: -3px; }

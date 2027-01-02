@@ -66,6 +66,7 @@ try {
   await applied()
   console.log('PASS full width, dark custom paper, contrast and reload')
   await p.evaluate(() => { location.hash = '/settings' })
+  if (mobile) await p.getByRole('button', { name: 'PDF 与排版' }).click()
   const choice = p.locator('label').filter({ hasText: '同步阅读排版' }).locator('input').first()
   await choice.waitFor({ state: 'attached' })
   assert.equal(await choice.isChecked(), true)

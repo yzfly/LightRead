@@ -6,8 +6,9 @@
 import { textLang } from '../i18n/locale.ts'
 import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
 import AppModal from './AppModal.vue'
-import TextCoverEditor from './TextCoverEditor.vue'
+import BookCoverEditor from './BookCoverEditor.vue'
 import BookTranslationsRow from './BookTranslationsRow.vue'
+import { logged } from '../services/featureLog'
 import { t } from '../i18n'
 import { useLibrary } from '../stores/library'
 import { useSettings } from '../stores/settings'
@@ -41,17 +42,22 @@ const restartFrom = ref<number | null | undefined>(readingRestartOf(props.bookId
 const annotations = ref<AnnotationRec[]>()
 const editing = ref(false)
 const saving = ref(false)
-const draft = ref({ author: '', isbn: '', publisher: '', publishedAt: '', tags: '', doubanRating: '' })
+const saveFailed = ref(false)
+const info = ref<HTMLElement>()
+const draft = ref({ title: '', author: '', isbn: '', publisher: '', publishedAt: '', tags: '', doubanRating: '' })
 
 function beginEdit() {
   const b = book.value
   if (!b) return
-  draft.value = { author: b.author, isbn: b.isbn ?? '', publisher: b.publisher ?? '', publishedAt: b.publishedAt ?? '', tags: b.tags.join(', '), doubanRating: b.doubanRating == null ? '' : String(b.doubanRating) }
+  draft.value = { title: b.title, author: b.author, isbn: b.isbn ?? '', publisher: b.publisher ?? '', publishedAt: b.publishedAt ?? '', tags: b.tags.join(', '), doubanRating: b.doubanRating == null ? '' : String(b.doubanRating) }
+  saveFailed.value = false
   editing.value = true
 }
 async function saveMetadata() {
   const b = book.value
-  if (!b || saving.value) return
+  const title = draft.value.title.trim()
+  if (!b || !title || saving.value) return
+  saveFailed.value = false
   saving.value = true
   try {
     const rawRating = String(draft.value.doubanRating ?? '').trim()
@@ -59,13 +65,19 @@ async function saveMetadata() {
     const doubanRating = parsedRating != null && Number.isFinite(parsedRating)
       ? Math.min(10, Math.max(0, Math.round(parsedRating * 10) / 10))
       : undefined
-    await library.updateBook(b.id, {
-      author: draft.value.author.trim(), isbn: draft.value.isbn.trim() || undefined,
+    await logged('library', 'metadata', { renamed: title !== b.title }, () => library.updateBook(b.id, {
+      title, author: draft.value.author.trim(), isbn: draft.value.isbn.trim() || undefined,
       publisher: draft.value.publisher.trim() || undefined, publishedAt: draft.value.publishedAt.trim() || undefined,
       tags: [...new Set(draft.value.tags.split(/[,，]/).map(v => v.trim()).filter(Boolean))], doubanRating, metadataUpdatedAt: Date.now(),
-    })
-    editing.value = false
+    }))
+    finishEdit()
+  } catch {
+    saveFailed.value = true
   } finally { saving.value = false }
+}
+function finishEdit() {
+  editing.value = false
+  info.value?.scrollIntoView({ block: 'start' })
 }
 function openDouban() {
   const b = book.value
@@ -219,25 +231,37 @@ async function clearRecords() {
     :description="shortAuthor(book.author) || t('common.anonymous')"
     @close="emit('close')"
   >
-    <div class="book-info">
+    <div ref="info" class="book-info">
       <section class="metadata-editor group">
-        <div class="metadata-heading"><h3>{{ t('bookInfo.metadata') }}</h3><button v-if="!editing" type="button" class="btn btn-ghost btn-sm" @click="beginEdit">{{ t('bookInfo.editMetadata') }}</button></div>
+        <div class="metadata-heading">
+          <h3>{{ t(editing ? 'bookInfo.metadata' : 'bookInfo.identity') }}</h3>
+          <button v-if="!editing" type="button" class="btn btn-ghost" @click="beginEdit">{{ t('bookInfo.editMetadata') }}</button>
+        </div>
+        <BookCoverEditor v-if="!editing" :book="book" />
         <button v-if="!editing && book.author" type="button" class="author-link" @click="emit('author', book.author)">{{ book.author }} · {{ t('bookInfo.findAuthorBooks') }}</button>
         <form v-if="editing" class="metadata-form" @submit.prevent="saveMetadata">
+          <label>
+            {{ t('layout.title') }}
+            <input v-model="draft.title" class="input" required :aria-invalid="!draft.title.trim()" />
+            <span v-if="!draft.title.trim()" role="alert">{{ t('bookInfo.missingTitle') }}</span>
+          </label>
           <label>{{ t('bookInfo.author') }}<input v-model="draft.author" class="input" /></label>
           <label>{{ t('bookInfo.publisher') }}<input v-model="draft.publisher" class="input" /></label>
           <label>{{ t('bookInfo.published') }}<input v-model="draft.publishedAt" class="input" placeholder="YYYY-MM-DD" /></label>
           <label>{{ t('bookInfo.isbn') }}<input v-model="draft.isbn" class="input" /></label>
           <label>{{ t('bookInfo.tags') }}<input v-model="draft.tags" class="input" :placeholder="t('bookInfo.tagsHint')" /></label>
           <label>{{ t('bookInfo.doubanRating') }}<input v-model="draft.doubanRating" class="input" type="number" min="0" max="10" step="0.1" :placeholder="t('bookInfo.doubanRatingHint')" /></label>
-          <div class="metadata-actions"><button type="submit" class="btn btn-primary btn-sm" :disabled="saving">{{ t('common.save') }}</button><button type="button" class="btn btn-ghost btn-sm" @click="editing = false">{{ t('common.cancel') }}</button></div>
+          <span v-if="saveFailed" role="alert">{{ t('bookInfo.saveFailed') }}</span>
+          <div class="metadata-actions">
+            <button type="button" class="btn btn-ghost" :disabled="saving" @click="finishEdit">{{ t('common.cancel') }}</button>
+            <button type="submit" class="btn btn-primary" :disabled="saving || !draft.title.trim()">{{ t('common.save') }}</button>
+          </div>
         </form>
         <div v-if="!editing" class="metadata-external">
           <button type="button" class="btn btn-ghost btn-sm" @click="openDouban">{{ t('bookInfo.douban') }}</button>
           <span>{{ t('bookInfo.doubanHint') }}</span>
         </div>
       </section>
-      <TextCoverEditor v-if="book.format === 'txt'" :book="book" />
       <div class="summary">
         <div class="cell">
           <span class="cell-label">{{ t('bookInfo.progress') }}</span>
@@ -300,9 +324,14 @@ async function clearRecords() {
   border-radius: var(--radius);
   background: var(--surface-2);
 }
+.metadata-editor { min-width: 0; }
+.group .metadata-heading h3 { margin: 0; }
+.metadata-editor .book-cover { margin-block: var(--space-2) var(--space-3); }
+.metadata-form [role="alert"] { color: var(--danger); }
+.metadata-form label, .metadata-form input { min-width: 0; }
 .metadata-heading { display:flex; align-items:center; justify-content:space-between; gap:var(--space-3); }
 .author-link { border:0; padding:0; background:transparent; color:var(--brand); text-align:left; cursor:pointer; }
-.metadata-form { display:grid; gap:var(--space-3); }
+.metadata-form { display:grid; gap:var(--space-2); }
 .metadata-form label { display:grid; gap:var(--space-1); color:var(--text-2); font-size:var(--fs-caption); }
 .metadata-actions { display:flex; gap:var(--space-2); justify-content:flex-end; }
 .metadata-external { display:flex; align-items:center; gap:var(--space-2); color:var(--text-3); font-size:var(--fs-caption); }

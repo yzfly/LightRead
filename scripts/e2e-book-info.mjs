@@ -76,10 +76,12 @@ const inApp = (p, fn, arg) => p.evaluate(async ([src, a]) => {
   return (0, eval)(src)(useLibrary(), await getStorage(), a)
 }, [fn.toString(), arg])
 
+const chineseEpubBytes = chineseEpub()
+
 async function seed(p) {
   await p.goto(base + '/#/library')
   await p.setInputFiles('input[type=file][multiple]', [
-    { name: 'book-info.epub', mimeType: 'application/epub+zip', buffer: chineseEpub() },
+    { name: 'book-info.epub', mimeType: 'application/epub+zip', buffer: chineseEpubBytes },
     { name: `${TXT_TITLE}.txt`, mimeType: 'text/plain', buffer: Buffer.from('The quick brown fox jumps over the lazy dog.\n'.repeat(10)) },
   ])
   await p.locator('.book-card', { hasText: TITLE }).first().waitFor()
@@ -161,7 +163,101 @@ async function checkStats(p) {
   await p.getByText('还没有阅读记录').first().waitFor()
 }
 
+async function checkTitleAndCover(width) {
+  const p = await newPage(width)
+  const ids = await seed(p)
+  const card = title => p.locator('.book-card', { hasText: title }).first()
+  const info = p.getByRole('dialog').filter({ has: p.locator('.book-info') })
+  const button = name => info.getByRole('button', { name, exact: true })
+  const shot = async state => {
+    await p.waitForTimeout(300)
+    await p.screenshot({ path: `${out}/${width}-${state}.png`, animations: 'disabled' })
+  }
+  async function open(title) {
+    if (mobile) {
+      await card(title).locator('.meta-more').click()
+      await p.getByRole('button', { name: '书籍信息' }).click()
+    } else {
+      await card(title).click({ button: 'right' })
+      await card(title).locator('.action.info').click()
+    }
+    await info.getByText('806 字').waitFor()
+  }
+  await open(TITLE)
+  await shot('info')
+  await button('编辑').click()
+  const field = info.getByLabel('书名')
+  assert.equal(await field.inputValue(), TITLE)
+  await shot('edit')
+  await field.fill('   ')
+  assert.ok(await button('保存').isDisabled())
+  await info.getByRole('alert').waitFor()
+  await shot('invalid')
+  await button('取消').click()
+  await button('编辑').click()
+  assert.equal(await field.inputValue(), TITLE)
+  const name = '山间札记 · 第二卷'
+  await field.fill('  ' + name + '  ')
+  await button('保存').click()
+  await p.getByRole('dialog', { name }).waitFor()
+  const cover = info.getByRole('img', { name: '封面' })
+  async function pick(label, file) {
+    const [chooser] = await Promise.all([p.waitForEvent('filechooser'), button(label).click()])
+    await chooser.setFiles(file)
+    await button('编辑').waitFor()
+  }
+  await pick('选择封面', 'public/icon-192.png')
+  await cover.evaluate(el => el.decode())
+  assert.equal(await cover.evaluate(el => el.naturalWidth), 192)
+  await pick('更换封面', { name: 'bad.png', mimeType: 'image/png', buffer: Buffer.from('invalid') })
+  await p.getByText('图片读取或保存失败，请换一张图片').first().waitFor()
+  await shot('bad-image')
+  assert.equal(await cover.evaluate(el => el.naturalWidth), 192)
+  await pick('更换封面', 'public/icon-512.png')
+  await p.waitForFunction(() => document.querySelector('.book-info img')?.naturalWidth === 512)
+  await p.reload()
+  await card(name).locator('img').first().evaluate(el => el.decode())
+  await card(name).scrollIntoViewIfNeeded()
+  await shot('shelf')
+  await open(name)
+  await cover.evaluate(el => el.decode())
+  assert.equal(await cover.evaluate(el => el.naturalWidth), 512)
+  await p.evaluate(async () => {
+    const settings = (await import('/src/stores/settings.ts')).useSettings()
+    settings.appearance = 'dark'
+    settings.uiStyle = 'ink'
+  })
+  await p.waitForFunction(() => document.documentElement.dataset.theme === 'dark')
+  await shot('cover-dark')
+  await button('移除封面').click()
+  await cover.waitFor({ state: 'detached' })
+  await p.reload()
+  await open(name)
+  assert.equal(await cover.count(), 0)
+  await button('编辑').click()
+  await shot('edit-dark')
+  const meta = await inApp(p, async (lib, s, id) => {
+    const b = await s.getBook(id)
+    return [b.title, b.hasCover, b.fileName, b.progress, b.location, b.readingSeconds, b.doubanRating,
+      Array.from(new Uint8Array(await (await s.getBookFile(id)).arrayBuffer()))]
+  }, ids.epub)
+  assert.deepEqual(meta, [name, false, 'book-info.epub', 0.3, 'epubcfi(/6/4!/4/2/1:0)', 2400, 8.7, [...chineseEpubBytes]])
+  const longName = 'North'.repeat(60)
+  await field.fill(longName)
+  await button('保存').click()
+  await p.getByRole('dialog', { name: longName }).waitFor()
+  await shot('long')
+  const dialog = p.getByRole('dialog', { name: longName })
+  assert.ok(await dialog.evaluate(el => el.scrollWidth <= el.clientWidth + 1 && el.querySelector('.app-modal-body').clientHeight > 100))
+  await button('编辑').click()
+  assert.equal(await field.inputValue(), longName)
+  await p.context().close()
+}
+
 try {
+  for (const width of mobile ? [360, 393] : [1360]) {
+    await step(`Edit title and cover at ${width}, reload and check the original file`, () => checkTitleAndCover(width))
+  }
   if (!mobile) {
     const p = await newPage()
     const ids = await seed(p)
