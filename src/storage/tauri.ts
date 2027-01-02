@@ -313,7 +313,7 @@ export class TauriStorage implements LibraryStorage {
         tags, added_at, last_read_at, location, progress, source, has_cover, kind,
         reading_seconds, pinned_at, no_sync, cloud_hash, isbn, publisher, published_at,
         original_title, original_author, metadata_source, metadata_updated_at, douban_rating)
-       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22,$23,$24,$25,$26)`,
+       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22,$23,$24,$25,$26,$27)`,
       [id, meta.title, meta.author, meta.format, meta.fileName,
         meta.description ?? null, meta.language ?? null, JSON.stringify(meta.tags),
         meta.addedAt, meta.lastReadAt ?? null, meta.location ?? null,

@@ -17,6 +17,8 @@ registerHooks({
     if (specifier.startsWith('.') && context.parentURL?.includes('/src/') && !/\.[cm]?[jt]s$/.test(specifier)) {
       const url = new URL(`${specifier}.ts`, context.parentURL)
       if (existsSync(fileURLToPath(url))) return { shortCircuit: true, url: url.href }
+      const index = new URL(`${specifier}/index.ts`, context.parentURL)
+      if (existsSync(fileURLToPath(index))) return { shortCircuit: true, url: index.href }
     }
     return nextResolve(specifier, context)
   },
@@ -1728,4 +1730,23 @@ test('TXT reopening keeps a valid CFI and recovers a stale offset at the origina
   await assert.rejects(restoreReaderLocation(view, { ...saved, format: 'epub' }, false), error)
   const failed = { async init() { throw new Error('read failure') } }
   await assert.rejects(restoreReaderLocation(failed, saved, false), /read failure/)
+})
+
+// Found while checking 3.3.3 on Android, 2027-01-01: adding any book failed with "26 values for 27 columns". Each new
+// book column needs a placeholder and a value, and browser tests use IndexedDB, so they never run this SQL.
+test('installed apps: every INSERT has one value for each column', async () => {
+  const source = read('src/storage/tauri.ts')
+  const inserts = [...source.matchAll(/INSERT (?:OR \w+ )?INTO (\w+)\s*\(([^)]*)\)\s*VALUES\s*\(([^)]*)\)/g)]
+  assert.ok(inserts.length >= 6, 'the SQL is found')
+  for (const [, table, columns, values] of inserts) {
+    assert.equal(values.split(',').length, columns.split(',').length, `${table}: columns and values`)
+  }
+  const { TauriStorage } = await import('../src/storage/tauri.ts')
+  let call
+  const storage = Object.assign(Object.create(TauriStorage.prototype), { db: { execute: async (sql, params) => { call = { sql, params } } } })
+  await storage.insertBook('id', { title: 'T', author: '', format: 'txt', fileName: 't.txt', tags: [], addedAt: 1, doubanRating: 8.5 })
+  const columns = call.sql.match(/\(([^)]*)\)/)[1].split(',').map(c => c.trim())
+  assert.equal(call.params.length, columns.length, 'books: columns and parameters')
+  assert.equal(call.params[columns.indexOf('douban_rating')], 8.5)
+  assert.deepEqual([...call.sql.matchAll(/\$(\d+)/g)].map(m => Number(m[1])), columns.map((_, i) => i + 1))
 })
