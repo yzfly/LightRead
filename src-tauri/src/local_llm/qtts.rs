@@ -50,14 +50,26 @@ struct Api {
     last_load_error: unsafe extern "C" fn() -> *const c_char,
     set_speaker_embedding: unsafe extern "C" fn(*mut c_void, *const f32, usize) -> i32,
     #[allow(clippy::type_complexity)]
-    speak: unsafe extern "C" fn(*mut c_void, *const c_char, *const c_char, u32, Option<CancelFn>, *mut c_void, *mut *mut i16, *mut usize, *mut Stats) -> i32,
+    speak: unsafe extern "C" fn(
+        *mut c_void,
+        *const c_char,
+        *const c_char,
+        u32,
+        Option<CancelFn>,
+        *mut c_void,
+        *mut *mut i16,
+        *mut usize,
+        *mut Stats,
+    ) -> i32,
     last_error: unsafe extern "C" fn(*mut c_void) -> *const c_char,
     free_pcm: unsafe extern "C" fn(*mut i16),
     free: unsafe extern "C" fn(*mut c_void),
 }
 
 unsafe fn symbol<T: Copy>(lib: &libloading::Library, name: &CStr) -> Result<T, String> {
-    lib.get::<T>(name.to_bytes_with_nul()).map(|s| *s).map_err(|_| format!("{LIBRARY} 缺少 {}", name.to_string_lossy()))
+    lib.get::<T>(name.to_bytes_with_nul())
+        .map(|s| *s)
+        .map_err(|_| format!("{LIBRARY} 缺少 {}", name.to_string_lossy()))
 }
 
 /// Android 上库随语音模型下载到的目录 (mod.rs 知道数据目录后设置)
@@ -71,10 +83,19 @@ pub(crate) fn set_engine_dir(dir: PathBuf) {
 /// Mac 在 .app 的 Contents/Frameworks (Contents/MacOS/<程序> 的上一级)。程序旁边也找, 方便开发时直接放一份。
 fn library_paths() -> Vec<PathBuf> {
     if cfg!(target_os = "android") {
-        return ENGINE_DIR.get().map(|dir| dir.join(LIBRARY)).into_iter().collect();
+        return ENGINE_DIR
+            .get()
+            .map(|dir| dir.join(LIBRARY))
+            .into_iter()
+            .collect();
     }
-    let exe_dir = std::env::current_exe().ok().and_then(|p| p.parent().map(Path::to_path_buf));
-    exe_dir.into_iter().flat_map(|d| [d.join(LIBRARY), d.join("../Frameworks").join(LIBRARY)]).collect()
+    let exe_dir = std::env::current_exe()
+        .ok()
+        .and_then(|p| p.parent().map(Path::to_path_buf));
+    exe_dir
+        .into_iter()
+        .flat_map(|d| [d.join(LIBRARY), d.join("../Frameworks").join(LIBRARY)])
+        .collect()
 }
 
 /// 加载库 (成功后不再重试, 库从不卸载; 失败不记住: Android 上库下载完就能用, 不必重启应用)
@@ -95,15 +116,19 @@ fn api() -> Result<&'static Api, String> {
 fn load_api() -> Result<Api, String> {
     unsafe {
         let mut detail = String::from("library path unknown");
-        let lib = library_paths().into_iter().find_map(|path| match libloading::Library::new(&path) {
-            Ok(lib) => Some(lib),
-            Err(e) => {
-                detail = e.to_string();
-                None
-            }
-        });
+        let lib =
+            library_paths()
+                .into_iter()
+                .find_map(|path| match libloading::Library::new(&path) {
+                    Ok(lib) => Some(lib),
+                    Err(e) => {
+                        detail = e.to_string();
+                        None
+                    }
+                });
         let Some(lib) = lib else {
-            static WARNED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+            static WARNED: std::sync::atomic::AtomicBool =
+                std::sync::atomic::AtomicBool::new(false);
             if !WARNED.swap(true, Ordering::Relaxed) {
                 log::warn!("[local_llm] {LIBRARY} not loaded: {detail}");
             }
@@ -131,7 +156,11 @@ pub(crate) fn support() -> QttsSupport {
         #[cfg(target_os = "android")]
         Err(_) => {
             const NEED: libc::c_ulong = (1 << 9) | (1 << 10) | (1 << 20); // fphp, asimdhp, asimddp
-            if unsafe { libc::getauxval(libc::AT_HWCAP) } & NEED == NEED { QttsSupport::Ready } else { QttsSupport::SlowCpu }
+            if unsafe { libc::getauxval(libc::AT_HWCAP) } & NEED == NEED {
+                QttsSupport::Ready
+            } else {
+                QttsSupport::SlowCpu
+            }
         }
         #[cfg(not(target_os = "android"))]
         Err(_) => QttsSupport::Missing,
@@ -144,8 +173,15 @@ fn c_message(p: *const c_char, fallback: &str) -> String {
     if p.is_null() {
         return fallback.into();
     }
-    let s = unsafe { CStr::from_ptr(p) }.to_string_lossy().trim().to_string();
-    if s.is_empty() { fallback.into() } else { s }
+    let s = unsafe { CStr::from_ptr(p) }
+        .to_string_lossy()
+        .trim()
+        .to_string();
+    if s.is_empty() {
+        fallback.into()
+    } else {
+        s
+    }
 }
 
 struct Loaded {
@@ -189,7 +225,9 @@ pub(crate) fn unload_if_idle(idle_ms: u64) -> bool {
     }
     match ENGINE.try_lock() {
         Ok(mut guard) => {
-            if super::engine::now_ms().saturating_sub(LAST_USED_MS.load(Ordering::SeqCst)) >= idle_ms {
+            if super::engine::now_ms().saturating_sub(LAST_USED_MS.load(Ordering::SeqCst))
+                >= idle_ms
+            {
                 *guard = None;
                 LAST_USED_MS.store(0, Ordering::SeqCst);
                 false
@@ -230,9 +268,21 @@ fn c_path(path: &Path) -> Result<CString, String> {
 /// 合成一段文字, 返回 16-bit 单声道 WAV。gen_ms 是 qtts_speak 的整段用时 (读入文字、逐帧生成与声码器)。
 pub(crate) fn synthesize(req: &QttsRequest) -> Result<(Vec<u8>, TtsStats), String> {
     let api = api()?;
-    let _slot = super::engine::SLOT.lock().unwrap_or_else(|e| e.into_inner());
-    let mut guard = ENGINE.lock().map_err(|_| "本机语音引擎锁已损坏".to_string())?;
-    let mut stats = TtsStats { frames: 0, load_ms: 0, gen_ms: 0, audio_ms: 0, gpu: false, cancelled: false, streams: 0 };
+    let _slot = super::engine::SLOT
+        .lock()
+        .unwrap_or_else(|e| e.into_inner());
+    let mut guard = ENGINE
+        .lock()
+        .map_err(|_| "本机语音引擎锁已损坏".to_string())?;
+    let mut stats = TtsStats {
+        frames: 0,
+        load_ms: 0,
+        gen_ms: 0,
+        audio_ms: 0,
+        gpu: false,
+        cancelled: false,
+        streams: 0,
+    };
     if super::tts::cancelled(req.request_id) {
         stats.cancelled = true;
         return Ok((Vec::new(), stats));
@@ -253,9 +303,15 @@ pub(crate) fn synthesize(req: &QttsRequest) -> Result<(Vec<u8>, TtsStats), Strin
         let mmproj = c_path(&req.mmproj_path)?;
         // 线程数不超过此刻允许本进程用的核数: 安卓在后台拉起应用时只给几个小核, 线程比核多时互相空等,
         // 速度掉到百分之一 (K30 Pro 只有 3 个小核可用时 4.9 秒音频合成了 410 秒, 2026-12-12)
-        let threads = req.threads.min(std::thread::available_parallelism().map_or(req.threads, |n| n.get() as i32)).max(1);
+        let threads = req
+            .threads
+            .min(std::thread::available_parallelism().map_or(req.threads, |n| n.get() as i32))
+            .max(1);
         let load = |max_streams| {
-            let params = Params { n_threads: threads, max_streams };
+            let params = Params {
+                n_threads: threads,
+                max_streams,
+            };
             unsafe { (api.load)(model.as_ptr(), mmproj.as_ptr(), &params) }
         };
         // 只在新建上下文时选并行度，降档后也复用同一个上下文，避免每段重新加载。
@@ -272,15 +328,25 @@ pub(crate) fn synthesize(req: &QttsRequest) -> Result<(Vec<u8>, TtsStats), Strin
         }
         log::info!("[local_llm] qtts: loaded with {threads} threads, max {streams} streams");
         stats.load_ms = started.elapsed().as_millis() as u64;
-        *guard = Some(Loaded { id: req.model_id.clone(), ctx, voice: None });
+        *guard = Some(Loaded {
+            id: req.model_id.clone(),
+            ctx,
+            voice: None,
+        });
     }
     let loaded = guard.as_mut().expect("qtts model loaded above");
 
     // 音色换了才重新设置 (只是把向量拷进去, 不经过说话人编码器)
     if loaded.voice.as_deref() != Some(req.voice.as_str()) {
         loaded.voice = None;
-        if unsafe { (api.set_speaker_embedding)(loaded.ctx, req.speaker.as_ptr(), req.speaker.len()) } != 0 {
-            return Err(format!("音色设置失败: {}", c_message(unsafe { (api.last_error)(loaded.ctx) }, "未知原因")));
+        if unsafe {
+            (api.set_speaker_embedding)(loaded.ctx, req.speaker.as_ptr(), req.speaker.len())
+        } != 0
+        {
+            return Err(format!(
+                "音色设置失败: {}",
+                c_message(unsafe { (api.last_error)(loaded.ctx) }, "未知原因")
+            ));
         }
         loaded.voice = Some(req.voice.clone());
     }
@@ -314,7 +380,13 @@ pub(crate) fn synthesize(req: &QttsRequest) -> Result<(Vec<u8>, TtsStats), Strin
         if !pcm.is_null() {
             unsafe { (api.free_pcm)(pcm) };
         }
-        return Err(format!("语音生成失败: {}", c_message(unsafe { (api.last_error)(loaded.ctx) }, &format!("错误码 {rc}"))));
+        return Err(format!(
+            "语音生成失败: {}",
+            c_message(
+                unsafe { (api.last_error)(loaded.ctx) },
+                &format!("错误码 {rc}")
+            )
+        ));
     }
     // PCM 归库所有: 写成 WAV 后立刻还回去
     let wav = {

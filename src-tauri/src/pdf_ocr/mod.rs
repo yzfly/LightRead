@@ -76,7 +76,12 @@ fn status(dir: &Path, weights: &[Weight]) -> Status {
             }
         }
     }
-    Status { version: VERSION, bytes: weights.iter().map(|w| w.size).sum(), installed, downloaded }
+    Status {
+        version: VERSION,
+        bytes: weights.iter().map(|w| w.size).sum(),
+        installed,
+        downloaded,
+    }
 }
 
 async fn install(
@@ -101,7 +106,16 @@ async fn install(
                 for base in sources {
                     let url = format!("{base}/{}", weight.name);
                     let emit = |bytes, _, _: &str| progress(completed + bytes);
-                    let result = download_file(&path, &url, weight.size, weight.sha256, route, &emit, cancel).await;
+                    let result = download_file(
+                        &path,
+                        &url,
+                        weight.size,
+                        weight.sha256,
+                        route,
+                        &emit,
+                        cancel,
+                    )
+                    .await;
                     if cancel.load(Ordering::SeqCst) {
                         return Err(DOWNLOAD_CANCELLED.into());
                     }
@@ -133,7 +147,11 @@ fn remove(dir: &Path) -> Result<(), String> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::{io::{Read, Write}, net::TcpListener, sync::Mutex};
+    use std::{
+        io::{Read, Write},
+        net::TcpListener,
+        sync::Mutex,
+    };
 
     const TEST: Weight = Weight {
         name: "fixture",
@@ -148,7 +166,9 @@ mod tests {
         assert!(!pack.installed);
         assert_eq!(pack.downloaded, 0);
         assert!(pack.bytes > 0);
-        assert!(WEIGHTS.iter().all(|f| f.sha256.len() == 64 && f.sha256.chars().all(|c| c.is_ascii_hexdigit())));
+        assert!(WEIGHTS
+            .iter()
+            .all(|f| f.sha256.len() == 64 && f.sha256.chars().all(|c| c.is_ascii_hexdigit())));
         assert!(SOURCES.iter().all(|url| url.starts_with("https://")));
         assert!(!dir.exists());
     }
@@ -163,7 +183,12 @@ mod tests {
         assert!(!pack.installed);
         assert_eq!(pack.downloaded, 2);
         let cancel = AtomicBool::new(true);
-        assert_eq!(install(&dir, &[TEST], &[], None, &cancel, |_| {}).await.unwrap_err(), DOWNLOAD_CANCELLED);
+        assert_eq!(
+            install(&dir, &[TEST], &[], None, &cancel, |_| {})
+                .await
+                .unwrap_err(),
+            DOWNLOAD_CANCELLED
+        );
         cancel.store(false, Ordering::SeqCst);
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
         let url = format!("http://{}", listener.local_addr().unwrap());
@@ -171,16 +196,24 @@ mod tests {
             let (mut socket, _) = listener.accept().unwrap();
             let mut req = [0; 2048];
             let n = socket.read(&mut req).unwrap();
-            assert!(String::from_utf8_lossy(&req[..n]).to_ascii_lowercase().contains("range: bytes=2-"));
+            assert!(String::from_utf8_lossy(&req[..n])
+                .to_ascii_lowercase()
+                .contains("range: bytes=2-"));
             socket.write_all(b"HTTP/1.1 206 Partial Content\r\nContent-Range: bytes 2-2/3\r\nContent-Length: 1\r\n\r\nc").unwrap();
         });
         let progress = Mutex::new(vec![]);
-        install(&dir, &[TEST], &[&url], None, &cancel, |n| progress.lock().unwrap().push(n)).await.unwrap();
+        install(&dir, &[TEST], &[&url], None, &cancel, |n| {
+            progress.lock().unwrap().push(n)
+        })
+        .await
+        .unwrap();
         server.join().unwrap();
         assert_eq!(progress.into_inner().unwrap().last(), Some(&3));
         assert!(status(&dir, &[TEST]).installed);
         assert!(!TEST.partial(&dir).exists());
-        install(&dir, &[TEST], &[], None, &cancel, |_| {}).await.unwrap();
+        install(&dir, &[TEST], &[], None, &cancel, |_| {})
+            .await
+            .unwrap();
         remove(&dir).unwrap();
         remove(&dir).unwrap();
         assert!(!dir.exists());

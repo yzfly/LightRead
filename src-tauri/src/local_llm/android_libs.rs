@@ -8,7 +8,11 @@
 /// - armv8.2_2: 点积 + 半精度 (Cortex-A55 / A75 起, 如骁龙 845–888, K30 Pro 的 865)
 /// - armv8.0_1: 基本 NEON (Cortex-A53 / A73 时代)
 /// 没带 ggml 的 armv9 (SVE) 几份: 手机上的 SVE 只有 128 位, 不比 NEON 快, 这些手机用 armv8.6_1。
-pub const CPU_VARIANTS: &[&str] = &["android_armv8.6_1", "android_armv8.2_2", "android_armv8.0_1"];
+pub const CPU_VARIANTS: &[&str] = &[
+    "android_armv8.6_1",
+    "android_armv8.2_2",
+    "android_armv8.0_1",
+];
 
 /// 应用主库链接的 llama.cpp 动态库: APK 里缺了哪个, 应用启动就崩溃
 pub const LINKED_LIBS: &[&str] = &["libllama.so", "libggml.so", "libggml-base.so", "libmtmd.so"];

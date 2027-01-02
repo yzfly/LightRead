@@ -80,7 +80,20 @@ pub(crate) struct Requirements {
 impl Requirements {
     /// 文本模型: 内存按文件大小与上下文估算, 其余用通用下限
     pub const fn text(download: u64, n_ctx: u32) -> Self {
-        Self { download, memory: memory_need(download, n_ctx), mobile_ok: true, desktop_ok: true, needs_gpu: false, mobile_min_ram: 0, mobile_min_ram_gb: 0, desktop_min_ram: 0, desktop_min_ram_gb: 8, desktop_min_cores: 0, qtts: false, mobile_min_perf_cores: 0 }
+        Self {
+            download,
+            memory: memory_need(download, n_ctx),
+            mobile_ok: true,
+            desktop_ok: true,
+            needs_gpu: false,
+            mobile_min_ram: 0,
+            mobile_min_ram_gb: 0,
+            desktop_min_ram: 0,
+            desktop_min_ram_gb: 8,
+            desktop_min_cores: 0,
+            qtts: false,
+            mobile_min_perf_cores: 0,
+        }
     }
 }
 
@@ -96,12 +109,27 @@ pub(crate) enum Concern {
     NoVoiceEngine,
     /// 处理器缺少手机语音引擎要的指令
     CpuTooOldForVoice,
-    FewBigCores { have: usize, need: usize },
-    LowMemory { have: u64, need_gb: u32 },
-    WontFit { need: u64, ceiling: u64 },
-    FewCores { have: usize, need: usize },
+    FewBigCores {
+        have: usize,
+        need: usize,
+    },
+    LowMemory {
+        have: u64,
+        need_gb: u32,
+    },
+    WontFit {
+        need: u64,
+        ceiling: u64,
+    },
+    FewCores {
+        have: usize,
+        need: usize,
+    },
     NoAvx2,
-    LowDisk { have: u64, need: u64 },
+    LowDisk {
+        have: u64,
+        need: u64,
+    },
 }
 
 impl Concern {
@@ -113,23 +141,57 @@ impl Concern {
             (Concern::NotOnDesktop, false) => "只提供给手机，电脑请用标准版".into(),
             (Concern::NotOnDesktop, true) => "phones only; computers use the standard model".into(),
             (Concern::NeedsGpu, false) => "需要显卡加速，目前只支持 Apple 芯片的 Mac".into(),
-            (Concern::NeedsGpu, true) => "needs GPU acceleration, currently Apple-silicon Macs only".into(),
+            (Concern::NeedsGpu, true) => {
+                "needs GPU acceleration, currently Apple-silicon Macs only".into()
+            }
             (Concern::NoVoiceEngine, false) => "这个版本没有带本机语音引擎".into(),
-            (Concern::NoVoiceEngine, true) => "this version does not include the on-device voice engine".into(),
-            (Concern::CpuTooOldForVoice, false) => "处理器较旧（不支持 ARMv8.2 点积指令），合成跟不上朗读".into(),
-            (Concern::CpuTooOldForVoice, true) => "the CPU is too old (no ARMv8.2 dot product) to keep up with reading".into(),
-            (Concern::FewBigCores { have, need }, false) => format!("处理器只有 {have} 个大核，至少需要 {need} 个"),
-            (Concern::FewBigCores { have, need }, true) => format!("only {have} performance cores, at least {need} needed"),
-            (Concern::LowMemory { have, need_gb }, false) => format!("内存 {} GB，至少需要 {need_gb} GB", gb(have)),
-            (Concern::LowMemory { have, need_gb }, true) => format!("{} GB of memory, at least {need_gb} GB needed", gb(have)),
-            (Concern::WontFit { need, ceiling }, false) => format!("模型约占 {} GB 内存，本机最多可用 {} GB", gb(need), gb(ceiling)),
-            (Concern::WontFit { need, ceiling }, true) => format!("the model needs about {} GB of memory, this device can spare {} GB", gb(need), gb(ceiling)),
-            (Concern::FewCores { have, need }, false) => format!("处理器只有 {have} 个线程，至少需要 {need} 个"),
-            (Concern::FewCores { have, need }, true) => format!("only {have} CPU threads, at least {need} needed"),
+            (Concern::NoVoiceEngine, true) => {
+                "this version does not include the on-device voice engine".into()
+            }
+            (Concern::CpuTooOldForVoice, false) => {
+                "处理器较旧（不支持 ARMv8.2 点积指令），合成跟不上朗读".into()
+            }
+            (Concern::CpuTooOldForVoice, true) => {
+                "the CPU is too old (no ARMv8.2 dot product) to keep up with reading".into()
+            }
+            (Concern::FewBigCores { have, need }, false) => {
+                format!("处理器只有 {have} 个大核，至少需要 {need} 个")
+            }
+            (Concern::FewBigCores { have, need }, true) => {
+                format!("only {have} performance cores, at least {need} needed")
+            }
+            (Concern::LowMemory { have, need_gb }, false) => {
+                format!("内存 {} GB，至少需要 {need_gb} GB", gb(have))
+            }
+            (Concern::LowMemory { have, need_gb }, true) => {
+                format!("{} GB of memory, at least {need_gb} GB needed", gb(have))
+            }
+            (Concern::WontFit { need, ceiling }, false) => format!(
+                "模型约占 {} GB 内存，本机最多可用 {} GB",
+                gb(need),
+                gb(ceiling)
+            ),
+            (Concern::WontFit { need, ceiling }, true) => format!(
+                "the model needs about {} GB of memory, this device can spare {} GB",
+                gb(need),
+                gb(ceiling)
+            ),
+            (Concern::FewCores { have, need }, false) => {
+                format!("处理器只有 {have} 个线程，至少需要 {need} 个")
+            }
+            (Concern::FewCores { have, need }, true) => {
+                format!("only {have} CPU threads, at least {need} needed")
+            }
             (Concern::NoAvx2, false) => "处理器较旧（不支持 AVX2），速度跟不上".into(),
             (Concern::NoAvx2, true) => "the CPU is too old (no AVX2) to keep up".into(),
-            (Concern::LowDisk { have, need }, false) => format!("磁盘剩余 {} GB，至少需要 {} GB", gb(have), gb(need)),
-            (Concern::LowDisk { have, need }, true) => format!("{} GB of free disk space, at least {} GB needed", gb(have), gb(need)),
+            (Concern::LowDisk { have, need }, false) => {
+                format!("磁盘剩余 {} GB，至少需要 {} GB", gb(have), gb(need))
+            }
+            (Concern::LowDisk { have, need }, true) => format!(
+                "{} GB of free disk space, at least {} GB needed",
+                gb(have),
+                gb(need)
+            ),
         }
     }
 }
@@ -162,28 +224,58 @@ pub(crate) fn assess(dev: &Device, req: &Requirements, installed: bool) -> Vec<C
         match dev.qtts {
             QttsSupport::Missing => return vec![Concern::NoVoiceEngine],
             // x86 缺的是 AVX2 一组指令, 沿用通用的说法
-            QttsSupport::SlowCpu => return vec![if dev.avx2.is_some() { Concern::NoAvx2 } else { Concern::CpuTooOldForVoice }],
+            QttsSupport::SlowCpu => {
+                return vec![if dev.avx2.is_some() {
+                    Concern::NoAvx2
+                } else {
+                    Concern::CpuTooOldForVoice
+                }]
+            }
             QttsSupport::Ready => {}
         }
     }
     let (min_ram, min_ram_gb, min_cores) = if dev.mobile {
-        if req.mobile_min_ram > 0 { (req.mobile_min_ram, req.mobile_min_ram_gb, MOBILE_MIN_CORES) } else { (MOBILE_MIN_RAM, 6, MOBILE_MIN_CORES) }
+        if req.mobile_min_ram > 0 {
+            (req.mobile_min_ram, req.mobile_min_ram_gb, MOBILE_MIN_CORES)
+        } else {
+            (MOBILE_MIN_RAM, 6, MOBILE_MIN_CORES)
+        }
     } else {
-        (req.desktop_min_ram.max(DESKTOP_MIN_RAM), req.desktop_min_ram_gb.max(8), req.desktop_min_cores.max(DESKTOP_MIN_CORES))
+        (
+            req.desktop_min_ram.max(DESKTOP_MIN_RAM),
+            req.desktop_min_ram_gb.max(8),
+            req.desktop_min_cores.max(DESKTOP_MIN_CORES),
+        )
     };
     if let Some(ram) = dev.ram {
         if ram < min_ram {
-            out.push(Concern::LowMemory { have: ram, need_gb: min_ram_gb });
+            out.push(Concern::LowMemory {
+                have: ram,
+                need_gb: min_ram_gb,
+            });
         } else if req.memory > memory_ceiling(ram) {
-            out.push(Concern::WontFit { need: req.memory, ceiling: memory_ceiling(ram) });
+            out.push(Concern::WontFit {
+                need: req.memory,
+                ceiling: memory_ceiling(ram),
+            });
         }
     }
     if dev.logical_cores > 0 && dev.logical_cores < min_cores {
-        out.push(Concern::FewCores { have: dev.logical_cores, need: min_cores });
+        out.push(Concern::FewCores {
+            have: dev.logical_cores,
+            need: min_cores,
+        });
     }
-    let min_perf = if dev.mobile { req.mobile_min_perf_cores } else { 0 };
+    let min_perf = if dev.mobile {
+        req.mobile_min_perf_cores
+    } else {
+        0
+    };
     if dev.perf_cores > 0 && dev.perf_cores < min_perf {
-        out.push(Concern::FewBigCores { have: dev.perf_cores, need: min_perf });
+        out.push(Concern::FewBigCores {
+            have: dev.perf_cores,
+            need: min_perf,
+        });
     }
     if dev.avx2 == Some(false) {
         out.push(Concern::NoAvx2);
@@ -221,7 +313,13 @@ pub(crate) fn count_cpu_list(list: &str) -> Option<usize> {
     let mut n = 0;
     for part in list.trim().split(',').filter(|p| !p.is_empty()) {
         n += match part.split_once('-') {
-            Some((a, b)) => b.trim().parse::<usize>().ok()?.checked_sub(a.trim().parse::<usize>().ok()?)? + 1,
+            Some((a, b)) => {
+                b.trim()
+                    .parse::<usize>()
+                    .ok()?
+                    .checked_sub(a.trim().parse::<usize>().ok()?)?
+                    + 1
+            }
             None => part.trim().parse::<usize>().map(|_| 1).ok()?,
         };
     }
@@ -229,16 +327,26 @@ pub(crate) fn count_cpu_list(list: &str) -> Option<usize> {
 }
 
 pub(crate) fn perf_cores_from_freqs(freqs: &[u64]) -> usize {
-    let Some(min) = freqs.iter().copied().min() else { return 0 };
+    let Some(min) = freqs.iter().copied().min() else {
+        return 0;
+    };
     let big = freqs.iter().filter(|f| **f > min).count();
-    if big == freqs.len() { 0 } else { big }
+    if big == freqs.len() {
+        0
+    } else {
+        big
+    }
 }
 
 /// 推理线程数: 有大小核就只用大核 (小核会拖慢整体); 否则用一半逻辑核。
 /// 上限 8: 再多对 1–2B 的模型没有收益; 至少留一个核给界面。
 pub(crate) fn inference_threads(dev: &Device) -> i32 {
     let logical = dev.logical_cores.max(1);
-    let n = if dev.perf_cores >= 2 && dev.perf_cores < logical { dev.perf_cores } else { logical / 2 };
+    let n = if dev.perf_cores >= 2 && dev.perf_cores < logical {
+        dev.perf_cores
+    } else {
+        logical / 2
+    };
     n.clamp(1, 8).min(logical.saturating_sub(1).max(1)) as i32
 }
 
@@ -248,8 +356,11 @@ pub(crate) const QTTS_BASE_STREAMS: i32 = 4;
 /// 并行组共用权重，但各有自己的 KV 缓存。只在能确认有 8 GB 级内存和至少
 /// 4 个可用大核的手机上尝试库的上限；桌面保留各平台实测过的配置。
 pub(crate) fn qtts_streams(dev: &Device) -> i32 {
-    if dev.mobile && dev.qtts == QttsSupport::Ready && dev.ram.unwrap_or(0) >= 7_300 << 20
-        && dev.perf_cores >= 4 && qtts_threads(dev) >= 4
+    if dev.mobile
+        && dev.qtts == QttsSupport::Ready
+        && dev.ram.unwrap_or(0) >= 7_300 << 20
+        && dev.perf_cores >= 4
+        && qtts_threads(dev) >= 4
     {
         8
     } else {
@@ -277,7 +388,20 @@ mod tests {
 
     const HY_MT: Requirements = Requirements::text(1_133_080_448, 4096);
     /// 语音模型: 只在 12GB 以上、8 线程以上的电脑上提供
-    const VOICE: Requirements = Requirements { download: 1_482_388_192, memory: 3_500 << 20, mobile_ok: false, desktop_ok: true, needs_gpu: true, mobile_min_ram: 0, mobile_min_ram_gb: 0, desktop_min_ram: 11_500 << 20, desktop_min_ram_gb: 12, desktop_min_cores: 8, qtts: false, mobile_min_perf_cores: 0 };
+    const VOICE: Requirements = Requirements {
+        download: 1_482_388_192,
+        memory: 3_500 << 20,
+        mobile_ok: false,
+        desktop_ok: true,
+        needs_gpu: true,
+        mobile_min_ram: 0,
+        mobile_min_ram_gb: 0,
+        desktop_min_ram: 11_500 << 20,
+        desktop_min_ram_gb: 12,
+        desktop_min_cores: 8,
+        qtts: false,
+        mobile_min_perf_cores: 0,
+    };
 
     fn dev(ram_gb: f64, cores: usize, mobile: bool) -> Device {
         Device {
@@ -310,24 +434,56 @@ mod tests {
         assert_eq!(chat_tier(&dev(11.3, 8, true)), 1);
         assert_eq!(chat_tier(&dev(5.6, 8, true)), 0);
         // 电脑: 16GB 且有显卡加速才推荐 4B
-        assert_eq!(chat_tier(&Device { gpu: false, ..dev(16.0, 10, false) }), 1);
+        assert_eq!(
+            chat_tier(&Device {
+                gpu: false,
+                ..dev(16.0, 10, false)
+            }),
+            1
+        );
         assert_eq!(chat_tier(&dev(16.0, 10, false)), 2);
         assert_eq!(chat_tier(&dev(8.0, 8, false)), 1);
         // 小模型放宽到 4GB 手机, 大模型要 8GB 手机
-        let small = Requirements { mobile_min_ram: 3_300 << 20, mobile_min_ram_gb: 4, ..Requirements::text(532_517_120, 4096) };
-        let large = Requirements { mobile_min_ram: 7_300 << 20, mobile_min_ram_gb: 8, ..Requirements::text(2_583_221_408, 4096) };
+        let small = Requirements {
+            mobile_min_ram: 3_300 << 20,
+            mobile_min_ram_gb: 4,
+            ..Requirements::text(532_517_120, 4096)
+        };
+        let large = Requirements {
+            mobile_min_ram: 7_300 << 20,
+            mobile_min_ram_gb: 8,
+            ..Requirements::text(2_583_221_408, 4096)
+        };
         assert!(assess(&dev(3.6, 8, true), &small, false).is_empty());
-        assert_eq!(assess(&dev(5.6, 8, true), &large, false), vec![Concern::LowMemory { have: (5.6 * (1u64 << 30) as f64) as u64, need_gb: 8 }]);
+        assert_eq!(
+            assess(&dev(5.6, 8, true), &large, false),
+            vec![Concern::LowMemory {
+                have: (5.6 * (1u64 << 30) as f64) as u64,
+                need_gb: 8
+            }]
+        );
         assert!(assess(&dev(11.3, 8, true), &large, false).is_empty());
     }
 
     #[test]
     fn weak_devices_are_turned_away_with_reasons() {
         let c = assess(&dev(3.7, 8, true), &HY_MT, false);
-        assert_eq!(c, vec![Concern::LowMemory { have: (3.7 * (1u64 << 30) as f64) as u64, need_gb: 6 }]);
+        assert_eq!(
+            c,
+            vec![Concern::LowMemory {
+                have: (3.7 * (1u64 << 30) as f64) as u64,
+                need_gb: 6
+            }]
+        );
         assert!(c[0].describe(false).contains("至少需要 6 GB"));
-        assert!(matches!(assess(&dev(4.0, 4, false), &HY_MT, false)[0], Concern::LowMemory { need_gb: 8, .. }));
-        assert_eq!(assess(&dev(8.0, 4, true), &HY_MT, false), vec![Concern::FewCores { have: 4, need: 8 }]);
+        assert!(matches!(
+            assess(&dev(4.0, 4, false), &HY_MT, false)[0],
+            Concern::LowMemory { need_gb: 8, .. }
+        ));
+        assert_eq!(
+            assess(&dev(8.0, 4, true), &HY_MT, false),
+            vec![Concern::FewCores { have: 4, need: 8 }]
+        );
         let mut old = dev(16.0, 4, false);
         old.avx2 = Some(false);
         assert_eq!(assess(&old, &HY_MT, false), vec![Concern::NoAvx2]);
@@ -336,7 +492,11 @@ mod tests {
     #[test]
     fn a_model_bigger_than_the_ceiling_does_not_fit() {
         // 8GB 手机装不下 6GB 的模型 (上限 4.8GB)
-        let c = assess(&dev(8.0, 8, true), &Requirements::text(6 << 30, 4096), false);
+        let c = assess(
+            &dev(8.0, 8, true),
+            &Requirements::text(6 << 30, 4096),
+            false,
+        );
         assert!(matches!(c[0], Concern::WontFit { .. }), "{c:?}");
         assert!(c[0].describe(true).contains("can spare 4.8 GB"));
     }
@@ -344,15 +504,26 @@ mod tests {
     #[test]
     fn a_heavier_model_raises_the_bar_and_can_skip_phones() {
         assert!(assess(&dev(16.0, 10, false), &VOICE, false).is_empty());
-        assert_eq!(assess(&dev(12.0, 8, true), &VOICE, false), vec![Concern::NotOnMobile]);
+        assert_eq!(
+            assess(&dev(12.0, 8, true), &VOICE, false),
+            vec![Concern::NotOnMobile]
+        );
         let c = assess(&dev(7.8, 8, false), &VOICE, false);
-        assert!(matches!(c[0], Concern::LowMemory { need_gb: 12, .. }), "{c:?}");
-        assert_eq!(assess(&dev(16.0, 4, false), &VOICE, false), vec![Concern::FewCores { have: 4, need: 8 }]);
+        assert!(
+            matches!(c[0], Concern::LowMemory { need_gb: 12, .. }),
+            "{c:?}"
+        );
+        assert_eq!(
+            assess(&dev(16.0, 4, false), &VOICE, false),
+            vec![Concern::FewCores { have: 4, need: 8 }]
+        );
         // 没有显卡加速的构建 (Windows、Intel Mac): 语音不提供, 翻译照常
         let mut cpu_only = dev(32.0, 16, false);
         cpu_only.gpu = false;
         assert_eq!(assess(&cpu_only, &VOICE, false), vec![Concern::NeedsGpu]);
-        assert!(assess(&cpu_only, &VOICE, false)[0].describe(false).contains("Apple 芯片"));
+        assert!(assess(&cpu_only, &VOICE, false)[0]
+            .describe(false)
+            .contains("Apple 芯片"));
         assert!(assess(&cpu_only, &HY_MT, false).is_empty());
         // 通用下限照旧适用于普通模型
         assert!(assess(&dev(7.8, 4, false), &HY_MT, false).is_empty());
@@ -362,7 +533,10 @@ mod tests {
     fn disk_is_only_checked_before_download() {
         let mut d = dev(16.0, 8, false);
         d.free_disk = Some(1 << 30);
-        assert!(matches!(assess(&d, &HY_MT, false)[0], Concern::LowDisk { .. }));
+        assert!(matches!(
+            assess(&d, &HY_MT, false)[0],
+            Concern::LowDisk { .. }
+        ));
         assert!(assess(&d, &HY_MT, true).is_empty());
     }
 
@@ -379,7 +553,10 @@ mod tests {
     #[test]
     fn threads_follow_big_cores() {
         // 骁龙 1+3+4: 4 个大核
-        assert_eq!(perf_cores_from_freqs(&[1800, 1800, 1800, 1800, 2400, 2400, 2400, 2840]), 4);
+        assert_eq!(
+            perf_cores_from_freqs(&[1800, 1800, 1800, 1800, 2400, 2400, 2400, 2840]),
+            4
+        );
         assert_eq!(perf_cores_from_freqs(&[2400; 8]), 0);
         assert_eq!(perf_cores_from_freqs(&[]), 0);
         let mut d = dev(8.0, 8, true);
@@ -395,30 +572,76 @@ mod tests {
     /// 轻量翻译 (Hy-MT2 1.25bit, 0.44GB): 4GB 手机也提供, 电脑一律不提供 (x86 上没有快的计算程序)
     #[test]
     fn lite_translation_is_for_phones_only() {
-        const LITE: Requirements = Requirements { mobile_min_ram: 3_300 << 20, mobile_min_ram_gb: 4, desktop_ok: false, ..Requirements::text(461_860_800, 4096) };
+        const LITE: Requirements = Requirements {
+            mobile_min_ram: 3_300 << 20,
+            mobile_min_ram_gb: 4,
+            desktop_ok: false,
+            ..Requirements::text(461_860_800, 4096)
+        };
         assert!(assess(&dev(3.7, 8, true), &LITE, false).is_empty());
         assert!(assess(&dev(5.6, 8, true), &LITE, false).is_empty());
         // 标准档在 4GB 手机上不提供
         assert!(!assess(&dev(3.7, 8, true), &HY_MT, false).is_empty());
-        assert_eq!(assess(&dev(16.0, 10, false), &LITE, false), vec![Concern::NotOnDesktop]);
-        assert!(matches!(assess(&dev(2.8, 8, true), &LITE, false)[0], Concern::LowMemory { need_gb: 4, .. }));
+        assert_eq!(
+            assess(&dev(16.0, 10, false), &LITE, false),
+            vec![Concern::NotOnDesktop]
+        );
+        assert!(matches!(
+            assess(&dev(2.8, 8, true), &LITE, false)[0],
+            Concern::LowMemory { need_gb: 4, .. }
+        ));
     }
 
     #[test]
     fn qtts_parallelism_depends_on_phone_resources() {
-        let phone = Device { perf_cores: 4, qtts: QttsSupport::Ready, ..dev(7.4, 8, true) };
+        let phone = Device {
+            perf_cores: 4,
+            qtts: QttsSupport::Ready,
+            ..dev(7.4, 8, true)
+        };
         assert_eq!(qtts_streams(&phone), 8);
         assert_eq!(qtts_threads(&phone), 4);
-        assert_eq!(qtts_streams(&Device { perf_cores: 5, ram: Some(12 << 30), ..phone.clone() }), 8);
+        assert_eq!(
+            qtts_streams(&Device {
+                perf_cores: 5,
+                ram: Some(12 << 30),
+                ..phone.clone()
+            }),
+            8
+        );
         for limited in [
-            Device { ram: Some((7_300 << 20) - 1), ..phone.clone() },
-            Device { ram: None, ..phone.clone() },
-            Device { perf_cores: 0, ..phone.clone() },
-            Device { perf_cores: 3, ..phone.clone() },
-            Device { logical_cores: 4, ..phone.clone() },
-            Device { qtts: QttsSupport::SlowCpu, ..phone.clone() },
-            Device { qtts: QttsSupport::Missing, ..phone.clone() },
-            Device { mobile: false, ..phone.clone() },
+            Device {
+                ram: Some((7_300 << 20) - 1),
+                ..phone.clone()
+            },
+            Device {
+                ram: None,
+                ..phone.clone()
+            },
+            Device {
+                perf_cores: 0,
+                ..phone.clone()
+            },
+            Device {
+                perf_cores: 3,
+                ..phone.clone()
+            },
+            Device {
+                logical_cores: 4,
+                ..phone.clone()
+            },
+            Device {
+                qtts: QttsSupport::SlowCpu,
+                ..phone.clone()
+            },
+            Device {
+                qtts: QttsSupport::Missing,
+                ..phone.clone()
+            },
+            Device {
+                mobile: false,
+                ..phone.clone()
+            },
         ] {
             assert_eq!(qtts_streams(&limited), 4, "{limited:?}");
         }
@@ -437,22 +660,75 @@ mod tests {
             ..Requirements::text(762_152_800, 2048)
         };
         // K30 Pro: 骁龙 865 (1+3+4), 8GB
-        let k30 = Device { perf_cores: 4, qtts: QttsSupport::Ready, ..dev(7.4, 8, true) };
+        let k30 = Device {
+            perf_cores: 4,
+            qtts: QttsSupport::Ready,
+            ..dev(7.4, 8, true)
+        };
         assert!(assess(&k30, &PHONE_VOICE, false).is_empty());
         assert_eq!(inference_threads(&k30), 4);
         // 6GB 手机 (系统报 5.6GB) 也可以; 4GB 不行
-        assert!(assess(&Device { ram: Some((5.6 * (1u64 << 30) as f64) as u64), ..k30.clone() }, &PHONE_VOICE, false).is_empty());
-        let small = Device { ram: Some((3.7 * (1u64 << 30) as f64) as u64), ..k30.clone() };
-        assert!(matches!(assess(&small, &PHONE_VOICE, false)[0], Concern::LowMemory { need_gb: 6, .. }));
+        assert!(assess(
+            &Device {
+                ram: Some((5.6 * (1u64 << 30) as f64) as u64),
+                ..k30.clone()
+            },
+            &PHONE_VOICE,
+            false
+        )
+        .is_empty());
+        let small = Device {
+            ram: Some((3.7 * (1u64 << 30) as f64) as u64),
+            ..k30.clone()
+        };
+        assert!(matches!(
+            assess(&small, &PHONE_VOICE, false)[0],
+            Concern::LowMemory { need_gb: 6, .. }
+        ));
         // 2 个大核 (2+6 的中端芯片)
-        assert_eq!(assess(&Device { perf_cores: 2, ..k30.clone() }, &PHONE_VOICE, false), vec![Concern::FewBigCores { have: 2, need: 4 }]);
+        assert_eq!(
+            assess(
+                &Device {
+                    perf_cores: 2,
+                    ..k30.clone()
+                },
+                &PHONE_VOICE,
+                false
+            ),
+            vec![Concern::FewBigCores { have: 2, need: 4 }]
+        );
         // 库没装进包 / 处理器太旧: 只给这一条原因
-        assert_eq!(assess(&Device { qtts: QttsSupport::Missing, ..k30.clone() }, &PHONE_VOICE, false), vec![Concern::NoVoiceEngine]);
-        let old = assess(&Device { qtts: QttsSupport::SlowCpu, ..k30.clone() }, &PHONE_VOICE, false);
+        assert_eq!(
+            assess(
+                &Device {
+                    qtts: QttsSupport::Missing,
+                    ..k30.clone()
+                },
+                &PHONE_VOICE,
+                false
+            ),
+            vec![Concern::NoVoiceEngine]
+        );
+        let old = assess(
+            &Device {
+                qtts: QttsSupport::SlowCpu,
+                ..k30.clone()
+            },
+            &PHONE_VOICE,
+            false,
+        );
         assert_eq!(old, vec![Concern::CpuTooOldForVoice]);
         assert!(old[0].describe(false).contains("ARMv8.2"));
         // 其他模型不看这个库
-        assert!(assess(&Device { qtts: QttsSupport::Missing, ..k30 }, &HY_MT, false).is_empty());
+        assert!(assess(
+            &Device {
+                qtts: QttsSupport::Missing,
+                ..k30
+            },
+            &HY_MT,
+            false
+        )
+        .is_empty());
     }
 
     /// 电脑上的同一个语音模型 (mod.rs 的 QWEN3_TTS_PHONE): 要库在、处理器够新、8GB 内存、8 个线程
@@ -461,29 +737,99 @@ mod tests {
         // 登记表里的那一项 (mod.rs)
         const DESKTOP_VOICE: Requirements = super::super::QWEN3_TTS_PHONE.req;
         // Surface Pro 9: i7-1265U (2 大核 + 8 小核, 12 线程), 16GB: 全部 12 个逻辑核
-        let surface = Device { avx2: Some(true), gpu: false, qtts: QttsSupport::Ready, cpu: CpuKind::X86Hybrid, ..dev(15.7, 12, false) };
+        let surface = Device {
+            avx2: Some(true),
+            gpu: false,
+            qtts: QttsSupport::Ready,
+            cpu: CpuKind::X86Hybrid,
+            ..dev(15.7, 12, false)
+        };
         assert!(assess(&surface, &DESKTOP_VOICE, false).is_empty());
         assert_eq!(qtts_threads(&surface), 12);
-        assert_eq!(qtts_threads(&Device { logical_cores: 32, ..surface.clone() }), 16);
+        assert_eq!(
+            qtts_threads(&Device {
+                logical_cores: 32,
+                ..surface.clone()
+            }),
+            16
+        );
         // Win10 笔记本: i5-1035G1 (4 核 8 线程, 没有大小核), 8GB: 4 线程
-        let ice_lake = Device { avx2: Some(true), gpu: false, qtts: QttsSupport::Ready, ..dev(7.8, 8, false) };
+        let ice_lake = Device {
+            avx2: Some(true),
+            gpu: false,
+            qtts: QttsSupport::Ready,
+            ..dev(7.8, 8, false)
+        };
         assert!(assess(&ice_lake, &DESKTOP_VOICE, false).is_empty());
         assert_eq!(qtts_threads(&ice_lake), 4);
         // M5 MacBook Air (4 大核 + 6 小核): 4 线程; M1 (4 + 4) 也是 4
-        let m5 = Device { perf_cores: 4, qtts: QttsSupport::Ready, cpu: CpuKind::AppleSilicon, ..dev(16.0, 10, false) };
+        let m5 = Device {
+            perf_cores: 4,
+            qtts: QttsSupport::Ready,
+            cpu: CpuKind::AppleSilicon,
+            ..dev(16.0, 10, false)
+        };
         assert!(assess(&m5, &DESKTOP_VOICE, false).is_empty());
         assert_eq!(qtts_threads(&m5), 4);
-        assert_eq!(qtts_threads(&Device { perf_cores: 8, logical_cores: 12, ..m5.clone() }), 4);
+        assert_eq!(
+            qtts_threads(&Device {
+                perf_cores: 8,
+                logical_cores: 12,
+                ..m5.clone()
+            }),
+            4
+        );
         // 手机照旧按大核
-        let k30 = Device { perf_cores: 4, qtts: QttsSupport::Ready, ..dev(7.4, 8, true) };
+        let k30 = Device {
+            perf_cores: 4,
+            qtts: QttsSupport::Ready,
+            ..dev(7.4, 8, true)
+        };
         assert_eq!(qtts_threads(&k30), 4);
         // 4 核 4 线程的旧笔记本、4GB 内存的电脑不提供
-        assert_eq!(assess(&Device { logical_cores: 4, ..ice_lake.clone() }, &DESKTOP_VOICE, false), vec![Concern::FewCores { have: 4, need: 8 }]);
-        assert!(matches!(assess(&Device { ram: Some(4 << 30), ..ice_lake.clone() }, &DESKTOP_VOICE, false)[0], Concern::LowMemory { need_gb: 8, .. }));
+        assert_eq!(
+            assess(
+                &Device {
+                    logical_cores: 4,
+                    ..ice_lake.clone()
+                },
+                &DESKTOP_VOICE,
+                false
+            ),
+            vec![Concern::FewCores { have: 4, need: 8 }]
+        );
+        assert!(matches!(
+            assess(
+                &Device {
+                    ram: Some(4 << 30),
+                    ..ice_lake.clone()
+                },
+                &DESKTOP_VOICE,
+                false
+            )[0],
+            Concern::LowMemory { need_gb: 8, .. }
+        ));
         // x86 处理器缺 AVX2: 说 AVX2, 不说 ARM 的指令
-        let old = assess(&Device { qtts: QttsSupport::SlowCpu, ..ice_lake.clone() }, &DESKTOP_VOICE, false);
+        let old = assess(
+            &Device {
+                qtts: QttsSupport::SlowCpu,
+                ..ice_lake.clone()
+            },
+            &DESKTOP_VOICE,
+            false,
+        );
         assert_eq!(old, vec![Concern::NoAvx2]);
         // 包里没有库 (Linux 桌面、Intel Mac、Windows ARM)
-        assert_eq!(assess(&Device { qtts: QttsSupport::Missing, ..m5 }, &DESKTOP_VOICE, false), vec![Concern::NoVoiceEngine]);
+        assert_eq!(
+            assess(
+                &Device {
+                    qtts: QttsSupport::Missing,
+                    ..m5
+                },
+                &DESKTOP_VOICE,
+                false
+            ),
+            vec![Concern::NoVoiceEngine]
+        );
     }
 }

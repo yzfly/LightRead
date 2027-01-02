@@ -88,8 +88,7 @@ pub fn calibre_list_books(library: String) -> Result<Vec<CalibreBook>, String> {
 /// 越界校验后的绝对路径
 fn safe_join(library: &str, relative: &str) -> Result<PathBuf, String> {
     let root = std::fs::canonicalize(library).map_err(|e| format!("书库路径无效: {e}"))?;
-    let full = std::fs::canonicalize(root.join(relative))
-        .map_err(|_| "文件不存在".to_string())?;
+    let full = std::fs::canonicalize(root.join(relative)).map_err(|_| "文件不存在".to_string())?;
     if !full.starts_with(&root) {
         return Err("路径越界".into());
     }

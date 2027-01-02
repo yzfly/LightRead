@@ -71,7 +71,12 @@ mod tests {
     fn system_and_history_follow_the_template() {
         let out = hunyuan_prompt(
             HY_TEMPLATE,
-            &[msg("system", "S"), msg("user", "Hello"), msg("assistant", "Hi there"), msg("user", "How are you?")],
+            &[
+                msg("system", "S"),
+                msg("user", "Hello"),
+                msg("assistant", "Hi there"),
+                msg("user", "How are you?"),
+            ],
         )
         .unwrap();
         assert_eq!(
@@ -80,7 +85,10 @@ mod tests {
         );
         // 只有第一条 system 算系统提示, 后面的忽略
         let late = hunyuan_prompt(HY_TEMPLATE, &[msg("user", "a"), msg("system", "x")]).unwrap();
-        assert_eq!(late, "<｜hy_begin▁of▁sentence｜><｜hy_User｜>a<｜hy_Assistant｜>");
+        assert_eq!(
+            late,
+            "<｜hy_begin▁of▁sentence｜><｜hy_User｜>a<｜hy_Assistant｜>"
+        );
     }
 
     #[test]

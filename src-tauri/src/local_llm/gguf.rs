@@ -22,7 +22,9 @@ struct Reader<R> {
 impl<R: Read> Reader<R> {
     fn bytes<const N: usize>(&mut self) -> Result<[u8; N], String> {
         let mut buf = [0u8; N];
-        self.inner.read_exact(&mut buf).map_err(|e| format!("GGUF 文件头不完整: {e}"))?;
+        self.inner
+            .read_exact(&mut buf)
+            .map_err(|e| format!("GGUF 文件头不完整: {e}"))?;
         self.pos += N as u64;
         Ok(buf)
     }
@@ -33,7 +35,8 @@ impl<R: Read> Reader<R> {
         Ok(u64::from_le_bytes(self.bytes::<8>()?))
     }
     fn skip(&mut self, n: u64) -> Result<(), String> {
-        let copied = std::io::copy(&mut (&mut self.inner).take(n), &mut std::io::sink()).map_err(|e| format!("读取失败: {e}"))?;
+        let copied = std::io::copy(&mut (&mut self.inner).take(n), &mut std::io::sink())
+            .map_err(|e| format!("读取失败: {e}"))?;
         if copied != n {
             return Err("GGUF 文件头不完整".into());
         }
@@ -73,7 +76,10 @@ impl<R: Read> Reader<R> {
 /// 找出所有张量类型字段的位置与当前编号
 fn tensor_types(path: &Path) -> Result<Vec<(u64, u32)>, String> {
     let file = File::open(path).map_err(|e| format!("打开模型失败: {e}"))?;
-    let mut r = Reader { inner: BufReader::with_capacity(1 << 20, file), pos: 0 };
+    let mut r = Reader {
+        inner: BufReader::with_capacity(1 << 20, file),
+        pos: 0,
+    };
     if &r.bytes::<4>()? != MAGIC {
         return Err("不是 GGUF 文件".into());
     }
@@ -111,14 +117,27 @@ fn tensor_types(path: &Path) -> Result<Vec<(u64, u32)>, String> {
 /// 一个都没有、也没有已经是 `to` 的张量时报错 (多半是下错了文件)。
 pub(crate) fn retype(path: &Path, from: u32, to: u32) -> Result<usize, String> {
     let types = tensor_types(path)?;
-    let pending: Vec<u64> = types.iter().filter(|(_, ty)| *ty == from).map(|(at, _)| *at).collect();
+    let pending: Vec<u64> = types
+        .iter()
+        .filter(|(_, ty)| *ty == from)
+        .map(|(at, _)| *at)
+        .collect();
     if pending.is_empty() {
-        return if types.iter().any(|(_, ty)| *ty == to) { Ok(0) } else { Err(format!("模型文件里没有类型 {from} 的张量")) };
+        return if types.iter().any(|(_, ty)| *ty == to) {
+            Ok(0)
+        } else {
+            Err(format!("模型文件里没有类型 {from} 的张量"))
+        };
     }
-    let mut file = std::fs::OpenOptions::new().write(true).open(path).map_err(|e| format!("打开模型失败: {e}"))?;
+    let mut file = std::fs::OpenOptions::new()
+        .write(true)
+        .open(path)
+        .map_err(|e| format!("打开模型失败: {e}"))?;
     for at in &pending {
-        file.seek(SeekFrom::Start(*at)).map_err(|e| format!("写入模型失败: {e}"))?;
-        file.write_all(&to.to_le_bytes()).map_err(|e| format!("写入模型失败: {e}"))?;
+        file.seek(SeekFrom::Start(*at))
+            .map_err(|e| format!("写入模型失败: {e}"))?;
+        file.write_all(&to.to_le_bytes())
+            .map_err(|e| format!("写入模型失败: {e}"))?;
     }
     file.sync_all().map_err(|e| format!("写入模型失败: {e}"))?;
     Ok(pending.len())
@@ -155,7 +174,11 @@ mod tests {
         b.extend(2u64.to_le_bytes());
         s(&mut b, "a");
         s(&mut b, "<|bos|>");
-        for (name, ty) in [("output_norm.weight", 0u32), ("blk.0.attn_k.weight", 42), ("blk.0.attn_q.weight", 42)] {
+        for (name, ty) in [
+            ("output_norm.weight", 0u32),
+            ("blk.0.attn_k.weight", 42),
+            ("blk.0.attn_q.weight", 42),
+        ] {
             s(&mut b, name);
             b.extend(2u32.to_le_bytes());
             b.extend(2048u64.to_le_bytes());
@@ -168,7 +191,8 @@ mod tests {
     }
 
     fn write(name: &str, bytes: &[u8]) -> std::path::PathBuf {
-        let path = std::env::temp_dir().join(format!("lightread-gguf-{}-{name}", std::process::id()));
+        let path =
+            std::env::temp_dir().join(format!("lightread-gguf-{}-{name}", std::process::id()));
         std::fs::write(&path, bytes).unwrap();
         path
     }
@@ -181,10 +205,19 @@ mod tests {
         let after = std::fs::read(&path).unwrap();
         assert_eq!(after.len(), original.len());
         // 只有两个张量的类型字段变了, 每处 1 字节 (42 → 43), 键值里的 41 和数据不动
-        let diff: Vec<usize> = (0..after.len()).filter(|i| after[*i] != original[*i]).collect();
+        let diff: Vec<usize> = (0..after.len())
+            .filter(|i| after[*i] != original[*i])
+            .collect();
         assert_eq!(diff.len(), 2);
         assert!(diff.iter().all(|i| original[*i] == 42 && after[*i] == 43));
-        assert_eq!(tensor_types(&path).unwrap().iter().map(|t| t.1).collect::<Vec<_>>(), vec![0, 43, 43]);
+        assert_eq!(
+            tensor_types(&path)
+                .unwrap()
+                .iter()
+                .map(|t| t.1)
+                .collect::<Vec<_>>(),
+            vec![0, 43, 43]
+        );
         // 幂等: 再跑一次什么都不改
         assert_eq!(retype(&path, 42, 43).unwrap(), 0);
         assert_eq!(std::fs::read(&path).unwrap(), after);
@@ -213,7 +246,9 @@ mod tests {
     #[test]
     #[ignore]
     fn retypes_the_real_model() {
-        let Ok(path) = std::env::var("LOCAL_LLM_RETYPE_TEST") else { return };
+        let Ok(path) = std::env::var("LOCAL_LLM_RETYPE_TEST") else {
+            return;
+        };
         let path = std::path::PathBuf::from(path);
         let n = retype(&path, 42, 43).unwrap();
         println!("retyped {n} tensors");

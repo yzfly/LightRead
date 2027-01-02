@@ -122,7 +122,11 @@ pub(crate) fn cancel_all() {
 
 /// 手机的 qtts.rs 也用这份记录
 pub(super) fn cancelled(request_id: u64) -> bool {
-    CANCEL_ALL.load(Ordering::SeqCst) || CANCELLED.lock().unwrap_or_else(|e| e.into_inner()).contains(&request_id)
+    CANCEL_ALL.load(Ordering::SeqCst)
+        || CANCELLED
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .contains(&request_id)
 }
 
 pub(crate) fn unload(only: Option<&str>) {
@@ -145,7 +149,9 @@ pub(crate) fn unload_if_idle(idle_ms: u64) -> bool {
     }
     match ENGINE.try_lock() {
         Ok(mut guard) => {
-            if super::engine::now_ms().saturating_sub(LAST_USED_MS.load(Ordering::SeqCst)) >= idle_ms {
+            if super::engine::now_ms().saturating_sub(LAST_USED_MS.load(Ordering::SeqCst))
+                >= idle_ms
+            {
                 *guard = None;
                 LAST_USED_MS.store(0, Ordering::SeqCst);
                 false
@@ -161,9 +167,19 @@ fn c_path(path: &Path) -> Result<CString, String> {
     CString::new(path.to_string_lossy().as_bytes()).map_err(|_| "路径无效".to_string())
 }
 
-fn load_speaker(mctx: *mut sys::mtmd_context, path: &Path) -> Result<*mut sys::mtmd_bitmap, String> {
+fn load_speaker(
+    mctx: *mut sys::mtmd_context,
+    path: &Path,
+) -> Result<*mut sys::mtmd_bitmap, String> {
     let c = c_path(path)?;
-    let wrapper = unsafe { sys::mtmd_helper_bitmap_init_from_file(mctx, c.as_ptr(), false, sys::mtmd_helper_init_opt_default()) };
+    let wrapper = unsafe {
+        sys::mtmd_helper_bitmap_init_from_file(
+            mctx,
+            c.as_ptr(),
+            false,
+            sys::mtmd_helper_init_opt_default(),
+        )
+    };
     if wrapper.bitmap.is_null() {
         return Err("参考音色文件读取失败".into());
     }
@@ -186,7 +202,8 @@ fn load(req: &TtsRequest, gpu: bool) -> Result<Loaded, String> {
     unsafe {
         let mut model_params = sys::llama_model_default_params();
         model_params.n_gpu_layers = if gpu { 999 } else { 0 };
-        loaded.model = sys::llama_model_load_from_file(c_path(&req.model_path)?.as_ptr(), model_params);
+        loaded.model =
+            sys::llama_model_load_from_file(c_path(&req.model_path)?.as_ptr(), model_params);
         if loaded.model.is_null() {
             return Err("语音模型加载失败".into());
         }
@@ -207,7 +224,11 @@ fn load(req: &TtsRequest, gpu: bool) -> Result<Loaded, String> {
         mtmd_params.use_gpu = gpu;
         mtmd_params.print_timings = false;
         mtmd_params.n_threads = req.threads;
-        loaded.mctx = sys::mtmd_init_from_file(c_path(&req.mmproj_path)?.as_ptr(), loaded.model, mtmd_params);
+        loaded.mctx = sys::mtmd_init_from_file(
+            c_path(&req.mmproj_path)?.as_ptr(),
+            loaded.model,
+            mtmd_params,
+        );
         if loaded.mctx.is_null() {
             return Err("语音模型的声码器加载失败".into());
         }
@@ -222,7 +243,10 @@ fn load(req: &TtsRequest, gpu: bool) -> Result<Loaded, String> {
         // 语义码的采样: Qwen3-TTS 官方生成参数 (top_k 50 / temperature 0.9 / 重复惩罚 1.05; top_p 为 1.0 即不裁剪)
         let chain = sys::llama_sampler_chain_init(sys::llama_sampler_chain_default_params());
         let n_vocab = sys::llama_vocab_n_tokens(sys::llama_model_get_vocab(loaded.model));
-        sys::llama_sampler_chain_add(chain, sys::llama_sampler_init_penalties(n_vocab, 64, 1.05, 0.0, 0.0));
+        sys::llama_sampler_chain_add(
+            chain,
+            sys::llama_sampler_init_penalties(n_vocab, 64, 1.05, 0.0, 0.0),
+        );
         sys::llama_sampler_chain_add(chain, sys::llama_sampler_init_top_k(50));
         sys::llama_sampler_chain_add(chain, sys::llama_sampler_init_temp(0.9));
         // 固定种子: 各段之间音色与语气更一致
@@ -235,9 +259,21 @@ fn load(req: &TtsRequest, gpu: bool) -> Result<Loaded, String> {
 /// 合成一段文字, 返回 16-bit 单声道 WAV。闪退标记由调用方在加载前立好。
 pub(crate) fn synthesize(req: &TtsRequest) -> Result<(Vec<u8>, TtsStats), String> {
     let backend = super::engine::backend()?;
-    let _slot = super::engine::SLOT.lock().unwrap_or_else(|e| e.into_inner());
-    let mut guard = ENGINE.lock().map_err(|_| "本机语音引擎锁已损坏".to_string())?;
-    let mut stats = TtsStats { frames: 0, load_ms: 0, gen_ms: 0, audio_ms: 0, gpu: false, cancelled: false, streams: 0 };
+    let _slot = super::engine::SLOT
+        .lock()
+        .unwrap_or_else(|e| e.into_inner());
+    let mut guard = ENGINE
+        .lock()
+        .map_err(|_| "本机语音引擎锁已损坏".to_string())?;
+    let mut stats = TtsStats {
+        frames: 0,
+        load_ms: 0,
+        gen_ms: 0,
+        audio_ms: 0,
+        gpu: false,
+        cancelled: false,
+        streams: 0,
+    };
     if cancelled(req.request_id) {
         stats.cancelled = true;
         return Ok((Vec::new(), stats));
@@ -248,7 +284,10 @@ pub(crate) fn synthesize(req: &TtsRequest) -> Result<(Vec<u8>, TtsStats), String
     }
 
     let want_gpu = req.use_gpu && backend.supports_gpu_offload();
-    if guard.as_ref().is_none_or(|l| l.id != req.model_id || (l.gpu && !want_gpu)) {
+    if guard
+        .as_ref()
+        .is_none_or(|l| l.id != req.model_id || (l.gpu && !want_gpu))
+    {
         // 先释放旧模型再加载, 免得几份同时占内存
         *guard = None;
         if req.exclusive {
@@ -333,7 +372,14 @@ pub(crate) fn synthesize(req: &TtsRequest) -> Result<(Vec<u8>, TtsStats), String
                 return Ok((Vec::new(), stats));
             }
             let mut h_next: *const f32 = ptr::null();
-            if sys::mtmd_helper_gen_audio_step_gen(loaded.gen, sampled, h_state, &mut h_next, &mut stop) != 0 {
+            if sys::mtmd_helper_gen_audio_step_gen(
+                loaded.gen,
+                sampled,
+                h_state,
+                &mut h_next,
+                &mut stop,
+            ) != 0
+            {
                 return Err(format!("语音生成在第 {} 帧失败", stats.frames));
             }
             if h_next.is_null() {
@@ -348,7 +394,16 @@ pub(crate) fn synthesize(req: &TtsRequest) -> Result<(Vec<u8>, TtsStats), String
         let mut data: *const std::os::raw::c_char = ptr::null();
         let mut len: usize = 0;
         let mut n_samples: i64 = 0;
-        if sys::mtmd_helper_gen_audio_get_output(loaded.gen, &mut sample_rate, &mut data, &mut len, &mut n_samples) != 0 || data.is_null() || len == 0 {
+        if sys::mtmd_helper_gen_audio_get_output(
+            loaded.gen,
+            &mut sample_rate,
+            &mut data,
+            &mut len,
+            &mut n_samples,
+        ) != 0
+            || data.is_null()
+            || len == 0
+        {
             return Err("语音波形生成失败".into());
         }
         if sample_rate > 0 {
@@ -371,10 +426,19 @@ mod tests {
         // 20 个汉字约 5 秒: 预算约 10 秒 + 3 秒
         let zh = frame_budget("满纸荒唐言，一把辛酸泪。都云作者痴，谁解其中味");
         assert!((120..=220).contains(&zh), "{zh}");
-        let en = frame_budget("I went down yesterday to the Piraeus with Glaucon the son of Ariston.");
+        let en =
+            frame_budget("I went down yesterday to the Piraeus with Glaucon the son of Ariston.");
         assert!((100..=200).contains(&en), "{en}");
-        assert_eq!(frame_budget("好"), 4 * FRAMES_PER_SECOND, "很短的也给足起码的帧数");
-        assert_eq!(frame_budget(&"长".repeat(5000)), N_CTX as i32 - 600, "不会超过上下文");
+        assert_eq!(
+            frame_budget("好"),
+            4 * FRAMES_PER_SECOND,
+            "很短的也给足起码的帧数"
+        );
+        assert_eq!(
+            frame_budget(&"长".repeat(5000)),
+            N_CTX as i32 - 600,
+            "不会超过上下文"
+        );
     }
 
     #[test]
@@ -391,7 +455,10 @@ mod tests {
     fn speaks_with_a_real_model() {
         let dir = PathBuf::from(std::env::var("LOCAL_TTS_TEST_DIR").expect("LOCAL_TTS_TEST_DIR"));
         let speaker = Some(dir.join("speaker.wav")).filter(|p| p.exists());
-        let threads = std::thread::available_parallelism().map(|n| n.get() / 2).unwrap_or(2).clamp(1, 8) as i32;
+        let threads = std::thread::available_parallelism()
+            .map(|n| n.get() / 2)
+            .unwrap_or(2)
+            .clamp(1, 8) as i32;
         let gpu = std::env::var("LOCAL_TTS_TEST_CPU").is_err();
         let run = |text: &str, lang: &str, id: u64| {
             let (wav, stats) = synthesize(&TtsRequest {
@@ -407,13 +474,21 @@ mod tests {
                 exclusive: false,
             })
             .expect("synthesize");
-            println!("{stats:?} wav={} bytes  realtime x{:.2}", wav.len(), stats.audio_ms as f32 / stats.gen_ms.max(1) as f32);
+            println!(
+                "{stats:?} wav={} bytes  realtime x{:.2}",
+                wav.len(),
+                stats.audio_ms as f32 / stats.gen_ms.max(1) as f32
+            );
             assert_eq!(&wav[..4], b"RIFF");
             assert!(stats.frames > 12 && stats.audio_ms > 1000, "{stats:?}");
             // 模型给出的 WAV 能被变速那一步认出来 (单声道 16-bit), 加快后变短
-            let (rate, samples) = crate::local_llm::stretch::parse_wav(&wav).expect("16-bit mono wav");
+            let (rate, samples) =
+                crate::local_llm::stretch::parse_wav(&wav).expect("16-bit mono wav");
             assert_eq!(samples.len() as u64 * 1000 / rate as u64, stats.audio_ms);
-            let (_, faster) = crate::local_llm::stretch::parse_wav(&crate::local_llm::stretch::stretch_wav(wav.clone(), 1.25)).unwrap();
+            let (_, faster) = crate::local_llm::stretch::parse_wav(
+                &crate::local_llm::stretch::stretch_wav(wav.clone(), 1.25),
+            )
+            .unwrap();
             let ratio = samples.len() as f32 / faster.len() as f32;
             assert!((ratio - 1.25).abs() < 0.06, "stretch ratio {ratio}");
             if let Ok(out) = std::env::var("LOCAL_TTS_TEST_OUT") {
@@ -421,20 +496,43 @@ mod tests {
             }
             stats
         };
-        let first = run("满纸荒唐言，一把辛酸泪。都云作者痴，谁解其中味？", "zh", 100);
+        let first = run(
+            "满纸荒唐言，一把辛酸泪。都云作者痴，谁解其中味？",
+            "zh",
+            100,
+        );
         assert!(first.load_ms > 0);
         // 20 个字不该读出半分钟: 模型自己停了下来, 没有撞到帧数预算
         assert!(first.audio_ms < 15_000, "{first:?}");
-        let second = run("I went down yesterday to the Piraeus with Glaucon the son of Ariston.", "en", 101);
+        let second = run(
+            "I went down yesterday to the Piraeus with Glaucon the son of Ariston.",
+            "en",
+            101,
+        );
         assert_eq!(second.load_ms, 0, "model stays loaded between sentences");
         // 同一句再读一遍: 时长相近 (声码器内部的随机数不随每段重置, 不保证逐帧相同)
-        let again = run("满纸荒唐言，一把辛酸泪。都云作者痴，谁解其中味？", "zh", 102);
-        assert!((again.frames - first.frames).abs() <= first.frames / 4, "{again:?} vs {first:?}");
+        let again = run(
+            "满纸荒唐言，一把辛酸泪。都云作者痴，谁解其中味？",
+            "zh",
+            102,
+        );
+        assert!(
+            (again.frames - first.frames).abs() <= first.frames / 4,
+            "{again:?} vs {first:?}"
+        );
         #[cfg(unix)]
         unsafe {
             let mut usage: libc::rusage = std::mem::zeroed();
             libc::getrusage(libc::RUSAGE_SELF, &mut usage);
-            println!("max rss: {} MB", usage.ru_maxrss as u64 / if cfg!(target_os = "macos") { 1 << 20 } else { 1 << 10 });
+            println!(
+                "max rss: {} MB",
+                usage.ru_maxrss as u64
+                    / if cfg!(target_os = "macos") {
+                        1 << 20
+                    } else {
+                        1 << 10
+                    }
+            );
         }
         unload(None);
     }

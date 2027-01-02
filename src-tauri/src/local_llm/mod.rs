@@ -16,18 +16,20 @@
 #![cfg_attr(not(llm_engine), allow(dead_code, unused_imports))]
 
 pub(crate) mod device;
-mod gguf;
-mod prompt;
 #[cfg(llm_engine)]
 mod engine;
-pub(crate) mod stretch;
-#[cfg(llm_engine)]
-mod tts;
+mod gguf;
+mod prompt;
 #[cfg(qtts_engine)]
 mod qtts;
 pub(crate) mod speech_cache;
+pub(crate) mod stretch;
+#[cfg(llm_engine)]
+mod tts;
 
-use crate::model_download::{download_file, download_routes, normalize_proxy, Route, DOWNLOAD_CANCELLED};
+use crate::model_download::{
+    download_file, download_routes, normalize_proxy, Route, DOWNLOAD_CANCELLED,
+};
 use device::{Device, QttsSupport, Requirements};
 use serde::Serialize;
 use std::path::{Path, PathBuf};
@@ -335,7 +337,16 @@ const QWEN35_4B: ModelSpec = ModelSpec {
     }],
 };
 
-pub(crate) const MODELS: &[&ModelSpec] = &[&HY_MT2, &HY_MT2_LITE, &HY_MT3, &QWEN3_TTS, &QWEN3_TTS_PHONE, &QWEN35_08B, &QWEN35_2B, &QWEN35_4B];
+pub(crate) const MODELS: &[&ModelSpec] = &[
+    &HY_MT2,
+    &HY_MT2_LITE,
+    &HY_MT3,
+    &QWEN3_TTS,
+    &QWEN3_TTS_PHONE,
+    &QWEN35_08B,
+    &QWEN35_2B,
+    &QWEN35_4B,
+];
 
 /// 本机语音的音色, 每项是 (设置里的 id, 音色名), 次序就是 SPEAKER_ROWS 里各行的次序, 也是界面上的次序。
 /// 两种来源: Qwen3-TTS 官方的 9 个预置音色 (Qwen3-TTS-12Hz-0.6B-CustomVoice, Apache-2.0; 向量取自官方模型),
@@ -391,7 +402,10 @@ fn voice_index(name: &str) -> usize {
 #[cfg(any(qtts_engine, test))]
 fn speaker_row(name: &str) -> Vec<f32> {
     let start = voice_index(name) * SPEAKER_DIM * 4;
-    SPEAKER_ROWS[start..start + SPEAKER_DIM * 4].chunks_exact(4).map(|b| f32::from_le_bytes([b[0], b[1], b[2], b[3]])).collect()
+    SPEAKER_ROWS[start..start + SPEAKER_DIM * 4]
+        .chunks_exact(4)
+        .map(|b| f32::from_le_bytes([b[0], b[1], b[2], b[3]]))
+        .collect()
 }
 
 /// 1.7B (绑定的 llama.cpp 只收参考录音): 官方音色是官方 0.6B CustomVoice 读的一段话, 社区音色是它们自带的参考录音, 次序同 VOICES。只有电脑用 1.7B
@@ -435,7 +449,9 @@ const VOICE_CLIPS: &[&[u8]] = &[];
 /// 参考录音的路径 (不存在或大小不对时写出), 给 1.7B 用; 手机不带录音, 返回 None
 fn voice_file(root: &Path, name: &str) -> Result<Option<PathBuf>, String> {
     let index = voice_index(name);
-    let Some(bytes) = VOICE_CLIPS.get(index) else { return Ok(None) };
+    let Some(bytes) = VOICE_CLIPS.get(index) else {
+        return Ok(None);
+    };
     let dir = root.join("voices");
     let path = dir.join(format!("{}.wav", VOICES[index].1));
     if !std::fs::metadata(&path).is_ok_and(|m| m.len() == bytes.len() as u64) {
@@ -446,7 +462,11 @@ fn voice_file(root: &Path, name: &str) -> Result<Option<PathBuf>, String> {
 }
 
 fn spec(id: &str) -> Result<&'static ModelSpec, String> {
-    MODELS.iter().copied().find(|m| m.id == id).ok_or_else(|| format!("未知的模型: {id}"))
+    MODELS
+        .iter()
+        .copied()
+        .find(|m| m.id == id)
+        .ok_or_else(|| format!("未知的模型: {id}"))
 }
 
 impl ModelSpec {
@@ -457,14 +477,21 @@ impl ModelSpec {
 
 /// 下载来源顺序: 中文界面先国内来源, 其他语言先 Hugging Face; 另一组作后备
 pub(crate) fn source_urls(file: &ModelFile, prefer_cn: bool) -> Vec<&'static str> {
-    let (first, second) = if prefer_cn { (file.urls_cn, file.urls_global) } else { (file.urls_global, file.urls_cn) };
+    let (first, second) = if prefer_cn {
+        (file.urls_cn, file.urls_global)
+    } else {
+        (file.urls_global, file.urls_cn)
+    };
     first.iter().chain(second).copied().collect()
 }
 
 // ---- 文件布局 ----
 
 fn models_root(app: &AppHandle) -> Result<PathBuf, String> {
-    let dir = app.path().app_data_dir().map_err(|e| format!("无法定位数据目录: {e}"))?;
+    let dir = app
+        .path()
+        .app_data_dir()
+        .map_err(|e| format!("无法定位数据目录: {e}"))?;
     Ok(dir.join(MODELS_DIR))
 }
 
@@ -479,15 +506,24 @@ fn part_path(dir: &Path, file: &ModelFile) -> PathBuf {
 /// 文件存在且大小对得上才算装好 (截断的模型文件会让原生库直接结束进程)
 pub(crate) fn installed(root: &Path, spec: &ModelSpec) -> bool {
     let dir = model_dir(root, spec.id);
-    spec.files.iter().all(|f| std::fs::metadata(dir.join(f.name)).is_ok_and(|m| m.len() == f.size))
+    spec.files
+        .iter()
+        .all(|f| std::fs::metadata(dir.join(f.name)).is_ok_and(|m| m.len() == f.size))
 }
 
 /// 还没装好, 但只缺 Android 的引擎库 (QTTS_ANDROID_ENGINE): 2.15 及以前装过语音模型的读者升级后就是这样
 fn only_engine_missing(root: &Path, spec: &ModelSpec) -> bool {
     let dir = model_dir(root, spec.id);
-    let complete = |f: &ModelFile| std::fs::metadata(dir.join(f.name)).is_ok_and(|m| m.len() == f.size);
-    spec.files.iter().any(|f| f.name == QTTS_ANDROID_ENGINE.name && !complete(f))
-        && spec.files.iter().filter(|f| f.name != QTTS_ANDROID_ENGINE.name).all(complete)
+    let complete =
+        |f: &ModelFile| std::fs::metadata(dir.join(f.name)).is_ok_and(|m| m.len() == f.size);
+    spec.files
+        .iter()
+        .any(|f| f.name == QTTS_ANDROID_ENGINE.name && !complete(f))
+        && spec
+            .files
+            .iter()
+            .filter(|f| f.name != QTTS_ANDROID_ENGINE.name)
+            .all(complete)
 }
 
 /// 设备评估里算不算「已经在硬盘上」: 只缺引擎库 (6MB) 的语音模型也算, 不按整个模型的大小查剩余空间
@@ -509,14 +545,24 @@ static TOP_UP: Mutex<TopUp> = Mutex::new(TopUp::Idle);
 /// 查状态时: 只缺引擎库的语音模型在后台补下 (朗读要先看到模型装好才会用离线语音, 等读者自己发现再点下载, 升级后就一直是在线语音),
 /// 返回这次状态里正在下载的模型。下载任务在返回前就登记好, 所以开始补的这一次状态就报告它在下载, 前端据此接上进度、下完刷新。
 /// `run` 拿到登记好的任务去下载, 下完把结果发回。下好后测速与闪退记录保留 (模型没变)。
-fn top_up_and_running(state: &mut TopUp, models: &[&'static ModelSpec], root: &Path, now: Instant, run: impl FnOnce(&'static ModelSpec, JobSender)) -> Option<String> {
+fn top_up_and_running(
+    state: &mut TopUp,
+    models: &[&'static ModelSpec],
+    root: &Path,
+    now: Instant,
+    run: impl FnOnce(&'static ModelSpec, JobSender),
+) -> Option<String> {
     let due = match *state {
         TopUp::Idle => true,
         TopUp::Tried(at) => now.duration_since(at) >= TOP_UP_RETRY,
         TopUp::Stopped => false,
     };
     if due && running_download().is_none() {
-        if let Some(spec) = models.iter().copied().find(|m| m.req.qtts && only_engine_missing(root, m)) {
+        if let Some(spec) = models
+            .iter()
+            .copied()
+            .find(|m| m.req.qtts && only_engine_missing(root, m))
+        {
             *state = TopUp::Tried(now);
             if let Ok((_, Some(tx))) = claim_download(spec, root) {
                 run(spec, tx);
@@ -538,7 +584,10 @@ fn ensure_retyped(dir: &Path, spec: &ModelSpec) -> Result<(), String> {
         }
         let n = gguf::retype(&path, from, to)?;
         if n > 0 {
-            log::info!("[local_llm] {}: retyped {n} tensors {from} -> {to}", spec.id);
+            log::info!(
+                "[local_llm] {}: retyped {n} tensors {from} -> {to}",
+                spec.id
+            );
         }
         if let Ok(mut d) = DONE.lock() {
             d.push(path);
@@ -549,12 +598,20 @@ fn ensure_retyped(dir: &Path, spec: &ModelSpec) -> Result<(), String> {
 
 fn downloaded_bytes(root: &Path, spec: &ModelSpec) -> u64 {
     let dir = model_dir(root, spec.id);
-    spec
-        .files
+    spec.files
         .iter()
         .map(|f| {
-            let done = std::fs::metadata(dir.join(f.name)).map(|m| m.len()).unwrap_or(0);
-            if done == f.size { done } else { std::fs::metadata(part_path(&dir, f)).map(|m| m.len()).unwrap_or(0).min(f.size) }
+            let done = std::fs::metadata(dir.join(f.name))
+                .map(|m| m.len())
+                .unwrap_or(0);
+            if done == f.size {
+                done
+            } else {
+                std::fs::metadata(part_path(&dir, f))
+                    .map(|m| m.len())
+                    .unwrap_or(0)
+                    .min(f.size)
+            }
         })
         .sum()
 }
@@ -598,7 +655,9 @@ pub(crate) fn settle_crash(root: &Path, id: &str) -> CrashState {
         return CrashState::Clean;
     }
     let marker = marker_path(root, id);
-    let Ok(content) = std::fs::read_to_string(&marker) else { return CrashState::Clean };
+    let Ok(content) = std::fs::read_to_string(&marker) else {
+        return CrashState::Clean;
+    };
     if content.trim() == "gpu" && !cpu_only_path(root, id).exists() {
         let _ = std::fs::write(cpu_only_path(root, id), b"1");
         let _ = std::fs::remove_file(&marker);
@@ -665,7 +724,12 @@ const SPEED_MAX_AGE: std::time::Duration = std::time::Duration::from_secs(7 * 24
 /// 记录的速度: `<数值> <gpu|cpu>` (数值的含义随模型种类, 见 ModelStatus::speed)
 fn read_speed(root: &Path, id: &str) -> Option<(f32, bool)> {
     let path = speed_path(root, id);
-    let age = std::fs::metadata(&path).ok()?.modified().ok()?.elapsed().unwrap_or_default();
+    let age = std::fs::metadata(&path)
+        .ok()?
+        .modified()
+        .ok()?
+        .elapsed()
+        .unwrap_or_default();
     if age > SPEED_MAX_AGE {
         return None;
     }
@@ -685,7 +749,12 @@ pub(crate) fn blend_speed(old: Option<f32>, new: f32) -> f32 {
 #[cfg(target_os = "android")]
 fn perf_cores() -> usize {
     let freqs: Vec<u64> = (0..64)
-        .map_while(|i| std::fs::read_to_string(format!("/sys/devices/system/cpu/cpu{i}/cpufreq/cpuinfo_max_freq")).ok())
+        .map_while(|i| {
+            std::fs::read_to_string(format!(
+                "/sys/devices/system/cpu/cpu{i}/cpufreq/cpuinfo_max_freq"
+            ))
+            .ok()
+        })
         .filter_map(|s| s.trim().parse().ok())
         .collect();
     device::perf_cores_from_freqs(&freqs)
@@ -697,8 +766,20 @@ fn perf_cores() -> usize {
     let mut n: i32 = 0;
     let mut len = std::mem::size_of::<i32>();
     let name = b"hw.perflevel0.physicalcpu\0";
-    let rc = unsafe { libc::sysctlbyname(name.as_ptr() as *const _, &mut n as *mut i32 as *mut _, &mut len, std::ptr::null_mut(), 0) };
-    if rc == 0 && n > 0 { n as usize } else { 0 }
+    let rc = unsafe {
+        libc::sysctlbyname(
+            name.as_ptr() as *const _,
+            &mut n as *mut i32 as *mut _,
+            &mut len,
+            std::ptr::null_mut(),
+            0,
+        )
+    };
+    if rc == 0 && n > 0 {
+        n as usize
+    } else {
+        0
+    }
 }
 
 #[cfg(not(any(target_os = "android", target_os = "macos")))]
@@ -710,10 +791,15 @@ fn perf_cores() -> usize {
 /// 应用在后台被拉起时安卓只给它几个小核 (K30 Pro 熄屏时 3 个, 2026-12-12), 按那个算会把离线语音判成带不动
 fn logical_cores() -> usize {
     #[cfg(any(target_os = "android", target_os = "linux"))]
-    if let Some(n) = std::fs::read_to_string("/sys/devices/system/cpu/present").ok().and_then(|s| device::count_cpu_list(&s)) {
+    if let Some(n) = std::fs::read_to_string("/sys/devices/system/cpu/present")
+        .ok()
+        .and_then(|s| device::count_cpu_list(&s))
+    {
         return n;
     }
-    std::thread::available_parallelism().map(|n| n.get()).unwrap_or(0)
+    std::thread::available_parallelism()
+        .map(|n| n.get())
+        .unwrap_or(0)
 }
 
 fn this_device(root: &Path) -> Device {
@@ -729,7 +815,10 @@ fn this_device(root: &Path) -> Device {
         mobile: MOBILE,
         free_disk: crate::sys_info::free_disk(root),
         // 编译期就能确定, 不必为了回答状态去初始化引擎
-        gpu: cfg!(any(all(target_os = "macos", target_arch = "aarch64"), feature = "local-llm-vulkan")),
+        gpu: cfg!(any(
+            all(target_os = "macos", target_arch = "aarch64"),
+            feature = "local-llm-vulkan"
+        )),
         qtts: qtts_support(root),
         cpu: cpu_kind(),
     }
@@ -746,10 +835,17 @@ fn cpu_kind() -> device::CpuKind {
     use std::arch::x86_64::{__cpuid, __cpuid_count};
     // CPUID 7.0 EDX 第 15 位: 大小核 (Intel 12 代起)
     let hybrid = unsafe { __cpuid(0).eax >= 7 && __cpuid_count(7, 0).edx & (1 << 15) != 0 };
-    if hybrid { device::CpuKind::X86Hybrid } else { device::CpuKind::Other }
+    if hybrid {
+        device::CpuKind::X86Hybrid
+    } else {
+        device::CpuKind::Other
+    }
 }
 
-#[cfg(not(any(all(target_os = "macos", target_arch = "aarch64"), target_arch = "x86_64")))]
+#[cfg(not(any(
+    all(target_os = "macos", target_arch = "aarch64"),
+    target_arch = "x86_64"
+)))]
 fn cpu_kind() -> device::CpuKind {
     device::CpuKind::Other
 }
@@ -809,28 +905,44 @@ pub struct LocalLlmStatus {
 #[tauri::command]
 pub fn local_llm_status(app: AppHandle, lang: Option<String>) -> Result<LocalLlmStatus, String> {
     if !ENGINE_BUILT {
-        return Ok(LocalLlmStatus { available: false, models: Vec::new(), chat_ctx: 0 });
+        return Ok(LocalLlmStatus {
+            available: false,
+            models: Vec::new(),
+            chat_ctx: 0,
+        });
     }
     let en = lang.as_deref() == Some("en");
     let root = models_root(&app)?;
     let dev = this_device(&root);
-    let top_up_models: &[&'static ModelSpec] = if cfg!(target_os = "android") { MODELS } else { &[] };
-    let running = top_up_and_running(&mut TOP_UP.lock().unwrap_or_else(|e| e.into_inner()), top_up_models, &root, Instant::now(), |spec, tx| {
-        let app = app.clone();
-        let root = root.clone();
-        tauri::async_runtime::spawn(async move {
-            let result = run_download(app, spec, root, None, true).await;
-            if let Err(e) = &result {
-                log::warn!("[local_llm] voice engine top-up failed: {e}");
-            }
-            let _ = tx.send(Some(result));
-        });
-    });
+    let top_up_models: &[&'static ModelSpec] = if cfg!(target_os = "android") {
+        MODELS
+    } else {
+        &[]
+    };
+    let running = top_up_and_running(
+        &mut TOP_UP.lock().unwrap_or_else(|e| e.into_inner()),
+        top_up_models,
+        &root,
+        Instant::now(),
+        |spec, tx| {
+            let app = app.clone();
+            let root = root.clone();
+            tauri::async_runtime::spawn(async move {
+                let result = run_download(app, spec, root, None, true).await;
+                if let Err(e) = &result {
+                    log::warn!("[local_llm] voice engine top-up failed: {e}");
+                }
+                let _ = tx.send(Some(result));
+            });
+        },
+    );
     // 推荐的对话模型: 不超过本机档位、且带得动的里面最大的一个
     let tier = device::chat_tier(&dev);
     let recommended = MODELS
         .iter()
-        .filter(|m| m.kind == "chat" && m.tier <= tier && device::assess(&dev, &m.req, true).is_empty())
+        .filter(|m| {
+            m.kind == "chat" && m.tier <= tier && device::assess(&dev, &m.req, true).is_empty()
+        })
         .max_by_key(|m| m.tier)
         .map(|m| m.id);
     let models = MODELS
@@ -855,7 +967,11 @@ pub fn local_llm_status(app: AppHandle, lang: Option<String>) -> Result<LocalLlm
             }
         })
         .collect();
-    Ok(LocalLlmStatus { available: true, models, chat_ctx: chat_ctx(QWEN35_2B.n_ctx) })
+    Ok(LocalLlmStatus {
+        available: true,
+        models,
+        chat_ctx: chat_ctx(QWEN35_2B.n_ctx),
+    })
 }
 
 /// 用户确认再试一次: 清除闪退标记 (保留「只用处理器」的降级)
@@ -905,12 +1021,17 @@ static DOWNLOAD_CANCEL: AtomicBool = AtomicBool::new(false);
 
 fn running_download() -> Option<String> {
     let job = DOWNLOAD_JOB.lock().ok()?;
-    job.as_ref().filter(|j| j.running()).map(|j| j.id.to_string())
+    job.as_ref()
+        .filter(|j| j.running())
+        .map(|j| j.id.to_string())
 }
 
 /// 登记下载任务, 返回等结果的接收端; 新登记的另给发送端, 由调用方去下载、下完发结果。
 /// 同一个模型已在下载时接到它上面, 别的模型在下载时拒绝。登记是同步的: 返回后 running_download 就看得到它
-fn claim_download(spec: &'static ModelSpec, root: &Path) -> Result<(JobReceiver, Option<JobSender>), String> {
+fn claim_download(
+    spec: &'static ModelSpec,
+    root: &Path,
+) -> Result<(JobReceiver, Option<JobSender>), String> {
     let mut job = DOWNLOAD_JOB.lock().map_err(|_| "下载状态锁已损坏")?;
     if let Some(j) = job.as_ref().filter(|j| j.running()) {
         if j.id != spec.id {
@@ -919,14 +1040,23 @@ fn claim_download(spec: &'static ModelSpec, root: &Path) -> Result<(JobReceiver,
         return Ok((j.rx.clone(), None));
     }
     let (tx, rx) = tokio::sync::watch::channel(None);
-    *job = Some(DownloadJob { id: spec.id, had_model: only_engine_missing(root, spec), rx: rx.clone() });
+    *job = Some(DownloadJob {
+        id: spec.id,
+        had_model: only_engine_missing(root, spec),
+        rx: rx.clone(),
+    });
     DOWNLOAD_CANCEL.store(false, Ordering::SeqCst);
     Ok((rx, Some(tx)))
 }
 
 /// 下载模型; 进度经 `local-llm-progress` 事件推送。后台独立运行, 离开页面不中断。
 #[tauri::command]
-pub async fn local_llm_download(app: AppHandle, model: String, proxy: Option<String>, prefer_cn: Option<bool>) -> Result<(), String> {
+pub async fn local_llm_download(
+    app: AppHandle,
+    model: String,
+    proxy: Option<String>,
+    prefer_cn: Option<bool>,
+) -> Result<(), String> {
     if !ENGINE_BUILT {
         return Err("此版本不支持本机模型".into());
     }
@@ -947,13 +1077,27 @@ pub async fn local_llm_download(app: AppHandle, model: String, proxy: Option<Str
     result.unwrap_or_else(|| Err("下载任务意外结束".into()))
 }
 
-async fn run_download(app: AppHandle, spec: &'static ModelSpec, root: PathBuf, proxy: Option<String>, prefer_cn: bool) -> Result<(), String> {
+async fn run_download(
+    app: AppHandle,
+    spec: &'static ModelSpec,
+    root: PathBuf,
+    proxy: Option<String>,
+    prefer_cn: bool,
+) -> Result<(), String> {
     let dir = model_dir(&root, spec.id);
     std::fs::create_dir_all(&dir).map_err(|e| format!("创建目录失败: {e}"))?;
     let total = spec.total_size();
     let proxy = proxy.as_deref().and_then(normalize_proxy);
     let emit_progress = |downloaded: u64, phase: &str| {
-        let _ = app.emit("local-llm-progress", Progress { model: spec.id.into(), downloaded, total, phase: phase.into() });
+        let _ = app.emit(
+            "local-llm-progress",
+            Progress {
+                model: spec.id.into(),
+                downloaded,
+                total,
+                phase: phase.into(),
+            },
+        );
     };
     emit_progress(downloaded_bytes(&root, spec), "connecting");
 
@@ -972,7 +1116,15 @@ async fn run_download(app: AppHandle, spec: &'static ModelSpec, root: PathBuf, p
         let emit = {
             let app = app.clone();
             move |downloaded: u64, _file_total: u64, phase: &str| {
-                let _ = app.emit("local-llm-progress", Progress { model: spec.id.into(), downloaded: base + downloaded, total, phase: phase.into() });
+                let _ = app.emit(
+                    "local-llm-progress",
+                    Progress {
+                        model: spec.id.into(),
+                        downloaded: base + downloaded,
+                        total,
+                        phase: phase.into(),
+                    },
+                );
             }
         };
         // 每个来源都按「代理 → 直连」各试一次; 每次尝试都从已下载的位置接着下
@@ -981,7 +1133,17 @@ async fn run_download(app: AppHandle, spec: &'static ModelSpec, root: PathBuf, p
         'sources: for url in source_urls(file, prefer_cn) {
             let host = url.split('/').nth(2).unwrap_or(url);
             for route in download_routes(proxy.clone()) {
-                match download_file(&part, url, file.size, file.sha256, &route, &emit, &DOWNLOAD_CANCEL).await {
+                match download_file(
+                    &part,
+                    url,
+                    file.size,
+                    file.sha256,
+                    &route,
+                    &emit,
+                    &DOWNLOAD_CANCEL,
+                )
+                .await
+                {
                     Ok(()) => {
                         ok = true;
                         break 'sources;
@@ -999,8 +1161,16 @@ async fn run_download(app: AppHandle, spec: &'static ModelSpec, root: PathBuf, p
         if !ok {
             log::warn!("[local_llm] download failed: {}", errors.join("; "));
             let kept = std::fs::metadata(&part).map(|m| m.len()).unwrap_or(0);
-            let resume = if kept > 0 { format!("，已下的 {} MB 会保留，重试接着下", kept >> 20) } else { String::new() };
-            let hint = if proxy.is_some() { "请检查「设置 › 网络」里的代理地址，或清空后重试" } else { "请检查网络后重试；也可在「设置 › 网络」填写代理" };
+            let resume = if kept > 0 {
+                format!("，已下的 {} MB 会保留，重试接着下", kept >> 20)
+            } else {
+                String::new()
+            };
+            let hint = if proxy.is_some() {
+                "请检查「设置 › 网络」里的代理地址，或清空后重试"
+            } else {
+                "请检查网络后重试；也可在「设置 › 网络」填写代理"
+            };
             return Err(format!("下载没完成{resume}。{hint}"));
         }
         // 已校验的文件改成正式名字; 新下载的模型重新测速、重新允许用显卡
@@ -1020,12 +1190,20 @@ async fn run_download(app: AppHandle, spec: &'static ModelSpec, root: PathBuf, p
 
 /// 离线朗读的缓存目录 (speech_cache.rs)
 fn speech_cache_dir(app: &AppHandle) -> Result<PathBuf, String> {
-    Ok(app.path().app_cache_dir().map_err(|e| format!("无法定位缓存目录: {e}"))?.join("speech"))
+    Ok(app
+        .path()
+        .app_cache_dir()
+        .map_err(|e| format!("无法定位缓存目录: {e}"))?
+        .join("speech"))
 }
 
 /// API 语音 (百炼) 下载到的原始音频: 改语速时在本机重新变速, 不再付一次钱 (cloud_tts.rs)
 pub(crate) fn cloud_speech_cache_dir(app: &AppHandle) -> Result<PathBuf, String> {
-    Ok(app.path().app_cache_dir().map_err(|e| format!("无法定位缓存目录: {e}"))?.join("speech-cloud"))
+    Ok(app
+        .path()
+        .app_cache_dir()
+        .map_err(|e| format!("无法定位缓存目录: {e}"))?
+        .join("speech-cloud"))
 }
 
 /// 朗读缓存 (离线语音 + API 语音的原始音频) 占了多少字节; clear = true 时先清空 (听书面板的「清除缓存」)
@@ -1053,7 +1231,9 @@ pub async fn local_llm_cancel_download(app: AppHandle, model: String) -> Result<
     }
     let running = {
         let job = DOWNLOAD_JOB.lock().map_err(|_| "下载状态锁已损坏")?;
-        job.as_ref().filter(|j| j.id == spec.id && j.running()).map(|j| (j.rx.clone(), j.had_model))
+        job.as_ref()
+            .filter(|j| j.id == spec.id && j.running())
+            .map(|j| (j.rx.clone(), j.had_model))
     };
     let keep_model = running.as_ref().is_some_and(|(_, had_model)| *had_model);
     if let Some((mut rx, _)) = running {
@@ -1093,7 +1273,9 @@ pub async fn local_llm_remove(app: AppHandle, model: String) -> Result<(), Strin
     }
     let root = models_root(&app)?;
     // 删掉离线语音时它合成的缓存也一并删掉, 不留几百 MB
-    let speech = (spec.kind == "tts").then(|| speech_cache_dir(&app)).transpose()?;
+    let speech = (spec.kind == "tts")
+        .then(|| speech_cache_dir(&app))
+        .transpose()?;
     tauri::async_runtime::spawn_blocking(move || {
         #[cfg(llm_engine)]
         {
@@ -1102,7 +1284,11 @@ pub async fn local_llm_remove(app: AppHandle, model: String) -> Result<(), Strin
             #[cfg(qtts_engine)]
             qtts::unload(Some(spec.id));
         }
-        for path in [marker_path(&root, spec.id), cpu_only_path(&root, spec.id), speed_path(&root, spec.id)] {
+        for path in [
+            marker_path(&root, spec.id),
+            cpu_only_path(&root, spec.id),
+            speed_path(&root, spec.id),
+        ] {
             let _ = std::fs::remove_file(path);
         }
         if let Some(speech) = &speech {
@@ -1123,15 +1309,33 @@ pub async fn local_llm_remove(app: AppHandle, model: String) -> Result<(), Strin
 /// 经通道送回前端的事件: 若干段文本, 最后一条是统计。
 /// 统计也走通道 (而不是命令的返回值): 通道消息与命令返回之间没有先后保证, 这样前端不会漏掉末尾的文本。
 #[derive(Serialize, Clone)]
-#[serde(tag = "type", rename_all = "camelCase", rename_all_fields = "camelCase")]
+#[serde(
+    tag = "type",
+    rename_all = "camelCase",
+    rename_all_fields = "camelCase"
+)]
 pub enum GenEvent {
-    Piece { text: String },
-    Done { tokens: u32, prompt_tokens: u32, load_ms: u64, prompt_ms: u64, gen_ms: u64, gpu: bool, cancelled: bool },
+    Piece {
+        text: String,
+    },
+    Done {
+        tokens: u32,
+        prompt_tokens: u32,
+        load_ms: u64,
+        prompt_ms: u64,
+        gen_ms: u64,
+        gpu: bool,
+        cancelled: bool,
+    },
 }
 
 /// 对话模型实际使用的上下文: 手机上减半, 省内存, 读入提示词也更快
 const fn chat_ctx(n_ctx: u32) -> u32 {
-    if MOBILE { n_ctx / 2 } else { n_ctx }
+    if MOBILE {
+        n_ctx / 2
+    } else {
+        n_ctx
+    }
 }
 
 /// 对话模型的一条消息 (与前端的 AiMessage 同形)
@@ -1194,7 +1398,10 @@ pub async fn local_llm_generate(
     let messages: Vec<(String, String)> = match messages.filter(|m| chat && !m.is_empty()) {
         Some(list) => list
             .into_iter()
-            .filter(|m| matches!(m.role.as_str(), "system" | "user" | "assistant") && !m.content.trim().is_empty())
+            .filter(|m| {
+                matches!(m.role.as_str(), "system" | "user" | "assistant")
+                    && !m.content.trim().is_empty()
+            })
             .map(|m| (m.role, m.content))
             .collect(),
         None => vec![("user".into(), prompt)],
@@ -1218,29 +1425,54 @@ pub async fn local_llm_generate(
         // Qwen3.5: 空的思考块 = 不思考, 直接作答 (阅读助手要的是快)
         prefill: if chat { "<think>\n\n</think>\n\n" } else { "" },
         max_tokens: max_tokens.clamp(16, spec.n_ctx),
-        n_ctx: if chat { chat_ctx(spec.n_ctx) } else { spec.n_ctx },
+        n_ctx: if chat {
+            chat_ctx(spec.n_ctx)
+        } else {
+            spec.n_ctx
+        },
         threads: device::inference_threads(&dev),
         use_gpu: !cpu_only_path(&root, spec.id).exists(),
         request_id,
         exclusive: memory_is_tight(&dev),
         sampling: if chat {
             // Qwen3.5 不思考模式的推荐采样参数; 温度可由调用方指定 (翻译等要更稳)
-            engine::Sampling { temperature: temperature.unwrap_or(0.7).clamp(0.0, 1.5), top_p: 0.8, top_k: 20, repeat_penalty: 1.05 }
+            engine::Sampling {
+                temperature: temperature.unwrap_or(0.7).clamp(0.0, 1.5),
+                top_p: 0.8,
+                top_k: 20,
+                repeat_penalty: 1.05,
+            }
         } else {
             // 混元翻译模型卡片推荐的采样参数
-            engine::Sampling { temperature: 0.2, top_p: 0.6, top_k: 20, repeat_penalty: 1.05 }
+            engine::Sampling {
+                temperature: 0.2,
+                top_p: 0.6,
+                top_k: 20,
+                repeat_penalty: 1.05,
+            }
         },
     };
     let pieces = on_event.clone();
     let stats = run_engine_task(move || {
         let _guard = CrashGuard::arm(&root, spec.id, request.use_gpu && engine::gpu_supported());
         let stats = engine::generate(&request, &mut |piece| {
-            let _ = pieces.send(GenEvent::Piece { text: piece.to_string() });
+            let _ = pieces.send(GenEvent::Piece {
+                text: piece.to_string(),
+            });
         })?;
         if !stats.cancelled && stats.tokens >= MIN_TOKENS_FOR_SPEED && stats.gen_ms > 0 {
             let tps = stats.tokens as f32 * 1000.0 / stats.gen_ms as f32;
-            let old = read_speed(&root, spec.id).filter(|(_, gpu)| *gpu == stats.gpu).map(|s| s.0);
-            let _ = std::fs::write(speed_path(&root, spec.id), format!("{:.1} {}", blend_speed(old, tps), if stats.gpu { "gpu" } else { "cpu" }));
+            let old = read_speed(&root, spec.id)
+                .filter(|(_, gpu)| *gpu == stats.gpu)
+                .map(|s| s.0);
+            let _ = std::fs::write(
+                speed_path(&root, spec.id),
+                format!(
+                    "{:.1} {}",
+                    blend_speed(old, tps),
+                    if stats.gpu { "gpu" } else { "cpu" }
+                ),
+            );
         }
         Ok(stats)
     })
@@ -1297,7 +1529,11 @@ pub async fn local_llm_speak(
     let cache_dir = speech_cache_dir(&app)?;
     let cached = speech_cache::entry(&cache_dir, &model, &voice, &lang, rate, &text);
     if let Some(wav) = speech_cache::read(&cached) {
-        return Ok(tauri::ipc::Response::new(if keep { wav } else { speech_cache::wav_ms(&wav).to_le_bytes().to_vec() }));
+        return Ok(tauri::ipc::Response::new(if keep {
+            wav
+        } else {
+            speech_cache::wav_ms(&wav).to_le_bytes().to_vec()
+        }));
     }
     let root = models_root(&app)?;
     if !installed(&root, spec) {
@@ -1308,44 +1544,49 @@ pub async fn local_llm_speak(
     }
     let dev = this_device(&root);
     let dir = model_dir(&root, spec.id);
-    let threads = if spec.req.qtts { device::qtts_threads(&dev) } else { device::inference_threads(&dev) };
+    let threads = if spec.req.qtts {
+        device::qtts_threads(&dev)
+    } else {
+        device::inference_threads(&dev)
+    };
     let exclusive = memory_is_tight(&dev);
-    let synth: Box<dyn FnOnce() -> Result<(Vec<u8>, tts::TtsStats), String> + Send> = if spec.req.qtts {
-        // 本机语音引擎 (qtts.rs): 只有带这个库的包能用, 其他平台的状态里这个模型本来就不可用
-        #[cfg(qtts_engine)]
-        {
-            let request = qtts::QttsRequest {
+    let synth: Box<dyn FnOnce() -> Result<(Vec<u8>, tts::TtsStats), String> + Send> =
+        if spec.req.qtts {
+            // 本机语音引擎 (qtts.rs): 只有带这个库的包能用, 其他平台的状态里这个模型本来就不可用
+            #[cfg(qtts_engine)]
+            {
+                let request = qtts::QttsRequest {
+                    model_id: spec.id.into(),
+                    model_path: dir.join(spec.files[0].name),
+                    mmproj_path: dir.join(spec.files[1].name),
+                    max_streams: device::qtts_streams(&dev),
+                    speaker: speaker_row(&voice),
+                    voice,
+                    text,
+                    lang,
+                    threads,
+                    request_id,
+                    exclusive,
+                };
+                Box::new(move || qtts::synthesize(&request))
+            }
+            #[cfg(not(qtts_engine))]
+            return Err("这个版本没有带这个语音模型的引擎".into());
+        } else {
+            let request = tts::TtsRequest {
                 model_id: spec.id.into(),
                 model_path: dir.join(spec.files[0].name),
                 mmproj_path: dir.join(spec.files[1].name),
-                max_streams: device::qtts_streams(&dev),
-                speaker: speaker_row(&voice),
-                voice,
+                speaker_path: voice_file(&root, &voice)?,
                 text,
                 lang,
                 threads,
+                use_gpu: !cpu_only_path(&root, spec.id).exists(),
                 request_id,
                 exclusive,
             };
-            Box::new(move || qtts::synthesize(&request))
-        }
-        #[cfg(not(qtts_engine))]
-        return Err("这个版本没有带这个语音模型的引擎".into());
-    } else {
-        let request = tts::TtsRequest {
-            model_id: spec.id.into(),
-            model_path: dir.join(spec.files[0].name),
-            mmproj_path: dir.join(spec.files[1].name),
-            speaker_path: voice_file(&root, &voice)?,
-            text,
-            lang,
-            threads,
-            use_gpu: !cpu_only_path(&root, spec.id).exists(),
-            request_id,
-            exclusive,
+            Box::new(move || tts::synthesize(&request))
         };
-        Box::new(move || tts::synthesize(&request))
-    };
     // 本机语音引擎库 (libqtts) 只用处理器
     let gpu = !spec.req.qtts && !cpu_only_path(&root, spec.id).exists() && engine::gpu_supported();
     let wav = run_engine_task(move || {
@@ -1362,10 +1603,23 @@ pub async fn local_llm_speak(
         // 记进去会把能流畅朗读的手机判成跟不上, 之后改用在线语音就再也不会重新测 (K30 实测 2026-12-12)
         let min_audio_ms = if spec.req.qtts { 15_000 } else { 2000 };
         let enough_streams = !spec.req.qtts || stats.streams >= device::QTTS_BASE_STREAMS;
-        if stats.audio_ms >= min_audio_ms && enough_streams && stats.gen_ms > 0 && stats.load_ms == 0 {
+        if stats.audio_ms >= min_audio_ms
+            && enough_streams
+            && stats.gen_ms > 0
+            && stats.load_ms == 0
+        {
             let factor = stats.audio_ms as f32 / stats.gen_ms as f32;
-            let old = read_speed(&root, spec.id).filter(|(_, gpu)| *gpu == stats.gpu).map(|s| s.0);
-            let _ = std::fs::write(speed_path(&root, spec.id), format!("{:.2} {}", blend_speed(old, factor), if stats.gpu { "gpu" } else { "cpu" }));
+            let old = read_speed(&root, spec.id)
+                .filter(|(_, gpu)| *gpu == stats.gpu)
+                .map(|s| s.0);
+            let _ = std::fs::write(
+                speed_path(&root, spec.id),
+                format!(
+                    "{:.2} {}",
+                    blend_speed(old, factor),
+                    if stats.gpu { "gpu" } else { "cpu" }
+                ),
+            );
         }
         let wav = stretch::stretch_wav(wav, rate);
         speech_cache::write(&cache_dir, &cached, &wav);
@@ -1373,7 +1627,11 @@ pub async fn local_llm_speak(
     })
     .await?;
     schedule_idle_unload();
-    Ok(tauri::ipc::Response::new(if keep { wav } else { speech_cache::wav_ms(&wav).to_le_bytes().to_vec() }))
+    Ok(tauri::ipc::Response::new(if keep {
+        wav
+    } else {
+        speech_cache::wav_ms(&wav).to_le_bytes().to_vec()
+    }))
 }
 
 #[cfg(not(llm_engine))]
@@ -1393,7 +1651,9 @@ pub async fn local_llm_speak(
 
 /// 模型加载与推理放独立线程 (不占异步运行时), 原生库里的 panic 转成错误
 #[cfg(llm_engine)]
-async fn run_engine_task<T: Send + 'static>(task: impl FnOnce() -> Result<T, String> + Send + 'static) -> Result<T, String> {
+async fn run_engine_task<T: Send + 'static>(
+    task: impl FnOnce() -> Result<T, String> + Send + 'static,
+) -> Result<T, String> {
     let (tx, rx) = tokio::sync::oneshot::channel();
     std::thread::Builder::new()
         .name("lightread-llm".into())
@@ -1416,20 +1676,22 @@ fn schedule_idle_unload() {
     if WATCHING.swap(true, Ordering::SeqCst) {
         return;
     }
-    let spawned = std::thread::Builder::new().name("lightread-llm-idle".into()).spawn(|| {
-        loop {
-            std::thread::sleep(std::time::Duration::from_secs(20));
-            // 两个都要问到 (不能短路): 各自空闲够久就各自释放
-            let text_loaded = engine::unload_if_idle(IDLE_UNLOAD_MS);
-            let voice_loaded = tts::unload_if_idle(IDLE_UNLOAD_MS);
-            #[cfg(qtts_engine)]
-            let voice_loaded = qtts::unload_if_idle(IDLE_UNLOAD_MS) | voice_loaded;
-            if !text_loaded && !voice_loaded {
-                break;
+    let spawned = std::thread::Builder::new()
+        .name("lightread-llm-idle".into())
+        .spawn(|| {
+            loop {
+                std::thread::sleep(std::time::Duration::from_secs(20));
+                // 两个都要问到 (不能短路): 各自空闲够久就各自释放
+                let text_loaded = engine::unload_if_idle(IDLE_UNLOAD_MS);
+                let voice_loaded = tts::unload_if_idle(IDLE_UNLOAD_MS);
+                #[cfg(qtts_engine)]
+                let voice_loaded = qtts::unload_if_idle(IDLE_UNLOAD_MS) | voice_loaded;
+                if !text_loaded && !voice_loaded {
+                    break;
+                }
             }
-        }
-        WATCHING.store(false, Ordering::SeqCst);
-    });
+            WATCHING.store(false, Ordering::SeqCst);
+        });
     if spawned.is_err() {
         WATCHING.store(false, Ordering::SeqCst);
     }
@@ -1455,13 +1717,21 @@ mod tests {
             assert!(m.id.is_ascii(), "id 用作文件名");
             for f in m.files {
                 assert_eq!(f.sha256.len(), 64);
-                assert!(f.sha256.chars().all(|c| c.is_ascii_hexdigit() && !c.is_ascii_uppercase()));
+                assert!(f
+                    .sha256
+                    .chars()
+                    .all(|c| c.is_ascii_hexdigit() && !c.is_ascii_uppercase()));
                 assert!(f.size > 1 << 20);
                 let urls = source_urls(f, true);
                 assert!(urls.len() >= 2, "至少两个来源");
-                assert!(urls.iter().all(|u| u.starts_with("https://") && u.ends_with(f.name)));
+                assert!(urls
+                    .iter()
+                    .all(|u| u.starts_with("https://") && u.ends_with(f.name)));
                 // Hugging Face 与其镜像固定到提交, 不跟着 main 变
-                assert!(urls.iter().filter(|u| u.contains("hf-mirror.com") || u.contains("huggingface.co")).all(|u| !u.contains("/resolve/main/")));
+                assert!(urls
+                    .iter()
+                    .filter(|u| u.contains("hf-mirror.com") || u.contains("huggingface.co"))
+                    .all(|u| !u.contains("/resolve/main/")));
             }
         }
         assert!(spec("hy-mt2-1.8b-q4").is_ok());
@@ -1474,23 +1744,48 @@ mod tests {
         assert!(spec("hy-mt3-1.8b-q4").is_ok());
         assert!(spec("nope").is_err());
         for m in MODELS {
-            assert_eq!(m.req.download, m.total_size(), "{}: 要求里的下载量与文件对不上", m.id);
+            assert_eq!(
+                m.req.download,
+                m.total_size(),
+                "{}: 要求里的下载量与文件对不上",
+                m.id
+            );
             assert!(matches!(m.kind, "translate" | "tts" | "chat"));
         }
         // 语音模型: 主干在前, 声码器在后 (local_llm_speak 按这个顺序取)
         assert!(QWEN3_TTS.files[1].name.starts_with("mmproj-"));
         assert!(QWEN3_TTS_PHONE.files[1].name.contains(".mmproj-"));
         // 1.7B 只给有显卡加速的电脑; 0.6B 走 libqtts, 手机与电脑都提供 (电脑上要这个库, 见 device 的测试)
-        assert!(QWEN3_TTS.req.desktop_ok && !QWEN3_TTS.req.mobile_ok && !QWEN3_TTS.req.qtts && QWEN3_TTS.req.needs_gpu);
-        assert!(QWEN3_TTS_PHONE.req.mobile_ok && QWEN3_TTS_PHONE.req.desktop_ok && QWEN3_TTS_PHONE.req.qtts && !QWEN3_TTS_PHONE.req.needs_gpu);
+        assert!(
+            QWEN3_TTS.req.desktop_ok
+                && !QWEN3_TTS.req.mobile_ok
+                && !QWEN3_TTS.req.qtts
+                && QWEN3_TTS.req.needs_gpu
+        );
+        assert!(
+            QWEN3_TTS_PHONE.req.mobile_ok
+                && QWEN3_TTS_PHONE.req.desktop_ok
+                && QWEN3_TTS_PHONE.req.qtts
+                && !QWEN3_TTS_PHONE.req.needs_gpu
+        );
         // Android 的语音引擎库随 0.6B 下载: 自家的固定地址 (路径带补丁摘要, 内容不变), 与 build-qtts-android.mjs 的缓存键一致
         let engine = &QTTS_ANDROID_ENGINE;
-        assert!(engine.sha256.len() == 64 && engine.size > 1 << 20 && engine.urls_global.is_empty());
+        assert!(
+            engine.sha256.len() == 64 && engine.size > 1 << 20 && engine.urls_global.is_empty()
+        );
         let patch = include_bytes!("../../vendor/patches/qtts-llama-a691b23.patch");
-        let digest: String = <sha2::Sha256 as sha2::Digest>::digest(patch).iter().take(8).map(|b| format!("{b:02x}")).collect();
+        let digest: String = <sha2::Sha256 as sha2::Digest>::digest(patch)
+            .iter()
+            .take(8)
+            .map(|b| format!("{b:02x}"))
+            .collect();
         assert_eq!(engine.urls_cn, &[format!("https://lightread-assets.jiangshu.ai/engines/qtts-android/a691b23-{digest}/libqtts.so").as_str()], "补丁变了: 先 node scripts/build-qtts-android.mjs --publish");
         // 对话模型: 三档各一个, 档位不重复
-        let mut tiers: Vec<u8> = MODELS.iter().filter(|m| m.kind == "chat").map(|m| m.tier).collect();
+        let mut tiers: Vec<u8> = MODELS
+            .iter()
+            .filter(|m| m.kind == "chat")
+            .map(|m| m.tier)
+            .collect();
         tiers.sort_unstable();
         assert_eq!(tiers, vec![0, 1, 2]);
     }
@@ -1522,8 +1817,16 @@ mod tests {
         assert_eq!(&std::fs::read(&path).unwrap()[..4], b"RIFF");
         // 被截断的文件会重写; 不认识的名字用默认音色
         std::fs::write(&path, b"RIFF").unwrap();
-        assert!(std::fs::read(voice_file(&root, "uncle_fu").unwrap().unwrap()).unwrap().len() > 100_000);
-        assert!(voice_file(&root, "someone").unwrap().unwrap().ends_with("voices/zh_female.wav"));
+        assert!(
+            std::fs::read(voice_file(&root, "uncle_fu").unwrap().unwrap())
+                .unwrap()
+                .len()
+                > 100_000
+        );
+        assert!(voice_file(&root, "someone")
+            .unwrap()
+            .unwrap()
+            .ends_with("voices/zh_female.wav"));
         let _ = std::fs::remove_dir_all(&root);
     }
 
@@ -1544,8 +1847,22 @@ mod tests {
             tier: 0,
             req: Requirements::text(4, 1024),
             files: &[
-                ModelFile { name: "a.gguf", size: 4, sha256: "", retype: None, urls_cn: &[], urls_global: &[] },
-                ModelFile { name: "b.gguf", size: 4, sha256: "", retype: None, urls_cn: &[], urls_global: &[] },
+                ModelFile {
+                    name: "a.gguf",
+                    size: 4,
+                    sha256: "",
+                    retype: None,
+                    urls_cn: &[],
+                    urls_global: &[],
+                },
+                ModelFile {
+                    name: "b.gguf",
+                    size: 4,
+                    sha256: "",
+                    retype: None,
+                    urls_cn: &[],
+                    urls_global: &[],
+                },
             ],
         };
         let root = temp_root();
@@ -1576,7 +1893,14 @@ mod tests {
             n_ctx: 1024,
             tier: 0,
             req: Requirements::text(4, 1024),
-            files: &[ModelFile { name: "a.gguf", size: 4, sha256: "", retype: None, urls_cn: &[], urls_global: &[] }],
+            files: &[ModelFile {
+                name: "a.gguf",
+                size: 4,
+                sha256: "",
+                retype: None,
+                urls_cn: &[],
+                urls_global: &[],
+            }],
         };
         let root = temp_root();
         assert!(!installed(&root, &TINY));
@@ -1598,8 +1922,21 @@ mod tests {
         kind: "tts",
         n_ctx: 1024,
         tier: 0,
-        req: Requirements { qtts: true, ..Requirements::text(4, 1024) },
-        files: &[ModelFile { name: "a.gguf", size: 4, sha256: "", retype: None, urls_cn: &[], urls_global: &[] }, QTTS_ANDROID_ENGINE],
+        req: Requirements {
+            qtts: true,
+            ..Requirements::text(4, 1024)
+        },
+        files: &[
+            ModelFile {
+                name: "a.gguf",
+                size: 4,
+                sha256: "",
+                retype: None,
+                urls_cn: &[],
+                urls_global: &[],
+            },
+            QTTS_ANDROID_ENGINE,
+        ],
     };
 
     /// 下载任务是进程级的 (同一时间只有一个): 用到它的测试不能并行
@@ -1628,7 +1965,10 @@ mod tests {
         assert!(dir.join("a.gguf").exists(), "停下补下引擎库不能删掉模型");
         assert!(!part_path(&dir, &QTTS_ANDROID_ENGINE).exists());
         discard_unfinished(&root, &VOICE, false).unwrap();
-        assert!(!dir.exists(), "删除已下载的部分: 只缺引擎库的模型也整个删掉");
+        assert!(
+            !dir.exists(),
+            "删除已下载的部分: 只缺引擎库的模型也整个删掉"
+        );
         std::fs::create_dir_all(&dir).unwrap();
         discard_unfinished(&root, &VOICE, true).unwrap();
         assert!(!dir.exists(), "没下完的新模型照旧整个删掉");
@@ -1661,7 +2001,10 @@ mod tests {
         let root = upgraded_root();
         let mut state = TopUp::Idle;
         let mut started = None;
-        let running = top_up_and_running(&mut state, &[&VOICE], &root, Instant::now(), |spec, tx| started = Some((spec.id, tx)));
+        let running =
+            top_up_and_running(&mut state, &[&VOICE], &root, Instant::now(), |spec, tx| {
+                started = Some((spec.id, tx))
+            });
         assert_eq!(running.as_deref(), Some("voice"));
         let (id, tx) = started.expect("开始补下");
         assert_eq!(id, "voice");
@@ -1696,18 +2039,41 @@ mod tests {
         drop(poll);
         assert_eq!(attempts, 2, "第一次 + 隔了 TOP_UP_RETRY 的一次");
         let mut stopped = TopUp::Stopped;
-        top_up_and_running(&mut stopped, &[&VOICE], &root, t0 + TOP_UP_RETRY * 10, |_, _| panic!("读者停下过, 不再自动补"));
+        top_up_and_running(
+            &mut stopped,
+            &[&VOICE],
+            &root,
+            t0 + TOP_UP_RETRY * 10,
+            |_, _| panic!("读者停下过, 不再自动补"),
+        );
         let _ = std::fs::remove_dir_all(&root);
     }
 
     /// 剩余空间不够再下一整个模型, 但模型已经在、只缺 6MB 的引擎库: 照常提供, 不说「存储空间不足」
     #[test]
     fn low_disk_does_not_hide_a_model_missing_only_the_engine() {
-        let dev = Device { ram: Some(8 << 30), logical_cores: 8, perf_cores: 4, mobile: true, free_disk: Some(100 << 20), qtts: QttsSupport::Ready, ..Device::default() };
+        let dev = Device {
+            ram: Some(8 << 30),
+            logical_cores: 8,
+            perf_cores: 4,
+            mobile: true,
+            free_disk: Some(100 << 20),
+            qtts: QttsSupport::Ready,
+            ..Device::default()
+        };
         let root = upgraded_root();
-        assert_eq!(device::assess(&dev, &VOICE.req, on_disk(&root, &VOICE)), vec![]);
+        assert_eq!(
+            device::assess(&dev, &VOICE.req, on_disk(&root, &VOICE)),
+            vec![]
+        );
         let fresh = temp_root();
-        assert!(matches!(device::assess(&dev, &VOICE.req, on_disk(&fresh, &VOICE))[..], [device::Concern::LowDisk { .. }]), "没下过的照旧要查空间");
+        assert!(
+            matches!(
+                device::assess(&dev, &VOICE.req, on_disk(&fresh, &VOICE))[..],
+                [device::Concern::LowDisk { .. }]
+            ),
+            "没下过的照旧要查空间"
+        );
         let _ = std::fs::remove_dir_all(&root);
         let _ = std::fs::remove_dir_all(&fresh);
     }
@@ -1732,7 +2098,11 @@ mod tests {
         // 中间没有正常合成完又一次: 停用
         std::fs::write(marker_path(&root, "m"), "cpu").unwrap();
         assert_eq!(settle_crash(&root, "m"), CrashState::Crashed);
-        assert_eq!(settle_crash(&root, "m"), CrashState::Crashed, "重复检查不会自己解除");
+        assert_eq!(
+            settle_crash(&root, "m"),
+            CrashState::Crashed,
+            "重复检查不会自己解除"
+        );
         // 已经降级过, 显卡标记也算闪退 (不会无限降级)
         std::fs::write(marker_path(&root, "m"), "gpu").unwrap();
         assert_eq!(settle_crash(&root, "m"), CrashState::Crashed);
@@ -1745,8 +2115,15 @@ mod tests {
         let root = temp_root();
         {
             let _guard = CrashGuard::arm(&root, "g", true);
-            assert_eq!(std::fs::read_to_string(marker_path(&root, "g")).unwrap(), "gpu");
-            assert_eq!(settle_crash(&root, "g"), CrashState::Clean, "本进程正在用时不算闪退");
+            assert_eq!(
+                std::fs::read_to_string(marker_path(&root, "g")).unwrap(),
+                "gpu"
+            );
+            assert_eq!(
+                settle_crash(&root, "g"),
+                CrashState::Clean,
+                "本进程正在用时不算闪退"
+            );
         }
         assert!(!marker_path(&root, "g").exists());
         // 中断过一次之后正常合成完: 那次中断不再算数, 下一次中断仍照常用

@@ -138,7 +138,13 @@ pub(super) struct GateGuard<'a>(&'a ComputeGate);
 
 impl ComputeGate {
     pub(super) const fn new() -> Self {
-        Self { state: Mutex::new(GateState { busy: false, speech_waiting: 0 }), changed: Condvar::new() }
+        Self {
+            state: Mutex::new(GateState {
+                busy: false,
+                speech_waiting: 0,
+            }),
+            changed: Condvar::new(),
+        }
     }
 
     fn state(&self) -> MutexGuard<'_, GateState> {
@@ -164,7 +170,11 @@ impl ComputeGate {
             if cancelled() {
                 return None;
             }
-            st = self.changed.wait_timeout(st, std::time::Duration::from_millis(100)).unwrap_or_else(|e| e.into_inner()).0;
+            st = self
+                .changed
+                .wait_timeout(st, std::time::Duration::from_millis(100))
+                .unwrap_or_else(|e| e.into_inner())
+                .0;
         }
         st.busy = true;
         Some(GateGuard(self))
@@ -189,7 +199,11 @@ impl GateGuard<'_> {
                 ok = false;
                 break;
             }
-            st = gate.changed.wait_timeout(st, std::time::Duration::from_millis(100)).unwrap_or_else(|e| e.into_inner()).0;
+            st = gate
+                .changed
+                .wait_timeout(st, std::time::Duration::from_millis(100))
+                .unwrap_or_else(|e| e.into_inner())
+                .0;
         }
         // 被取消时语音可能正占着: 不抢, 等它放手
         while st.busy {
@@ -217,7 +231,10 @@ const CANCELLED_KEPT: usize = 64;
 static CANCEL_ALL: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
 /// 文字生成一次只进一条: 让路给语音的那条还拿着 ENGINE, 另一条这时拿到计算位置就会互相等死
-static TEXT_TURN: TextTurn = TextTurn { taken: Mutex::new(false), changed: Condvar::new() };
+static TEXT_TURN: TextTurn = TextTurn {
+    taken: Mutex::new(false),
+    changed: Condvar::new(),
+};
 
 struct TextTurn {
     taken: Mutex<bool>,
@@ -234,7 +251,11 @@ impl TextTurn {
             if cancelled() {
                 return None;
             }
-            taken = self.changed.wait_timeout(taken, std::time::Duration::from_millis(100)).unwrap_or_else(|e| e.into_inner()).0;
+            taken = self
+                .changed
+                .wait_timeout(taken, std::time::Duration::from_millis(100))
+                .unwrap_or_else(|e| e.into_inner())
+                .0;
         }
         *taken = true;
         Some(TurnGuard(self))
@@ -269,7 +290,8 @@ fn load_cpu_backend() -> Result<(), String> {
         return Ok(());
     }
     for name in android_libs::CPU_VARIANTS {
-        let file = std::ffi::CString::new(format!("libggml-cpu-{name}.so")).expect("no NUL in library name");
+        let file = std::ffi::CString::new(format!("libggml-cpu-{name}.so"))
+            .expect("no NUL in library name");
         // 按库名加载: APK 里的库不解压到目录, 系统按名字在包里找。处理器不支持时 ggml 打分为 0, 返回空
         let reg = unsafe { llama_cpp_sys_2::ggml_backend_load(file.as_ptr()) };
         if !reg.is_null() {
@@ -286,7 +308,9 @@ pub(super) fn backend() -> Result<&'static LlamaBackend, String> {
     BACKEND
         .get_or_init(|| {
             // llama.cpp 默认把加载日志写到 stderr; 关掉, 失败原因由返回值给出
-            llama_cpp_2::send_logs_to_tracing(llama_cpp_2::LogOptions::default().with_logs_enabled(false));
+            llama_cpp_2::send_logs_to_tracing(
+                llama_cpp_2::LogOptions::default().with_logs_enabled(false),
+            );
             #[cfg(target_os = "android")]
             load_cpu_backend()?;
             LlamaBackend::init().map_err(|e| format!("本机模型引擎启动失败: {e}"))
@@ -316,7 +340,11 @@ pub(crate) fn cancel_all() {
 }
 
 fn cancelled(request_id: u64) -> bool {
-    CANCEL_ALL.load(Ordering::SeqCst) || CANCELLED.lock().unwrap_or_else(|e| e.into_inner()).contains(&request_id)
+    CANCEL_ALL.load(Ordering::SeqCst)
+        || CANCELLED
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .contains(&request_id)
 }
 
 /// 释放模型 (删除文件前、长时间不用后)。`only` 给出时只释放这个模型。
@@ -390,8 +418,18 @@ impl BigCores {
     fn pin() -> Self {
         #[cfg(target_os = "android")]
         unsafe {
-            let freq = |i: usize| std::fs::read_to_string(format!("/sys/devices/system/cpu/cpu{i}/cpufreq/cpuinfo_max_freq")).ok()?.trim().parse::<u64>().ok();
-            let n = std::thread::available_parallelism().map(|n| n.get()).unwrap_or(1);
+            let freq = |i: usize| {
+                std::fs::read_to_string(format!(
+                    "/sys/devices/system/cpu/cpu{i}/cpufreq/cpuinfo_max_freq"
+                ))
+                .ok()?
+                .trim()
+                .parse::<u64>()
+                .ok()
+            };
+            let n = std::thread::available_parallelism()
+                .map(|n| n.get())
+                .unwrap_or(1);
             let freqs: Vec<(usize, u64)> = (0..n).filter_map(|i| freq(i).map(|f| (i, f))).collect();
             let min = freqs.iter().map(|f| f.1).min().unwrap_or(0);
             let big: Vec<usize> = freqs.iter().filter(|f| f.1 > min).map(|f| f.0).collect();
@@ -405,7 +443,9 @@ impl BigCores {
                 libc::CPU_SET(c, &mut set);
             }
             let ok = libc::sched_setaffinity(0, size, &set) == 0;
-            Self { previous: ok.then_some(previous) }
+            Self {
+                previous: ok.then_some(previous),
+            }
         }
         #[cfg(not(target_os = "android"))]
         Self {}
@@ -416,7 +456,9 @@ impl Drop for BigCores {
     fn drop(&mut self) {
         #[cfg(target_os = "android")]
         if let Some(previous) = self.previous {
-            unsafe { libc::sched_setaffinity(0, std::mem::size_of::<libc::cpu_set_t>(), &previous) };
+            unsafe {
+                libc::sched_setaffinity(0, std::mem::size_of::<libc::cpu_set_t>(), &previous)
+            };
         }
     }
 }
@@ -428,7 +470,12 @@ fn common_prefix(a: &[LlamaToken], b: &[LlamaToken]) -> usize {
 
 /// 这条请求要沿用上下文里的多少个 token: 与上下文开头相同的部分, 但至少留一个重新读入 (要它的输出才能接着生成)。
 /// 截断不了 (循环层) 时退回断点: 断点要是新提示词的开头才能用, 否则从头读。
-fn reusable_prefix(cached: &[LlamaToken], checkpoint: Option<&[LlamaToken]>, tokens: &[LlamaToken], can_truncate: bool) -> Reuse {
+fn reusable_prefix(
+    cached: &[LlamaToken],
+    checkpoint: Option<&[LlamaToken]>,
+    tokens: &[LlamaToken],
+    can_truncate: bool,
+) -> Reuse {
     let keep = common_prefix(cached, tokens).min(tokens.len().saturating_sub(1));
     if keep == cached.len() || can_truncate {
         return Reuse::Truncate(keep);
@@ -460,7 +507,10 @@ fn ensure_loaded<'g>(
     stats: &mut GenStats,
 ) -> Result<&'g mut Loaded, String> {
     let want_gpu = use_gpu && backend.supports_gpu_offload();
-    if guard.as_ref().is_none_or(|l| l.id != model_id || (l.gpu && !want_gpu)) {
+    if guard
+        .as_ref()
+        .is_none_or(|l| l.id != model_id || (l.gpu && !want_gpu))
+    {
         // 先释放旧模型再加载, 免得两份同时占内存
         **guard = None;
         if exclusive {
@@ -476,7 +526,12 @@ fn ensure_loaded<'g>(
             Err(e) => return Err(e),
         };
         stats.load_ms = started.elapsed().as_millis() as u64;
-        **guard = Some(Loaded { id: model_id.to_string(), gpu, session: None, model: Box::new(model) });
+        **guard = Some(Loaded {
+            id: model_id.to_string(),
+            gpu,
+            session: None,
+            model: Box::new(model),
+        });
     }
     let loaded = guard.as_mut().expect("model loaded above");
     stats.gpu = loaded.gpu;
@@ -484,18 +539,30 @@ fn ensure_loaded<'g>(
 }
 
 /// 套上对话模板并分词。返回 token 与「助手开头」(prefill) 从哪里开始。
-fn prompt_tokens(model: &LlamaModel, messages: &[(String, String)], prefill: &str) -> Result<(Vec<LlamaToken>, usize), String> {
+fn prompt_tokens(
+    model: &LlamaModel,
+    messages: &[(String, String)],
+    prefill: &str,
+) -> Result<(Vec<LlamaToken>, usize), String> {
     let vocab = model.vocab();
-    let template = model.chat_template(None).map_err(|e| format!("模型缺少对话模板: {e}"))?;
+    let template = model
+        .chat_template(None)
+        .map_err(|e| format!("模型缺少对话模板: {e}"))?;
     // 混元的模板由我们按 Jinja 原文拼 (内置模板对它是错的, 见 prompt.rs); 其余交给内置模板
-    let text = match super::prompt::hunyuan_prompt(template.to_str().unwrap_or_default(), messages) {
+    let text = match super::prompt::hunyuan_prompt(template.to_str().unwrap_or_default(), messages)
+    {
         Some(text) => text,
         None => {
             let messages = messages
                 .iter()
-                .map(|(role, content)| LlamaChatMessage::new(role.clone(), content.clone()).map_err(|e| format!("文本无效: {e}")))
+                .map(|(role, content)| {
+                    LlamaChatMessage::new(role.clone(), content.clone())
+                        .map_err(|e| format!("文本无效: {e}"))
+                })
                 .collect::<Result<Vec<_>, _>>()?;
-            model.apply_chat_template(&template, &messages, true).map_err(|e| format!("套用对话模板失败: {e}"))?
+            model
+                .apply_chat_template(&template, &messages, true)
+                .map_err(|e| format!("套用对话模板失败: {e}"))?
         }
     };
     let mut tokens = vocab.tokenize(text.as_bytes(), true, true);
@@ -509,14 +576,22 @@ fn prompt_tokens(model: &LlamaModel, messages: &[(String, String)], prefill: &st
     Ok((tokens, split))
 }
 
-fn new_context(backend: &LlamaBackend, model: &LlamaModel, n_ctx: u32, n_seq: u32, threads: i32) -> Result<LlamaContext<'static>, String> {
+fn new_context(
+    backend: &LlamaBackend,
+    model: &LlamaModel,
+    n_ctx: u32,
+    n_seq: u32,
+    threads: i32,
+) -> Result<LlamaContext<'static>, String> {
     let params = LlamaContextParams::default()
         .with_n_ctx(NonZeroU32::new(n_ctx))
         .with_n_batch(N_BATCH as u32)
         .with_n_seq_max(n_seq)
         .with_n_threads(threads)
         .with_n_threads_batch(threads);
-    let ctx = model.new_context(backend, params).map_err(|e| format!("创建上下文失败（内存不足？）: {e}"))?;
+    let ctx = model
+        .new_context(backend, params)
+        .map_err(|e| format!("创建上下文失败（内存不足？）: {e}"))?;
     // 上下文只经 C 指针用到模型, 不持有 Rust 引用 (PhantomData)。模型装在 Box 里不会移动,
     // 且所有上下文都在模型之前释放 (Loaded 的字段顺序; 同批生成的上下文是局部变量), 所以可以放宽生命周期。
     Ok(unsafe { std::mem::transmute::<LlamaContext<'_>, LlamaContext<'static>>(ctx) })
@@ -534,7 +609,13 @@ fn sampler(model: &LlamaModel, s: Sampling, seed: u32) -> LlamaSampler {
 
 /// 把 `tokens` 依次读进 0 号序列 (接在 session.tokens 后面), 最后一个要输出 (`want_logits`) 时标上。
 /// 返回 false = 中途取消; 已读入的部分记在 session.tokens 里。
-fn feed(session: &mut Session, tokens: &[LlamaToken], want_logits: bool, request_id: u64, slot: &GateGuard) -> Result<bool, String> {
+fn feed(
+    session: &mut Session,
+    tokens: &[LlamaToken],
+    want_logits: bool,
+    request_id: u64,
+    slot: &GateGuard,
+) -> Result<bool, String> {
     let mut batch = LlamaBatch::new(N_BATCH, 1);
     for (n, chunk) in tokens.chunks(N_BATCH).enumerate() {
         if !slot.yield_to_speech(&|| cancelled(request_id)) || cancelled(request_id) {
@@ -544,16 +625,29 @@ fn feed(session: &mut Session, tokens: &[LlamaToken], want_logits: bool, request
         let last_chunk = (n + 1) * N_BATCH >= tokens.len();
         for (i, token) in chunk.iter().enumerate() {
             let pos = session.tokens.len() as i32 + i as i32;
-            batch.add(*token, pos, &[0], want_logits && last_chunk && i + 1 == chunk.len()).map_err(|e| format!("送入文本失败: {e}"))?;
+            batch
+                .add(
+                    *token,
+                    pos,
+                    &[0],
+                    want_logits && last_chunk && i + 1 == chunk.len(),
+                )
+                .map_err(|e| format!("送入文本失败: {e}"))?;
         }
-        session.ctx.decode(&mut batch).map_err(|e| format!("推理失败: {e}"))?;
+        session
+            .ctx
+            .decode(&mut batch)
+            .map_err(|e| format!("推理失败: {e}"))?;
         session.tokens.extend_from_slice(chunk);
     }
     Ok(true)
 }
 
 /// 生成一段回复, 文本逐段交给 `on_piece`。闪退标记要在加载之前就立好, 由调用方负责。
-pub(crate) fn generate(req: &GenRequest, on_piece: &mut dyn FnMut(&str)) -> Result<GenStats, String> {
+pub(crate) fn generate(
+    req: &GenRequest,
+    on_piece: &mut dyn FnMut(&str),
+) -> Result<GenStats, String> {
     let backend = backend()?;
     let mut stats = GenStats::default();
     let Some(_turn) = TEXT_TURN.take(&|| cancelled(req.request_id)) else {
@@ -564,13 +658,23 @@ pub(crate) fn generate(req: &GenRequest, on_piece: &mut dyn FnMut(&str)) -> Resu
         stats.cancelled = true;
         return Ok(stats);
     };
-    let mut guard = ENGINE.lock().map_err(|_| "本机模型引擎锁已损坏".to_string())?;
+    let mut guard = ENGINE
+        .lock()
+        .map_err(|_| "本机模型引擎锁已损坏".to_string())?;
     if cancelled(req.request_id) {
         stats.cancelled = true;
         return Ok(stats);
     }
     let _cores = BigCores::pin();
-    let loaded = ensure_loaded(&mut guard, backend, &req.model_id, &req.model_path, req.use_gpu, req.exclusive, &mut stats)?;
+    let loaded = ensure_loaded(
+        &mut guard,
+        backend,
+        &req.model_id,
+        &req.model_path,
+        req.use_gpu,
+        req.exclusive,
+        &mut stats,
+    )?;
     let model: &LlamaModel = &loaded.model;
     let (tokens, split) = prompt_tokens(model, &req.messages, req.prefill)?;
     let n_ctx = req.n_ctx.min(model.n_ctx_train()).max(256);
@@ -583,15 +687,33 @@ pub(crate) fn generate(req: &GenRequest, on_piece: &mut dyn FnMut(&str)) -> Resu
 
     let started = Instant::now();
     // 上下文出错后状态不可信: 先拿出来, 成功或取消才放回去
-    let mut session = match loaded.session.take().filter(|s| s.n_ctx == n_ctx && s.threads == req.threads) {
+    let mut session = match loaded
+        .session
+        .take()
+        .filter(|s| s.n_ctx == n_ctx && s.threads == req.threads)
+    {
         Some(s) => s,
-        None => Session { ctx: new_context(backend, model, n_ctx, 1, req.threads)?, n_ctx, threads: req.threads, tokens: Vec::new(), checkpoint: None },
+        None => Session {
+            ctx: new_context(backend, model, n_ctx, 1, req.threads)?,
+            n_ctx,
+            threads: req.threads,
+            tokens: Vec::new(),
+            checkpoint: None,
+        },
     };
     let recurrent = model.is_recurrent() || model.is_hybrid();
-    let reuse = reusable_prefix(&session.tokens, session.checkpoint.as_ref().map(|c| c.0.as_slice()), &tokens, !recurrent);
+    let reuse = reusable_prefix(
+        &session.tokens,
+        session.checkpoint.as_ref().map(|c| c.0.as_slice()),
+        &tokens,
+        !recurrent,
+    );
     let truncated = match reuse {
         Reuse::Truncate(keep) if keep == session.tokens.len() => true,
-        Reuse::Truncate(keep) => session.ctx.clear_kv_cache_seq(Some(0), Some(keep as u32), None).unwrap_or(false),
+        Reuse::Truncate(keep) => session
+            .ctx
+            .clear_kv_cache_seq(Some(0), Some(keep as u32), None)
+            .unwrap_or(false),
         _ => false,
     };
     if !truncated {
@@ -613,9 +735,19 @@ pub(crate) fn generate(req: &GenRequest, on_piece: &mut dyn FnMut(&str)) -> Resu
     let mut complete = true;
     let from = session.tokens.len();
     if from < split {
-        complete = feed(&mut session, &tokens[from..split], split == tokens.len(), req.request_id, &slot)?;
+        complete = feed(
+            &mut session,
+            &tokens[from..split],
+            split == tokens.len(),
+            req.request_id,
+            &slot,
+        )?;
         if complete && recurrent {
-            session.checkpoint = session.ctx.state_seq_get(0, LlamaStateSeqFlags::empty()).ok().map(|s| (tokens[..split].to_vec(), s));
+            session.checkpoint = session
+                .ctx
+                .state_seq_get(0, LlamaStateSeqFlags::empty())
+                .ok()
+                .map(|s| (tokens[..split].to_vec(), s));
         }
     }
     let from = session.tokens.len();
@@ -649,8 +781,13 @@ pub(crate) fn generate(req: &GenRequest, on_piece: &mut dyn FnMut(&str)) -> Resu
         pending.extend_from_slice(&vocab.token_to_piece(token, false, None));
         flush_utf8(&mut pending, on_piece);
         batch.clear();
-        batch.add(token, session.tokens.len() as i32, &[0], true).map_err(|e| format!("推理失败: {e}"))?;
-        session.ctx.decode(&mut batch).map_err(|e| format!("推理失败: {e}"))?;
+        batch
+            .add(token, session.tokens.len() as i32, &[0], true)
+            .map_err(|e| format!("推理失败: {e}"))?;
+        session
+            .ctx
+            .decode(&mut batch)
+            .map_err(|e| format!("推理失败: {e}"))?;
         session.tokens.push(token);
     }
     stats.gen_ms = started.elapsed().as_millis() as u64;
@@ -679,7 +816,10 @@ struct Slot {
 /// 多段同批生成: 最多 `parallel` 段一起解码, 一段写完就把下一段的提示词读进它的位置。
 /// 文本按段号交给 `on_piece`; 不沿用单条请求留下的上下文 (先释放它, 免得两份上下文同时占内存)。
 #[allow(dead_code)]
-pub(crate) fn generate_batch(req: &BatchGenRequest, on_piece: &mut dyn FnMut(usize, BatchPiece)) -> Result<GenStats, String> {
+pub(crate) fn generate_batch(
+    req: &BatchGenRequest,
+    on_piece: &mut dyn FnMut(usize, BatchPiece),
+) -> Result<GenStats, String> {
     let backend = backend()?;
     let mut stats = GenStats::default();
     let Some(_turn) = TEXT_TURN.take(&|| cancelled(req.request_id)) else {
@@ -690,17 +830,31 @@ pub(crate) fn generate_batch(req: &BatchGenRequest, on_piece: &mut dyn FnMut(usi
         stats.cancelled = true;
         return Ok(stats);
     };
-    let mut guard = ENGINE.lock().map_err(|_| "本机模型引擎锁已损坏".to_string())?;
+    let mut guard = ENGINE
+        .lock()
+        .map_err(|_| "本机模型引擎锁已损坏".to_string())?;
     if cancelled(req.request_id) || req.prompts.is_empty() {
         stats.cancelled = cancelled(req.request_id);
         return Ok(stats);
     }
     let _cores = BigCores::pin();
-    let loaded = ensure_loaded(&mut guard, backend, &req.model_id, &req.model_path, req.use_gpu, req.exclusive, &mut stats)?;
+    let loaded = ensure_loaded(
+        &mut guard,
+        backend,
+        &req.model_id,
+        &req.model_path,
+        req.use_gpu,
+        req.exclusive,
+        &mut stats,
+    )?;
     loaded.session = None;
     let model: &LlamaModel = &loaded.model;
     let vocab = model.vocab();
-    let prompts = req.prompts.iter().map(|m| prompt_tokens(model, m, req.prefill).map(|t| t.0)).collect::<Result<Vec<_>, _>>()?;
+    let prompts = req
+        .prompts
+        .iter()
+        .map(|m| prompt_tokens(model, m, req.prefill).map(|t| t.0))
+        .collect::<Result<Vec<_>, _>>()?;
     let parallel = req.parallel.clamp(1, prompts.len());
     // 每段占上下文里固定的一份 (llama.cpp 按序列平分上下文): 装得下最长的提示词与生成上限
     let longest = prompts.iter().map(Vec::len).max().unwrap_or(0) as u32;
@@ -711,14 +865,22 @@ pub(crate) fn generate_batch(req: &BatchGenRequest, on_piece: &mut dyn FnMut(usi
     stats.prompt_tokens = prompts.iter().map(|p| p.len() as u32).sum();
 
     let started = Instant::now();
-    let mut ctx = new_context(backend, model, per_seq * parallel as u32, parallel as u32, req.threads)?;
+    let mut ctx = new_context(
+        backend,
+        model,
+        per_seq * parallel as u32,
+        parallel as u32,
+        req.threads,
+    )?;
     let mut batch = LlamaBatch::new(N_BATCH.max(parallel), 1);
     let mut slots: Vec<Option<Slot>> = (0..parallel).map(|_| None).collect();
     let mut queue = 0..prompts.len();
     let mut gen_started: Option<Instant> = None;
     let emit = |slot: &mut Slot, on_piece: &mut dyn FnMut(usize, BatchPiece)| {
         let index = slot.index;
-        flush_utf8(&mut slot.pending, &mut |s| on_piece(index, BatchPiece::Text(s)));
+        flush_utf8(&mut slot.pending, &mut |s| {
+            on_piece(index, BatchPiece::Text(s))
+        });
     };
     loop {
         if !slot.yield_to_speech(&|| cancelled(req.request_id)) || cancelled(req.request_id) {
@@ -730,14 +892,30 @@ pub(crate) fn generate_batch(req: &BatchGenRequest, on_piece: &mut dyn FnMut(usi
         for (seq, slot) in slots.iter_mut().enumerate() {
             if slot.is_none() {
                 if let Some(index) = queue.next() {
-                    ctx.clear_kv_cache_seq(Some(seq as u32), None, None).map_err(|e| format!("推理失败: {e}"))?;
-                    let sampler = sampler(model, req.sampling, (req.request_id as u32).wrapping_add(index as u32));
-                    *slot = Some(Slot { index, sampler, pos: 0, generated: 0, pending: Vec::new(), next: None, logits_at: -1 });
+                    ctx.clear_kv_cache_seq(Some(seq as u32), None, None)
+                        .map_err(|e| format!("推理失败: {e}"))?;
+                    let sampler = sampler(
+                        model,
+                        req.sampling,
+                        (req.request_id as u32).wrapping_add(index as u32),
+                    );
+                    *slot = Some(Slot {
+                        index,
+                        sampler,
+                        pos: 0,
+                        generated: 0,
+                        pending: Vec::new(),
+                        next: None,
+                        logits_at: -1,
+                    });
                     reading.push((seq, 0));
                 }
             }
         }
-        while !reading.is_empty() && slot.yield_to_speech(&|| cancelled(req.request_id)) && !cancelled(req.request_id) {
+        while !reading.is_empty()
+            && slot.yield_to_speech(&|| cancelled(req.request_id))
+            && !cancelled(req.request_id)
+        {
             batch.clear();
             for (seq, done) in reading.iter_mut() {
                 let room = N_BATCH - batch.n_tokens() as usize;
@@ -752,12 +930,15 @@ pub(crate) fn generate_batch(req: &BatchGenRequest, on_piece: &mut dyn FnMut(usi
                     if last {
                         slot.logits_at = batch.n_tokens();
                     }
-                    batch.add(tokens[p], p as i32, &[*seq as i32], last).map_err(|e| format!("送入文本失败: {e}"))?;
+                    batch
+                        .add(tokens[p], p as i32, &[*seq as i32], last)
+                        .map_err(|e| format!("送入文本失败: {e}"))?;
                 }
                 *done = end;
                 slot.pos = end as i32;
             }
-            ctx.decode(&mut batch).map_err(|e| format!("推理失败: {e}"))?;
+            ctx.decode(&mut batch)
+                .map_err(|e| format!("推理失败: {e}"))?;
             // 提示词读完的段采样出第一个 token
             reading.retain(|&(seq, done)| {
                 let slot = slots[seq].as_mut().expect("slot being read");
@@ -776,7 +957,9 @@ pub(crate) fn generate_batch(req: &BatchGenRequest, on_piece: &mut dyn FnMut(usi
         batch.clear();
         for (seq, entry) in slots.iter_mut().enumerate() {
             let Some(slot) = entry.as_mut() else { continue };
-            let Some(token) = slot.next.take() else { continue };
+            let Some(token) = slot.next.take() else {
+                continue;
+            };
             if vocab.is_eog(token) || slot.generated >= req.max_tokens {
                 emit(slot, on_piece);
                 on_piece(slot.index, BatchPiece::End);
@@ -785,16 +968,20 @@ pub(crate) fn generate_batch(req: &BatchGenRequest, on_piece: &mut dyn FnMut(usi
             }
             slot.generated += 1;
             stats.tokens += 1;
-            slot.pending.extend_from_slice(&vocab.token_to_piece(token, false, None));
+            slot.pending
+                .extend_from_slice(&vocab.token_to_piece(token, false, None));
             emit(slot, on_piece);
             slot.logits_at = batch.n_tokens();
-            batch.add(token, slot.pos, &[seq as i32], true).map_err(|e| format!("推理失败: {e}"))?;
+            batch
+                .add(token, slot.pos, &[seq as i32], true)
+                .map_err(|e| format!("推理失败: {e}"))?;
             slot.pos += 1;
         }
         if batch.n_tokens() == 0 {
             continue;
         }
-        ctx.decode(&mut batch).map_err(|e| format!("推理失败: {e}"))?;
+        ctx.decode(&mut batch)
+            .map_err(|e| format!("推理失败: {e}"))?;
         for slot in slots.iter_mut().flatten() {
             if slot.logits_at >= 0 && slot.next.is_none() {
                 slot.next = Some(slot.sampler.sample(&ctx, slot.logits_at));
@@ -844,7 +1031,10 @@ mod tests {
     #[test]
     fn a_second_text_request_waits_for_the_first_to_finish() {
         use std::time::Duration;
-        let turn: &'static TextTurn = Box::leak(Box::new(TextTurn { taken: Mutex::new(false), changed: Condvar::new() }));
+        let turn: &'static TextTurn = Box::leak(Box::new(TextTurn {
+            taken: Mutex::new(false),
+            changed: Condvar::new(),
+        }));
         let first = turn.take(&|| false).expect("free");
         assert!(turn.take(&|| true).is_none(), "等待中取消");
         let waiter = std::thread::spawn(move || turn.take(&|| false).is_some());
@@ -867,7 +1057,10 @@ mod tests {
         };
         // 一段回答正在生成
         let text = gate.lock_text(&|| false).expect("free gate");
-        assert!(text.yield_to_speech(&|| false), "nothing waiting: keep going");
+        assert!(
+            text.yield_to_speech(&|| false),
+            "nothing waiting: keep going"
+        );
         // 朗读来了, 另一条文字请求也来了
         let speech = {
             let tx = tx.clone();
@@ -898,9 +1091,16 @@ mod tests {
         drop(tx);
         let order: Vec<_> = rx.iter().collect();
         let at = |e| order.iter().position(|x| *x == e).unwrap();
-        assert_eq!(&order[..3], &["token 1", "speech", "speech done"], "{order:?}");
+        assert_eq!(
+            &order[..3],
+            &["token 1", "speech", "speech done"],
+            "{order:?}"
+        );
         // 语音合成完, 文字才接着算 (让路的回答与排队的请求之间不分先后)
-        assert!(at("token 2") > at("speech done") && at("other text") > at("speech done"), "{order:?}");
+        assert!(
+            at("token 2") > at("speech done") && at("other text") > at("speech done"),
+            "{order:?}"
+        );
     }
 
     #[test]
@@ -918,24 +1118,51 @@ mod tests {
     fn follow_up_questions_reuse_the_shared_opening() {
         let cached = toks(&[1, 2, 3, 4, 5, 6]);
         // 追问: 前一问整个在开头, 后面接着回答与新问题; 纯注意力的模型截到分歧处
-        assert_eq!(reusable_prefix(&cached, None, &toks(&[1, 2, 3, 4, 9, 9]), true), Reuse::Truncate(4));
+        assert_eq!(
+            reusable_prefix(&cached, None, &toks(&[1, 2, 3, 4, 9, 9]), true),
+            Reuse::Truncate(4)
+        );
         // 上下文整个是新提示词的开头: 直接接着读, 循环层也行
-        assert_eq!(reusable_prefix(&cached, None, &toks(&[1, 2, 3, 4, 5, 6, 7]), false), Reuse::Truncate(6));
+        assert_eq!(
+            reusable_prefix(&cached, None, &toks(&[1, 2, 3, 4, 5, 6, 7]), false),
+            Reuse::Truncate(6)
+        );
         // 同一个提示词再问一遍 (重新回答): 至少重读最后一个
-        assert_eq!(reusable_prefix(&cached, None, &toks(&[1, 2, 3, 4, 5, 6]), true), Reuse::Truncate(5));
+        assert_eq!(
+            reusable_prefix(&cached, None, &toks(&[1, 2, 3, 4, 5, 6]), true),
+            Reuse::Truncate(5)
+        );
         // 循环层截不了: 断点是新提示词的开头就用断点
         let cp = toks(&[1, 2, 3]);
-        assert_eq!(reusable_prefix(&cached, Some(&cp), &toks(&[1, 2, 3, 4, 9]), false), Reuse::Checkpoint(3));
+        assert_eq!(
+            reusable_prefix(&cached, Some(&cp), &toks(&[1, 2, 3, 4, 9]), false),
+            Reuse::Checkpoint(3)
+        );
         // 断点比相同的部分长 (分歧在断点之前), 或不是开头: 从头读
-        assert_eq!(reusable_prefix(&cached, Some(&cp), &toks(&[1, 2, 8]), false), Reuse::Nothing);
-        assert_eq!(reusable_prefix(&cached, Some(&cp), &toks(&[7, 2, 3, 4]), false), Reuse::Nothing);
-        assert_eq!(reusable_prefix(&cached, None, &toks(&[1, 2, 9]), false), Reuse::Nothing);
+        assert_eq!(
+            reusable_prefix(&cached, Some(&cp), &toks(&[1, 2, 8]), false),
+            Reuse::Nothing
+        );
+        assert_eq!(
+            reusable_prefix(&cached, Some(&cp), &toks(&[7, 2, 3, 4]), false),
+            Reuse::Nothing
+        );
+        assert_eq!(
+            reusable_prefix(&cached, None, &toks(&[1, 2, 9]), false),
+            Reuse::Nothing
+        );
         // 空上下文
-        assert_eq!(reusable_prefix(&[], None, &toks(&[1, 2]), false), Reuse::Truncate(0));
+        assert_eq!(
+            reusable_prefix(&[], None, &toks(&[1, 2]), false),
+            Reuse::Truncate(0)
+        );
     }
 
     fn request(path: &Path, messages: Vec<(String, String)>, id: u64, gpu: bool) -> GenRequest {
-        let threads = std::thread::available_parallelism().map(|n| n.get() / 2).unwrap_or(2).clamp(1, 8) as i32;
+        let threads = std::thread::available_parallelism()
+            .map(|n| n.get() / 2)
+            .unwrap_or(2)
+            .clamp(1, 8) as i32;
         GenRequest {
             model_id: "test".into(),
             model_path: path.to_path_buf(),
@@ -947,7 +1174,12 @@ mod tests {
             use_gpu: gpu,
             request_id: id,
             // 只取最可能的那个: 沿用与重读的结果才能逐字比较
-            sampling: Sampling { temperature: 0.0, top_p: 1.0, top_k: 1, repeat_penalty: 1.0 },
+            sampling: Sampling {
+                temperature: 0.0,
+                top_p: 1.0,
+                top_k: 1,
+                repeat_penalty: 1.0,
+            },
             exclusive: false,
         }
     }
@@ -964,11 +1196,16 @@ mod tests {
     #[test]
     #[ignore]
     fn translates_with_a_real_model() {
-        let path = PathBuf::from(std::env::var("LOCAL_LLM_TEST_MODEL").expect("LOCAL_LLM_TEST_MODEL"));
+        let path =
+            PathBuf::from(std::env::var("LOCAL_LLM_TEST_MODEL").expect("LOCAL_LLM_TEST_MODEL"));
         let gpu = gpu_supported();
         let run = |prompt: &str, id: u64| {
             let mut out = String::new();
-            let stats = generate(&request(&path, vec![("user".into(), prompt.into())], id, gpu), &mut |s| out.push_str(s)).expect("generate");
+            let stats = generate(
+                &request(&path, vec![("user".into(), prompt.into())], id, gpu),
+                &mut |s| out.push_str(s),
+            )
+            .expect("generate");
             println!("{stats:?}\n{out}\n");
             (out, stats)
         };
@@ -976,21 +1213,37 @@ mod tests {
         assert!(is_zh(&zh), "expected Chinese: {zh}");
         assert!(first.load_ms > 0 && first.tokens > 5 && first.cached_tokens == 0);
         let (en, second) = run(ZH, 101);
-        assert!(en.chars().filter(|c| c.is_ascii_alphabetic()).count() > 20, "expected English: {en}");
+        assert!(
+            en.chars().filter(|c| c.is_ascii_alphabetic()).count() > 20,
+            "expected English: {en}"
+        );
         assert_eq!(second.load_ms, 0, "model stays loaded between requests");
         // 同样的指令开头: 第三段沿用第二段读过的开头, 结果与单独翻译时一致 (温度低, 种子相同)
         let (third, stats) = run(ZH2, 102);
-        assert!(stats.cached_tokens > 5, "shared instruction is reused: {stats:?}");
+        assert!(
+            stats.cached_tokens > 5,
+            "shared instruction is reused: {stats:?}"
+        );
         unload(None);
         let (fresh, cold) = run(ZH2, 102);
         assert_eq!(cold.cached_tokens, 0);
-        assert_eq!(third, fresh, "reusing the cache must not change the output:\n{third}\n{fresh}");
+        assert_eq!(
+            third, fresh,
+            "reusing the cache must not change the output:\n{third}\n{fresh}"
+        );
         // 上下文装不下时报明确的错
         let long = "word ".repeat(6000);
-        let err = generate(&request(&path, vec![("user".into(), long)], 103, gpu), &mut |_| {}).unwrap_err();
+        let err = generate(
+            &request(&path, vec![("user".into(), long)], 103, gpu),
+            &mut |_| {},
+        )
+        .unwrap_err();
         assert_eq!(err, TOO_LONG_ERROR);
         // 同批生成: 每段收到自己的译文和结束, 与单条生成的结果一致
-        let prompts: Vec<Vec<(String, String)>> = [EN, ZH, ZH2].iter().map(|p| vec![("user".to_string(), p.to_string())]).collect();
+        let prompts: Vec<Vec<(String, String)>> = [EN, ZH, ZH2]
+            .iter()
+            .map(|p| vec![("user".to_string(), p.to_string())])
+            .collect();
         let mut outs = vec![String::new(); 3];
         let mut ends = vec![0; 3];
         let stats = generate_batch(
@@ -1004,7 +1257,12 @@ mod tests {
                 threads: request(&path, vec![], 0, gpu).threads,
                 use_gpu: gpu,
                 request_id: 104,
-                sampling: Sampling { temperature: 0.0, top_p: 1.0, top_k: 1, repeat_penalty: 1.0 },
+                sampling: Sampling {
+                    temperature: 0.0,
+                    top_p: 1.0,
+                    top_k: 1,
+                    repeat_penalty: 1.0,
+                },
                 exclusive: false,
             },
             &mut |i, piece| match piece {
@@ -1015,7 +1273,10 @@ mod tests {
         .expect("batch");
         println!("{stats:?}\n{outs:?}");
         assert_eq!(ends, vec![1, 1, 1]);
-        assert!(is_zh(&outs[0]) && !is_zh(&outs[1]) && !is_zh(&outs[2]), "{outs:?}");
+        assert!(
+            is_zh(&outs[0]) && !is_zh(&outs[1]) && !is_zh(&outs[2]),
+            "{outs:?}"
+        );
         unload(None);
     }
 }

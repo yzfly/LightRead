@@ -67,12 +67,13 @@ mod imp {
     use windows::core::{w, Interface, GUID, HSTRING, PCWSTR, PWSTR};
     use windows::Win32::Media::Audio::WAVEFORMATEX;
     use windows::Win32::Media::Speech::{
-        IEnumSpObjectTokens, ISpObjectToken, ISpObjectTokenCategory, ISpStream, ISpVoice, SpObjectTokenCategory,
-        SpStream, SpVoice, SPCAT_VOICES, SPF_IS_NOT_XML, SPF_PURGEBEFORESPEAK,
+        IEnumSpObjectTokens, ISpObjectToken, ISpObjectTokenCategory, ISpStream, ISpVoice,
+        SpObjectTokenCategory, SpStream, SpVoice, SPCAT_VOICES, SPF_IS_NOT_XML,
+        SPF_PURGEBEFORESPEAK,
     };
     use windows::Win32::System::Com::{
-        CoCreateInstance, CoInitializeEx, CoTaskMemFree, CoUninitialize, IStream, CLSCTX_ALL, COINIT_MULTITHREADED,
-        STREAM_SEEK_SET,
+        CoCreateInstance, CoInitializeEx, CoTaskMemFree, CoUninitialize, IStream, CLSCTX_ALL,
+        COINIT_MULTITHREADED, STREAM_SEEK_SET,
     };
     use windows::Win32::UI::Shell::SHCreateMemStream;
 
@@ -112,7 +113,9 @@ mod imp {
             let category: ISpObjectTokenCategory =
                 CoCreateInstance(&SpObjectTokenCategory, None, CLSCTX_ALL).map_err(message)?;
             category.SetId(SPCAT_VOICES, false).map_err(message)?;
-            let list: IEnumSpObjectTokens = category.EnumTokens(PCWSTR::null(), PCWSTR::null()).map_err(message)?;
+            let list: IEnumSpObjectTokens = category
+                .EnumTokens(PCWSTR::null(), PCWSTR::null())
+                .map_err(message)?;
             let mut out = Vec::new();
             loop {
                 let mut slot: [Option<ISpObjectToken>; 1] = [None];
@@ -172,22 +175,34 @@ mod imp {
                 wBitsPerSample: 16,
                 cbSize: 0,
             };
-            let stream: ISpStream = CoCreateInstance(&SpStream, None, CLSCTX_ALL).map_err(message)?;
+            let stream: ISpStream =
+                CoCreateInstance(&SpStream, None, CLSCTX_ALL).map_err(message)?;
             stream
                 .SetBaseStream(&memory, &SPDFID_WAVE_FORMAT_EX, &format)
                 .map_err(message)?;
-            voice.SetOutput(&stream.cast::<windows::core::IUnknown>().map_err(message)?, true).map_err(message)?;
+            voice
+                .SetOutput(
+                    &stream.cast::<windows::core::IUnknown>().map_err(message)?,
+                    true,
+                )
+                .map_err(message)?;
 
             let text = HSTRING::from(text);
             let flags = (SPF_IS_NOT_XML.0 | SPF_PURGEBEFORESPEAK.0) as u32;
-            voice.Speak(PCWSTR(text.as_ptr()), flags, None).map_err(message)?;
+            voice
+                .Speak(PCWSTR(text.as_ptr()), flags, None)
+                .map_err(message)?;
 
             memory.Seek(0, STREAM_SEEK_SET, None).map_err(message)?;
             let mut pcm = Vec::new();
             let mut buf = vec![0u8; 64 * 1024];
             loop {
                 let mut read = 0u32;
-                let result = memory.Read(buf.as_mut_ptr() as *mut _, buf.len() as u32, Some(&mut read));
+                let result = memory.Read(
+                    buf.as_mut_ptr() as *mut _,
+                    buf.len() as u32,
+                    Some(&mut read),
+                );
                 result.ok().map_err(message)?;
                 if read == 0 {
                     break;
@@ -207,7 +222,9 @@ mod imp {
 pub async fn sapi_tts_voices() -> Result<Vec<SapiVoice>, String> {
     #[cfg(windows)]
     {
-        tokio::task::spawn_blocking(imp::list).await.map_err(|e| e.to_string())?
+        tokio::task::spawn_blocking(imp::list)
+            .await
+            .map_err(|e| e.to_string())?
     }
     #[cfg(not(windows))]
     {
@@ -217,7 +234,11 @@ pub async fn sapi_tts_voices() -> Result<Vec<SapiVoice>, String> {
 
 /// 合成一段文本, 返回 WAV 字节流; voice 为空时用系统默认语音
 #[tauri::command]
-pub async fn sapi_tts_synthesize(text: String, voice: String, rate: f64) -> Result<tauri::ipc::Response, String> {
+pub async fn sapi_tts_synthesize(
+    text: String,
+    voice: String,
+    rate: f64,
+) -> Result<tauri::ipc::Response, String> {
     #[cfg(windows)]
     {
         let task = tokio::task::spawn_blocking(move || imp::synthesize(&text, &voice, rate));

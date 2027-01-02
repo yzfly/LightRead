@@ -24,7 +24,17 @@ pub(crate) fn normalize_proxy(raw: &str) -> Option<String> {
         return None;
     }
     let lower = p.to_ascii_lowercase();
-    if ["http://", "https://", "socks5://", "socks5h://", "socks4://", "socks4a://"].iter().any(|s| lower.starts_with(s)) {
+    if [
+        "http://",
+        "https://",
+        "socks5://",
+        "socks5h://",
+        "socks4://",
+        "socks4a://",
+    ]
+    .iter()
+    .any(|s| lower.starts_with(s))
+    {
         Some(p.to_string())
     } else if lower.starts_with("socks://") {
         Some(format!("socks5://{}", &p["socks://".len()..]))
@@ -36,7 +46,11 @@ pub(crate) fn normalize_proxy(raw: &str) -> Option<String> {
 /// 把 reqwest 的错误说成人话
 fn describe_error(e: &reqwest::Error, via_proxy: bool) -> String {
     if e.is_connect() {
-        if via_proxy { "连不上代理".into() } else { "连不上服务器".into() }
+        if via_proxy {
+            "连不上代理".into()
+        } else {
+            "连不上服务器".into()
+        }
     } else if e.is_timeout() {
         "连接超时".into()
     } else {
@@ -75,7 +89,9 @@ fn resume_state(path: &Path, size: u64) -> Result<(u64, sha2::Sha256), String> {
     let mut buf = vec![0u8; 1 << 20];
     let mut read: u64 = 0;
     loop {
-        let n = file.read(&mut buf).map_err(|e| format!("读取已下载部分失败: {e}"))?;
+        let n = file
+            .read(&mut buf)
+            .map_err(|e| format!("读取已下载部分失败: {e}"))?;
         if n == 0 {
             break;
         }
@@ -127,9 +143,10 @@ pub(crate) async fn download_file(
     let client = builder.build().map_err(|e| e.to_string())?;
 
     let owned = path.to_path_buf();
-    let (mut downloaded, mut hasher) = tokio::task::spawn_blocking(move || resume_state(&owned, size))
-        .await
-        .map_err(|e| format!("任务失败: {e}"))??;
+    let (mut downloaded, mut hasher) =
+        tokio::task::spawn_blocking(move || resume_state(&owned, size))
+            .await
+            .map_err(|e| format!("任务失败: {e}"))??;
     emit(downloaded, size, "downloading");
 
     if downloaded < size {
@@ -145,7 +162,9 @@ pub(crate) async fn download_file(
         let resumed = downloaded > 0
             && status == reqwest::StatusCode::PARTIAL_CONTENT
             && content_range_starts_at(
-                resp.headers().get(reqwest::header::CONTENT_RANGE).and_then(|v| v.to_str().ok()),
+                resp.headers()
+                    .get(reqwest::header::CONTENT_RANGE)
+                    .and_then(|v| v.to_str().ok()),
                 downloaded,
             );
         if status == reqwest::StatusCode::RANGE_NOT_SATISFIABLE {
@@ -175,13 +194,18 @@ pub(crate) async fn download_file(
                     return Err(DOWNLOAD_CANCELLED.into());
                 }
             };
-            let Some(chunk) = next.map_err(|e| format!("下载中断（{}）", describe_error(&e, via_proxy)))? else { break };
+            let Some(chunk) =
+                next.map_err(|e| format!("下载中断（{}）", describe_error(&e, via_proxy)))?
+            else {
+                break;
+            };
             if downloaded + chunk.len() as u64 > size {
                 drop(file);
                 let _ = std::fs::remove_file(path);
                 return Err("文件比预期大，已丢弃".into());
             }
-            file.write_all(&chunk).map_err(|e| format!("写入失败: {e}"))?;
+            file.write_all(&chunk)
+                .map_err(|e| format!("写入失败: {e}"))?;
             hasher.update(&chunk);
             downloaded += chunk.len() as u64;
             if last_emit.elapsed().as_millis() > 200 {
@@ -194,7 +218,11 @@ pub(crate) async fn download_file(
         emit(downloaded, size, "downloading");
     }
     if downloaded != size {
-        return Err(format!("下载中断，已保存 {} / {} MB，重试会接着下", downloaded >> 20, size >> 20));
+        return Err(format!(
+            "下载中断，已保存 {} / {} MB，重试会接着下",
+            downloaded >> 20,
+            size >> 20
+        ));
     }
     let digest = format!("{:x}", hasher.finalize());
     if digest != sha256 {
@@ -221,16 +249,34 @@ mod tests {
     fn proxy_is_normalized() {
         assert_eq!(normalize_proxy(""), None);
         assert_eq!(normalize_proxy("   "), None);
-        assert_eq!(normalize_proxy("127.0.0.1:7890"), Some("http://127.0.0.1:7890".into()));
-        assert_eq!(normalize_proxy(" http://127.0.0.1:7890/ "), Some("http://127.0.0.1:7890".into()));
-        assert_eq!(normalize_proxy("socks5h://127.0.0.1:7891"), Some("socks5h://127.0.0.1:7891".into()));
-        assert_eq!(normalize_proxy("SOCKS5://host:1080"), Some("SOCKS5://host:1080".into()));
-        assert_eq!(normalize_proxy("socks://host:1080"), Some("socks5://host:1080".into()));
+        assert_eq!(
+            normalize_proxy("127.0.0.1:7890"),
+            Some("http://127.0.0.1:7890".into())
+        );
+        assert_eq!(
+            normalize_proxy(" http://127.0.0.1:7890/ "),
+            Some("http://127.0.0.1:7890".into())
+        );
+        assert_eq!(
+            normalize_proxy("socks5h://127.0.0.1:7891"),
+            Some("socks5h://127.0.0.1:7891".into())
+        );
+        assert_eq!(
+            normalize_proxy("SOCKS5://host:1080"),
+            Some("SOCKS5://host:1080".into())
+        );
+        assert_eq!(
+            normalize_proxy("socks://host:1080"),
+            Some("socks5://host:1080".into())
+        );
     }
 
     #[test]
     fn routes_fall_back_to_direct() {
-        assert_eq!(download_routes(Some("http://p:1".into())), vec![Route::Proxy("http://p:1".into()), Route::Direct]);
+        assert_eq!(
+            download_routes(Some("http://p:1".into())),
+            vec![Route::Proxy("http://p:1".into()), Route::Direct]
+        );
         assert_eq!(download_routes(None), vec![Route::System, Route::Direct]);
     }
 
@@ -245,7 +291,8 @@ mod tests {
             let (mut stream, _) = listener.accept().unwrap();
             let mut buf = [0u8; 1024];
             let _ = stream.read(&mut buf);
-            let _ = stream.write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 1000\r\nConnection: close\r\n\r\n");
+            let _ = stream
+                .write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 1000\r\nConnection: close\r\n\r\n");
             let _ = stream.write_all(&[7u8; 100]);
             let _ = stream.flush();
             std::thread::sleep(std::time::Duration::from_secs(5));
@@ -261,13 +308,37 @@ mod tests {
         });
         let started = std::time::Instant::now();
         let url = format!("http://{addr}/m.gguf");
-        let result = download_file(&path, &url, 1000, "", &Route::Direct, &|_: u64, _: u64, _: &str| {}, &cancel).await;
+        let result = download_file(
+            &path,
+            &url,
+            1000,
+            "",
+            &Route::Direct,
+            &|_: u64, _: u64, _: &str| {},
+            &cancel,
+        )
+        .await;
         assert_eq!(result, Err(DOWNLOAD_CANCELLED.to_string()));
-        assert!(started.elapsed() < std::time::Duration::from_secs(3), "不等卡住的连接超时");
-        assert!(std::fs::metadata(&path).map(|m| m.len()).unwrap_or(0) <= 100, "已下的部分留给调用方处理");
+        assert!(
+            started.elapsed() < std::time::Duration::from_secs(3),
+            "不等卡住的连接超时"
+        );
+        assert!(
+            std::fs::metadata(&path).map(|m| m.len()).unwrap_or(0) <= 100,
+            "已下的部分留给调用方处理"
+        );
         // 已经停了: 不再连网
         let stopped = AtomicBool::new(true);
-        let early = download_file(&path, "http://127.0.0.1:9/never", 1000, "", &Route::Direct, &|_: u64, _: u64, _: &str| {}, &stopped).await;
+        let early = download_file(
+            &path,
+            "http://127.0.0.1:9/never",
+            1000,
+            "",
+            &Route::Direct,
+            &|_: u64, _: u64, _: &str| {},
+            &stopped,
+        )
+        .await;
         assert_eq!(early, Err(DOWNLOAD_CANCELLED.to_string()));
         let _ = std::fs::remove_dir_all(&dir);
     }
@@ -281,7 +352,10 @@ mod tests {
         std::fs::write(&path, b"abc").unwrap();
         let (len, hasher) = resume_state(&path, 10).unwrap();
         assert_eq!(len, 3);
-        assert_eq!(format!("{:x}", hasher.finalize()), format!("{:x}", sha2::Sha256::digest(b"abc")));
+        assert_eq!(
+            format!("{:x}", hasher.finalize()),
+            format!("{:x}", sha2::Sha256::digest(b"abc"))
+        );
         let (len, _) = resume_state(&path, 2).unwrap();
         assert_eq!(len, 0);
         assert!(!path.exists());

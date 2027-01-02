@@ -40,7 +40,8 @@ mod tests {
 
     #[test]
     fn removes_only_kokoro_entries_and_is_idempotent() {
-        let data = std::env::temp_dir().join(format!("lightread-kokoro-cleanup-{}", uuid::Uuid::new_v4()));
+        let data =
+            std::env::temp_dir().join(format!("lightread-kokoro-cleanup-{}", uuid::Uuid::new_v4()));
         let models = data.join("tts-models");
         std::fs::create_dir_all(models.join("kokoro-multi-lang-v1_1/espeak-ng-data")).unwrap();
         std::fs::write(models.join("kokoro-multi-lang-v1_1/model.onnx"), b"model").unwrap();
@@ -49,7 +50,11 @@ mod tests {
         std::fs::write(models.join("kokoro-engine.running"), b"1").unwrap();
         std::fs::write(models.join("other.bin"), b"keep").unwrap();
         std::fs::create_dir_all(data.join("llm-models/qwen")).unwrap();
-        std::fs::write(data.join("kokoro-notes.txt"), b"outside the model directory").unwrap();
+        std::fs::write(
+            data.join("kokoro-notes.txt"),
+            b"outside the model directory",
+        )
+        .unwrap();
 
         assert_eq!(remove_legacy_pack(&data).unwrap(), 4);
         assert_eq!(std::fs::read_dir(&models).unwrap().count(), 1);

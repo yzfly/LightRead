@@ -43,7 +43,9 @@ pub(crate) fn time_stretch(input: &[i16], sample_rate: u32, speed: f32) -> Vec<i
     if last_start > prev + overlap {
         append_frame(&mut out, &input[last_start..], overlap);
     }
-    out.iter().map(|s| s.round().clamp(i16::MIN as f32, i16::MAX as f32) as i16).collect()
+    out.iter()
+        .map(|s| s.round().clamp(i16::MIN as f32, i16::MAX as f32) as i16)
+        .collect()
 }
 
 /// [lo, hi] 里与 template 归一化互相关最大的起点
@@ -84,7 +86,8 @@ pub(crate) fn parse_wav(bytes: &[u8]) -> Option<(u32, Vec<i16>)> {
         return None;
     }
     let u16_at = |i: usize| u16::from_le_bytes([bytes[i], bytes[i + 1]]);
-    let u32_at = |i: usize| u32::from_le_bytes([bytes[i], bytes[i + 1], bytes[i + 2], bytes[i + 3]]);
+    let u32_at =
+        |i: usize| u32::from_le_bytes([bytes[i], bytes[i + 1], bytes[i + 2], bytes[i + 3]]);
     let mut pos = 12;
     let mut format: Option<(u32, u16, u16, u16)> = None;
     while pos + 8 <= bytes.len() {
@@ -92,7 +95,12 @@ pub(crate) fn parse_wav(bytes: &[u8]) -> Option<(u32, Vec<i16>)> {
         let size = u32_at(pos + 4) as usize;
         let body = pos + 8;
         if id == b"fmt " && body + 16 <= bytes.len() {
-            format = Some((u32_at(body + 4), u16_at(body), u16_at(body + 2), u16_at(body + 14)));
+            format = Some((
+                u32_at(body + 4),
+                u16_at(body),
+                u16_at(body + 2),
+                u16_at(body + 14),
+            ));
         } else if id == b"data" {
             let (rate, tag, channels, bits) = format?;
             if tag != 1 || channels != 1 || bits != 16 {
@@ -101,7 +109,10 @@ pub(crate) fn parse_wav(bytes: &[u8]) -> Option<(u32, Vec<i16>)> {
             // 流式写出的 WAV 可能把长度写成 0 或超出文件: 以实际剩余为准
             let end = body.saturating_add(size).min(bytes.len());
             let end = if size == 0 { bytes.len() } else { end };
-            let samples = bytes[body..end].chunks_exact(2).map(|c| i16::from_le_bytes([c[0], c[1]])).collect();
+            let samples = bytes[body..end]
+                .chunks_exact(2)
+                .map(|c| i16::from_le_bytes([c[0], c[1]]))
+                .collect();
             return Some((rate, samples));
         }
         pos = body + size + (size & 1);
@@ -172,11 +183,28 @@ mod tests {
         for speed in [0.75f32, 1.25, 1.5, 2.0] {
             let out = time_stretch(&input, SR, speed);
             let ratio = input.len() as f32 / out.len() as f32;
-            assert!((ratio - speed).abs() < speed * 0.04, "speed {speed}: length ratio {ratio}");
-            assert!((pitch(&out) - 220.0).abs() < 5.0, "speed {speed}: pitch {}", pitch(&out));
+            assert!(
+                (ratio - speed).abs() < speed * 0.04,
+                "speed {speed}: length ratio {ratio}"
+            );
+            assert!(
+                (pitch(&out) - 220.0).abs() < 5.0,
+                "speed {speed}: pitch {}",
+                pitch(&out)
+            );
             // 没有爆音: 相邻采样的跳变不超过原信号的最大跳变太多
-            let jump = |s: &[i16]| s.windows(2).map(|w| (w[1] as i32 - w[0] as i32).abs()).max().unwrap();
-            assert!(jump(&out) <= jump(&input) * 2, "speed {speed}: click {} vs {}", jump(&out), jump(&input));
+            let jump = |s: &[i16]| {
+                s.windows(2)
+                    .map(|w| (w[1] as i32 - w[0] as i32).abs())
+                    .max()
+                    .unwrap()
+            };
+            assert!(
+                jump(&out) <= jump(&input) * 2,
+                "speed {speed}: click {} vs {}",
+                jump(&out),
+                jump(&input)
+            );
         }
     }
 
@@ -222,7 +250,11 @@ mod tests {
         let mut stereo = wav.clone();
         stereo[22] = 2;
         assert_eq!(parse_wav(&stereo), None);
-        assert_eq!(stretch_wav(stereo.clone(), 1.5), stereo, "不认识的格式原样返回");
+        assert_eq!(
+            stretch_wav(stereo.clone(), 1.5),
+            stereo,
+            "不认识的格式原样返回"
+        );
 
         let faster = stretch_wav(wav.clone(), 1.5);
         let (rate, out) = parse_wav(&faster).unwrap();

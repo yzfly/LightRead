@@ -12,7 +12,14 @@ use std::path::{Path, PathBuf};
 pub(crate) const MAX_BYTES: u64 = 1 << 30;
 
 /// 一块音频在缓存里的路径
-pub(crate) fn entry(dir: &Path, model: &str, voice: &str, lang: &str, rate: f32, text: &str) -> PathBuf {
+pub(crate) fn entry(
+    dir: &Path,
+    model: &str,
+    voice: &str,
+    lang: &str,
+    rate: f32,
+    text: &str,
+) -> PathBuf {
     let mut h = Sha256::new();
     for part in [model, voice, lang, &format!("{rate:.3}"), text] {
         h.update(part.as_bytes());
@@ -55,12 +62,20 @@ pub(crate) fn write(dir: &Path, path: &Path, wav: &[u8]) {
 
 /// 目录超过 max 字节时从最早用过的删起
 pub(crate) fn trim(dir: &Path, max: u64) {
-    let Ok(read) = std::fs::read_dir(dir) else { return };
+    let Ok(read) = std::fs::read_dir(dir) else {
+        return;
+    };
     let mut files: Vec<(std::time::SystemTime, u64, PathBuf)> = read
         .flatten()
         .filter_map(|e| {
             let meta = e.metadata().ok()?;
-            meta.is_file().then(|| (meta.modified().unwrap_or(std::time::UNIX_EPOCH), meta.len(), e.path()))
+            meta.is_file().then(|| {
+                (
+                    meta.modified().unwrap_or(std::time::UNIX_EPOCH),
+                    meta.len(),
+                    e.path(),
+                )
+            })
         })
         .collect();
     let mut total: u64 = files.iter().map(|f| f.1).sum();
@@ -80,8 +95,14 @@ pub(crate) fn trim(dir: &Path, max: u64) {
 
 /// 缓存占了多少字节 (只算缓存文件)
 pub(crate) fn size(dir: &Path) -> u64 {
-    let Ok(read) = std::fs::read_dir(dir) else { return 0 };
-    read.flatten().filter_map(|e| e.metadata().ok()).filter(|m| m.is_file()).map(|m| m.len()).sum()
+    let Ok(read) = std::fs::read_dir(dir) else {
+        return 0;
+    };
+    read.flatten()
+        .filter_map(|e| e.metadata().ok())
+        .filter(|m| m.is_file())
+        .map(|m| m.len())
+        .sum()
 }
 
 /// 清空缓存 (用户点「清除缓存」、删掉离线语音时)
@@ -146,11 +167,14 @@ mod tests {
             let p = dir.join(format!("{name}.wav"));
             std::fs::write(&p, wav(1000)).unwrap();
             let f = std::fs::File::options().write(true).open(&p).unwrap();
-            f.set_modified(old + std::time::Duration::from_secs(i as u64)).unwrap();
+            f.set_modified(old + std::time::Duration::from_secs(i as u64))
+                .unwrap();
         }
         assert!(read(&dir.join("a.wav")).is_some()); // a 刚用过
         trim(&dir, 2 * (44 + 2000));
-        assert!(dir.join("a.wav").exists() && !dir.join("b.wav").exists() && dir.join("c.wav").exists());
+        assert!(
+            dir.join("a.wav").exists() && !dir.join("b.wav").exists() && dir.join("c.wav").exists()
+        );
         let _ = std::fs::remove_dir_all(&dir);
     }
 

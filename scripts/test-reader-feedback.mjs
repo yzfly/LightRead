@@ -1341,9 +1341,9 @@ test('copying part of an AI answer waits until the finger lifts', () => {
 // mode, so the bar needs its own background, except while stealth mode is on.
 test('the Mac title bar is solid outside stealth mode', () => {
   const chrome = read('src-tauri/src/window_chrome.rs')
-  assert.match(chrome.slice(chrome.indexOf('pub fn apply_normal')), /^[\s\S]*?paint_title_bar\(window, true\);\s*\n {2}\}/)
-  assert.match(chrome, /if solid \{ objc2_app_kit::NSColor::windowBackgroundColor\(\) \} else/)
-  assert.match(read('src-tauri/src/stealth.rs'), /set_decorations\(false\)[\s\S]{0,200}paint_title_bar\(window, false\)/)
+  assert.match(chrome.slice(chrome.indexOf('pub fn apply_normal')), /^[\s\S]*?paint_title_bar\(window, true\);\s*\n(?: {2}| {4})\}/)
+  assert.match(chrome, /if solid \{\s*objc2_app_kit::NSColor::windowBackgroundColor\(\)\s*\} else/)
+  assert.match(read('src-tauri/src/stealth.rs'), /set_decorations\(false\)[\s\S]{0,400}?paint_title_bar\(window, false\)/)
 })
 
 // Found while checking the title bar, 2026-12-27: the first time stealth mode was left on a Mac, the window came back
